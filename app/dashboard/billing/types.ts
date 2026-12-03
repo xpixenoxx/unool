@@ -1,6 +1,5 @@
 // ── Billing feature types ────────────────────────────────────────
 // Extracted from BillingClient.tsx for maintainability.
-// Import in BillingClient.tsx and any billing sub-components.
 
 export interface PlanPricing {
   currency: string;
@@ -12,14 +11,23 @@ export interface PlanPricing {
   annualMonthlyDisplay: string;
 }
 
+export interface PlanTrialInfo {
+  enabled: boolean;
+  durationDays: number;
+  amount: number;
+  display: string;
+}
+
 export interface PlanData {
   id: string;
+  slug?: string;
   name: string;
   tagline: string;
   isFreeTier: boolean;
   sortOrder: number;
   templateCount: number;
   pricing: PlanPricing;
+  trial?: PlanTrialInfo | null;
   limits: Record<string, number>;
   features: Record<string, boolean>;
 }
@@ -53,6 +61,8 @@ export interface ActiveCheckout {
   paymentSessionId: string;
   cfOrderId: string;
   mode?: 'sandbox' | 'production';
+  isTrial?: boolean;
+  isSubscriptionMandate?: boolean;
 }
 
 export interface PlanOverrideDisplay {
@@ -61,4 +71,3 @@ export interface PlanOverrideDisplay {
   annualMonthlyInr: number | null;
   note: string | null;
 }
-

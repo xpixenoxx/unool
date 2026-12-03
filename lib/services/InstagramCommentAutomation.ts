@@ -461,9 +461,15 @@ Return ONLY valid JSON (no markdown, no explanation):
   "reasoning": "1-sentence explanation"
 }`;
 
+    const isSimpleShortIntent =
+      comment.text.trim().length <= 36 &&
+      !comment.text.includes('?') &&
+      !/\b(price|cost|size|shipping|cod|refund|when|where|how|why)\b/i.test(comment.text);
+
     const result = await this.groq.generateObject(prompt, classificationSchema, {
       temperature: 0.65,
       maxTokens: 2000,
+      ...(isSimpleShortIntent ? { model: 'openai/gpt-oss-20b' } : {}),
     });
 
     if (!result.ok) {

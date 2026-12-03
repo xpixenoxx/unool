@@ -9,6 +9,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 export type PlanId = 'spark' | 'creator' | 'pro' | 'studio';
+export type PublicPlanAlias = 'starter' | 'growth' | 'agency';
 export type BillingCycle = 'monthly' | 'annual';
 export type Currency = 'INR' | 'USD';
 
@@ -18,12 +19,21 @@ export interface PlanPricing {
   annualMonthly: number; // Monthly equivalent when paid annually (display only)
 }
 
+export interface PlanTrialOffer {
+  enabled: boolean;
+  durationDays: number;
+  priceInrPaise: number;
+  priceUsdCents: number;
+}
+
 export interface PlanLimits {
   posts_per_month: number;
   channels: number;
   ai_credits_per_month: number;
   ig_comments_per_month: number;
   linkedin_comments_per_month: number;
+  human_ai_replies_per_month?: number;
+  voice_notes_per_month?: number;
   team_seats: number;
   brand_voices: number;
   analytics_retention_days: number;
@@ -49,33 +59,63 @@ export interface PlanFeatures {
   campaigns_engine?: boolean;
   audience_vault?: boolean;
   adaptive_ai_voice?: boolean;
+  x_addon?: boolean;
 }
 
 export interface PlanDefinition {
   id: PlanId;
+  slug: PublicPlanAlias | 'creator';
   name: string;
   tagline: string;
   pricing: Record<Currency, PlanPricing>;
+  trial?: PlanTrialOffer;
   limits: PlanLimits;
   features: PlanFeatures;
   sortOrder: number;
   isFreeTier: boolean;
+  isPubliclyListed: boolean;
   templateCount: number;
 }
 
-// NOTE: Pixenox is NOT GST-registered yet.
+// Pixenox Solutions Private Limited is currently GST-exempt under
+// Notification No. 10/2017–Integrated Tax (< ₹20,00,000 FY aggregate turnover).
+// Issue "Commercial Invoice / Bill of Supply" and collect 0% GST while false.
 export const GST_ENABLED = false;
 export const GST_RATE = 0.18;
+export const GST_READINESS_ALERT_INR_PAISE = 16_00_000 * 100; // ₹16,00,000 FY warning buffer
+export const GST_MANDATORY_THRESHOLD_INR_PAISE = 20_00_000 * 100; // ₹20,00,000 FY statutory limit
+
+// Optional Paid Metered X (Twitter) Add-On Packs (base plans include 0 X posts)
+export const X_METERED_ADDONS = {
+  pro: {
+    id: 'x_pack_growth',
+    name: 'X Metered Pack (Growth)',
+    inrPaise: 49900, // ₹499/mo
+    usdCents: 700,   // $7/mo
+    linkPosts: 20,
+    textPosts: 150,
+  },
+  studio: {
+    id: 'x_pack_agency',
+    name: 'X Metered Pack (Agency)',
+    inrPaise: 99900, // ₹999/mo
+    usdCents: 1400,  // $14/mo
+    linkPosts: 45,
+    textPosts: 350,
+  },
+} as const;
 
 // ── HARDCODED FALLBACK (used if DB is unavailable) ──────────────
-// These values are the ground truth. The DB is kept in sync via
-// /admin/plans. If DB returns nothing, we fall back to these.
+// Canonical DB IDs ('spark', 'pro', 'studio') are preserved so live
+// PostgreSQL CHECK constraints and existing workspace rows remain 100% compatible.
+// Public tier names: Starter ('spark') · Growth ('pro') · Agency ('studio').
 
 export const PLANS_FALLBACK: Record<PlanId, PlanDefinition> = {
   spark: {
     id: 'spark',
-    name: 'Spark',
-    tagline: 'Free forever — your profile, your identity.',
+    slug: 'starter',
+    name: 'Starter',
+    tagline: 'Free forever — publish on 2 channels & test real human AI replies.',
     pricing: {
       INR: { monthly: 0, annual: 0, annualMonthly: 0 },
       USD: { monthly: 0, annual: 0, annualMonthly: 0 },
@@ -83,30 +123,50 @@ export const PLANS_FALLBACK: Record<PlanId, PlanDefinition> = {
     limits: {
       posts_per_month: 15,
       channels: 2,
-      ai_credits_per_month: 25,
-      ig_comments_per_month: 250,
-      linkedin_comments_per_month: 50,
+      ai_credits_per_month: 20,
+      ig_comments_per_month: 1000,
+      linkedin_comments_per_month: 0,
+      human_ai_replies_per_month: 30,
+      voice_notes_per_month: 5,
       team_seats: 1,
       brand_voices: 0,
       analytics_retention_days: 30,
       workspaces: 1,
     },
     features: {
-      custom_domain: false, badge_removal: false, dm_concierge: false,
-      dm_concierge_full: false, lead_scoring: false, follow_to_unlock: true,
-      flightplan_ai: false, first_comment: false, content_humanizer: false,
-      auto_hide_spam: false, csv_export: false, white_label: false,
-      api_access: false, approval_workflows: false, priority_support: false,
+      custom_domain: false,
+      badge_removal: false,
+      dm_concierge: false,
+      dm_concierge_full: false,
+      lead_scoring: false,
+      follow_to_unlock: true,
+      flightplan_ai: false,
+      first_comment: false,
+      content_humanizer: false,
+      auto_hide_spam: false,
+      csv_export: false,
+      white_label: false,
+      api_access: false,
+      approval_workflows: false,
+      priority_support: false,
+      campaigns_engine: true,
+      audience_vault: false,
+      adaptive_ai_voice: false,
+      x_addon: false,
     },
     sortOrder: 0,
     isFreeTier: true,
+    isPubliclyListed: true,
     templateCount: 5,
   },
 
+  // Grandfathered legacy tier — kept strictly for existing DB rows & admin compatibility;
+  // hidden from public /pricing, homepage, and new checkouts.
   creator: {
     id: 'creator',
+    slug: 'creator',
     name: 'Creator',
-    tagline: 'Professional brand, zero third-party branding.',
+    tagline: 'Legacy grandfathered creator plan.',
     pricing: {
       INR: { monthly: 79900, annual: 799000, annualMonthly: 66600 },
       USD: { monthly: 900, annual: 9000, annualMonthly: 750 },
@@ -116,84 +176,144 @@ export const PLANS_FALLBACK: Record<PlanId, PlanDefinition> = {
       channels: 4,
       ai_credits_per_month: 150,
       ig_comments_per_month: 500,
-      linkedin_comments_per_month: 250,
+      linkedin_comments_per_month: 0,
+      human_ai_replies_per_month: 250,
+      voice_notes_per_month: 25,
       team_seats: 1,
       brand_voices: 1,
       analytics_retention_days: 90,
       workspaces: 1,
     },
     features: {
-      custom_domain: false, badge_removal: true, dm_concierge: true,
-      dm_concierge_full: false, lead_scoring: false, follow_to_unlock: true,
-      flightplan_ai: false, first_comment: false, content_humanizer: false,
-      auto_hide_spam: true, csv_export: false, white_label: false,
-      api_access: false, approval_workflows: false, priority_support: false,
+      custom_domain: false,
+      badge_removal: true,
+      dm_concierge: true,
+      dm_concierge_full: false,
+      lead_scoring: false,
+      follow_to_unlock: true,
+      flightplan_ai: false,
+      first_comment: false,
+      content_humanizer: false,
+      auto_hide_spam: true,
+      csv_export: false,
+      white_label: false,
+      api_access: false,
+      approval_workflows: false,
+      priority_support: false,
+      campaigns_engine: true,
+      audience_vault: true,
+      adaptive_ai_voice: false,
+      x_addon: false,
     },
     sortOrder: 1,
     isFreeTier: false,
-    templateCount: 24,
+    isPubliclyListed: false,
+    templateCount: 23,
   },
 
   pro: {
     id: 'pro',
-    name: 'Pro',
-    tagline: 'The full engine for serious creators.',
+    slug: 'growth',
+    name: 'Growth',
+    tagline: 'Kill "Check DM" bot spam. Publish everywhere & close in your real voice.',
     pricing: {
-      INR: { monthly: 199900, annual: 1999000, annualMonthly: 166600 },
-      USD: { monthly: 2400, annual: 24000, annualMonthly: 2000 },
+      // ₹11,988/yr stays safely below RBI's ₹15,000 frictionless UPI AutoPay ceiling even post-18% GST (₹14,145.84)
+      INR: { monthly: 119900, annual: 1198800, annualMonthly: 99900 },
+      USD: { monthly: 1900, annual: 18000, annualMonthly: 1500 },
+    },
+    trial: {
+      enabled: true,
+      durationDays: 7,
+      priceInrPaise: 9900, // ₹99 7-day UPI AutoPay trial
+      priceUsdCents: 100,  // $1 7-day trial
     },
     limits: {
-      posts_per_month: -1,
-      channels: 8,
-      ai_credits_per_month: 500,
-      ig_comments_per_month: 3000,
-      linkedin_comments_per_month: 1500,
+      posts_per_month: 300,
+      channels: 12,
+      ai_credits_per_month: 150,
+      ig_comments_per_month: -1,
+      linkedin_comments_per_month: 0,
+      human_ai_replies_per_month: 2500,
+      voice_notes_per_month: 150,
       team_seats: 3,
       brand_voices: 5,
       analytics_retention_days: 365,
       workspaces: 1,
     },
     features: {
-      custom_domain: true, badge_removal: true, dm_concierge: true,
-      dm_concierge_full: true, lead_scoring: true, follow_to_unlock: true,
-      flightplan_ai: true, first_comment: true, content_humanizer: true,
-      auto_hide_spam: true, csv_export: true, white_label: false,
-      api_access: false, approval_workflows: false, priority_support: true,
+      custom_domain: true,
+      badge_removal: true,
+      dm_concierge: true,
+      dm_concierge_full: true,
+      lead_scoring: true,
+      follow_to_unlock: true,
+      flightplan_ai: true,
+      first_comment: true,
+      content_humanizer: true,
+      auto_hide_spam: true,
+      csv_export: true,
+      white_label: false,
+      api_access: false,
+      approval_workflows: false,
+      priority_support: true,
+      campaigns_engine: true,
+      audience_vault: true,
+      adaptive_ai_voice: true,
+      x_addon: false,
     },
     sortOrder: 2,
     isFreeTier: false,
-    templateCount: 24,
+    isPubliclyListed: true,
+    templateCount: 23,
   },
 
   studio: {
     id: 'studio',
-    name: 'Studio',
-    tagline: 'Multi-brand agency powerhouse.',
+    slug: 'agency',
+    name: 'Agency',
+    tagline: 'Multi-brand command center for agencies managing up to 5 client brands.',
     pricing: {
-      INR: { monthly: 499900, annual: 4999000, annualMonthly: 416600 },
-      USD: { monthly: 5900, annual: 59000, annualMonthly: 4917 },
+      INR: { monthly: 499900, annual: 4798800, annualMonthly: 399900 },
+      USD: { monthly: 5900, annual: 58800, annualMonthly: 4900 },
     },
     limits: {
-      posts_per_month: -1,
+      posts_per_month: 1500,
       channels: -1,
-      ai_credits_per_month: -1,
+      ai_credits_per_month: 600,
       ig_comments_per_month: -1,
-      linkedin_comments_per_month: -1,
+      linkedin_comments_per_month: 0,
+      human_ai_replies_per_month: 12500,
+      voice_notes_per_month: 750,
       team_seats: 10,
       brand_voices: -1,
-      analytics_retention_days: -1,
-      workspaces: 3,
+      analytics_retention_days: 365,
+      workspaces: 5,
     },
     features: {
-      custom_domain: true, badge_removal: true, dm_concierge: true,
-      dm_concierge_full: true, lead_scoring: true, follow_to_unlock: true,
-      flightplan_ai: true, first_comment: true, content_humanizer: true,
-      auto_hide_spam: true, csv_export: true, white_label: true,
-      api_access: true, approval_workflows: true, priority_support: true,
+      custom_domain: true,
+      badge_removal: true,
+      dm_concierge: true,
+      dm_concierge_full: true,
+      lead_scoring: true,
+      follow_to_unlock: true,
+      flightplan_ai: true,
+      first_comment: true,
+      content_humanizer: true,
+      auto_hide_spam: true,
+      csv_export: true,
+      white_label: true,
+      api_access: true,
+      approval_workflows: true,
+      priority_support: true,
+      campaigns_engine: true,
+      audience_vault: true,
+      adaptive_ai_voice: true,
+      x_addon: false,
     },
     sortOrder: 3,
     isFreeTier: false,
-    templateCount: 24,
+    isPubliclyListed: true,
+    templateCount: 23,
   },
 };
 
@@ -211,21 +331,15 @@ function getAdminClient() {
 
 /** Map a Supabase `plans` row to a PlanDefinition, merging INR from features JSONB */
 function rowToPlanDefinition(row: Record<string, unknown>): PlanDefinition | null {
-  const id = row.id as string;
-  if (!id) return null;
+  const rawId = typeof row.id === 'string' ? row.id : '';
+  if (!rawId) return null;
+  const id = normalizePlanId(rawId);
 
-  const fallback = PLANS_FALLBACK[id as PlanId] || {
-    ...PLANS_FALLBACK.creator,
-    id: id as PlanId,
-    name: (row.name as string) || id,
-    tagline: (row.description as string) || '',
-    isFreeTier: false,
-  };
+  const fallback = PLANS_FALLBACK[id] || PLANS_FALLBACK.spark;
 
   const features = (row.features as Record<string, unknown>) || {};
   const limits = (row.limits as Record<string, unknown>) || {};
 
-  // INR prices from features JSONB (paise). Fall back to hardcoded if absent.
   const monthlyInr = typeof features.price_monthly_inr === 'number'
     ? features.price_monthly_inr
     : fallback.pricing.INR.monthly;
@@ -236,7 +350,6 @@ function rowToPlanDefinition(row: Record<string, unknown>): PlanDefinition | nul
     ? features.price_annual_monthly_inr
     : fallback.pricing.INR.annualMonthly;
 
-  // USD prices from dedicated columns (cents)
   const monthlyUsd = typeof row.price_monthly_usd === 'number'
     ? row.price_monthly_usd
     : fallback.pricing.USD.monthly;
@@ -244,23 +357,37 @@ function rowToPlanDefinition(row: Record<string, unknown>): PlanDefinition | nul
     ? row.price_yearly_usd
     : fallback.pricing.USD.annual;
 
-  // Merge plan limits from JSONB, with fallback defaults
   const mergedLimits: PlanLimits = {
     posts_per_month: typeof limits.posts_per_month === 'number' ? limits.posts_per_month : fallback.limits.posts_per_month,
     channels: typeof limits.channels === 'number' ? limits.channels : fallback.limits.channels,
     ai_credits_per_month: typeof limits.ai_credits_per_month === 'number' ? limits.ai_credits_per_month : fallback.limits.ai_credits_per_month,
     ig_comments_per_month: typeof limits.ig_comments_per_month === 'number' ? limits.ig_comments_per_month : fallback.limits.ig_comments_per_month,
     linkedin_comments_per_month: typeof limits.linkedin_comments_per_month === 'number' ? limits.linkedin_comments_per_month : fallback.limits.linkedin_comments_per_month,
+    human_ai_replies_per_month: typeof limits.human_ai_replies_per_month === 'number' ? limits.human_ai_replies_per_month : fallback.limits.human_ai_replies_per_month,
+    voice_notes_per_month: typeof limits.voice_notes_per_month === 'number' ? limits.voice_notes_per_month : fallback.limits.voice_notes_per_month,
     team_seats: typeof limits.team_seats === 'number' ? limits.team_seats : fallback.limits.team_seats,
     brand_voices: typeof limits.brand_voices === 'number' ? limits.brand_voices : fallback.limits.brand_voices,
     analytics_retention_days: typeof limits.analytics_retention_days === 'number' ? limits.analytics_retention_days : fallback.limits.analytics_retention_days,
     workspaces: typeof limits.workspaces === 'number' ? limits.workspaces : fallback.limits.workspaces,
   };
 
+  const templateCountVal =
+    typeof limits.template_count === 'number'
+      ? limits.template_count
+      : typeof features.template_count === 'number'
+        ? features.template_count
+        : fallback.templateCount;
+
+  const isPubliclyListed =
+    typeof features.is_publicly_listed === 'boolean'
+      ? features.is_publicly_listed
+      : fallback.isPubliclyListed;
+
   return {
-    id: id as PlanId,
-    name: (row.name as string) || fallback.name,
-    tagline: (row.description as string) || fallback.tagline,
+    id,
+    slug: fallback.slug,
+    name: (typeof row.name === 'string' && row.name.trim()) ? row.name : fallback.name,
+    tagline: (typeof row.description === 'string' && row.description.trim()) ? row.description : fallback.tagline,
     pricing: {
       INR: {
         monthly: monthlyInr,
@@ -270,19 +397,19 @@ function rowToPlanDefinition(row: Record<string, unknown>): PlanDefinition | nul
       USD: {
         monthly: monthlyUsd,
         annual: yearlyUsd,
-        annualMonthly: Math.round(yearlyUsd / 12),
+        annualMonthly: yearlyUsd > 0 ? Math.round(yearlyUsd / 12) : 0,
       },
     },
+    trial: fallback.trial,
     limits: mergedLimits,
     features: {
       ...fallback.features,
-      ...((typeof row.features === 'object' && row.features !== null) ? (row.features as Record<string, unknown>) : {}),
+      ...(typeof row.features === 'object' && row.features !== null ? (row.features as Record<string, unknown>) : {}),
     } as PlanFeatures,
     sortOrder: typeof row.sort_order === 'number' ? row.sort_order : fallback.sortOrder,
     isFreeTier: fallback.isFreeTier,
-    templateCount: typeof (limits as any).template_count === 'number'
-      ? (limits as any).template_count
-      : (typeof (features as any).template_count === 'number' ? (features as any).template_count : fallback.templateCount),
+    isPubliclyListed,
+    templateCount: templateCountVal,
   };
 }
 
@@ -299,7 +426,6 @@ async function loadPlansFromDb(): Promise<Record<PlanId, PlanDefinition>> {
       .order('sort_order', { ascending: true });
 
     if (error || !data || data.length === 0) {
-      console.warn('[plans] DB unavailable or empty — using fallback', error?.message);
       return { ...PLANS_FALLBACK };
     }
 
@@ -309,14 +435,12 @@ async function loadPlansFromDb(): Promise<Record<PlanId, PlanDefinition>> {
       if (def) result[def.id] = def;
     }
 
-    // Always ensure all 4 plans exist (fill missing from fallback)
     for (const id of ['spark', 'creator', 'pro', 'studio'] as PlanId[]) {
       if (!result[id]) result[id] = PLANS_FALLBACK[id];
     }
 
     return result as Record<PlanId, PlanDefinition>;
-  } catch (err) {
-    console.warn('[plans] Unexpected DB error — using fallback', err);
+  } catch {
     return { ...PLANS_FALLBACK };
   }
 }
@@ -333,7 +457,7 @@ async function getPlans(): Promise<Record<PlanId, PlanDefinition>> {
 }
 
 /** Clear the plan cache (called after admin updates a plan). */
-export function clearPlanCache(planId?: string): void {
+export function clearPlanCache(_planId?: string): void {
   planCache = null;
   planCacheExpiry = 0;
 }
@@ -343,15 +467,20 @@ export function clearPlanCache(planId?: string): void {
 export function normalizePlanId(planId?: string | null): PlanId {
   if (!planId) return 'spark';
   const lower = planId.toLowerCase().trim();
-  if (lower === 'free' || lower === 'spark') return 'spark';
+  if (lower === 'free' || lower === 'spark' || lower === 'starter') return 'spark';
   if (lower === 'creator') return 'creator';
-  if (lower === 'pro') return 'pro';
-  if (lower === 'studio' || lower === 'enterprise') return 'studio';
+  if (lower === 'pro' || lower === 'growth') return 'pro';
+  if (lower === 'studio' || lower === 'agency' || lower === 'enterprise' || lower === 'team') return 'studio';
   return 'spark';
 }
 
 export async function getPlanAsync(planId: string): Promise<PlanDefinition | null> {
-  const normalized = normalizePlanId(planId);
+  if (!planId) return null;
+  const lower = planId.toLowerCase().trim();
+  if (!['free', 'spark', 'starter', 'creator', 'pro', 'growth', 'studio', 'agency', 'enterprise', 'team'].includes(lower)) {
+    return null;
+  }
+  const normalized = normalizePlanId(lower);
   const plans = await getPlans();
   return plans[normalized] || null;
 }
@@ -368,20 +497,34 @@ export async function getPlanPriceAsync(
     : plan.pricing[currency].annual;
 }
 
+export async function getTrialPriceAsync(planId: PlanId, currency: Currency): Promise<number | null> {
+  const plan = await getPlanAsync(planId);
+  if (!plan?.trial?.enabled) return null;
+  return currency === 'INR' ? plan.trial.priceInrPaise : plan.trial.priceUsdCents;
+}
+
 export async function getAllPlansAsync(): Promise<PlanDefinition[]> {
   const plans = await getPlans();
   return Object.values(plans).sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/** Public 3-tier ladder (Starter, Growth, Agency) — hides grandfathered legacy Creator tier. */
+export async function getPublicPlansAsync(): Promise<PlanDefinition[]> {
+  const all = await getAllPlansAsync();
+  return all.filter((p) => p.isPubliclyListed !== false);
+}
+
 // ── Synchronous fallback API (kept for non-async callers) ───────
-// These read from cache if available, or return hardcoded fallback.
 
 export function getPlan(planId: string): PlanDefinition | null {
   if (!planId) return null;
   const lower = planId.toLowerCase().trim();
-  const mapped = lower === 'free' ? 'spark' : (lower === 'enterprise' ? 'studio' : lower);
-  if (planCache && mapped in planCache) return planCache[mapped as PlanId] || null;
-  return PLANS_FALLBACK[mapped as PlanId] || null;
+  if (!['free', 'spark', 'starter', 'creator', 'pro', 'growth', 'studio', 'agency', 'enterprise', 'team'].includes(lower)) {
+    return null;
+  }
+  const mapped = normalizePlanId(lower);
+  if (planCache && mapped in planCache) return planCache[mapped] || null;
+  return PLANS_FALLBACK[mapped] || null;
 }
 
 export function getPlanPrice(planId: PlanId, cycle: BillingCycle, currency: Currency): number {
@@ -397,6 +540,10 @@ export function getAllPlans(): PlanDefinition[] {
   return Object.values(plans).sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+export function getPublicPlans(): PlanDefinition[] {
+  return getAllPlans().filter((p) => p.isPubliclyListed !== false);
+}
+
 /**
  * Format price for display.
  * Amounts are stored in smallest unit (paise/cents).
@@ -406,7 +553,7 @@ export function formatPrice(amountSmallest: number, currency: Currency): string 
   if (currency === 'INR') {
     return `₹${amount.toLocaleString('en-IN')}`;
   }
-  return `$${amount.toFixed(2)}`;
+  return Number.isInteger(amount) ? `$${amount}` : `$${amount.toFixed(2)}`;
 }
 
 /**
@@ -427,19 +574,15 @@ export function isValidUpgrade(fromPlanId: PlanId, toPlanId: PlanId): boolean {
   return to.sortOrder > from.sortOrder;
 }
 
-// Reverse trial configuration
+// Unverified free Pro reverse trial is DISABLED — replaced by ₹99 ($1) 7-day UPI AutoPay Growth trial.
 export const REVERSE_TRIAL = {
-  durationDays: 14,
-  trialPlanId: 'pro' as PlanId,
+  enabled: false,
+  durationDays: 0,
+  trialPlanId: 'spark' as PlanId,
   downgradePlanId: 'spark' as PlanId,
-  reminderDaysBefore: 4,
+  reminderDaysBefore: 0,
 };
 
-/**
- * Returns canonical default plans mapped to the admin repository's Plan shape.
- * Used whenever DB table is empty or unseeded, guaranteeing the admin panel
- * always renders the original 4 plans (Spark, Creator, Pro, Studio).
- */
 export interface AdminPlanView {
   id: string;
   name: string;
@@ -456,37 +599,33 @@ export interface AdminPlanView {
 
 const CANONICAL_FEATURE_BULLETS: Record<PlanId, string[]> = {
   spark: [
-    '1 profile at yourname.unool.co',
+    '1 brand workspace & 5 signature bio templates',
+    '2 connected channels (Instagram + 1 Core channel)',
     '15 scheduled posts/month',
-    '2 connected platforms',
-    '5 persona templates',
-    'Follow-to-Unlock gates',
-    '250 automated IG comments/mo',
+    '1,000 keyword comment/story DMs/month',
+    '30 Human-Grade AI replies + 5 Hinglish voice-note turns/mo',
+    '0% commission on your sales',
   ],
   creator: [
-    'Everything in Spark, plus:',
-    'Unlimited posts/month',
-    '4 connected platforms',
-    'All 24 persona templates',
-    'No "Made with Unool" badge',
+    'Grandfathered legacy tier',
+    '4 connected channels & 23 persona templates',
     'Basic DM Concierge & 90-day analytics',
   ],
   pro: [
-    'Everything in Creator, plus:',
-    '8 connected platforms',
-    'Custom domain (yourdomain.com)',
-    'Full DM Concierge + Knowledge Base',
-    'FlightPlan AI & Lead Scoring',
-    '3 team seats & priority support',
+    'All Core 4 channels + 8 Creator Labs beta channels',
+    '300 scheduled posts/month + 7-Day FlightPlan AI',
+    'Unlimited keyword DMs + Humanized Anti-"Check DM" openers',
+    '2,500 Human-Grade AI replies + 150 voice-note turns/mo',
+    'All 23 signature templates + Unlimited Drops + Custom domain',
+    'Audience Vault CRM, CSV export & HMAC webhooks (0% sales cut)',
   ],
   studio: [
-    'Everything in Pro, plus:',
-    '3 workspaces (3 brands/clients)',
-    'Zero Unool branding + custom domains',
-    'Unlimited channels & AI credits',
-    '10 team seats + granular RBAC roles',
-    'Unlimited Voice DNA fingerprints',
-    'Priority support + onboarding call',
+    '5 client brand workspaces + 10 team seats (RBAC)',
+    '1,500 scheduled posts/month across all client brands',
+    'Unlimited keyword DMs + 12,500 Human-Grade AI replies/mo',
+    '750 regional/Hinglish voice-note transcriptions/mo',
+    '100% White-Label profiles, drops & custom domains per brand',
+    'Priority onboarding call + cross-client digest',
   ],
 };
 
@@ -505,10 +644,11 @@ export function getDefaultAdminPlans(): AdminPlanView[] {
         price_yearly_inr: p.pricing.INR.annual,
         price_annual_monthly_inr: p.pricing.INR.annualMonthly,
         template_count: p.templateCount,
+        is_publicly_listed: p.isPubliclyListed,
         feature_bullets: CANONICAL_FEATURE_BULLETS[id],
       },
       limits: { ...p.limits, template_count: p.templateCount } as Record<string, unknown>,
-      isActive: true,
+      isActive: p.isPubliclyListed,
       sortOrder: p.sortOrder,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: new Date().toISOString(),

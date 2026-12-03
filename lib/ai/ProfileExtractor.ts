@@ -62,17 +62,15 @@ export class ProfileExtractor {
         // Don't fail, just log - allowlist is optional
       }
 
-      // Fetch the page content with fallback
-      let pageContent = await this.fetchPageContent(url);
+      // Fetch the page content — never fabricate a profile from domain name alone
+      const pageContent = await this.fetchPageContent(url);
       if (!pageContent) {
-        // Fallback: derive domain context so AI can still synthesize a starting profile
-        try {
-          const parsed = new URL(url);
-          const domain = parsed.hostname.replace(/^www\./, '');
-          pageContent = `Website URL: ${url}. Domain: ${domain}. The user wants a professional public portfolio profile for this domain.`;
-        } catch {
-          pageContent = `Website URL: ${url}`;
-        }
+        logger.warn('Profile extraction blocked or returned insufficient content', { url });
+        return err(
+          new Error(
+            'This site blocked automated reading. Connect Instagram in 1 click or paste your bio text directly so we never invent fake profile details.'
+          )
+        );
       }
 
       // Truncate if too long
@@ -93,21 +91,12 @@ export class ProfileExtractor {
       const latencyMs = Date.now() - startTime;
 
       if (!result.ok) {
-        logger.warn('AI Profile extraction returned error, synthesizing fallback', { error: result.error, url });
-        // Resilient fallback so the user always receives a valid extracted profile
-        const parsed = new URL(url);
-        const domain = parsed.hostname.replace(/^www\./, '');
-        const capitalizedDomain = domain.split('.')[0].charAt(0).toUpperCase() + domain.split('.')[0].slice(1);
-        const fallbackProfile: ExtractedProfile = {
-          name: capitalizedDomain,
-          headline: `Creator & Builder at ${domain}`,
-          bio: `Building and crafting digital experiences at ${domain}. Connect with me to learn more about my work and portfolio.`,
-          role: 'Founder & Creator',
-          company: domain,
-          links: [{ label: 'Website', url, type: 'website' }],
-          proofPoints: [{ type: 'product', value: `Active project: ${domain}`, url }],
-        };
-        return ok(fallbackProfile);
+        logger.warn('AI Profile extraction returned error', { error: result.error, url });
+        return err(
+          result.error instanceof Error
+            ? result.error
+            : new Error('Unable to extract profile details automatically. Connect Instagram or paste your bio text.')
+        );
       }
 
       logger.info('Profile extraction completed', {
@@ -118,23 +107,8 @@ export class ProfileExtractor {
       return ok(result.value);
     } catch (error: unknown) {
       const errObj = error instanceof Error ? error : new Error(String(error));
-      logger.error('Profile extraction exception, providing safe fallback', { error: errObj, url });
-      try {
-        const parsed = new URL(url);
-        const domain = parsed.hostname.replace(/^www\./, '');
-        const capitalizedDomain = domain.split('.')[0].charAt(0).toUpperCase() + domain.split('.')[0].slice(1);
-        return ok({
-          name: capitalizedDomain,
-          headline: `Creator at ${domain}`,
-          bio: `Professional profile for ${domain}.`,
-          role: 'Creator',
-          company: domain,
-          links: [{ label: 'Website', url, type: 'website' }],
-          proofPoints: [],
-        });
-      } catch {
-        return err(errObj);
-      }
+      logger.error('Profile extraction exception', { error: errObj, url });
+      return err(errObj);
     }
   }
 

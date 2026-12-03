@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, MoreVertical, Loader2, CheckCircle2, AlertCircle, Sparkles, ArrowRight } from 'lucide-react';
 import { PlatformBrandLogo, getPlatformConfig } from '@/components/dashboard/PlatformLogos';
 import type { StudioProfile } from '@/lib/config/studioOnboarding';
+import { trackFunnelEvent } from '@/lib/analytics/posthog';
 
 interface Connection {
   id?: string;
@@ -269,6 +270,9 @@ function ConnectPageContent() {
         ? 'X (Twitter)'
         : connectedPlatform.charAt(0).toUpperCase() + connectedPlatform.slice(1);
       setToast({ type: 'success', message: `${platformName} account connected successfully!` });
+      if (connectedPlatform.toLowerCase() === 'instagram') {
+        trackFunnelEvent('ig_oauth_connected', { source: 'onboarding' });
+      }
       // Clean up the URL params without re-navigation
       const url = new URL(window.location.href);
       url.searchParams.delete('connected');

@@ -7,12 +7,16 @@ import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import { config } from '@/lib/config/schema';
+import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 
 export const dynamic = 'force-dynamic';
 
 // POST /api/facebook/simulate
 export async function POST(request: NextRequest) {
   try {
+    if (!(await isAutomationEnabledServer())) {
+      return NextResponse.json({ error: 'Automation is currently disabled' }, { status: 503 });
+    }
     const userClient = await createSupabaseServerClient();
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

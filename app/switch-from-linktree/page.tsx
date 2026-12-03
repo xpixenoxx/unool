@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { SwitchFromPageClient } from '../_shared/SwitchFromPageClient';
 
 export const metadata: Metadata = {
-  title: 'Switch from Linktree to Unool — Premium Profiles + Automation at ₹799/mo',
+  title: 'Switch from Linktree to Unool — 23 Studio Profiles + Human DM AI at ₹999/mo',
   description:
-    'Linktree Pro costs ₹1,250/mo for a button list with no automation and no publishing. Unool gives you a stunning profile + Instagram/LinkedIn automation + content scheduling — all at ₹799/mo.',
+    'Linktree Pro charges ₹1,250/mo for a button list with zero automation and zero publishing. Unool Growth gives you 23 interactive studio profiles + Anti-"Check DM" Instagram automation + Core-4 scheduling from ₹999/mo (7-day trial for ₹99).',
   keywords: [
     'linktree alternative india',
     'linktree vs unool',
@@ -15,8 +15,9 @@ export const metadata: Metadata = {
     'creator profile alternative linktree',
   ],
   openGraph: {
-    title: 'Unool vs Linktree — Premium Profiles + Full Automation at ₹799/mo',
-    description: 'Your audience deserves more than a button list. Switch from Linktree to a profile that feels like a custom website — with automation built in.',
+    title: 'Unool vs Linktree — Interactive Studio Profiles + Human AI DMs from ₹999/mo',
+    description:
+      'Your audience deserves more than a static button list. Switch from Linktree to Unool — test 7 days for ₹99.',
     type: 'website',
   },
 };
@@ -29,33 +30,72 @@ export default function SwitchFromLinktreePage() {
       fromMonthlyPrice="₹1,250"
       fromPlanName="Linktree Pro"
       headline="Your audience deserves more than a button list."
-      subheadline="Linktree Pro costs ₹1,250/mo for a generic page with zero automation and zero publishing. Unool gives you a premium profile + Instagram automation + LinkedIn + scheduling — at ₹799/mo."
+      subheadline="Linktree Pro charges ₹1,250/mo for a static page with zero automation and zero scheduling. Unool Growth gives you 23 custom-built profile experiences, Anti-“Check DM” Instagram AI, and Core-4 publishing from ₹999/mo (or test 7 days for ₹99)."
       painPoints={[
-        { icon: '🔗', title: 'Button list — not a brand', desc: 'Linktree profiles all look the same. Your audience can tell it\'s a generic bio page.' },
-        { icon: '💸', title: '₹1,250/mo for static links', desc: 'Linktree Pro is more expensive than Unool Creator — and does 10% of what Unool does.' },
-        { icon: '🤖', title: 'Zero automation', desc: 'Linktree has no comment automation, no DM flows, no lead capture — none of it.' },
-        { icon: '📅', title: 'No publishing', desc: 'Still managing Buffer or Later separately? Unool includes content scheduling for all platforms.' },
+        {
+          icon: '🔗',
+          title: 'Button list — not a brand',
+          desc: 'Every Linktree looks identical. Your visitors immediately spot a generic template.',
+        },
+        {
+          icon: '💸',
+          title: '₹1,250/mo with 0% automation',
+          desc: 'Linktree cannot reply to comments, understand DMs, transcribe voice notes, or qualify buyers.',
+        },
+        {
+          icon: '📅',
+          title: 'No content publishing',
+          desc: 'Still paying Buffer or Hootsuite on top? Unool schedules Instagram, LinkedIn, Threads & Facebook together.',
+        },
+        {
+          icon: '📉',
+          title: 'Cold clicks without DM capture',
+          desc: 'Most buyers ask questions in comments before clicking bio. Unool converts them directly inside DMs.',
+        },
       ]}
       gains={[
-        { icon: '🎨', title: '16 persona templates — not themes', desc: 'Each template is built around a creator archetype. Parallax, magnetic hover, 3D. Looks custom-built.' },
-        { icon: '🤖', title: 'Instagram automation included', desc: 'AI comment classification, Comment-to-DM flows, DM Concierge — things Linktree will never build.' },
-        { icon: '💼', title: 'LinkedIn automation included', desc: 'Auto-reply comments, B2B lead scoring. Nobody else does this.' },
-        { icon: '📣', title: 'Multi-platform publishing', desc: 'Write once, publish to IG, LinkedIn, X, Threads, Bluesky. Linktree cannot schedule a single post.' },
-        { icon: '🔒', title: 'Follow-to-unlock gates', desc: 'Lock exclusive content behind a follow. Linktree doesn\'t have this.' },
-        { icon: '🌐', title: 'Custom domain on Pro', desc: 'Same as Linktree Pro — but you also get automation, publishing, and real templates at ₹749 less/mo.' },
+        {
+          icon: '🎨',
+          title: '23 studio persona templates',
+          desc: 'Tactile, bento, editorial, and interactive layouts tailored to creators, founders, and agencies — with 0% sales fee.',
+        },
+        {
+          icon: '💬',
+          title: '7-Layer Anti-“Check DM” AI',
+          desc: 'Turns reel comments into natural, unique human conversations that convert links and answer product questions.',
+        },
+        {
+          icon: '🎙️',
+          title: 'Whisper Hinglish Voice Triage',
+          desc: 'Instantly understands Hinglish voice notes and follows up naturally in DM.',
+        },
+        {
+          icon: '📣',
+          title: 'Core-4 Multi-Platform Studio',
+          desc: 'Write once and schedule natively to Instagram, LinkedIn, Threads, Facebook, YouTube, and 8 Labs beta channels.',
+        },
+        {
+          icon: '🔒',
+          title: 'In-DM Verified Follow-to-Unlock',
+          desc: 'Grow followers effortlessly by verifying Instagram follows inside DMs before releasing exclusive links.',
+        },
+        {
+          icon: '🌐',
+          title: 'Custom domain + Badge removal',
+          desc: 'Connect your own domain cleanly on Growth at ₹999/mo annual (₹1,199/mo monthly) with a ₹99 7-day trial.',
+        },
       ]}
-      testimonialQuote="I was embarrassed telling people to click my Linktree. Switched to Unool and my profile now looks like a proper website. Also finally got automation for free on top."
+      testimonialQuote="I used to send traffic to a plain Linktree list while manually replying to comments at midnight. Switching to Unool gave me a showcase site AND automated human DM replies for less than Linktree + Buffer."
       testimonialAuthor="Priya M., Lifestyle Creator, Bangalore"
       comparisonRows={[
-        { feature: 'Premium profile design', from: 'partial', unool: true },
-        { feature: 'Custom domain', from: true, unool: true },
-        { feature: 'IG Comment automation', from: false, unool: true },
-        { feature: 'Comment-to-DM flows', from: false, unool: true },
-        { feature: 'LinkedIn automation', from: false, unool: true },
-        { feature: 'Multi-platform publishing', from: false, unool: true },
-        { feature: 'Follow-to-unlock gates', from: false, unool: true },
-        { feature: 'AI content composer', from: false, unool: true },
-        { feature: 'Monthly price (India)', from: '₹1,250', unool: '₹799' },
+        { feature: '23 Interactive studio bio templates', from: 'partial', unool: true },
+        { feature: 'Custom domain + badge removal', from: true, unool: true },
+        { feature: 'Anti-"Check DM" human IG automation', from: false, unool: true },
+        { feature: '7-Layer AI DM closer + Voice Notes', from: false, unool: true },
+        { feature: 'Core-4 multi-platform publishing', from: false, unool: true },
+        { feature: 'In-DM verified Follow-to-Unlock', from: false, unool: true },
+        { feature: '7-Day UPI AutoPay Trial', from: false, unool: '₹99 ($1)' },
+        { feature: 'Monthly price (India annual equiv.)', from: '₹1,250', unool: '₹999/mo' },
       ]}
     />
   );

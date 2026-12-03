@@ -4,6 +4,12 @@ import Link from 'next/link';
 import { motion, useScroll } from 'framer-motion';
 import { ArrowLeft, FileText, Zap, Shield, PenTool, CreditCard, Scale, Building2 } from 'lucide-react';
 import { useRef } from 'react';
+import {
+  LEGAL_CIN_DISPLAY,
+  LEGAL_ENTITY_DUAL,
+  LEGAL_REGISTERED_OFFICE,
+  GST_EXEMPTION_NOTE,
+} from '@/lib/config/legal';
 
 export default function TermsOfServicePage() {
   const containerRef = useRef(null);
@@ -14,7 +20,7 @@ export default function TermsOfServicePage() {
       id: 'entity',
       icon: Building2,
       title: 'Company & Ownership',
-      content: 'Unool (including unool.co and all subdomains) is an online software platform fully owned, operated, and maintained by Pixenox Solutions ("Company", "we", "us", or "our"), with its principal corporate website located at www.pixenox.com. By accessing or using Unool, you enter into a legally binding agreement with Pixenox Solutions.'
+      content: `Unool (including unool.co and all subdomains) is an online software platform fully owned, operated, and maintained by ${LEGAL_ENTITY_DUAL} ("Company", "we", "us", or "our"), ${LEGAL_CIN_DISPLAY}, with its principal corporate website located at www.pixenox.com and registered office at ${LEGAL_REGISTERED_OFFICE}. By accessing or using Unool, you enter into a legally binding agreement with ${LEGAL_ENTITY_DUAL}.`
     },
     {
       id: 'acceptance',
@@ -26,19 +32,19 @@ export default function TermsOfServicePage() {
       id: 'service',
       icon: Zap,
       title: 'Description of Service',
-      content: 'Unool is a cloud Software-as-a-Service (SaaS) platform providing unified personal branding links, multi-theme public portfolio profiles, and multi-network social content creation, adaptation, and scheduling across supported platforms.'
+      content: 'Unool is a cloud Software-as-a-Service (SaaS) platform providing unified personal branding links, multi-theme public portfolio profiles, anti-"Check DM" human social conversation automation (Instagram/Facebook/Threads), and multi-network social content creation, adaptation, and scheduling across supported platforms.'
     },
     {
       id: 'billing',
       icon: CreditCard,
       title: 'Subscriptions & Payments',
-      content: 'Paid tiers (including Unool Pro) are billed in advance on a recurring monthly or annual basis via our secure payment partners (such as Cashfree). Prices are displayed in INR and USD. You may cancel your subscription at any time via Account Settings. Cancellations take effect at the conclusion of the current prepaid billing period.'
+      content: 'Unool offers Starter (₹0 / $0), Growth (₹1,199/mo or ₹999/mo billed annually at ₹11,988/yr; USD $19/mo or $15/mo annual, with an optional ₹99 / $1 7-day trial), and Agency (₹4,999/mo or ₹3,999/mo billed annually; USD $59/mo or $49/mo annual), plus metered X publishing add-ons. Paid tiers are billed in advance via Cashfree (UPI AutoPay, cards, or net banking). You may cancel your subscription at any time via Billing Settings; cancellations take effect at the conclusion of the current prepaid billing or trial period.'
     },
     {
       id: 'ai',
       icon: PenTool,
       title: 'Content Ownership & Intellectual Property',
-      content: 'You retain 100% intellectual property ownership of all content, copy, media, and credentials you upload or publish via Unool. You grant Pixenox Solutions only the limited license necessary to host, process, and transmit your content at your direction. The Unool design system, software, code, and trademarks remain the exclusive property of Pixenox Solutions.'
+      content: `You retain 100% intellectual property ownership of all content, copy, media, and credentials you upload or publish via Unool. You grant ${LEGAL_ENTITY_DUAL} only the limited license necessary to host, process, and transmit your content at your direction. The Unool design system, software, code, and trademarks remain the exclusive property of ${LEGAL_ENTITY_DUAL}.`
     },
     {
       id: 'conduct',
@@ -50,7 +56,7 @@ export default function TermsOfServicePage() {
       id: 'governing',
       icon: Scale,
       title: 'Governing Law & Dispute Resolution',
-      content: 'These Terms and any non-contractual obligations arising from them are governed exclusively by the laws of India. Any legal action, suit, or proceeding shall be instituted exclusively in the competent courts of Prathipadu, Kakinada District, Andhra Pradesh, India.'
+      content: `These Terms and any non-contractual obligations arising from them are governed exclusively by the laws of India. Any legal action, suit, or proceeding shall be instituted exclusively in the competent courts of ${LEGAL_REGISTERED_OFFICE}.`
     }
   ];
 
@@ -70,7 +76,7 @@ export default function TermsOfServicePage() {
             <span className="font-bold tracking-tight">Back to Unool</span>
           </Link>
           <div className="text-xs text-white/40 hidden sm:block">
-            Legal Entity: <span className="text-white/80 font-medium">Pixenox Solutions</span>
+            Legal Entity: <span className="text-white/80 font-medium">{LEGAL_ENTITY_DUAL}</span>
           </div>
         </div>
       </nav>
@@ -81,20 +87,22 @@ export default function TermsOfServicePage() {
         <div className="lg:col-span-5 lg:sticky lg:top-40 h-fit">
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, ease: "easeOut" }}>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-medium text-[#D4B896] mb-4">
-              Pixenox Solutions • Legal Agreement
+              {LEGAL_ENTITY_DUAL} • Legal Agreement
             </div>
             <h1 className="text-5xl lg:text-7xl font-extrabold tracking-tighter leading-[1.1] mb-6">
               Terms of <br/><span className="text-transparent bg-clip-text bg-gradient-to-r from-[#C84B31] to-[#8C2A25]">Service.</span>
             </h1>
             <p className="text-xl text-white/50 font-medium leading-relaxed max-w-md">
-              The rules and operating terms governing the Unool platform and your relationship with Pixenox Solutions.
+              The rules and operating terms governing the Unool platform and your relationship with {LEGAL_ENTITY_DUAL}.
             </p>
 
-            <div className="mt-8 p-4 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white/60">
+            <div className="mt-8 p-4 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white/60 space-y-1">
               <p className="font-semibold text-white/90 mb-1">Corporate Details</p>
-              <p>Pixenox Solutions</p>
+              <p>{LEGAL_ENTITY_DUAL}</p>
+              <p className="text-xs text-white/45">{LEGAL_CIN_DISPLAY}</p>
               <p className="text-xs text-white/40">Official Portal: <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer" className="text-[#C84B31] hover:underline">www.pixenox.com</a></p>
-              <p className="text-xs text-white/40 mt-1">Platform: Unool (https://unool.co)</p>
+              <p className="text-xs text-white/40">Platform: Unool (https://unool.co)</p>
+              <p className="text-xs text-white/40">Registered Office: {LEGAL_REGISTERED_OFFICE}</p>
               <p className="text-xs text-white/40">Contact: connect@pixenox.com</p>
             </div>
           </motion.div>
@@ -138,18 +146,20 @@ export default function TermsOfServicePage() {
               
               <div className="prose prose-invert prose-p:text-white/50 prose-p:leading-relaxed prose-a:text-[#C84B31] prose-a:no-underline hover:prose-a:underline max-w-none text-sm space-y-4">
                 <p>
-                  <strong>Disclaimer of Warranties:</strong> Unool and all associated software, features, and content are provided on an &quot;AS IS&quot; and &quot;AS AVAILABLE&quot; basis without warranties of any kind, whether express or implied. Pixenox Solutions disclaims all warranties including, without limitation, merchantability, fitness for a particular purpose, and non-infringement.
+                  <strong>Disclaimer of Warranties:</strong> Unool and all associated software, features, and content are provided on an &quot;AS IS&quot; and &quot;AS AVAILABLE&quot; basis without warranties of any kind, whether express or implied. {LEGAL_ENTITY_DUAL} disclaims all warranties including, without limitation, merchantability, fitness for a particular purpose, and non-infringement.
                 </p>
                 <p>
-                  <strong>Limitation of Liability:</strong> Under no legal theory shall Pixenox Solutions, its directors, employees, or partners be liable for indirect, incidental, punitive, or consequential damages resulting from your use of the platform. Total liability is capped at the total amount paid by you to Pixenox Solutions for Unool during the three (3) months preceding the event giving rise to liability.
+                  <strong>Limitation of Liability:</strong> Under no legal theory shall {LEGAL_ENTITY_DUAL}, its directors, employees, or partners be liable for indirect, incidental, punitive, or consequential damages resulting from your use of the platform. Total liability is capped at the total amount paid by you to {LEGAL_ENTITY_DUAL} for Unool during the three (3) months preceding the event giving rise to liability.
                 </p>
                 <p>
-                  <strong>Taxes &amp; Compliance:</strong> Subscription fees are exclusive of applicable Goods and Services Tax (GST) or relevant local indirect taxes, which will be charged in accordance with prevailing Indian statutory regulations. Tax invoices are electronically generated and issued upon transaction settlement.
+                  <strong>Commercial Invoicing &amp; GST Status:</strong> {GST_EXEMPTION_NOTE} Electronic Commercial Invoices / Bills of Supply (or statutory GST Tax Invoices once GST-registered) are issued upon transaction settlement.
                 </p>
                 <p>
                   <strong>Contact &amp; Notices:</strong> Legal notices and communications should be addressed to:
                   <br />
-                  <strong>Pixenox Solutions</strong>
+                  <strong>{LEGAL_ENTITY_DUAL}</strong>
+                  <br />
+                  <span>{LEGAL_CIN_DISPLAY}</span>
                   <br />
                   Attn: Legal &amp; Compliance Department
                   <br />
@@ -157,7 +167,7 @@ export default function TermsOfServicePage() {
                   <br />
                   Corporate Portal: <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">www.pixenox.com</a>
                   <br />
-                  Jurisdiction: Courts in Prathipadu, Kakinada District, Andhra Pradesh, India
+                  Registered Office &amp; Jurisdiction: Courts in {LEGAL_REGISTERED_OFFICE}
                 </p>
               </div>
             </motion.div>

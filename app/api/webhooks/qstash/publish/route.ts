@@ -34,52 +34,59 @@ function getReceiver(): Receiver | null {
 
 async function handler(request: NextRequest) {
   try {
-    // ── Signature verification (skip in dev if keys not configured) ────────
+    // ── Signature verification (fail-closed in production) ─────────────────
     const receiver = getReceiver();
-    if (receiver) {
-      const signature = request.headers.get('upstash-signature');
-      if (!signature) {
-        logger.warn('QStash webhook: missing signature header');
-        return NextResponse.json({ error: 'Missing signature' }, { status: 401 });
+    if (!receiver) {
+      const isProd = config.NODE_ENV === 'production' || process.env.NODE_ENV === 'production';
+      if (isProd) {
+        logger.error('QStash webhook: signing keys missing in production — rejecting fail-closed');
+        return NextResponse.json(
+          { error: 'Webhook signing keys not configured' },
+          { status: 503 }
+        );
       }
-      const rawBody = await request.text();
-      const configuredUrl = config.NEXT_PUBLIC_APP_URL + '/api/webhooks/qstash/publish';
-      let isValid = false;
+      // Dev / test mode only: parse body directly
+      const body = await request.json();
+      return handlePublish(body, request);
+    }
+
+    const signature = request.headers.get('upstash-signature');
+    if (!signature) {
+      logger.warn('QStash webhook: missing signature header');
+      return NextResponse.json({ error: 'Missing signature' }, { status: 401 });
+    }
+    const rawBody = await request.text();
+    const configuredUrl = config.NEXT_PUBLIC_APP_URL + '/api/webhooks/qstash/publish';
+    let isValid = false;
+    try {
+      isValid = await receiver.verify({
+        signature,
+        body: rawBody,
+        url: configuredUrl,
+        clockTolerance: 300, // 5 minutes tolerance for delayed dispatches / clock drift
+      });
+    } catch {
+      isValid = false;
+    }
+
+    if (!isValid && request.url && request.url !== configuredUrl) {
       try {
         isValid = await receiver.verify({
           signature,
           body: rawBody,
-          url: configuredUrl,
-          clockTolerance: 300, // 5 minutes tolerance for delayed dispatches / clock drift
+          url: request.url,
+          clockTolerance: 300,
         });
       } catch {
         isValid = false;
       }
-
-      if (!isValid && request.url && request.url !== configuredUrl) {
-        try {
-          isValid = await receiver.verify({
-            signature,
-            body: rawBody,
-            url: request.url,
-            clockTolerance: 300,
-          });
-        } catch {
-          isValid = false;
-        }
-      }
-
-      if (!isValid) {
-        logger.warn('QStash webhook: invalid signature');
-        return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
-      }
-      // Parse body after verification
-      const body = JSON.parse(rawBody);
-      return handlePublish(body, request);
     }
 
-    // Dev mode: no signature keys configured — parse body directly
-    const body = await request.json();
+    if (!isValid) {
+      logger.warn('QStash webhook: invalid signature');
+      return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
+    }
+    const body = JSON.parse(rawBody);
     return handlePublish(body, request);
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
@@ -135,11 +142,10 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
   }
 
   // ── First-comment dispatch ─────────────────────────────────────────────
-  // Format: "first-comment:{originalVariantId}:{platformPostId}"
+  // Format: "first-comment:{originalVariantId}:{platformPostId}" (note: LinkedIn URNs contain colons!)
   if (variantId && variantId.startsWith('first-comment:')) {
-    const parts = variantId.split(':');
-    const originalVariantId = parts[1];
-    const platformPostId = parts[2];
+    const [, originalVariantId, ...rest] = variantId.split(':');
+    const platformPostId = rest.join(':');
 
     if (!platformPostId || !autoFirstComment) {
       logger.info('QStash first-comment: missing data — skipping', { variantId });

@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { RedditAdapter } from '../RedditAdapter';
-import { SlackAdapter } from '../SlackAdapter';
-import { SkoolAdapter } from '../SkoolAdapter';
-import { WarpcastAdapter } from '../WarpcastAdapter';
-import { NostrAdapter } from '../NostrAdapter';
+import { MastodonAdapter } from '../MastodonAdapter';
 import {
   createOAuthCookie,
   parseOAuthCookie,
@@ -50,29 +47,17 @@ describe('platform connection hardening', () => {
     expect(String(fetchMock.mock.calls[0][1].body)).toContain('api_type=json');
   });
 
-  it('Slack does not double-prefix https:// in profileUrl', async () => {
-    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => ({
-      ok: true,
-      status: 200,
-      json: async () =>
-        String(url).includes('auth.test')
-          ? { ok: true, user: 'bob', user_id: 'U1', url: 'https://team.slack.com/' }
-          : { ok: false },
-    })) as any;
-    const adapter = new SlackAdapter();
-    const profile = await adapter.getUserProfile(JSON.stringify({ accessToken: 'x' }));
-    expect(profile.profileUrl).toBe('https://team.slack.com/');
-  });
-
   it.each([
-    ['skool', () => new SkoolAdapter(), { webhookUrl: 'http://127.0.0.1/hook' }],
-    ['warpcast', () => new WarpcastAdapter(), { webhookUrl: 'https://169.254.169.254/x' }],
-    ['nostr', () => new NostrAdapter(), { webhookUrl: 'http://example.com/hook' }],
-  ])('%s rejects disallowed webhook URLs before fetching', async (_n, make, token) => {
+    ['loopback ipv4', 'http://127.0.0.1'],
+    ['cloud metadata ipv4', 'https://169.254.169.254'],
+    ['localhost', 'http://localhost:3000'],
+  ])('Mastodon rejects disallowed instance URL (%s) before fetching', async (_label, instanceUrl) => {
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock as any;
-    const adapter: any = make();
-    await expect(adapter.publish(JSON.stringify(token), { content: 'hello' })).rejects.toThrow();
+    const adapter = new MastodonAdapter();
+    await expect(
+      adapter.publish(JSON.stringify({ instanceUrl, accessToken: 'tok' }), { content: 'hello' })
+    ).rejects.toThrow(/Invalid or disallowed Mastodon instance URL/i);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

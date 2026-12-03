@@ -14,9 +14,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 const CUSTOM_FLOW_SET = new Set([
-  'bluesky', 'mastodon', 'slack', 'twitch', 'telegram', 'skool',
-  'warpcast', 'mewe', 'nostr', 'medium', 'lemmy', 'listmonk',
-  'hashnode', 'devto', 'manual',
+  'bluesky', 'mastodon', 'telegram', 'hashnode', 'devto', 'manual',
 ]);
 
 function getConfiguredPlatforms(): Record<string, boolean> {

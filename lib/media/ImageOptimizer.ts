@@ -3,6 +3,7 @@ import type { Platform, PostMedia } from '@/lib/repositories/interfaces/IPostRep
 import { logger } from '@/lib/logger';
 import { uploadToR2 } from '@/lib/storage/r2';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { validateUrlForFetch } from '@/lib/utils/url-validation';
 
 // ---------------------------------------------------------------------------
 // Platform Image Specification Registry
@@ -257,7 +258,13 @@ export async function optimizeMediaForPlatform(
         const base64Data = media.url.split(',')[1];
         buffer = Buffer.from(base64Data, 'base64');
       } else {
-        const response = await fetch(media.url);
+        const ssrfCheck = await validateUrlForFetch(media.url);
+        if (!ssrfCheck.allowed) {
+          throw new Error(`Blocked unsafe image URL: ${ssrfCheck.reason || 'SSRF validation failed'}`);
+        }
+        const response = await fetch(media.url, {
+          signal: AbortSignal.timeout(15_000),
+        });
         if (!response.ok) {
           throw new Error(`Failed to fetch image: ${response.statusText}`);
         }

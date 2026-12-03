@@ -31,6 +31,7 @@ export interface InstagramCampaign {
   ends_at?: string | null;
   max_total_sends?: number | null;
   total_sends: number;
+  humanize_opening?: boolean;
   public_replies: string[];
   dm_opening_enabled: boolean;
   dm_opening_text?: string | null;
@@ -107,10 +108,11 @@ export const CAMPAIGN_PLAYBOOK_PRESETS: CampaignPlaybookPreset[] = [
       exclude_keywords: ['scam', 'fake', 'spam'],
       ignore_tag_only_comments: true,
       dedup_user_post_hours: 24,
+      humanize_opening: true,
       public_replies: [
-        'Just dropped it in your DMs! Let me know what you build with it 🙌',
-        'Sent it straight to your inbox — check your requests if it is not at the top!',
-        'Just sent the full breakdown over to your DMs ✨',
+        'Just dropped the full breakdown in your inbox — are you applying this to your own brand or client accounts?',
+        'Sent the guide straight over — curious which step you are testing first!',
+        'Dropped your copy in DMs — let me know how step #2 works for your workflow 🙌',
       ],
       dm_opening_enabled: true,
       dm_opening_text: 'Hey! Ready for the full guide? Tap below and I will send it right over 👇',

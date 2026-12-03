@@ -33,7 +33,7 @@ async function mergePreservedCredentials(
   newAccessToken: string,
   oldEncryptedToken?: string | null
 ): Promise<{ finalToken: string; hasPreservedFallback: boolean; preservedOnlyToken?: string }> {
-  if (platform !== 'kick' && platform !== 'discord') {
+  if (platform !== 'discord') {
     return { finalToken: newAccessToken, hasPreservedFallback: false };
   }
 
@@ -45,22 +45,6 @@ async function mergePreservedCredentials(
     } catch {
       oldParsed = null;
     }
-  }
-
-  if (platform === 'kick') {
-    const hasStream = Boolean(oldParsed?.streamUrl && oldParsed?.streamKey);
-    if (hasStream) {
-      return {
-        finalToken: JSON.stringify({
-          accessToken: newAccessToken,
-          streamUrl: oldParsed!.streamUrl,
-          streamKey: oldParsed!.streamKey,
-        }),
-        hasPreservedFallback: true,
-        preservedOnlyToken: oldEncryptedToken || undefined,
-      };
-    }
-    return { finalToken: newAccessToken, hasPreservedFallback: false };
   }
 
   // Discord stores { accessToken, webhookUrl, channelId, guildId }; refresh returns no webhook data
@@ -88,14 +72,13 @@ async function checkPreservedFallbackOnFailure(
   platform: string,
   oldEncryptedToken?: string | null
 ): Promise<boolean> {
-  if (!oldEncryptedToken || (platform !== 'kick' && platform !== 'discord')) {
+  if (!oldEncryptedToken || platform !== 'discord') {
     return false;
   }
   try {
     const decrypted = await decryptToken(oldEncryptedToken);
     const parsed = tryParseJson(decrypted);
     if (!parsed) return false;
-    if (platform === 'kick') return Boolean(parsed.streamUrl && parsed.streamKey);
     if (platform === 'discord') return Boolean(parsed.webhookUrl);
   } catch {
     return false;

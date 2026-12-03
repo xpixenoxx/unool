@@ -4,9 +4,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
 import type { CashfreeInstance } from '@cashfreepayments/cashfree-js';
 import { sanitizePaymentError } from '@/lib/billing/sanitizeError';
+import { trackFunnelEvent } from '@/lib/analytics/posthog';
 
 import type { PlanPricing, PlanData, CurrentPlan, BillingCycle, ActiveCheckout, PlanOverrideDisplay } from './types';
-import { formatCardNumber, formatExpiry, getCardBrand, formatSubscriptionDate } from '@/lib/billing/cardUtils';
+import { formatSubscriptionDate } from '@/lib/billing/cardUtils';
 import { POPULAR_BANKS, ALL_OTHER_BANKS } from '@/lib/config/banks';
 
 if (typeof window !== 'undefined' && !(window as any).__unool_open_hooked) {
@@ -54,8 +55,8 @@ function BillingSkeleton() {
         }
         @media (min-width: 1024px) {
           .unool-plans-grid {
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 16px;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 20px;
           }
         }
         @media (min-width: 1360px) {
@@ -138,15 +139,14 @@ export default function BillingClient() {
   const [upiSent, setUpiSent] = useState(false);
   const [upiError, setUpiError] = useState<string | null>(null);
 
-  // Card States
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardHolder, setCardHolder] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
+  // Card / Tokenized Cashfree SDK States (PCI-DSS SAQ-A — zero raw PAN/CVV in Unool DOM)
   const [cardSubmitting, setCardSubmitting] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
-  const [cardThreeDSUrl, setCardThreeDSUrl] = useState<string | null>(null);
-  const [cardAwaitingVerification, setCardAwaitingVerification] = useState(false);
+
+  // Mobile Phone Prompt for RBI UPI AutoPay & Mandate Alerts (replaces fake 9999999999)
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [phonePromptTarget, setPhonePromptTarget] = useState<{ planId: string; isTrial: boolean } | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
 
   // QR States
   const [qrImageUrl, setQrImageUrl] = useState<string | null>(null);
@@ -173,7 +173,6 @@ export default function BillingClient() {
     } catch {
       // Ignore cross-origin close restrictions
     }
-    setCardAwaitingVerification(false);
     setCardSubmitting(false);
     setNetbankingRedirecting(false);
     setNetbankingSubmitting(false);
@@ -188,26 +187,13 @@ export default function BillingClient() {
       // Ignore DOM removal errors
     }
 
-    // 3. Restore scrolling on body and html
-    try {
-      document.body.style.overflow = '';
-      document.documentElement.style.overflow = '';
-    } catch {
-      // Ignore
-    }
-
-    // 4. Reset active checkout states in UI
+    // 3. Reset active checkout states in UI
     setActiveCheckout(null);
     setUpiSubmitting(false);
     setUpiSent(false);
     setUpiError(null);
     setCardSubmitting(false);
     setCardError(null);
-    setCardThreeDSUrl(null);
-    setCardNumber('');
-    setCardHolder('');
-    setCardExpiry('');
-    setCardCvv('');
     setQrImageUrl(null);
     setQrString(null);
     setQrLoading(false);
@@ -474,13 +460,13 @@ export default function BillingClient() {
   }, []);
 
   // ── Handle Plan Selection ──────────────────────────────────
-  const handleSelectPlan = async (planId: string) => {
+  const handleSelectPlan = async (planId: string, isTrial: boolean = false, phoneOverride?: string) => {
     if (paymentLoading) return;
-    setPaymentLoading(planId);
+    setPaymentLoading(isTrial ? `${planId}:trial` : planId);
     setPaymentResult(null);
 
     try {
-      // Create order on server
+      const phoneToSend = (phoneOverride ?? customerPhone).trim();
       const res = await fetch('/api/billing/create-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -488,17 +474,28 @@ export default function BillingClient() {
           planId,
           billingCycle,
           currency: 'INR',
+          isTrial,
+          ...(phoneToSend ? { customerPhone: phoneToSend } : {}),
         }),
       });
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (err?.code === 'PHONE_REQUIRED') {
+          setPhonePromptTarget({ planId, isTrial });
+          setPhoneError(null);
+          return;
+        }
         setPaymentResult({ status: 'ERROR', message: err.error || 'Failed to create payment order.' });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
 
-      const { paymentSessionId, cfOrderId, mode } = await res.json();
+      setPhonePromptTarget(null);
+      if (isTrial) {
+        trackFunnelEvent('trial_99_started', { planId, currency: 'INR' });
+      }
+      const { paymentSessionId, cfOrderId, mode, isSubscriptionMandate } = await res.json();
       const selectedPlan = plans.find(p => p.id === planId);
 
       if (!selectedPlan) {
@@ -506,33 +503,78 @@ export default function BillingClient() {
         return;
       }
 
-      // Persist active checkout in sessionStorage so refresh or interruption can be tracked
+      const displayAmount = isTrial && selectedPlan.trial?.display
+        ? selectedPlan.trial.display
+        : (billingCycle === 'annual' ? selectedPlan.pricing.annualDisplay : selectedPlan.pricing.monthlyDisplay);
+
       try {
         sessionStorage.setItem('unool_active_checkout', JSON.stringify({
           cfOrderId,
           planId,
           billingCycle,
+          isTrial,
           timestamp: Date.now(),
         }));
       } catch {}
 
-      // Open custom Unool checkout with Preferred UPI, QR, Cards, and Netbanking
+      if (isSubscriptionMandate) {
+        // Native Cashfree Subscriptions AutoPay session — open Cashfree JS mandate modal directly
+        const sdk = await loadCashfreeSDK(mode || 'sandbox');
+        const subsMethod = sdk
+          ? (sdk as unknown as { subscriptionsCheckout?: (opts: Record<string, unknown>) => Promise<{ error?: { message?: string } } | void> }).subscriptionsCheckout
+          : undefined;
+
+        if (typeof subsMethod === 'function') {
+          await subsMethod.call(sdk, {
+            subsSessionId: paymentSessionId,
+            paymentSessionId,
+            redirectTarget: '_modal',
+          })
+            .then((result) => {
+              if (result && typeof result === 'object' && 'error' in result && result.error) {
+                setPaymentResult({ status: 'ERROR', message: result.error.message || 'AutoPay authorization was cancelled.' });
+              } else {
+                pollVerification(cfOrderId);
+              }
+            })
+            .catch(() => {
+              pollVerification(cfOrderId);
+            });
+          return;
+        } else if (sdk && typeof sdk.checkout === 'function') {
+          await Promise.resolve(
+            sdk.checkout({
+              paymentSessionId,
+              redirectTarget: '_modal',
+            })
+          )
+            .then((result) => {
+              if (result && typeof result === 'object' && 'error' in result && result.error) {
+                setPaymentResult({ status: 'ERROR', message: result.error.message || 'AutoPay authorization was cancelled.' });
+              } else {
+                pollVerification(cfOrderId);
+              }
+            })
+            .catch(() => {
+              pollVerification(cfOrderId);
+            });
+          return;
+        }
+      }
+
       setActiveCheckout({
         planId,
-        planName: selectedPlan.name,
-        priceDisplay: billingCycle === 'annual' ? selectedPlan.pricing.annualDisplay : selectedPlan.pricing.monthlyDisplay,
+        planName: isTrial ? `${selectedPlan.name} (7-Day Trial)` : selectedPlan.name,
+        priceDisplay: displayAmount,
         billingCycle,
         paymentSessionId,
         cfOrderId,
         mode: mode || (process.env.NEXT_PUBLIC_CASHFREE_MODE as 'sandbox' | 'production') || 'sandbox',
+        isTrial,
+        isSubscriptionMandate: Boolean(isSubscriptionMandate),
       });
       setCheckoutTab('upi');
-      setCardNumber('');
-      setCardHolder('');
-      setCardExpiry('');
-      setCardCvv('');
       setCardError(null);
-      setCardThreeDSUrl(null);
       setUpiIdInput('');
       setUpiError(null);
       setUpiSent(false);
@@ -550,106 +592,41 @@ export default function BillingClient() {
     }
   };
 
-  // ── Card Handlers ──────────────────────────────────────────
+  // ── PCI-DSS SAQ-A Tokenized Card / AutoPay Handler ─────────
   const handlePayWithCard = async () => {
     if (!activeCheckout) return;
-    const cleanNum = cardNumber.replace(/\s+/g, '');
-    if (cleanNum.length < 13 || cleanNum.length > 19) {
-      setCardError('Please enter a valid card number.');
-      return;
-    }
-    if (!cardHolder.trim()) {
-      setCardError('Please enter the name on your card.');
-      return;
-    }
-    const [month, year] = cardExpiry.split('/');
-    if (!month || !year || month.length !== 2 || year.length !== 2) {
-      setCardError('Please enter a valid expiry date (MM/YY).');
-      return;
-    }
-    const monthNum = parseInt(month, 10);
-    if (isNaN(monthNum) || monthNum < 1 || monthNum > 12) {
-      setCardError('Please enter a valid expiry month (01-12).');
-      return;
-    }
-    if (cardCvv.trim().length < 3 || cardCvv.trim().length > 4) {
-      setCardError('Please enter a valid CVV (3 or 4 digits).');
-      return;
-    }
-
     setCardSubmitting(true);
     setCardError(null);
 
-    // Open popup synchronously in click handler to prevent browser popup blockers
-    const authWin = window.open('about:blank', 'unool_3ds_window', 'width=540,height=720,scrollbars=yes,resizable=yes');
-    if (authWin) {
-      (window as any).__unool_cf_window = authWin;
-      try {
-        authWin.document.write(`<!DOCTYPE html>
-<html><head><title>Secure Verification • Unool</title></head>
-<body style="background:#0F0E0D;color:#E6E4DD;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;">
-<div>
-  <div style="font-size:24px;margin-bottom:12px;">🛡️</div>
-  <p style="font-size:16px;font-weight:600;margin:0 0 6px;color:#FFFFFF;">Connecting to Bank 3D Secure...</p>
-  <p style="font-size:13px;color:#8C8476;margin:0;">Please wait, do not close this window.</p>
-</div>
-</body></html>`);
-      } catch {}
-    }
-
     try {
-      const res = await fetch('/api/billing/pay-card', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cfOrderId: activeCheckout.cfOrderId,
-          paymentSessionId: activeCheckout.paymentSessionId,
-          cardNumber: cleanNum,
-          cardHolder: cardHolder.trim(),
-          expiryMonth: month,
-          expiryYear: year,
-          cvv: cardCvv.trim(),
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.url) {
-        if (authWin && !authWin.closed) authWin.close();
-        setCardError(sanitizePaymentError(data.error, 'Card payment processing failed. Please check details and try again.'));
+      const cashfree = await loadCashfreeSDK(activeCheckout.mode);
+      if (!cashfree) {
+        setCardError('Could not load Cashfree secure card gateway. Please check your internet connection.');
         setCardSubmitting(false);
-        setCardAwaitingVerification(false);
         return;
       }
 
-      setCardSubmitting(false);
-      setCardAwaitingVerification(true);
-      setCardThreeDSUrl(data.url);
+      const orderId = activeCheckout.cfOrderId;
+      const sessionId = activeCheckout.paymentSessionId;
+      closeAndCleanCashfree();
 
-      if (authWin && !authWin.closed) {
-        authWin.location.href = data.url;
-        authWin.focus();
+      const result = await cashfree.checkout({
+        paymentSessionId: sessionId,
+        redirectTarget: '_modal',
+      });
+
+      if (result?.error) {
+        setPaymentResult({
+          status: 'ERROR',
+          message: sanitizePaymentError(result.error.message, 'Card checkout was cancelled or declined.'),
+        });
+        return;
       }
 
-      // Track if user manually closed popup window
-      const checkClosedTimer = setInterval(() => {
-        if (authWin && authWin.closed) {
-          clearInterval(checkClosedTimer);
-          setCardAwaitingVerification(false);
-          setCardSubmitting(false);
-          setActiveCheckout(null);
-          setPaymentResult({
-            status: 'ERROR',
-            message: 'Checkout window was closed. No changes were made to your subscription.',
-          });
-        }
-      }, 1000);
-
-      pollVerification(activeCheckout.cfOrderId);
+      pollVerification(orderId);
     } catch {
-      if (authWin && !authWin.closed) authWin.close();
       setCardError('Payment gateway communication error. Please try again.');
       setCardSubmitting(false);
-      setCardAwaitingVerification(false);
     }
   };
 
@@ -866,8 +843,8 @@ export default function BillingClient() {
         }
         @media (min-width: 1024px) {
           .unool-plans-grid {
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 16px;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 20px;
           }
         }
         @media (min-width: 1360px) {
@@ -1315,7 +1292,7 @@ export default function BillingClient() {
                 {plan.features?.custom_domain && <FeatureItem text="Custom domain (DNS + SSL)" highlight />}
                 {plan.features?.dm_concierge_full && <FeatureItem text="Full DM Concierge" highlight />}
                 {plan.features?.lead_scoring && <FeatureItem text="Lead scoring" highlight />}
-                {plan.id === 'studio' && <FeatureItem text="3 client workspaces + RBAC" highlight />}
+                {plan.id === 'studio' && <FeatureItem text="5 client workspaces + RBAC" highlight />}
               </ul>
 
               {/* CTA Button */}
@@ -1348,29 +1325,52 @@ export default function BillingClient() {
                   Free Forever
                 </button>
               ) : (
-                <button
-                  onClick={() => handleSelectPlan(plan.id)}
-                  disabled={!!paymentLoading || !isUpgrade}
-                  style={{
-                    padding: '11px 16px', borderRadius: 10, fontSize: 13, fontWeight: 700,
-                    background: isUpgrade
-                      ? (isPopular ? 'linear-gradient(135deg, #8B5CF6, #6366F1)' : '#1A1612')
-                      : '#F4EFEA',
-                    color: isUpgrade ? 'white' : '#7A7265',
-                    border: 'none', cursor: isUpgrade ? 'pointer' : 'default',
-                    transition: 'all 0.2s',
-                    opacity: paymentLoading === plan.id ? 0.7 : 1,
-                    width: '100%',
-                    textAlign: 'center',
-                    boxShadow: isUpgrade && isPopular
-                      ? '0 4px 14px rgba(139, 92, 246, 0.35)'
-                      : isUpgrade
-                        ? '0 4px 12px rgba(26, 22, 18, 0.15)'
-                        : 'none',
-                  }}
-                >
-                  {paymentLoading === plan.id ? 'Processing...' : isUpgrade ? `Upgrade to ${plan.name}` : 'Current or lower tier'}
-                </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {isFreeTier && plan.trial?.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPlan(plan.id, true)}
+                      disabled={!!paymentLoading || !isUpgrade}
+                      style={{
+                        padding: '11px 16px', borderRadius: 10, fontSize: 13, fontWeight: 800,
+                        background: 'linear-gradient(135deg, #10B981, #059669)',
+                        color: 'white',
+                        border: 'none', cursor: isUpgrade ? 'pointer' : 'default',
+                        width: '100%',
+                        textAlign: 'center',
+                        boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)',
+                      }}
+                    >
+                      {paymentLoading === `${plan.id}:trial`
+                        ? 'Starting Trial...'
+                        : `Start ${plan.trial.durationDays}-Day Trial for ${plan.trial.display}`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPlan(plan.id, false)}
+                    disabled={!!paymentLoading || !isUpgrade}
+                    style={{
+                      padding: '11px 16px', borderRadius: 10, fontSize: 13, fontWeight: 700,
+                      background: isUpgrade
+                        ? (isPopular ? 'linear-gradient(135deg, #8B5CF6, #6366F1)' : '#1A1612')
+                        : '#F4EFEA',
+                      color: isUpgrade ? 'white' : '#7A7265',
+                      border: 'none', cursor: isUpgrade ? 'pointer' : 'default',
+                      transition: 'all 0.2s',
+                      opacity: paymentLoading === plan.id ? 0.7 : 1,
+                      width: '100%',
+                      textAlign: 'center',
+                      boxShadow: isUpgrade && isPopular
+                        ? '0 4px 14px rgba(139, 92, 246, 0.35)'
+                        : isUpgrade
+                          ? '0 4px 12px rgba(26, 22, 18, 0.15)'
+                          : 'none',
+                    }}
+                  >
+                    {paymentLoading === plan.id ? 'Processing...' : isUpgrade ? `Upgrade to ${plan.name}` : 'Current or lower tier'}
+                  </button>
+                </div>
               )}
             </div>
           );
@@ -1425,57 +1425,114 @@ export default function BillingClient() {
         </div>
       )}
 
+      {/* ── RBI AutoPay / Mandate Mobile Number Modal ─────────── */}
+      {phonePromptTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="unool-phone-modal-title"
+          style={{
+            position: 'fixed', inset: 0, zIndex: 1000,
+            background: 'rgba(26, 22, 18, 0.6)', backdropFilter: 'blur(4px)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            overscrollBehavior: 'contain', overflow: 'hidden',
+          }}
+        >
+          <form
+            aria-labelledby="unool-phone-modal-title"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const digits = customerPhone.replace(/\D/g, '');
+              if (digits.length < 10 || /^(\d)\1{9}$/.test(digits.slice(-10))) {
+                setPhoneError('Enter a valid 10-digit mobile number (e.g. 9876543210).');
+                return;
+              }
+              handleSelectPlan(phonePromptTarget.planId, phonePromptTarget.isTrial, digits.slice(-10));
+            }}
+            style={{
+              background: '#FFFFFF', borderRadius: 18,
+              border: '1px solid #E8E0D5',
+              padding: 28, maxWidth: 420, width: '90%',
+              boxShadow: '0 24px 48px -12px rgba(0, 0, 0, 0.25)',
+            }}
+          >
+            <h3 id="unool-phone-modal-title" style={{ fontSize: 19, fontWeight: 800, color: '#1A1612', margin: 0 }}>
+              Confirm Mobile Number for UPI / Bank Alerts
+            </h3>
+            <p id="unool-phone-help" style={{ fontSize: 13.5, color: '#7A7265', marginTop: 8, lineHeight: 1.45 }}>
+              Required by Cashfree &amp; RBI e-mandate guidelines for payment receipts and 1-click AutoPay notifications.
+            </p>
+            <div style={{ marginTop: 16 }}>
+              <label htmlFor="unool-billing-phone" style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#1A1612', marginBottom: 6 }}>
+                10-digit mobile number *
+              </label>
+              <input
+                id="unool-billing-phone"
+                name="phone"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel"
+                enterKeyHint="done"
+                required
+                aria-invalid={phoneError ? 'true' : undefined}
+                aria-describedby={phoneError ? 'unool-phone-err' : 'unool-phone-help'}
+                value={customerPhone}
+                onChange={(e) => {
+                  setCustomerPhone(e.target.value);
+                  if (phoneError) setPhoneError(null);
+                }}
+                onBlur={() => {
+                  if (customerPhone.trim().length > 0) {
+                    const digits = customerPhone.replace(/\D/g, '');
+                    if (digits.length < 10 || /^(\d)\1{9}$/.test(digits.slice(-10))) {
+                      setPhoneError('Enter a valid 10-digit mobile number.');
+                    }
+                  }
+                }}
+                placeholder="9876543210"
+                style={{
+                  width: '100%', padding: '12px 14px', minHeight: 48,
+                  fontSize: 'max(1rem, 1em)', borderRadius: 10,
+                  border: phoneError ? '1.5px solid #DC2626' : '1.5px solid #767676',
+                  boxSizing: 'border-box',
+                }}
+              />
+              {phoneError && (
+                <div id="unool-phone-err" role="alert" style={{ fontSize: 12.5, color: '#DC2626', marginTop: 6, fontWeight: 600 }}>
+                  {phoneError}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
+              <button
+                type="button"
+                onClick={() => setPhonePromptTarget(null)}
+                style={{
+                  flex: 1, padding: '11px 14px', minHeight: 48, borderRadius: 10,
+                  background: '#F4EFEA', color: '#1A1612', border: '1px solid #E8E0D5',
+                  fontSize: 14, fontWeight: 600, cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                style={{
+                  flex: 1, padding: '11px 14px', minHeight: 48, borderRadius: 10,
+                  background: '#1A1612', color: '#FFFFFF', border: 'none',
+                  fontSize: 14, fontWeight: 700, cursor: 'pointer',
+                }}
+              >
+                Continue to Checkout
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* ── Unool Obsidian & Silk Vault Checkout Experience ────────────────────── */}
       {activeCheckout && (() => {
-        const cardBrand = getCardBrand(cardNumber);
         const selectedPlan = plans.find((p) => p.id === activeCheckout.planId);
-
-        // Vector Brand Logos (Zero Generic Emojis)
-        const renderBrandBadge = (brand: string) => {
-          switch (brand) {
-            case 'visa':
-              return (
-                <svg viewBox="0 0 48 30" width="42" height="26" fill="none">
-                  <rect width="48" height="30" rx="5" fill="#FFFFFF" />
-                  <path d="M18.8 19.8L21 6.5H24L21.8 19.8H18.8ZM32.4 6.8C31.8 6.6 30.8 6.4 29.6 6.4C26.5 6.4 24.3 8 24.3 10.3C24.3 12 25.8 13 27 13.6C28.2 14.2 28.6 14.6 28.6 15.2C28.6 16.1 27.5 16.5 26.5 16.5C25.3 16.5 24.6 16.3 23.6 15.8L23.1 15.6L22.6 18.7C23.5 19.1 25.1 19.5 26.7 19.5C30.2 19.5 32.4 17.8 32.4 15.1C32.4 13.1 31 12.1 29.4 11.3C28.4 10.8 27.8 10.4 27.8 9.8C27.8 9.2 28.5 8.7 29.6 8.7C30.6 8.7 31.3 8.9 32 9.2L32.4 9.4L32.9 6.7L32.4 6.8ZM40.6 6.5H38.1C37.3 6.5 36.7 6.7 36.3 7.6L31 19.8H34.4L35.1 17.9H39.2L39.6 19.8H42.6L40.6 6.5ZM35.8 15.5C36.2 14.4 37.4 11.2 37.4 11.2C37.4 11.2 37.7 10.4 37.9 9.8L38.1 11C38.3 11.9 38.8 14.4 38.8 14.4L35.8 15.5ZM15.5 6.5L12.4 15.5L12.1 14.1C11.6 12.3 9.9 8.1 9.9 8.1C9.5 7.2 8.8 6.6 7.8 6.6H2.4L2.3 6.9C4.1 7.3 6.6 8.2 8 9.9L10.8 19.8H14.3L19.3 6.5H15.5Z" fill="#1A1F71" />
-                </svg>
-              );
-            case 'mastercard':
-              return (
-                <svg viewBox="0 0 48 30" width="42" height="26" fill="none">
-                  <rect width="48" height="30" rx="5" fill="#FFFFFF" />
-                  <circle cx="19" cy="15" r="8.5" fill="#EB001B" />
-                  <circle cx="29" cy="15" r="8.5" fill="#F79E1B" />
-                  <path d="M24 9.6A8.5 8.5 0 0 1 27.1 15 8.5 8.5 0 0 1 24 20.4 8.5 8.5 0 0 1 20.9 15 8.5 8.5 0 0 1 24 9.6Z" fill="#FF5F00" />
-                </svg>
-              );
-            case 'rupay':
-              return (
-                <svg viewBox="0 0 48 30" width="42" height="26" fill="none">
-                  <rect width="48" height="30" rx="5" fill="#FFFFFF" />
-                  <path d="M10 8.5H21C23 8.5 24.5 10 24.5 12C24.5 14 23 15.5 21 15.5H14.5L21.5 21.5H17L10.5 16V21.5H8V8.5H10Z" fill="#097939" />
-                  <path d="M28 8.5L22.5 21.5H26.5L32 8.5H28Z" fill="#F26522" />
-                  <path d="M33 8.5L27.5 21.5H31.5L37 8.5H33Z" fill="#0072BC" />
-                </svg>
-              );
-            case 'amex':
-              return (
-                <svg viewBox="0 0 48 30" width="42" height="26" fill="none">
-                  <rect width="48" height="30" rx="5" fill="#006FCF" />
-                  <text x="24" y="19" fill="#FFFFFF" fontSize="9.5" fontWeight="900" fontFamily="system-ui, sans-serif" textAnchor="middle" letterSpacing="1">AMEX</text>
-                </svg>
-              );
-            default:
-              return (
-                <svg viewBox="0 0 48 30" width="42" height="26" fill="none">
-                  <rect width="48" height="30" rx="5" fill="#F1F5F9" stroke="#CBD5E1" strokeWidth="1" />
-                  <rect x="5" y="6" width="38" height="4" rx="1" fill="#94A3B8" />
-                  <circle cx="11" cy="18" r="2.5" fill="#64748B" />
-                  <circle cx="17" cy="18" r="2.5" fill="#94A3B8" />
-                </svg>
-              );
-          }
-        };
 
         return (
           <div
@@ -1492,13 +1549,12 @@ export default function BillingClient() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              overscrollBehavior: 'contain',
               fontFamily: "'DM Sans', system-ui, -apple-system, sans-serif",
             }}
           >
             {/* World-Class Typography & High-Performance Micro-Styles */}
             <style>{`
-              @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800;900&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
-
               .unool-co-heading {
                 font-family: 'Bricolage Grotesque', -apple-system, sans-serif;
                 letter-spacing: -0.025em;
@@ -1865,7 +1921,7 @@ export default function BillingClient() {
                       </span>
                     </div>
                     <div style={{ fontSize: 11, color: '#059669', fontWeight: 700 }}>
-                      Includes taxes &amp; gateway fees • Zero hidden charges
+                      ₹0 GST collected today (Commercial Invoice) • Zero hidden fees
                     </div>
                   </div>
 
@@ -1885,10 +1941,10 @@ export default function BillingClient() {
                     </div>
                     <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {[
-                        'Unlimited AI Adapters (LinkedIn, X, Threads, IG)',
-                        'Autonomous smart multi-platform schedule sync',
-                        ...(featureFlags.automationEnabled ? ['SignalDM smart high-intent lead conversion concierge'] : []),
-                        'Full 4K Ultra-HD media studio & brand asset kits',
+                        'Core-4 Studio Adapters (Instagram, LinkedIn, Threads, FB)',
+                        '7-Layer Anti-"Check DM" Human Conversation Engine',
+                        ...(featureFlags.automationEnabled ? ['Hinglish & regional Whisper voice-note AI + Audience Vault CRM'] : []),
+                        '0% commission on your sales • All 23 persona templates',
                       ].map((item, idx) => (
                         <li key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 7, fontSize: 11.8, color: '#334155', lineHeight: 1.35 }}>
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 1 }}>
@@ -2450,194 +2506,39 @@ export default function BillingClient() {
                       </div>
                     )}
 
-                    {/* ── TAB 3: CARDS ────────────────────────────────────────── */}
+                    {/* ── TAB 3: CARDS (PCI-DSS SAQ-A Cashfree Hosted Tokenization) ─── */}
                     {checkoutTab === 'cards' && (
-                      <div>
-                        <div style={{ marginBottom: 12 }}>
-                          <h3 className="unool-co-heading" style={{ fontSize: 16, fontWeight: 800, color: '#0F172A', margin: '0 0 2px' }}>
-                            Pay with Card
+                      <div style={{ padding: '6px 2px' }}>
+                        <div style={{ marginBottom: 14 }}>
+                          <h3 className="unool-co-heading" style={{ fontSize: 16, fontWeight: 800, color: '#0F172A', margin: '0 0 4px' }}>
+                            Pay with Credit / Debit Card (RBI Tokenized)
                           </h3>
-                          <p style={{ fontSize: 12, color: '#64748B', margin: 0 }}>
-                            Visa, Mastercard, RuPay, and American Express accepted.
+                          <p style={{ fontSize: 12.5, color: '#64748B', margin: 0, lineHeight: 1.45 }}>
+                            Card numbers and CVV are entered directly inside Cashfree&apos;s PCI-DSS Level 1 encrypted vault — never transmitted through Unool servers.
                           </p>
                         </div>
 
-                        {/* Card Number */}
-                        <div style={{ marginBottom: 10 }}>
-                          <label
-                            htmlFor="unool-card-number"
-                            style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 4 }}
-                          >
-                            Card Number
-                          </label>
-                          <div style={{ position: 'relative' }}>
-                            <input
-                              type="text"
-                              id="unool-card-number"
-                              value={cardNumber}
-                              onChange={(e) => {
-                                const val = formatCardNumber(e.target.value);
-                                setCardNumber(val);
-                                setCardError(null);
-                              }}
-                              placeholder="4000 1234 5678 9010"
-                              maxLength={19}
-                              className="unool-co-mono"
-                              style={{
-                                width: '100%',
-                                padding: '9px 12px',
-                                paddingRight: 56,
-                                borderRadius: 9,
-                                border: '1.5px solid #CBD5E1',
-                                fontSize: 13.5,
-                                letterSpacing: '1px',
-                                color: '#0F172A',
-                                background: '#FFFFFF',
-                                outline: 'none',
-                                boxSizing: 'border-box',
-                              }}
-                              onFocus={(e) => {
-                                e.target.style.borderColor = '#0F172A';
-                                e.target.style.boxShadow = '0 0 0 3px rgba(15, 23, 42, 0.08)';
-                              }}
-                              onBlur={(e) => {
-                                e.target.style.borderColor = '#CBD5E1';
-                                e.target.style.boxShadow = 'none';
-                              }}
-                            />
-                            <div style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)' }}>
-                              {renderBrandBadge(cardBrand.brand)}
-                            </div>
+                        <div
+                          style={{
+                            background: '#F8FAFC',
+                            border: '1px solid #E2E8F0',
+                            borderRadius: 12,
+                            padding: '14px 16px',
+                            marginBottom: 16,
+                            fontSize: 12,
+                            color: '#334155',
+                            lineHeight: 1.5,
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, color: '#0F172A', marginBottom: 4 }}>
+                            Supported Networks &amp; e-Mandates:
                           </div>
-                        </div>
-
-                        {/* Cardholder Name */}
-                        <div style={{ marginBottom: 10 }}>
-                          <label
-                            htmlFor="unool-card-holder"
-                            style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 4 }}
-                          >
-                            Cardholder Name
-                          </label>
-                          <input
-                            type="text"
-                            id="unool-card-holder"
-                            value={cardHolder}
-                            onChange={(e) => {
-                              setCardHolder(e.target.value);
-                              setCardError(null);
-                            }}
-                            placeholder="Name as printed on card"
-                            style={{
-                              width: '100%',
-                              padding: '9px 12px',
-                              borderRadius: 9,
-                              border: '1.5px solid #CBD5E1',
-                              fontSize: 13,
-                              color: '#0F172A',
-                              background: '#FFFFFF',
-                              outline: 'none',
-                              boxSizing: 'border-box',
-                            }}
-                            onFocus={(e) => {
-                              e.target.style.borderColor = '#0F172A';
-                              e.target.style.boxShadow = '0 0 0 3px rgba(15, 23, 42, 0.08)';
-                            }}
-                            onBlur={(e) => {
-                              e.target.style.borderColor = '#CBD5E1';
-                              e.target.style.boxShadow = 'none';
-                            }}
-                          />
-                        </div>
-
-                        {/* Expiry & CVV */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
-                          <div>
-                            <label
-                              htmlFor="unool-card-expiry"
-                              style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 4 }}
-                            >
-                              Expiry (MM/YY)
-                            </label>
-                            <input
-                              type="text"
-                              id="unool-card-expiry"
-                              value={cardExpiry}
-                              onChange={(e) => {
-                                const val = formatExpiry(e.target.value);
-                                setCardExpiry(val);
-                                setCardError(null);
-                              }}
-                              placeholder="MM/YY"
-                              maxLength={5}
-                              className="unool-co-mono"
-                              style={{
-                                width: '100%',
-                                padding: '9px 12px',
-                                borderRadius: 9,
-                                border: '1.5px solid #CBD5E1',
-                                fontSize: 13,
-                                color: '#0F172A',
-                                background: '#FFFFFF',
-                                outline: 'none',
-                                boxSizing: 'border-box',
-                              }}
-                              onFocus={(e) => {
-                                e.target.style.borderColor = '#0F172A';
-                                e.target.style.boxShadow = '0 0 0 3px rgba(15, 23, 42, 0.08)';
-                              }}
-                              onBlur={(e) => {
-                                e.target.style.borderColor = '#CBD5E1';
-                                e.target.style.boxShadow = 'none';
-                              }}
-                            />
-                          </div>
-
-                          <div>
-                            <label
-                              htmlFor="unool-card-cvv"
-                              style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 4 }}
-                            >
-                              CVV / CVC
-                            </label>
-                            <input
-                              type="password"
-                              id="unool-card-cvv"
-                              value={cardCvv}
-                              onChange={(e) => {
-                                const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
-                                setCardCvv(digits);
-                                setCardError(null);
-                              }}
-                              placeholder="•••"
-                              maxLength={4}
-                              className="unool-co-mono"
-                              style={{
-                                width: '100%',
-                                padding: '9px 12px',
-                                borderRadius: 9,
-                                border: '1.5px solid #CBD5E1',
-                                fontSize: 13,
-                                letterSpacing: '2px',
-                                color: '#0F172A',
-                                background: '#FFFFFF',
-                                outline: 'none',
-                                boxSizing: 'border-box',
-                              }}
-                              onFocus={(e) => {
-                                e.target.style.borderColor = '#0F172A';
-                                e.target.style.boxShadow = '0 0 0 3px rgba(15, 23, 42, 0.08)';
-                              }}
-                              onBlur={(e) => {
-                                e.target.style.borderColor = '#CBD5E1';
-                                e.target.style.boxShadow = 'none';
-                              }}
-                            />
-                          </div>
+                          <div>Visa • Mastercard • RuPay • American Express (3D Secure 2.0 OTP)</div>
                         </div>
 
                         {cardError && (
                           <div
+                            role="alert"
                             style={{
                               padding: '8px 12px',
                               borderRadius: 8,
@@ -2647,17 +2548,9 @@ export default function BillingClient() {
                               fontSize: 12,
                               fontWeight: 500,
                               marginBottom: 12,
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 6,
                             }}
                           >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                              <circle cx="12" cy="12" r="10" />
-                              <line x1="12" y1="8" x2="12" y2="12" />
-                              <line x1="12" y1="16" x2="12.01" y2="16" />
-                            </svg>
-                            <span>{cardError}</span>
+                            {cardError}
                           </div>
                         )}
 
@@ -2665,31 +2558,13 @@ export default function BillingClient() {
                           type="button"
                           id="unool-submit-card-pay"
                           onClick={handlePayWithCard}
-                          disabled={cardSubmitting || !cardNumber || !cardHolder || !cardExpiry || !cardCvv}
+                          disabled={cardSubmitting}
                           className="unool-co-pay-btn unool-co-heading"
                         >
                           {cardSubmitting ? (
-                            <>
-                              <div
-                                style={{
-                                  width: 15,
-                                  height: 15,
-                                  border: '2px solid rgba(255, 255, 255, 0.3)',
-                                  borderTopColor: '#FFFFFF',
-                                  borderRadius: '50%',
-                                  animation: 'unoolSpin 0.7s linear infinite',
-                                }}
-                              />
-                              <span>Securing 3D Bank Channel...</span>
-                            </>
+                            <span>Opening Cashfree Secure Card Vault...</span>
                           ) : (
-                            <>
-                              <span>Pay {activeCheckout.priceDisplay} via Card</span>
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                                <line x1="5" y1="12" x2="19" y2="12" />
-                                <polyline points="12 5 19 12 12 19" />
-                              </svg>
-                            </>
+                            <span>Pay {activeCheckout.priceDisplay} via Secure Card Vault →</span>
                           )}
                         </button>
                       </div>

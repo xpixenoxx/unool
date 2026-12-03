@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { motion, useScroll } from 'framer-motion';
 import { ArrowLeft, RotateCcw, ShieldCheck, Clock, CreditCard, HelpCircle } from 'lucide-react';
 import { useRef } from 'react';
+import { LEGAL_CIN_DISPLAY, LEGAL_ENTITY_DUAL, LEGAL_REGISTERED_OFFICE } from '@/lib/config/legal';
 
 export default function RefundPolicyPage() {
   const containerRef = useRef(null);
@@ -13,14 +14,14 @@ export default function RefundPolicyPage() {
     {
       id: 'cancellation',
       icon: RotateCcw,
-      title: 'Subscription Cancellation',
-      content: 'You can cancel your Unool paid subscription at any time directly through your account settings or by emailing our team. When you cancel, your subscription remains active until the end of the current billing cycle. You will not be charged again.'
+      title: 'Subscription & Trial Cancellation',
+      content: 'You can cancel your Unool Growth, Agency, or active 7-day trial mandate at any time directly from Dashboard > Billing before renewal. When you cancel during a billing cycle or trial, you will not be charged again upon expiry.'
     },
     {
       id: 'guarantee',
       icon: ShieldCheck,
-      title: '7-Day Satisfaction Guarantee',
-      content: 'We stand behind Unool. If you subscribe to a paid plan and feel it does not meet your personal branding or publishing needs, you are eligible for a 100% full refund within 7 calendar days of your initial purchase.'
+      title: '7-Day Satisfaction Guarantee & Trial Terms',
+      content: 'We stand behind Unool. If you subscribe directly to Growth (₹1,199/mo or ₹999/mo billed annually) or Agency (₹4,999/mo or ₹3,999/mo billed annually) and feel it does not meet your workflow needs, you are eligible for a 100% full refund within 7 calendar days of your initial full-plan purchase. The ₹99 / $1 7-day UPI AutoPay trial fee is non-refundable once provisioned, and can be cancelled anytime during the 7-day window before full recurring billing begins.'
     },
     {
       id: 'timeline',
@@ -32,7 +33,7 @@ export default function RefundPolicyPage() {
       id: 'renewals',
       icon: CreditCard,
       title: 'Renewal & Accidental Charges',
-      content: 'If your subscription automatically renewed and you did not intend to continue, notify us within 48 hours of the charge without publishing or scheduling new posts, and our support desk will issue a full refund promptly.'
+      content: 'If your Growth or Agency subscription automatically renewed after a trial or billing cycle and you did not intend to continue, notify us within 48 hours of the charge without publishing or scheduling new posts, and our billing desk will issue a full refund promptly.'
     }
   ];
 
@@ -52,7 +53,7 @@ export default function RefundPolicyPage() {
             <span className="font-bold tracking-tight">Back to Unool</span>
           </Link>
           <div className="text-xs text-white/40 hidden sm:block">
-            Operated by <span className="text-white/80 font-medium">Pixenox Solutions</span>
+            Operated by <span className="text-white/80 font-medium">{LEGAL_ENTITY_DUAL}</span>
           </div>
         </div>
       </nav>
@@ -62,7 +63,7 @@ export default function RefundPolicyPage() {
         <div className="lg:col-span-5 lg:sticky lg:top-40 h-fit">
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, ease: "easeOut" }}>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-medium text-[#D4B896] mb-4">
-              Pixenox Solutions • Policy Document
+              {LEGAL_ENTITY_DUAL} • Policy Document
             </div>
             <h1 className="text-5xl lg:text-7xl font-extrabold tracking-tighter leading-[1.1] mb-6">
               Refund &amp; <br />
@@ -73,10 +74,11 @@ export default function RefundPolicyPage() {
             <p className="text-xl text-white/50 font-medium leading-relaxed max-w-md">
               Fair, transparent, and hassle-free. We believe in building trust through clear commitments.
             </p>
-            <div className="mt-8 p-4 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white/60">
+            <div className="mt-8 p-4 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white/60 space-y-1">
               <p className="font-semibold text-white/90 mb-1">Parent Company</p>
-              <p>Pixenox Solutions (<a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer" className="text-[#C84B31] hover:underline">www.pixenox.com</a>)</p>
-              <p className="mt-2 text-xs text-white/40">Product: Unool (https://unool.co)</p>
+              <p>{LEGAL_ENTITY_DUAL} (<a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer" className="text-[#C84B31] hover:underline">www.pixenox.com</a>)</p>
+              <p className="text-xs text-white/45">{LEGAL_CIN_DISPLAY}</p>
+              <p className="text-xs text-white/40">Product: Unool (https://unool.co)</p>
             </div>
           </motion.div>
         </div>
@@ -134,7 +136,7 @@ export default function RefundPolicyPage() {
                   <strong>Resolution Timeframe:</strong> Our billing team will review and respond within 24 to 48 business hours. Approved refunds are credited directly back to the original source account via Cashfree within 5 to 7 business days.
                 </p>
                 <p className="text-sm text-white/40 pt-4 border-t border-white/5">
-                  Legal Entity: Pixenox Solutions • Main Website: <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">www.pixenox.com</a> • Governing Jurisdiction: Courts in Prathipadu, Kakinada District, Andhra Pradesh, India.
+                  Legal Entity: {LEGAL_ENTITY_DUAL} • {LEGAL_CIN_DISPLAY} • Main Website: <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">www.pixenox.com</a> • Governing Jurisdiction: Courts in {LEGAL_REGISTERED_OFFICE}.
                 </p>
               </div>
             </motion.div>

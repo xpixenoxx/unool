@@ -152,7 +152,7 @@ export async function POST(request: NextRequest) {
 
     // 5. Initialize AI provider (Groq priority, fallback to configured provider)
     const aiProvider = config.GROQ_API_KEY
-      ? new GroqProvider(config.GROQ_API_KEY, config.AI_GROQ_MODEL || 'qwen/qwen3.8-27b')
+      ? new GroqProvider(config.GROQ_API_KEY, config.AI_GROQ_MODEL || 'openai/gpt-oss-120b')
       : getAIProvider();
 
     const collectedIdeas: StudioIdea[] = [];

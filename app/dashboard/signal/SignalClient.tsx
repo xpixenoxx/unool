@@ -1842,15 +1842,15 @@ export function SignalClient() {
                   <span>LinkedIn &amp; Platform API Limits</span>
                 </h3>
                 <p className="text-xs text-[#57534E] leading-relaxed">
-                  Personal LinkedIn OAuth exposes reactions, comments, and reposts (`w_member_social`), while native impressions stay N/A unless granted Community Management API access. Use Unool&apos;s dedicated LinkedIn Insights view for comment workflows &amp; post copy triage.
+                  Personal LinkedIn OAuth exposes reactions, comments, and reposts (`w_member_social`), while native impressions remain N/A unless granted Community Management API access. Use Signal to track LinkedIn post performance across your workspace.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-2">
                 <Link
-                  href="/analytics/linkedin"
+                  href="/dashboard/composer"
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#332C25]"
                 >
-                  <span>Open LinkedIn Insights</span>
+                  <span>Publish to LinkedIn</span>
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </Link>
                 <Link

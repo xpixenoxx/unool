@@ -3,12 +3,16 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 
 export const dynamic = 'force-dynamic';
 
 // GET /api/facebook/comments?workspaceId=xxx&page=1&limit=25&classification=all
 export async function GET(request: NextRequest) {
   try {
+    if (!(await isAutomationEnabledServer())) {
+      return NextResponse.json({ error: 'Automation is currently disabled' }, { status: 503 });
+    }
     const userClient = await createSupabaseServerClient();
     const { data: { user } } = await userClient.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

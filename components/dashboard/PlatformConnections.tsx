@@ -8,9 +8,9 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import {
   Loader2,
-  Phone, AlertCircle, Unlink2, Link2, Lock, Globe2,
-  ArrowRight, Wifi, WifiOff, RefreshCw, ExternalLink, Radio, Plus, X,
-  Search, Users, CheckCircle2
+  AlertCircle, Unlink2, Lock, Globe2,
+  ArrowRight, Wifi, WifiOff, RefreshCw, Plus, X,
+  Search, Users, Sparkles, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -18,24 +18,30 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { PlatformBrandLogo, PlatformSVGs } from '@/components/dashboard/PlatformLogos';
 import { BlueskyConnectDialog } from './BlueskyConnectDialog';
 import { MastodonConnectDialog } from './MastodonConnectDialog';
-import { SlackConnectDialog } from './SlackConnectDialog';
-import { TwitchConnectDialog } from './TwitchConnectDialog';
 import { TelegramConnectDialog } from './TelegramConnectDialog';
-import { SkoolConnectDialog } from './SkoolConnectDialog';
-import { WhopConnectDialog } from './WhopConnectDialog';
-import { KickStreamSetupDialog } from './KickStreamSetupDialog';
-import { WarpcastConnectDialog } from './WarpcastConnectDialog';
-import { MeweConnectDialog } from './MeweConnectDialog';
-import { NostrConnectDialog } from './NostrConnectDialog';
-import { MediumConnectDialog } from './MediumConnectDialog';
-import { LemmyConnectDialog } from './LemmyConnectDialog';
-import { ListmonkConnectDialog } from './ListmonkConnectDialog';
 import { HashnodeConnectDialog } from './HashnodeConnectDialog';
 import { DevtoConnectDialog } from './DevtoConnectDialog';
 import { ManualIntegrationDialog } from './ManualIntegrationDialog';
 
-export const SUPPORTED_PLATFORMS = ['linkedin', 'x', 'threads', 'manual', 'facebook', 'instagram', 'youtube', 'pinterest', 'bluesky', 'reddit', 'mastodon', 'slack', 'twitch', 'telegram', 'discord', 'dribbble', 'skool', 'whop', 'kick', 'warpcast', 'mewe', 'nostr', 'medium', 'lemmy', 'listmonk', 'hashnode', 'devto'] as const;
+export const SUPPORTED_PLATFORMS = [
+  'instagram',
+  'linkedin',
+  'threads',
+  'facebook',
+  'youtube',
+  'x',
+  'bluesky',
+  'pinterest',
+  'telegram',
+  'discord',
+  'reddit',
+  'mastodon',
+  'hashnode',
+  'devto',
+  'manual',
+] as const;
 export type Platform = typeof SUPPORTED_PLATFORMS[number];
+export type ChannelTierBucket = 'core' | 'addon' | 'labs';
 
 export interface ConnectedAccountItem {
   id: string;
@@ -86,28 +92,31 @@ export const PLATFORM_CONFIG: Record<
     description: string;
     audience: string;
     available: boolean;
+    tier: ChannelTierBucket;
     customConnect?: boolean; // uses custom form instead of OAuth redirect
   }
 > = {
+  instagram: {
+    icon: PlatformSVGs.instagram,
+    name: 'Instagram',
+    shortName: 'Instagram',
+    color: 'bg-gradient-to-br from-[#833AB4] via-[#E1306C] to-[#F77737]',
+    hoverBorder: 'hover:border-pink-400/30',
+    description: 'Reels, Stories & Human DM Automation',
+    audience: 'Visual-first & creator commerce audience',
+    available: true,
+    tier: 'core',
+  },
   linkedin: {
     icon: PlatformSVGs.linkedin,
     name: 'LinkedIn',
     shortName: 'LinkedIn',
     color: 'bg-[#0A66C2]',
     hoverBorder: 'hover:border-[#0A66C2]/30',
-    description: 'Professional articles & posts',
+    description: 'Articles, carousels & company posts',
     audience: 'Professionals & decision-makers',
     available: true,
-  },
-  x: {
-    icon: PlatformSVGs.x,
-    name: 'X (Twitter)',
-    shortName: 'X',
-    color: 'bg-neutral-900 dark:bg-neutral-100',
-    hoverBorder: 'hover:border-neutral-400/40',
-    description: 'Posts, threads & media',
-    audience: 'Global public audience',
-    available: true,
+    tier: 'core',
   },
   threads: {
     icon: PlatformSVGs.threads,
@@ -115,9 +124,10 @@ export const PLATFORM_CONFIG: Record<
     shortName: 'Threads',
     color: 'bg-neutral-900 dark:bg-neutral-100',
     hoverBorder: 'hover:border-neutral-400/40',
-    description: 'Text-based conversations',
+    description: 'Text-based conversations & threads',
     audience: 'Instagram community',
     available: true,
+    tier: 'core',
   },
   facebook: {
     icon: PlatformSVGs.facebook,
@@ -128,27 +138,7 @@ export const PLATFORM_CONFIG: Record<
     description: 'Page posts with rich media',
     audience: 'Wide demographic reach',
     available: true,
-  },
-
-  instagram: {
-    icon: PlatformSVGs.instagram,
-    name: 'Instagram',
-    shortName: 'Instagram',
-    color: 'bg-gradient-to-br from-[#833AB4] via-[#E1306C] to-[#F77737]',
-    hoverBorder: 'hover:border-pink-400/30',
-    description: 'Feed, Reels & Stories',
-    audience: 'Visual-first audience',
-    available: true,
-  },
-  manual: {
-    icon: PlatformSVGs.manual,
-    name: 'Manual / Other',
-    shortName: 'Other',
-    color: 'bg-neutral-500',
-    hoverBorder: 'hover:border-neutral-400/30',
-    description: 'Copy-paste to any platform',
-    audience: 'Any platform',
-    available: true,
+    tier: 'core',
   },
   youtube: {
     icon: PlatformSVGs.youtube,
@@ -159,16 +149,18 @@ export const PLATFORM_CONFIG: Record<
     description: 'Video content & Shorts',
     audience: 'Video consumers',
     available: true,
+    tier: 'core',
   },
-  pinterest: {
-    icon: PlatformSVGs.pinterest,
-    name: 'Pinterest',
-    shortName: 'Pinterest',
-    color: 'bg-[#E60023]',
-    hoverBorder: 'hover:border-[#E60023]/30',
-    description: 'Visual discovery & ideas',
-    audience: 'Shoppers & visual planners',
+  x: {
+    icon: PlatformSVGs.x,
+    name: 'X (Twitter)',
+    shortName: 'X',
+    color: 'bg-neutral-900 dark:bg-neutral-100',
+    hoverBorder: 'hover:border-neutral-400/40',
+    description: 'Metered posts, threads & media',
+    audience: 'Global public audience',
     available: true,
+    tier: 'addon',
   },
   bluesky: {
     icon: PlatformSVGs.bluesky,
@@ -179,50 +171,19 @@ export const PLATFORM_CONFIG: Record<
     description: 'Decentralised social posts',
     audience: 'Open web community',
     available: true,
-    customConnect: true, // uses handle + app password, not OAuth
-  },
-  reddit: {
-    icon: PlatformSVGs.reddit,
-    name: 'Reddit',
-    shortName: 'Reddit',
-    color: 'bg-[#FF4500]',
-    hoverBorder: 'hover:border-[#FF4500]/30',
-    description: 'Communities & discussions',
-    audience: 'Subreddits & members',
-    available: true,
-  },
-  mastodon: {
-    icon: PlatformSVGs.mastodon,
-    name: 'Mastodon',
-    shortName: 'Mastodon',
-    color: 'bg-[#6364FF]',
-    hoverBorder: 'hover:border-[#6364FF]/30',
-    description: 'Federated social posts',
-    audience: 'Fediverse community',
-    available: true,
-    customConnect: true, // uses handle + PAT, not OAuth
-  },
-  slack: {
-    icon: PlatformSVGs.slack,
-    name: 'Slack',
-    shortName: 'Slack',
-    color: 'bg-[#4A154B]',
-    hoverBorder: 'hover:border-[#4A154B]/30',
-    description: 'Channels & team updates',
-    audience: 'Internal team & workspace',
-    available: true,
-    customConnect: true, // uses bot token
-  },
-  twitch: {
-    icon: PlatformSVGs.twitch,
-    name: 'Twitch',
-    shortName: 'Twitch',
-    color: 'bg-[#9146FF]',
-    hoverBorder: 'hover:border-[#9146FF]/30',
-    description: 'Chat messages to channel',
-    audience: 'Livestream viewers',
-    available: true,
+    tier: 'labs',
     customConnect: true,
+  },
+  pinterest: {
+    icon: PlatformSVGs.pinterest,
+    name: 'Pinterest',
+    shortName: 'Pinterest',
+    color: 'bg-[#E60023]',
+    hoverBorder: 'hover:border-[#E60023]/30',
+    description: 'Visual discovery & ideas',
+    audience: 'Shoppers & visual planners',
+    available: true,
+    tier: 'labs',
   },
   telegram: {
     icon: PlatformSVGs.telegram,
@@ -233,6 +194,7 @@ export const PLATFORM_CONFIG: Record<
     description: 'Broadcast to channels',
     audience: 'Subscribers & groups',
     available: true,
+    tier: 'labs',
     customConnect: true,
   },
   discord: {
@@ -242,115 +204,31 @@ export const PLATFORM_CONFIG: Record<
     color: 'bg-[#5865F2]',
     hoverBorder: 'hover:border-[#5865F2]/30',
     description: 'Server channels & messages',
-    audience: 'Communities & gamers',
+    audience: 'Communities & creators',
     available: true,
+    tier: 'labs',
   },
-  dribbble: {
-    icon: PlatformSVGs.dribbble,
-    name: 'Dribbble',
-    shortName: 'Dribbble',
-    color: 'bg-[#EA4C89]',
-    hoverBorder: 'hover:border-[#EA4C89]/30',
-    description: 'Design portfolios & projects',
-    audience: 'Designers & creatives',
+  reddit: {
+    icon: PlatformSVGs.reddit,
+    name: 'Reddit',
+    shortName: 'Reddit',
+    color: 'bg-[#FF4500]',
+    hoverBorder: 'hover:border-[#FF4500]/30',
+    description: 'Communities & discussions',
+    audience: 'Subreddits & members',
     available: true,
+    tier: 'labs',
   },
-  skool: {
-    icon: PlatformSVGs.skool,
-    name: 'Skool',
-    shortName: 'Skool',
-    color: 'bg-[#E2AD44]',
-    hoverBorder: 'hover:border-[#E2AD44]/30',
-    description: 'Communities & courses',
-    audience: 'Students & community members',
+  mastodon: {
+    icon: PlatformSVGs.mastodon,
+    name: 'Mastodon',
+    shortName: 'Mastodon',
+    color: 'bg-[#6364FF]',
+    hoverBorder: 'hover:border-[#6364FF]/30',
+    description: 'Federated social posts',
+    audience: 'Fediverse community',
     available: true,
-    customConnect: true,
-  },
-  whop: {
-    icon: PlatformSVGs.whop,
-    name: 'Whop',
-    shortName: 'Whop',
-    color: 'bg-[#FF5A00]',
-    hoverBorder: 'hover:border-[#FF5A00]/30',
-    description: 'Communities & digital products',
-    audience: 'Creators & buyers',
-    available: true,
-  },
-  kick: {
-    icon: PlatformSVGs.kick,
-    name: 'Kick',
-    shortName: 'Kick',
-    color: 'bg-[#53FC18]',
-    hoverBorder: 'hover:border-[#53FC18]/30',
-    description: 'Streams & communities',
-    audience: 'Gamers & viewers',
-    available: true,
-  },
-
-  warpcast: {
-    icon: PlatformSVGs.warpcast,
-    name: 'Farcaster',
-    shortName: 'Farcaster',
-    color: 'bg-[#8A63D2]',
-    hoverBorder: 'hover:border-[#8A63D2]/30',
-    description: 'Decentralized social protocol',
-    audience: 'Farcaster network',
-    available: true,
-    customConnect: true,
-  },
-  mewe: {
-    icon: PlatformSVGs.mewe,
-    name: 'MeWe',
-    shortName: 'MeWe',
-    color: 'bg-[#2F435E]',
-    hoverBorder: 'hover:border-[#2F435E]/30',
-    description: 'Privacy-first social network',
-    audience: 'Privacy-aware communities',
-    available: true,
-    customConnect: true,
-  },
-  nostr: {
-    icon: PlatformSVGs.nostr,
-    name: 'Nostr',
-    shortName: 'Nostr',
-    color: 'bg-[#9B51E0]',
-    hoverBorder: 'hover:border-[#9B51E0]/30',
-    description: 'Decentralized social protocol',
-    audience: 'Open & uncensored network',
-    available: true,
-    customConnect: true,
-  },
-  medium: {
-    icon: PlatformSVGs.medium,
-    name: 'Medium',
-    shortName: 'Medium',
-    color: 'bg-black',
-    hoverBorder: 'hover:border-neutral-800/30',
-    description: 'Stories and articles',
-    audience: 'Readers & writers',
-    available: true,
-    customConnect: true,
-  },
-  lemmy: {
-    icon: PlatformSVGs.lemmy,
-    name: 'Lemmy',
-    shortName: 'Lemmy',
-    color: 'bg-[#00BC8C]',
-    hoverBorder: 'hover:border-[#00BC8C]/30',
-    description: 'Federated link aggregator & forum',
-    audience: 'Fediverse & Lemmy communities',
-    available: true,
-    customConnect: true,
-  },
-  listmonk: {
-    icon: PlatformSVGs.listmonk,
-    name: 'Listmonk',
-    shortName: 'Listmonk',
-    color: 'bg-[#0045ff]',
-    hoverBorder: 'hover:border-[#0045ff]/30',
-    description: 'Self-hosted newsletter & mailing lists',
-    audience: 'Newsletter subscribers',
-    available: true,
+    tier: 'labs',
     customConnect: true,
   },
   hashnode: {
@@ -362,6 +240,7 @@ export const PLATFORM_CONFIG: Record<
     description: 'Developer blogs & technical articles',
     audience: 'Software engineers & developers',
     available: true,
+    tier: 'labs',
     customConnect: true,
   },
   devto: {
@@ -373,6 +252,19 @@ export const PLATFORM_CONFIG: Record<
     description: 'Developer community articles & tutorials',
     audience: 'Software engineers & tech creators',
     available: true,
+    tier: 'labs',
+    customConnect: true,
+  },
+  manual: {
+    icon: PlatformSVGs.manual,
+    name: 'Manual / Other',
+    shortName: 'Other',
+    color: 'bg-neutral-500',
+    hoverBorder: 'hover:border-neutral-400/30',
+    description: 'Copy-paste to any platform',
+    audience: 'Any platform',
+    available: true,
+    tier: 'labs',
     customConnect: true,
   },
 };
@@ -381,33 +273,21 @@ type PlatformCategory = 'social' | 'developer' | 'communities';
 type PlatformFilterTab = 'all' | 'connected' | 'attention' | PlatformCategory;
 
 const PLATFORM_CATEGORY_MAP: Record<Platform, PlatformCategory> = {
+  instagram: 'social',
   linkedin: 'social',
-  x: 'social',
   threads: 'social',
   facebook: 'social',
-  instagram: 'social',
   youtube: 'social',
-  pinterest: 'social',
+  x: 'social',
   bluesky: 'social',
+  pinterest: 'social',
   mastodon: 'social',
-  warpcast: 'social',
-  mewe: 'social',
-  nostr: 'social',
-  dribbble: 'social',
-  medium: 'developer',
   hashnode: 'developer',
   devto: 'developer',
-  listmonk: 'developer',
   manual: 'developer',
-  reddit: 'communities',
-  slack: 'communities',
-  twitch: 'communities',
   telegram: 'communities',
   discord: 'communities',
-  skool: 'communities',
-  whop: 'communities',
-  kick: 'communities',
-  lemmy: 'communities',
+  reddit: 'communities',
 };
 
 /* ─── In-memory cache for instant 0ms modal opening ────────────────── */
@@ -491,14 +371,17 @@ export function PlatformConnections({
   }, [initialConnectionsProp, workspaceId]);
 
 
-  // Sort platforms: connected first, then needs-attention (expired/error), then not-connected (manual at end)
+  // Sort platforms: connected first, needs-attention second, then Core -> Add-On -> Creator Labs -> Manual
   const sortedPlatforms = useMemo(() => {
     const rank = (p: Platform) => {
       const st = connections[p]?.status?.toLowerCase();
       if (st === 'connected') return 0;
       if (st === 'expired' || st === 'error') return 1;
-      if (p === 'manual') return 3;
-      return 2;
+      const tier = PLATFORM_CONFIG[p].tier;
+      if (tier === 'core') return 2;
+      if (tier === 'addon') return 3;
+      if (p === 'manual') return 5;
+      return 4;
     };
 
     return [...connectablePlatforms].sort((a, b) => rank(a) - rank(b));
@@ -515,16 +398,12 @@ export function PlatformConnections({
   const [configuredPlatforms, setConfiguredPlatforms] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<PlatformFilterTab>('all');
+  const [showCreatorLabs, setShowCreatorLabs] = useState(false);
   const [manageAccountsTarget, setManageAccountsTarget] = useState<Platform | null>(null);
   const [manualDialogOpen, setManualDialogOpen] = useState(false);
   const [blueskyDialogOpen, setBlueskyDialogOpen] = useState(false);
   const [mastodonDialogOpen, setMastodonDialogOpen] = useState(false);
-  const [slackDialogOpen, setSlackDialogOpen] = useState(false);
-  const [twitchDialogOpen, setTwitchDialogOpen] = useState(false);
   const [telegramDialogOpen, setTelegramDialogOpen] = useState(false);
-  const [skoolDialogOpen, setSkoolDialogOpen] = useState(false);
-  const [kickStreamDialogOpen, setKickStreamDialogOpen] = useState(false);
-  const [selectedKickConnectionId, setSelectedKickConnectionId] = useState<string | undefined>(undefined);
   const [dependencyCounts, setDependencyCounts] = useState<Record<string, { scheduledPosts: number }>>({});
   const [disconnectTarget, setDisconnectTarget] = useState<{
     platform: Platform;
@@ -533,12 +412,6 @@ export function PlatformConnections({
     scheduledPosts: number;
   } | null>(null);
   const [addAccountTarget, setAddAccountTarget] = useState<Platform | null>(null);
-  const [warpcastDialogOpen, setWarpcastDialogOpen] = useState(false);
-  const [meweDialogOpen, setMeweDialogOpen] = useState(false);
-  const [nostrDialogOpen, setNostrDialogOpen] = useState(false);
-  const [mediumDialogOpen, setMediumDialogOpen] = useState(false);
-  const [lemmyDialogOpen, setLemmyDialogOpen] = useState(false);
-  const [listmonkDialogOpen, setListmonkDialogOpen] = useState(false);
   const [hashnodeDialogOpen, setHashnodeDialogOpen] = useState(false);
   const [devtoDialogOpen, setDevtoDialogOpen] = useState(false);
   const [userId, setUserId] = useState<string | null>(initialUserId || null);
@@ -686,44 +559,8 @@ export function PlatformConnections({
       setMastodonDialogOpen(true);
       return;
     }
-    if (platform === 'slack') {
-      setSlackDialogOpen(true);
-      return;
-    }
-    if (platform === 'twitch') {
-      setTwitchDialogOpen(true);
-      return;
-    }
     if (platform === 'telegram') {
       setTelegramDialogOpen(true);
-      return;
-    }
-    if (platform === 'skool') {
-      setSkoolDialogOpen(true);
-      return;
-    }
-    if (platform === 'warpcast') {
-      setWarpcastDialogOpen(true);
-      return;
-    }
-    if (platform === 'mewe') {
-      setMeweDialogOpen(true);
-      return;
-    }
-    if (platform === 'nostr') {
-      setNostrDialogOpen(true);
-      return;
-    }
-    if (platform === 'medium') {
-      setMediumDialogOpen(true);
-      return;
-    }
-    if (platform === 'lemmy') {
-      setLemmyDialogOpen(true);
-      return;
-    }
-    if (platform === 'listmonk') {
-      setListmonkDialogOpen(true);
       return;
     }
     if (platform === 'hashnode') {
@@ -816,9 +653,20 @@ export function PlatformConnections({
     }
   };
 
+  const hiddenLabsCount = useMemo(
+    () =>
+      sortedPlatforms.filter((p) => {
+        const cfg = PLATFORM_CONFIG[p];
+        const st = connections[p]?.status?.toLowerCase();
+        return cfg.tier === 'labs' && st !== 'connected' && st !== 'expired' && st !== 'error';
+      }).length,
+    [sortedPlatforms, connections]
+  );
+
   const visiblePlatforms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return sortedPlatforms.filter((p) => {
+      const cfg = PLATFORM_CONFIG[p];
       const conn = connections[p];
       const st = conn?.status?.toLowerCase();
       if (categoryFilter === 'connected' && st !== 'connected') return false;
@@ -829,8 +677,19 @@ export function PlatformConnections({
       ) {
         return false;
       }
+      // Hide unconnected Creator Labs beta channels behind an opt-in toggle when browsing 'all' without search
+      if (
+        !q &&
+        categoryFilter === 'all' &&
+        !showCreatorLabs &&
+        cfg.tier === 'labs' &&
+        st !== 'connected' &&
+        st !== 'expired' &&
+        st !== 'error'
+      ) {
+        return false;
+      }
       if (!q) return true;
-      const cfg = PLATFORM_CONFIG[p];
       if (
         p.includes(q) ||
         cfg.name.toLowerCase().includes(q) ||
@@ -849,7 +708,7 @@ export function PlatformConnections({
           )
         : false;
     });
-  }, [sortedPlatforms, connections, categoryFilter, searchQuery]);
+  }, [sortedPlatforms, connections, categoryFilter, searchQuery, showCreatorLabs]);
 
   const attentionCount = connectablePlatforms.filter(
     (p) => connections[p]?.status === 'expired' || connections[p]?.status === 'error'
@@ -916,49 +775,12 @@ export function PlatformConnections({
           void handleCustomDialogSuccess('mastodon', username);
         }}
       />
-      <SlackConnectDialog
-        open={slackDialogOpen}
-        onClose={() => setSlackDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('slack', username);
-        }}
-      />
-      <TwitchConnectDialog
-        open={twitchDialogOpen}
-        onClose={() => setTwitchDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('twitch', username);
-        }}
-      />
       <TelegramConnectDialog
         open={telegramDialogOpen}
         onClose={() => setTelegramDialogOpen(false)}
         workspaceId={workspaceId}
         onSuccess={(username) => {
           void handleCustomDialogSuccess('telegram', username);
-        }}
-      />
-      <SkoolConnectDialog
-        open={skoolDialogOpen}
-        onClose={() => setSkoolDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('skool', username);
-        }}
-      />
-      <KickStreamSetupDialog
-        open={kickStreamDialogOpen}
-        onClose={() => {
-          setKickStreamDialogOpen(false);
-          setSelectedKickConnectionId(undefined);
-        }}
-        workspaceId={workspaceId}
-        connectionId={selectedKickConnectionId}
-        onSuccess={() => {
-          void loadConnections({ fresh: true });
-          router.refresh();
         }}
       />
       <Dialog open={Boolean(addAccountTarget)} onOpenChange={(o) => !o && setAddAccountTarget(null)}>
@@ -1104,22 +926,6 @@ export function PlatformConnections({
                             )}
                           </div>
                           <div className="flex items-center gap-1.5 flex-shrink-0">
-                            {manageAccountsTarget === 'kick' && acctActive && mHasRealIds && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={readOnly}
-                                onClick={() => {
-                                  setSelectedKickConnectionId(acct.id);
-                                  setKickStreamDialogOpen(true);
-                                }}
-                                className="h-8 text-xs px-2.5"
-                              >
-                                <Radio className="h-3 w-3 mr-1" />
-                                RTMP
-                              </Button>
-                            )}
                             <Button
                               type="button"
                               size="sm"
@@ -1236,54 +1042,6 @@ export function PlatformConnections({
           </div>
         </DialogContent>
       </Dialog>
-      <WarpcastConnectDialog
-        open={warpcastDialogOpen}
-        onClose={() => setWarpcastDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('warpcast', username);
-        }}
-      />
-      <MeweConnectDialog
-        open={meweDialogOpen}
-        onClose={() => setMeweDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('mewe', username);
-        }}
-      />
-      <NostrConnectDialog
-        open={nostrDialogOpen}
-        onClose={() => setNostrDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('nostr', username);
-        }}
-      />
-      <MediumConnectDialog
-        open={mediumDialogOpen}
-        onClose={() => setMediumDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('medium', username);
-        }}
-      />
-      <LemmyConnectDialog
-        open={lemmyDialogOpen}
-        onClose={() => setLemmyDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('lemmy', username);
-        }}
-      />
-      <ListmonkConnectDialog
-        open={listmonkDialogOpen}
-        onClose={() => setListmonkDialogOpen(false)}
-        workspaceId={workspaceId}
-        onSuccess={(username) => {
-          void handleCustomDialogSuccess('listmonk', username);
-        }}
-      />
       <HashnodeConnectDialog
         open={hashnodeDialogOpen}
         onClose={() => setHashnodeDialogOpen(false)}
@@ -1461,14 +1219,40 @@ export function PlatformConnections({
                         <PlatformBrandLogo platform={platform} size={32} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h4
-                          className={cn(
-                            'text-sm font-semibold truncate',
-                            isConnected ? 'text-white' : 'text-foreground'
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4
+                            className={cn(
+                              'text-sm font-semibold truncate',
+                              isConnected ? 'text-white' : 'text-foreground'
+                            )}
+                          >
+                            {cfg.name}
+                          </h4>
+                          {cfg.tier === 'addon' && (
+                            <span
+                              className={cn(
+                                'inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold tracking-tight',
+                                isConnected
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/60'
+                              )}
+                            >
+                              Paid Metered Add-On
+                            </span>
                           )}
-                        >
-                          {cfg.name}
-                        </h4>
+                          {cfg.tier === 'labs' && (
+                            <span
+                              className={cn(
+                                'inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium',
+                                isConnected
+                                  ? 'bg-white/15 text-white/90'
+                                  : 'bg-muted text-muted-foreground border border-border/60'
+                              )}
+                            >
+                              Creator Labs · Beta
+                            </span>
+                          )}
+                        </div>
                         <p
                           className={cn(
                             'text-xs truncate',
@@ -1534,20 +1318,6 @@ export function PlatformConnections({
                                 </span>
                               </div>
                               <div className="flex items-center gap-1 flex-shrink-0">
-                                {platform === 'kick' && !acctExpired && hasRealAccountIds && (
-                                  <button
-                                    type="button"
-                                    disabled={readOnly}
-                                    onClick={() => {
-                                      setSelectedKickConnectionId(acct.id);
-                                      setKickStreamDialogOpen(true);
-                                    }}
-                                    title="Configure Kick RTMP stream settings"
-                                    className="p-1.5 sm:p-1 rounded hover:bg-white/20 transition-colors text-white/85 hover:text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                                  >
-                                    <Radio className="h-3 w-3" />
-                                  </button>
-                                )}
                                 {acctExpired && (
                                   <button
                                     type="button"
@@ -1609,29 +1379,6 @@ export function PlatformConnections({
                   {/* Action button */}
                   {isConnected || hasIssue ? (
                     <div className="space-y-2 mt-auto">
-                      {platform === 'kick' && isConnected && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={readOnly}
-                          className={cn(
-                            'w-full h-8 text-xs font-medium gap-1.5 border-white/30 bg-white/15 text-white hover:bg-white',
-                            isBlue ? 'hover:text-blue-900' : 'hover:text-black'
-                          )}
-                          onClick={() => {
-                            const firstKickId = connection.accounts?.[0]?.id;
-                            setSelectedKickConnectionId(
-                              firstKickId && firstKickId !== 'kick' ? firstKickId : undefined
-                            );
-                            setKickStreamDialogOpen(true);
-                          }}
-                        >
-                          <Radio className="w-3.5 h-3.5 text-[#7dffb0]" />
-                          {connection.streamConfigured
-                            ? 'Live Stream Ready'
-                            : 'Complete Setup'}
-                        </Button>
-                      )}
                       {hasIssue && accountRows.length <= 1 && (
                         <Button
                           size="sm"
@@ -1763,6 +1510,37 @@ export function PlatformConnections({
               );
             })}
           </div>
+          )}
+
+          {/* Opt-in Creator Labs toggle */}
+          {categoryFilter === 'all' && !searchQuery.trim() && hiddenLabsCount > 0 && (
+            <div className="mt-4 pt-3 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Sparkles className="h-3.5 w-3.5 text-primary/70" />
+                <span>
+                  Creator Labs includes {hiddenLabsCount} additional beta publishing channels (Bluesky, Pinterest, Telegram, Discord, Reddit, Mastodon, Hashnode, Dev.to).
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowCreatorLabs((v) => !v)}
+                className="h-8 text-xs gap-1.5"
+              >
+                {showCreatorLabs ? (
+                  <>
+                    <ChevronUp className="h-3.5 w-3.5" />
+                    Hide Creator Labs
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-3.5 w-3.5" />
+                    Show Creator Labs (8 Beta Channels)
+                  </>
+                )}
+              </Button>
+            </div>
           )}
 
           {/* Coming soon */}

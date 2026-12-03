@@ -187,6 +187,26 @@ export async function DELETE(
       }
     }
 
+    // 1c. Preserve monthly publish quota accounting when a PUBLISHED post is deleted
+    const wasPublished =
+      post.status === 'published' ||
+      variants.some((v) => v.status === 'published');
+    if (wasPublished) {
+      try {
+        await supabaseAdmin.from('api_calls').insert({
+          workspace_id: auth.workspaceId,
+          endpoint: `published_post_deleted:${postId}`,
+          created_at: post.createdAt.toISOString(),
+        });
+      } catch (quotaLedgerErr) {
+        logger.warn('Failed to record deleted published post in quota ledger', {
+          traceId,
+          postId,
+          error: quotaLedgerErr,
+        });
+      }
+    }
+
     if (variantIds.length > 0) {
       // 2. Delete platform_posts if any exist
       await supabaseAdmin.from('platform_posts').delete().in('post_variant_id', variantIds);

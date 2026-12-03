@@ -1,7 +1,8 @@
 'use client';
 
+import { ArrowRight, Check, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
-import { Check, X, ArrowRight, Sparkles } from 'lucide-react';
+import { LEGAL_ENTITY_DUAL } from '@/lib/config/legal';
 import './switch-from.css';
 
 interface PainPoint { icon: string; title: string; desc: string; }
@@ -56,15 +57,15 @@ export function SwitchFromPageClient(props: SwitchFromProps) {
       <section className="sf-hero">
         <div className="sf-hero-badge">
           <Sparkles className="h-3.5 w-3.5" />
-          Switching from {fromDisplayName}? You save {fromMonthlyPrice} every month.
+          Switching from {fromDisplayName}? Upgrade without paying more than {fromMonthlyPrice}/mo.
         </div>
         <h1 className="sf-hero-title">{headline}</h1>
         <p className="sf-hero-sub">{subheadline}</p>
         <div className="sf-hero-actions">
-          <Link href="/signup" className="sf-hero-cta" id={`switch-from-${props.from}-cta`}>
-            Start free — no credit card <ArrowRight className="h-4 w-4" />
+          <Link href="/signup?plan=pro&trial=true" className="sf-hero-cta" id={`switch-from-${props.from}-cta`}>
+            Start 7-day trial for ₹99 <ArrowRight className="h-4 w-4" />
           </Link>
-          <Link href="/pricing" className="sf-hero-secondary">Compare all plans →</Link>
+          <Link href="/pricing" className="sf-hero-secondary">Compare Starter / Growth / Agency →</Link>
         </div>
       </section>
 
@@ -107,7 +108,7 @@ export function SwitchFromPageClient(props: SwitchFromProps) {
               <tr>
                 <th className="sf-th sf-th--feature">Feature</th>
                 <th className="sf-th">{fromPlanName}</th>
-                <th className="sf-th sf-th--unool">Unool Creator (₹799)</th>
+                <th className="sf-th sf-th--unool">Unool Growth (₹999/mo annual)</th>
               </tr>
             </thead>
             <tbody>
@@ -136,9 +137,9 @@ export function SwitchFromPageClient(props: SwitchFromProps) {
         <h2 className="sf-section-title">Switch in 3 steps</h2>
         <div className="sf-steps">
           {[
-            { num: '1', title: 'Sign up free', desc: 'Create your free-forever Spark account with no credit card required.' },
-            { num: '2', title: 'Claim your subdomain', desc: 'Get yourname.unool.co live in seconds with clean creator templates.' },
-            { num: '3', title: 'Connect Instagram', desc: 'Link your Instagram Business account. Your automations go live instantly.' },
+            { num: '1', title: 'Start on Starter (₹0) or ₹99 Trial', desc: 'Create your Unool workspace in seconds with no card required on Starter, or unlock Growth for ₹99.' },
+            { num: '2', title: 'Pick from 23 Studio Templates', desc: 'Launch yourname.unool.co or connect a custom domain on Growth with 0% sales cut.' },
+            { num: '3', title: 'Connect Instagram & Core-4', desc: 'Activate the Anti-"Check DM" human conversation engine + cross-platform scheduler in 1 click.' },
           ].map((step) => (
             <div key={step.num} className="sf-step">
               <div className="sf-step-num">{step.num}</div>
@@ -157,23 +158,25 @@ export function SwitchFromPageClient(props: SwitchFromProps) {
           Ready to switch from {fromDisplayName}?
         </h2>
         <p className="sf-bottom-sub">
-          Start free forever on Spark. No credit card required. Upgrade anytime.
+          Start free forever on Starter, or test full Growth for 7 days at ₹99.
         </p>
-        <Link href="/signup" className="sf-bottom-btn" id={`switch-bottom-cta-${props.from}`}>
-          Get started free →
+        <Link href="/signup?plan=pro&trial=true" className="sf-bottom-btn" id={`switch-bottom-cta-${props.from}`}>
+          Start 7-day trial · ₹99 →
         </Link>
         <p className="sf-bottom-price">
-          Then ₹799/mo · or ₹666/mo billed annually
+          Then ₹1,199/mo · or ₹999/mo billed annually (0% GST added today)
         </p>
       </section>
 
       {/* Footer */}
       <footer className="sf-footer">
-        <p>© 2026 Pixenox Solutions · Prathipadu, Kakinada, AP</p>
+        <p>© 2026 {LEGAL_ENTITY_DUAL} · Prathipadu, Kakinada, AP</p>
         <div className="sf-footer-links">
           <Link href="/pricing">Pricing</Link>
           <Link href="/terms">Terms</Link>
           <Link href="/privacy">Privacy</Link>
+          <Link href="/refund">Refund</Link>
+          <Link href="/shipping">Shipping</Link>
           <Link href="/contact">Contact</Link>
         </div>
       </footer>

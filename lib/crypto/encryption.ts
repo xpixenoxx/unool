@@ -10,10 +10,12 @@ const CURRENT_VERSION = 1;
  * Derives encryption keys from ENCRYPTION_KEY and SUPABASE_SERVICE_ROLE_KEY
  * Uses PBKDF2 for proper key derivation with per-version salt
  */
-async function getDerivedKeys(version: number = CURRENT_VERSION, firstOnly = false): Promise<CryptoKey[]> {
+async function getDerivedKeys(
+  version: number = CURRENT_VERSION,
+  firstOnly = false,
+  allowLegacyServiceRoleFallback = true
+): Promise<CryptoKey[]> {
   // Fast path: a pre-derived key (PBKDF2 output computed offline) loads with ~zero CPU.
-  // Cloudflare Workers Free allows only ~10ms CPU/request, and PBKDF2(100k) can exceed that.
-  // It is byte-identical to deriving from ENCRYPTION_KEY, so existing ciphertext stays readable.
   if (version === 1) {
     const preDerived = config.ENCRYPTION_DERIVED_KEY_V1 || process.env.ENCRYPTION_DERIVED_KEY_V1;
     if (preDerived) {
@@ -29,12 +31,24 @@ async function getDerivedKeys(version: number = CURRENT_VERSION, firstOnly = fal
 
   const secrets: string[] = [];
   if (config.ENCRYPTION_KEY) secrets.push(config.ENCRYPTION_KEY);
-  if (config.SUPABASE_SERVICE_ROLE_KEY && !secrets.includes(config.SUPABASE_SERVICE_ROLE_KEY)) {
+
+  // In production, new encryptions MUST use a dedicated ENCRYPTION_KEY / ENCRYPTION_DERIVED_KEY_V1.
+  // SUPABASE_SERVICE_ROLE_KEY is retained strictly as a legacy read-only decryption fallback.
+  const isProd = config.NODE_ENV === 'production' || process.env.NODE_ENV === 'production';
+  if (
+    (allowLegacyServiceRoleFallback || !isProd) &&
+    config.SUPABASE_SERVICE_ROLE_KEY &&
+    !secrets.includes(config.SUPABASE_SERVICE_ROLE_KEY)
+  ) {
     secrets.push(config.SUPABASE_SERVICE_ROLE_KEY);
   }
 
   if (secrets.length === 0) {
-    throw new Error('No encryption secret available');
+    throw new Error(
+      isProd && !allowLegacyServiceRoleFallback
+        ? 'Dedicated ENCRYPTION_KEY or ENCRYPTION_DERIVED_KEY_V1 is required in production'
+        : 'No encryption secret available'
+    );
   }
 
   const keys: CryptoKey[] = [];
@@ -92,7 +106,7 @@ function deriveCached(secret: string, version: number): Promise<CryptoKey> {
 }
 
 async function getDerivedKey(version: number = CURRENT_VERSION): Promise<CryptoKey> {
-  const keys = await getDerivedKeys(version, true);
+  const keys = await getDerivedKeys(version, true, false);
   if (keys.length === 0) {
     throw new Error('No encryption key derived');
   }

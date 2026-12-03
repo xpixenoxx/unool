@@ -70,6 +70,7 @@ export async function PATCH(
       'starts_at',
       'ends_at',
       'max_total_sends',
+      'humanize_opening',
       'public_replies',
       'dm_opening_enabled',
       'dm_opening_text',

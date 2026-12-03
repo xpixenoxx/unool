@@ -58,6 +58,7 @@ function makeAdminChain(table: string) {
     is: () => chain,
     gte: () => chain,
     lt: () => chain,
+    like: () => chain,
     or: () => chain,
     order: () => chain,
     limit: () => chain,
@@ -452,8 +453,8 @@ describe('Unlock Gates, Referral & Product Architecture Audit Verification Suite
     expect(flagBlocked.allowed).toBe(false);
 
     mockState.automationFlag = true;
-    mockState.counts.instagram_comment_logs = 200;
-    mockState.counts.instagram_dm_logs = 50; // Spark limit = 250
+    mockState.counts.instagram_comment_logs = 950;
+    mockState.counts.instagram_dm_logs = 50; // Starter (spark) limit = 1000
     const quotaBlocked = await checkFollowGateDmEligibility('ws-1', 'user-1');
     expect(quotaBlocked.allowed).toBe(false);
   });
@@ -462,13 +463,13 @@ describe('Unlock Gates, Referral & Product Architecture Audit Verification Suite
   it('F-UG-08: Referral bonus AI credits extend Spark AI quota and debit when used over base monthly limit', async () => {
     const { enforcePlanLimits, trackAiUsage } = await import('@/lib/entitlements');
 
-    // Exhaust base Spark 25/mo quota, zero bonus credits -> blocked
-    mockState.counts.ai_usage = 25;
+    // Exhaust base Starter 20/mo quota, zero bonus credits -> blocked
+    mockState.counts.ai_usage = 20;
     mockState.referralCodeRow = { rewards_earned: 0, credits_used: 0 };
     const blocked = await enforcePlanLimits('ws-1', 'use_ai');
     expect(blocked.allowed).toBe(false);
 
-    // Grant 10 referral bonus credits -> allowed (10 remaining above base 25)
+    // Grant 10 referral bonus credits -> allowed (10 remaining above base 20)
     mockState.referralCodeRow = { rewards_earned: 10, credits_used: 0 };
     const allowed = await enforcePlanLimits('ws-1', 'use_ai');
     expect(allowed.allowed).toBe(true);
@@ -497,12 +498,12 @@ describe('Unlock Gates, Referral & Product Architecture Audit Verification Suite
     const res = await enforcePlanLimits('ws-1', 'linkedin_comment_reply');
     expect(res.allowed).toBe(false);
     expect(res.checks.linkedin_comments_per_month.current).toBe(50);
-    expect(res.checks.linkedin_comments_per_month.limit).toBe(50);
+    expect(res.checks.linkedin_comments_per_month.limit).toBe(0);
   });
 
   it('F-UG-10: Studio Ideas enforces AI quota & FB Automation PUT enforces admin kill-switch', async () => {
     const { POST: studioIdeasPOST } = await import('@/app/api/studio/ideas/route');
-    mockState.counts.ai_usage = 25;
+    mockState.counts.ai_usage = 20;
     mockState.referralCodeRow = { rewards_earned: 0, credits_used: 0 };
     const ideaRes = await studioIdeasPOST(
       new NextRequest('https://app.unool.co/api/studio/ideas', {
@@ -641,7 +642,7 @@ describe('Unlock Gates, Referral & Product Architecture Audit Verification Suite
     expect(getLimitsForTier('free')).toEqual(getLimitsForTier('spark'));
     expect(getLimitsForTier('spark')).toEqual({
       postsPerMonth: 15,
-      aiTokensPerMonth: 50_000,
+      aiTokensPerMonth: 40_000,
       connectedAccounts: 2,
       scheduledPosts: 15,
       teamMembers: 1,
@@ -649,9 +650,9 @@ describe('Unlock Gates, Referral & Product Architecture Audit Verification Suite
     });
     expect(getLimitsForTier('creator').connectedAccounts).toBe(4);
     expect(getLimitsForTier('creator').aiTokensPerMonth).toBe(300_000);
-    expect(getLimitsForTier('pro').connectedAccounts).toBe(8);
+    expect(getLimitsForTier('pro').connectedAccounts).toBe(12);
     expect(getLimitsForTier('enterprise')).toEqual(getLimitsForTier('studio'));
-    expect(getLimitsForTier('studio').aiTokensPerMonth).toBe(-1);
+    expect(getLimitsForTier('studio').aiTokensPerMonth).toBe(1_200_000);
     expect(getLimitsForTier('studio').apiCallsPerDay).toBe(100_000);
   });
 });

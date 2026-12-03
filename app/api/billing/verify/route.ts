@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentAuth } from '@/lib/auth/server';
-import { getOrderPayments, getOrder } from '@/lib/billing/cashfree';
+import { getOrderPayments, getOrder, getCashfreeSubscription } from '@/lib/billing/cashfree';
 import { findOrderByCfOrderId, markOrderPaid, markOrderFailed } from '@/lib/billing/subscription';
 import { logger } from '@/lib/logger';
 
@@ -76,6 +76,18 @@ export async function GET(request: NextRequest) {
       const paymentMethodStr = successPayment?.payment_method
         ? Object.keys(successPayment.payment_method)[0] || 'unknown'
         : 'unknown';
+
+      if (!paymentId && orderId.startsWith('sub_')) {
+        try {
+          const cfSub = await getCashfreeSubscription(orderId);
+          const subState = (cfSub.subscription_status || '').toUpperCase();
+          if (subState === 'ACTIVE' || subState === 'AUTHENTICATED') {
+            paymentId = cfSub.cf_subscription_id || orderId;
+          }
+        } catch (subVerifyErr) {
+          logger.warn('Failed to fetch Cashfree subscription status fallback in verify', { orderId, error: subVerifyErr });
+        }
+      }
 
       if (!paymentId) {
         // Fallback: check Cashfree order status directly in case payment list indexing is delayed

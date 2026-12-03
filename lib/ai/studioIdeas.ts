@@ -112,8 +112,8 @@ Too fancy: 'Orchestrating cognitive bandwidth through deliberate architectural m
 Just right: 'What learning Kuchipudi taught me about debugging when nothing works'.
 Hook just right: 'My code failed 11 times today, and honestly dance rehearsals felt exactly the same.'
 
-Return ONLY a JSON array, no markdown and no extra text:
-[{"title":"","hook":"","format":"","why_it_works":""}]
+Return ONLY a valid JSON object containing an "ideas" array (no markdown and no extra text):
+{"ideas":[{"title":"","hook":"","format":"","why_it_works":""}]}
 format must be one of: story, hot take, how-to, carousel, behind-the-scenes, question to audience, list.
 why_it_works is ONE short plain sentence.`;
 

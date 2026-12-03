@@ -48,7 +48,7 @@ describe('studioIdeas', () => {
       expect(avoidList).toContain('What learning Kuchipudi taught me about debugging');
       expect(avoidList).toContain('Why distributed systems fail on Friday nights');
       expect(prompt).toContain('MUST-FOLLOW RULES');
-      expect(prompt).toContain('Return ONLY a JSON array');
+      expect(prompt).toContain('Return ONLY a valid JSON object containing an "ideas" array');
     });
 
     it('uses "none" when alreadyShown is empty', () => {

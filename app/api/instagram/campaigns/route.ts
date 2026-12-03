@@ -142,60 +142,74 @@ export async function POST(request: NextRequest) {
       (existingRows || []) as InstagramCampaign[]
     );
 
-    const { data, error } = await supabaseAdmin
+    const insertPayload: Record<string, unknown> = {
+      workspace_id: workspaceId,
+      name,
+      playbook_id: body.playbook_id || null,
+      trigger_surface: triggerSurface,
+      media_id: body.media_id?.trim() || null,
+      post_id: body.post_id || null,
+      ad_id: body.ad_id?.trim() || null,
+      trigger_mode: body.trigger_mode || (keywords.length > 0 ? 'fuzzy' : 'any'),
+      keywords,
+      exclude_keywords: excludeKeywords,
+      ignore_sub_comments: Boolean(body.ignore_sub_comments),
+      ignore_tag_only_comments: Boolean(body.ignore_tag_only_comments),
+      dedup_user_post_hours: typeof body.dedup_user_post_hours === 'number' ? body.dedup_user_post_hours : 24,
+      starts_at: body.starts_at || null,
+      ends_at: body.ends_at || null,
+      max_total_sends: body.max_total_sends ? Number(body.max_total_sends) : null,
+      humanize_opening: body.humanize_opening !== false,
+      public_replies: publicReplies,
+      dm_opening_enabled: Boolean(body.dm_opening_enabled),
+      dm_opening_text: body.dm_opening_text?.trim() || null,
+      dm_opening_button_title: body.dm_opening_button_title?.trim() || 'Send it to me',
+      dm_message: String(body.dm_message || '').trim(),
+      dm_card_title: body.dm_card_title?.trim() || null,
+      dm_card_subtitle: body.dm_card_subtitle?.trim() || null,
+      dm_card_image_url: body.dm_card_image_url?.trim() || null,
+      dm_cta_title: body.dm_cta_title?.trim() || null,
+      dm_cta_url: body.dm_cta_url?.trim() || null,
+      dm_extra_bubbles: extraBubbles,
+      require_follow: Boolean(body.require_follow),
+      follow_ask_text: body.follow_ask_text?.trim() || null,
+      follow_verified_text: body.follow_verified_text?.trim() || null,
+      max_follow_reminders: Math.max(1, Math.min(5, Number(body.max_follow_reminders || 2))),
+      capture_email: Boolean(body.capture_email),
+      capture_phone: Boolean(body.capture_phone),
+      capture_prompt: body.capture_prompt?.trim() || null,
+      capture_confirm_text: body.capture_confirm_text?.trim() || null,
+      skip_if_already_captured: body.skip_if_already_captured !== false,
+      send_email_delivery: Boolean(body.send_email_delivery),
+      email_subject: body.email_subject?.trim() || null,
+      email_body: body.email_body?.trim() || null,
+      ab_variant_b_dm: body.ab_variant_b_dm?.trim() || null,
+      ab_variant_b_cta_url: body.ab_variant_b_cta_url?.trim() || null,
+      ab_split_pct: Math.max(0, Math.min(100, Number(body.ab_split_pct ?? 50))),
+      nudge_enabled: Boolean(body.nudge_enabled),
+      nudge_delay_minutes: Math.max(5, Math.min(1380, Number(body.nudge_delay_minutes ?? 180))),
+      nudge_text: body.nudge_text?.trim() || null,
+      closed_dm_public_fallback: body.closed_dm_public_fallback?.trim() || null,
+      priority: Number(body.priority ?? 100),
+      is_active: body.is_active !== false,
+    };
+
+    let { data, error } = await supabaseAdmin
       .from('instagram_campaigns')
-      .insert({
-        workspace_id: workspaceId,
-        name,
-        playbook_id: body.playbook_id || null,
-        trigger_surface: triggerSurface,
-        media_id: body.media_id?.trim() || null,
-        post_id: body.post_id || null,
-        ad_id: body.ad_id?.trim() || null,
-        trigger_mode: body.trigger_mode || (keywords.length > 0 ? 'fuzzy' : 'any'),
-        keywords,
-        exclude_keywords: excludeKeywords,
-        ignore_sub_comments: Boolean(body.ignore_sub_comments),
-        ignore_tag_only_comments: Boolean(body.ignore_tag_only_comments),
-        dedup_user_post_hours: typeof body.dedup_user_post_hours === 'number' ? body.dedup_user_post_hours : 24,
-        starts_at: body.starts_at || null,
-        ends_at: body.ends_at || null,
-        max_total_sends: body.max_total_sends ? Number(body.max_total_sends) : null,
-        public_replies: publicReplies,
-        dm_opening_enabled: Boolean(body.dm_opening_enabled),
-        dm_opening_text: body.dm_opening_text?.trim() || null,
-        dm_opening_button_title: body.dm_opening_button_title?.trim() || 'Send it to me',
-        dm_message: String(body.dm_message || '').trim(),
-        dm_card_title: body.dm_card_title?.trim() || null,
-        dm_card_subtitle: body.dm_card_subtitle?.trim() || null,
-        dm_card_image_url: body.dm_card_image_url?.trim() || null,
-        dm_cta_title: body.dm_cta_title?.trim() || null,
-        dm_cta_url: body.dm_cta_url?.trim() || null,
-        dm_extra_bubbles: extraBubbles,
-        require_follow: Boolean(body.require_follow),
-        follow_ask_text: body.follow_ask_text?.trim() || null,
-        follow_verified_text: body.follow_verified_text?.trim() || null,
-        max_follow_reminders: Math.max(1, Math.min(5, Number(body.max_follow_reminders || 2))),
-        capture_email: Boolean(body.capture_email),
-        capture_phone: Boolean(body.capture_phone),
-        capture_prompt: body.capture_prompt?.trim() || null,
-        capture_confirm_text: body.capture_confirm_text?.trim() || null,
-        skip_if_already_captured: body.skip_if_already_captured !== false,
-        send_email_delivery: Boolean(body.send_email_delivery),
-        email_subject: body.email_subject?.trim() || null,
-        email_body: body.email_body?.trim() || null,
-        ab_variant_b_dm: body.ab_variant_b_dm?.trim() || null,
-        ab_variant_b_cta_url: body.ab_variant_b_cta_url?.trim() || null,
-        ab_split_pct: Math.max(0, Math.min(100, Number(body.ab_split_pct ?? 50))),
-        nudge_enabled: Boolean(body.nudge_enabled),
-        nudge_delay_minutes: Math.max(5, Math.min(1380, Number(body.nudge_delay_minutes ?? 180))),
-        nudge_text: body.nudge_text?.trim() || null,
-        closed_dm_public_fallback: body.closed_dm_public_fallback?.trim() || null,
-        priority: Number(body.priority ?? 100),
-        is_active: body.is_active !== false,
-      })
+      .insert(insertPayload)
       .select('*')
       .single();
+
+    if (error && (error.code === 'PGRST204' || error.code === '42703' || String(error.message || '').includes('humanize_opening'))) {
+      delete insertPayload.humanize_opening;
+      const retry = await supabaseAdmin
+        .from('instagram_campaigns')
+        .insert(insertPayload)
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('POST /api/instagram/campaigns DB error', { error: error.message });

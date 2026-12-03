@@ -1,16 +1,18 @@
 // ============================================================
 // SUBSCRIPTION MANAGEMENT — Database operations for billing
-// Handles order creation/tracking, subscription lifecycle,
+// Handles order creation/tracking, Cashfree AutoPay subscription
+// lifecycle, 7-day ₹99 trials, 3-day payment-retry grace periods,
 // plan activation, and webhook event deduplication.
 // ============================================================
 
-import { config } from '@/lib/config/schema';
 import { logger } from '@/lib/logger';
+import { cancelCashfreeSubscription } from './cashfree';
 import { clearPlanCache as clearPlansTableCache, type PlanId, type BillingCycle, type Currency } from './plans';
 import { clearPlanCache as clearEnforcementCache } from '@/lib/plan-enforcement';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
 
-
+export const PAST_DUE_GRACE_DAYS = 3;
 
 // ── Types ───────────────────────────────────────────────────────
 
@@ -56,9 +58,6 @@ export interface Subscription {
 
 // ── Payment Orders ──────────────────────────────────────────────
 
-/**
- * Create a payment order record in the database.
- */
 export async function createPaymentOrder(params: {
   workspaceId: string;
   userId: string;
@@ -69,6 +68,7 @@ export async function createPaymentOrder(params: {
   currency: Currency;
   idempotencyKey: string;
   paymentSessionId: string;
+  metadata?: Record<string, unknown>;
 }): Promise<PaymentOrder> {
   const { data, error } = await supabaseAdmin
     .from('payment_orders')
@@ -82,13 +82,13 @@ export async function createPaymentOrder(params: {
       currency: params.currency,
       idempotency_key: params.idempotencyKey,
       payment_session_id: params.paymentSessionId,
+      metadata: params.metadata || {},
       status: 'PENDING',
     })
     .select()
     .single();
 
   if (error) {
-    // If idempotency key conflict, return the existing order
     if (error.code === '23505' && error.message.includes('idempotency_key')) {
       logger.info('Idempotency hit — returning existing order', {
         idempotencyKey: params.idempotencyKey,
@@ -104,13 +104,9 @@ export async function createPaymentOrder(params: {
     throw new Error(`Failed to create payment order: ${error.message}`);
   }
 
-
   return data as PaymentOrder;
 }
 
-/**
- * Find an existing pending order with the same idempotency key.
- */
 export async function findOrderByIdempotencyKey(key: string): Promise<PaymentOrder | null> {
   const { data } = await supabaseAdmin
     .from('payment_orders')
@@ -121,9 +117,6 @@ export async function findOrderByIdempotencyKey(key: string): Promise<PaymentOrd
   return (data as PaymentOrder) || null;
 }
 
-/**
- * Find order by Cashfree order ID.
- */
 export async function findOrderByCfOrderId(cfOrderId: string): Promise<PaymentOrder | null> {
   const { data } = await supabaseAdmin
     .from('payment_orders')
@@ -135,15 +128,14 @@ export async function findOrderByCfOrderId(cfOrderId: string): Promise<PaymentOr
 }
 
 /**
- * Mark a payment order as PAID and activate the plan.
- * Uses row-level locking to prevent race conditions.
+ * Mark a payment order as PAID and activate the plan (or 7-day paid trial).
+ * Uses optimistic row-level locking to prevent race conditions.
  */
 export async function markOrderPaid(
   cfOrderId: string,
   cfPaymentId: string,
   paymentMethod?: string
 ): Promise<{ success: boolean; alreadyProcessed: boolean }> {
-  // Use RPC for atomic row-level lock
   const { data: order } = await supabaseAdmin
     .from('payment_orders')
     .select()
@@ -155,14 +147,25 @@ export async function markOrderPaid(
     return { success: false, alreadyProcessed: false };
   }
 
+  const orderMeta = (order.metadata && typeof order.metadata === 'object' ? order.metadata : {}) as Record<string, unknown>;
+  const isTrialOrder = orderMeta.is_trial === true;
+  const trialDays = typeof orderMeta.trial_days === 'number' && orderMeta.trial_days > 0 ? orderMeta.trial_days : 7;
+  const periodEnd = isTrialOrder
+    ? calculateDaysFromNow(trialDays)
+    : calculatePeriodEnd(order.billing_cycle as BillingCycle);
+  const cfSubId = typeof orderMeta.cf_subscription_id === 'string' && orderMeta.cf_subscription_id
+    ? orderMeta.cf_subscription_id
+    : cfPaymentId;
+
   if (order.status === 'PAID') {
     logger.info('Order already paid, guaranteeing workspace and subscription sync', { cfOrderId });
-    // Re-verify that the plan is active in both workspaces and subscriptions in case earlier attempt was interrupted
     try {
       await activateWorkspacePlan(
         order.workspace_id,
         order.plan_id,
-        order.billing_cycle
+        order.billing_cycle,
+        periodEnd,
+        isTrialOrder ? 'trialing' : 'active'
       );
     } catch (wsErr) {
       logger.error('Failed to activate workspace plan on already paid order', {
@@ -179,10 +182,11 @@ export async function markOrderPaid(
         billingCycle: order.billing_cycle as BillingCycle,
         amountPaise: order.amount_paise,
         currency: order.currency as Currency,
-        cfSubscriptionId: order.cf_payment_id || cfPaymentId,
+        cfSubscriptionId: cfSubId,
         status: 'active',
         currentPeriodStart: order.created_at || new Date().toISOString(),
-        currentPeriodEnd: calculatePeriodEnd(order.billing_cycle as BillingCycle),
+        currentPeriodEnd: periodEnd,
+        trialEnd: isTrialOrder ? periodEnd : undefined,
         paymentMethod: paymentMethod || order.payment_method || undefined,
       });
     } catch (subErr) {
@@ -200,7 +204,6 @@ export async function markOrderPaid(
     return { success: false, alreadyProcessed: false };
   }
 
-  // Update order status with optimistic lock and row-count verification
   const { data: updatedRows, error: updateError } = await supabaseAdmin
     .from('payment_orders')
     .update({
@@ -210,7 +213,7 @@ export async function markOrderPaid(
       updated_at: new Date().toISOString(),
     })
     .eq('cf_order_id', cfOrderId)
-    .eq('status', 'PENDING') // Optimistic lock — only update if still PENDING
+    .eq('status', 'PENDING')
     .select('id');
 
   if (updateError) {
@@ -218,17 +221,21 @@ export async function markOrderPaid(
     return { success: false, alreadyProcessed: false };
   }
 
-  // If 0 rows were updated, a concurrent request already transitioned the order from PENDING to PAID
   if (!updatedRows || updatedRows.length === 0) {
     logger.info('Order already transitioned by concurrent caller — skipping duplicate side effects', { cfOrderId });
     return { success: true, alreadyProcessed: true };
   }
 
-  // Activate workspace plan — retry up to 3 times with exponential backoff
   let planActivated = false;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      await activateWorkspacePlan(order.workspace_id, order.plan_id, order.billing_cycle);
+      await activateWorkspacePlan(
+        order.workspace_id,
+        order.plan_id,
+        order.billing_cycle,
+        periodEnd,
+        isTrialOrder ? 'trialing' : 'active'
+      );
       planActivated = true;
       break;
     } catch (wsErr) {
@@ -237,17 +244,17 @@ export async function markOrderPaid(
         workspaceId: order.workspace_id,
         planId: order.plan_id,
       });
-      if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 1000));
+      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1000));
     }
   }
   if (!planActivated) {
     logger.error('CRITICAL: Payment recorded but workspace plan NOT activated. Manual intervention required.', {
-      cfOrderId, workspaceId: order.workspace_id, planId: order.plan_id
+      cfOrderId,
+      workspaceId: order.workspace_id,
+      planId: order.plan_id,
     });
-    // Still continue — subscription upsert below provides a second path to recovery
   }
 
-  // Upsert subscription record — retry up to 3 times
   let subscriptionCreated = false;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -258,10 +265,11 @@ export async function markOrderPaid(
         billingCycle: order.billing_cycle as BillingCycle,
         amountPaise: order.amount_paise,
         currency: order.currency as Currency,
-        cfSubscriptionId: cfPaymentId,
+        cfSubscriptionId: cfSubId,
         status: 'active',
         currentPeriodStart: new Date().toISOString(),
-        currentPeriodEnd: calculatePeriodEnd(order.billing_cycle as BillingCycle),
+        currentPeriodEnd: periodEnd,
+        trialEnd: isTrialOrder ? periodEnd : undefined,
         paymentMethod: paymentMethod || order.payment_method || undefined,
       });
       subscriptionCreated = true;
@@ -271,21 +279,24 @@ export async function markOrderPaid(
         error: subErr instanceof Error ? subErr : new Error(String(subErr)),
         workspaceId: order.workspace_id,
       });
-      if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 1000));
+      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1000));
     }
   }
   if (!subscriptionCreated) {
     logger.error('CRITICAL: Payment recorded but subscription NOT created. Manual intervention required.', {
-      cfOrderId, workspaceId: order.workspace_id
+      cfOrderId,
+      workspaceId: order.workspace_id,
     });
   }
 
-  // Trigger referral conversion reward if the user was referred
-  try {
-    const { recordReferralConversion } = await import('@/lib/referrals/service');
-    await recordReferralConversion(order.user_id);
-  } catch (refErr) {
-    logger.warn('Failed to record referral conversion on payment', { error: refErr, userId: order.user_id });
+  // Only award full paid-conversion referral rewards on full recurring payments (never on ₹99/$1 7-day trials)
+  if (!isTrialOrder) {
+    try {
+      const { recordReferralConversion } = await import('@/lib/referrals/service');
+      await recordReferralConversion(order.user_id);
+    } catch (refErr) {
+      logger.warn('Failed to record referral conversion on payment', { error: refErr, userId: order.user_id });
+    }
   }
 
   logger.info('Payment order completed and plan activated', {
@@ -293,14 +304,22 @@ export async function markOrderPaid(
     cfPaymentId,
     workspaceId: order.workspace_id,
     planId: order.plan_id,
+    isTrialOrder,
   });
+
+  void trackServerFunnelEvent(
+    order.workspace_id,
+    isTrialOrder ? 'trial_99_started' : 'paid_autopay_activated',
+    {
+      planId: order.plan_id,
+      billingCycle: order.billing_cycle,
+      isTrial: isTrialOrder,
+    }
+  );
 
   return { success: true, alreadyProcessed: false };
 }
 
-/**
- * Mark a payment order as FAILED.
- */
 export async function markOrderFailed(cfOrderId: string): Promise<void> {
   await supabaseAdmin
     .from('payment_orders')
@@ -313,8 +332,8 @@ export async function markOrderFailed(cfOrderId: string): Promise<void> {
 }
 
 /**
- * Mark a payment order as REFUNDED, revert workspace entitlement if still active for that order,
- * and reverse any referral conversion rewards earned by the referrer.
+ * Mark a payment order as REFUNDED, revert workspace entitlement,
+ * and claw back any referral conversion rewards earned by the referrer.
  */
 export async function markOrderRefunded(
   cfOrderId: string
@@ -347,7 +366,6 @@ export async function markOrderRefunded(
     return { refunded: false, userId: order.user_id };
   }
 
-  // Immediately cancel/downgrade workspace subscription if active on this workspace
   try {
     await cancelSubscription(order.workspace_id, true);
   } catch (cancelErr) {
@@ -358,7 +376,6 @@ export async function markOrderRefunded(
     });
   }
 
-  // Reverse referral rewards issued for this user's conversion
   try {
     const { revokeReferralConversionOnRefund } = await import('@/lib/referrals/service');
     await revokeReferralConversionOnRefund(order.user_id, cfOrderId);
@@ -381,9 +398,6 @@ export async function markOrderRefunded(
 
 // ── Subscription Management ────────────────────────────────────
 
-/**
- * Create or update a subscription record for a workspace.
- */
 export async function upsertSubscription(params: {
   workspaceId: string;
   userId: string;
@@ -397,6 +411,7 @@ export async function upsertSubscription(params: {
   currentPeriodEnd?: string;
   trialEnd?: string;
   paymentMethod?: string;
+  metadata?: Record<string, unknown>;
 }): Promise<Subscription> {
   const { data, error } = await supabaseAdmin
     .from('subscriptions')
@@ -414,6 +429,7 @@ export async function upsertSubscription(params: {
         current_period_end: params.currentPeriodEnd || calculatePeriodEnd(params.billingCycle),
         trial_end: params.trialEnd || null,
         payment_method: params.paymentMethod || null,
+        ...(params.metadata ? { metadata: params.metadata } : {}),
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'workspace_id' }
@@ -425,13 +441,9 @@ export async function upsertSubscription(params: {
     throw new Error(`Failed to upsert subscription: ${error.message}`);
   }
 
-
   return data as Subscription;
 }
 
-/**
- * Get the current subscription for a workspace.
- */
 export async function getWorkspaceSubscription(workspaceId: string): Promise<Subscription | null> {
   const { data } = await supabaseAdmin
     .from('subscriptions')
@@ -442,13 +454,140 @@ export async function getWorkspaceSubscription(workspaceId: string): Promise<Sub
   return (data as Subscription) || null;
 }
 
+export async function findSubscriptionByCfId(cfSubscriptionId: string): Promise<Subscription | null> {
+  const { data } = await supabaseAdmin
+    .from('subscriptions')
+    .select()
+    .eq('cf_subscription_id', cfSubscriptionId)
+    .maybeSingle();
+
+  return (data as Subscription) || null;
+}
+
 /**
- * Cancel a subscription (mark cancel_at_period_end).
+ * Handle recurring AutoPay charge success (Day 8 post-trial or monthly/annual renewal).
+ */
+export async function handleSubscriptionRenewalPaid(params: {
+  cfSubscriptionId: string;
+  workspaceId?: string;
+  amountPaise?: number;
+  currency?: Currency;
+}): Promise<boolean> {
+  const sub =
+    (await findSubscriptionByCfId(params.cfSubscriptionId)) ||
+    (params.workspaceId ? await getWorkspaceSubscription(params.workspaceId) : null);
+
+  if (!sub) {
+    logger.warn('Subscription renewal webhook could not find local subscription', params);
+    return false;
+  }
+
+  const nextEnd = calculatePeriodEnd(sub.billing_cycle);
+  await activateWorkspacePlan(sub.workspace_id, sub.plan_id, sub.billing_cycle, nextEnd, 'active');
+
+  await upsertSubscription({
+    workspaceId: sub.workspace_id,
+    userId: sub.user_id,
+    planId: sub.plan_id,
+    billingCycle: sub.billing_cycle,
+    amountPaise: params.amountPaise ?? sub.amount_paise,
+    currency: params.currency ?? sub.currency,
+    cfSubscriptionId: params.cfSubscriptionId,
+    status: 'active',
+    currentPeriodStart: new Date().toISOString(),
+    currentPeriodEnd: nextEnd,
+    trialEnd: undefined,
+    paymentMethod: sub.payment_method || 'upi_autopay',
+    metadata: { ...(sub.metadata || {}), grace_period_ends_at: null },
+  });
+
+  try {
+    const { recordReferralConversion } = await import('@/lib/referrals/service');
+    await recordReferralConversion(sub.user_id);
+  } catch (refErr) {
+    logger.warn('Failed to record referral conversion on AutoPay renewal', { error: refErr, userId: sub.user_id });
+  }
+
+  void trackServerFunnelEvent(sub.workspace_id, 'paid_autopay_activated', {
+    planId: sub.plan_id,
+    billingCycle: sub.billing_cycle,
+    renewal: true,
+  });
+
+  return true;
+}
+
+/**
+ * Apply 3-day payment-retry grace period when a recurring AutoPay charge fails.
+ * Keeps workspace entitlements alive during the 3-day Cashfree bank retry window
+ * before expiring down to Starter ('spark').
+ */
+export async function markSubscriptionPastDueWithGrace(params: {
+  cfSubscriptionId: string;
+  workspaceId?: string;
+  reason?: string;
+}): Promise<void> {
+  const sub =
+    (await findSubscriptionByCfId(params.cfSubscriptionId)) ||
+    (params.workspaceId ? await getWorkspaceSubscription(params.workspaceId) : null);
+
+  if (!sub) return;
+
+  const graceEndsAt = calculateDaysFromNow(PAST_DUE_GRACE_DAYS);
+
+  await supabaseAdmin
+    .from('subscriptions')
+    .update({
+      status: 'past_due',
+      current_period_end: graceEndsAt,
+      metadata: {
+        ...(sub.metadata || {}),
+        grace_period_ends_at: graceEndsAt,
+        last_payment_failure: params.reason || 'AutoPay debit failed — retrying within 3-day grace window',
+      },
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', sub.id);
+
+  // Preserve active service during the 3-day retry window; auto-expires via plan_expires_at if all retries fail
+  await supabaseAdmin
+    .from('workspaces')
+    .update({
+      plan_status: 'active',
+      plan_expires_at: graceEndsAt,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', sub.workspace_id);
+
+  clearEnforcementCache(sub.workspace_id);
+  logger.warn('Subscription entered 3-day retry grace period', {
+    workspaceId: sub.workspace_id,
+    cfSubscriptionId: params.cfSubscriptionId,
+    graceEndsAt,
+  });
+}
+
+/**
+ * Cancel a subscription (1-click self-serve cancel).
+ * Also revokes any active Cashfree UPI AutoPay / e-mandate so the customer is never charged again.
  */
 export async function cancelSubscription(
   workspaceId: string,
   immediate: boolean = false
 ): Promise<void> {
+  const existingSub = await getWorkspaceSubscription(workspaceId).catch(() => null);
+  if (existingSub?.cf_subscription_id && existingSub.cf_subscription_id.startsWith('sub_')) {
+    try {
+      await cancelCashfreeSubscription(existingSub.cf_subscription_id);
+    } catch (cfErr) {
+      logger.warn('Non-fatal: Cashfree remote subscription cancel skipped or already cancelled', {
+        workspaceId,
+        cfSubscriptionId: existingSub.cf_subscription_id,
+        error: cfErr instanceof Error ? cfErr.message : String(cfErr),
+      });
+    }
+  }
+
   if (immediate) {
     await supabaseAdmin
       .from('subscriptions')
@@ -459,7 +598,6 @@ export async function cancelSubscription(
       })
       .eq('workspace_id', workspaceId);
 
-    // Downgrade workspace to Spark immediately
     await supabaseAdmin
       .from('workspaces')
       .update({
@@ -470,7 +608,6 @@ export async function cancelSubscription(
       })
       .eq('id', workspaceId);
   } else {
-    // Cancel at end of billing period
     await supabaseAdmin
       .from('subscriptions')
       .update({
@@ -488,33 +625,31 @@ export async function cancelSubscription(
 
 // ── Plan Activation ─────────────────────────────────────────────
 
-/**
- * Activate a plan on a workspace after successful payment.
- */
 export async function activateWorkspacePlan(
   workspaceId: string,
   planId: string,
-  billingCycle: string
+  billingCycle: string,
+  overrideExpiresAt?: string,
+  planStatus: 'active' | 'trialing' = 'active'
 ): Promise<void> {
-  const periodEnd = calculatePeriodEnd(billingCycle as BillingCycle);
+  const periodEnd = overrideExpiresAt || calculatePeriodEnd(billingCycle as BillingCycle);
 
   let { error } = await supabaseAdmin
     .from('workspaces')
     .update({
       plan: planId,
-      plan_status: 'active',
+      plan_status: planStatus,
       plan_expires_at: periodEnd,
       updated_at: new Date().toISOString(),
     })
     .eq('id', workspaceId);
 
-  // If column updated_at doesn't exist, retry without it
   if (error && (error.message.includes('updated_at') || error.code === '42703')) {
     const retry = await supabaseAdmin
       .from('workspaces')
       .update({
         plan: planId,
-        plan_status: 'active',
+        plan_status: planStatus,
         plan_expires_at: periodEnd,
       })
       .eq('id', workspaceId);
@@ -532,15 +667,11 @@ export async function activateWorkspacePlan(
 
   clearEnforcementCache(workspaceId);
   clearPlansTableCache(planId);
-  logger.info('Workspace plan activated', { workspaceId, planId, billingCycle, expiresAt: periodEnd });
+  logger.info('Workspace plan activated', { workspaceId, planId, billingCycle, planStatus, expiresAt: periodEnd });
 }
 
 // ── Webhook Event Deduplication ─────────────────────────────────
 
-/**
- * Record a webhook event for idempotency.
- * Returns false if the event was already processed (duplicate).
- */
 export async function recordWebhookEvent(
   cfPaymentId: string,
   orderId: string,
@@ -558,7 +689,6 @@ export async function recordWebhookEvent(
     });
 
   if (error) {
-    // Unique constraint violation = already processed
     if (error.code === '23505') {
       logger.info('Duplicate webhook event, skipping', { cfPaymentId, eventType });
       return false;
@@ -572,6 +702,10 @@ export async function recordWebhookEvent(
 
 // ── Helpers ─────────────────────────────────────────────────────
 
+export function calculateDaysFromNow(days: number): string {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
 export function calculatePeriodEnd(billingCycle: BillingCycle): string {
   const now = new Date();
   if (billingCycle === 'annual') {
@@ -582,9 +716,6 @@ export function calculatePeriodEnd(billingCycle: BillingCycle): string {
   return now.toISOString();
 }
 
-/**
- * Get pending orders older than a threshold (for reconciliation cron).
- */
 export async function getPendingStaleOrders(
   olderThanMinutes: number = 10
 ): Promise<PaymentOrder[]> {

@@ -42,6 +42,13 @@ interface RevenueMetrics {
   activeSubscriptions: number;
   mrr: number;
   revenueByPlan: Array<{ planId: string; totalPaise: number; orderCount: number }>;
+  fyLabel?: string;
+  fyRevenuePaise?: number;
+  fyRevenueInr?: number;
+  gstThresholdInr?: number;
+  gstAlertThresholdInr?: number;
+  gstReadinessAlert?: boolean;
+  gstEnabled?: boolean;
 }
 
 const statusColors: Record<string, string> = {
@@ -293,6 +300,69 @@ export default function PaymentsPage() {
             </Card>
           </MotionBox>
         </div>
+      )}
+
+      {/* Indian FY Turnover & GST Readiness Monitor */}
+      {!metricsLoading && metrics && (
+        <MotionBox variant="fade" delay={0.22}>
+          <Card
+            className={cn(
+              'border',
+              metrics.gstReadinessAlert
+                ? 'border-amber-500/60 bg-amber-50/70 dark:bg-amber-950/30'
+                : 'border-border/80'
+            )}
+          >
+            <CardContent className="pt-5 pb-5 space-y-3">
+              <Flex between className="flex-col sm:flex-row sm:items-center gap-2">
+                <Box>
+                  <Flex align="center" gap={2}>
+                    <AlertTriangle
+                      className={cn(
+                        'h-4 w-4',
+                        metrics.gstReadinessAlert ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'
+                      )}
+                    />
+                    <Text size="sm" weight="bold" color="foreground">
+                      {metrics.fyLabel || 'Current FY'} Turnover &amp; GST Readiness Monitor (₹20,00,000 Threshold)
+                    </Text>
+                    <Badge variant={metrics.gstEnabled ? 'default' : 'outline'} className="text-[11px]">
+                      {metrics.gstEnabled ? 'GST Active' : 'Non-GST Exempt Mode'}
+                    </Badge>
+                  </Flex>
+                  <Text size="xs" color="muted" className="mt-1">
+                    {metrics.gstReadinessAlert
+                      ? 'ACTION REQUIRED: Cumulative FY INR turnover has crossed ₹16,00,000. Initiate GST REG-01 filing and prepare GST_ENABLED=true before hitting ₹20,00,000.'
+                      : 'Invoices are issued as Commercial Invoices / Bills of Supply (0% GST) until cumulative FY aggregate turnover reaches ₹16,00,000 alert / ₹20,00,000 statutory threshold.'}
+                  </Text>
+                </Box>
+                <Box className="text-left sm:text-right shrink-0">
+                  <Text size="lg" weight="bold" color="foreground" className="tabular-nums">
+                    ₹{(metrics.fyRevenueInr ?? 0).toLocaleString('en-IN')} / ₹
+                    {(metrics.gstThresholdInr ?? 2_000_000).toLocaleString('en-IN')}
+                  </Text>
+                  <Text size="xs" color="muted">
+                    Alert triggers at ₹{(metrics.gstAlertThresholdInr ?? 1_600_000).toLocaleString('en-IN')} (80%)
+                  </Text>
+                </Box>
+              </Flex>
+              <div className="h-2.5 w-full rounded-full bg-muted overflow-hidden">
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-all',
+                    metrics.gstReadinessAlert ? 'bg-amber-500' : 'bg-emerald-500'
+                  )}
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(((metrics.fyRevenueInr ?? 0) / (metrics.gstThresholdInr ?? 2_000_000)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </MotionBox>
       )}
 
       {/* Filters */}

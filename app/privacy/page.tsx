@@ -23,7 +23,9 @@ import {
   CheckCircle2,
   ExternalLink,
   ShieldAlert,
+  Scale,
 } from 'lucide-react';
+import { LEGAL_CIN_DISPLAY, LEGAL_ENTITY_DUAL, LEGAL_REGISTERED_OFFICE, GST_EXEMPTION_NOTE } from '@/lib/config/legal';
 
 export default function PrivacyPolicyPage() {
   const tableOfContents = [
@@ -41,8 +43,9 @@ export default function PrivacyPolicyPage() {
     { id: 'section-12', title: '12. International Transfers' },
     { id: 'section-13', title: '13. Children’s Privacy' },
     { id: 'section-14', title: '14. Cookies & Tracking' },
-    { id: 'section-15', title: '15. Policy Changes & Notice' },
-    { id: 'section-16', title: '16. Grievance Officer & Contact' },
+    { id: 'section-15', title: '15. Public Authority Requests' },
+    { id: 'section-16', title: '16. Policy Changes & Notice' },
+    { id: 'section-17', title: '17. Grievance Officer & Contact' },
   ];
 
   return (
@@ -62,7 +65,7 @@ export default function PrivacyPolicyPage() {
           </Link>
           <div className="text-xs text-white/50 hidden sm:flex items-center gap-2">
             <span>Operating Entity:</span>
-            <span className="text-white font-medium">Pixenox Solutions</span>
+            <span className="text-white font-medium">{LEGAL_ENTITY_DUAL}</span>
           </div>
         </div>
       </nav>
@@ -85,13 +88,14 @@ export default function PrivacyPolicyPage() {
               </span>
             </h1>
             <p className="text-sm text-white/60 leading-relaxed">
-              Effective Date: October 31, 2026. This comprehensive Privacy Policy sets out how Pixenox Solutions collects,
+              Effective Date: December 2, 2026. This comprehensive Privacy Policy sets out how {LEGAL_ENTITY_DUAL} collects,
               uses, secures, retains, and deletes personal and connected platform data across Unool.
             </p>
 
             <div className="mt-6 p-4 rounded-xl bg-white/[0.03] border border-white/10 text-xs text-white/70 space-y-2">
-              <p className="font-semibold text-white/90">Entity Coordinates</p>
-              <p>Pixenox Solutions</p>
+              <p className="font-semibold text-white/90">Corporate Coordinates</p>
+              <p className="font-medium text-white/90">{LEGAL_ENTITY_DUAL}</p>
+              <p className="text-white/50">{LEGAL_CIN_DISPLAY}</p>
               <p className="text-white/50">
                 Official Corporate Portal:{' '}
                 <a
@@ -105,7 +109,7 @@ export default function PrivacyPolicyPage() {
               </p>
               <p className="text-white/50">Platform: Unool (https://unool.co)</p>
               <p className="text-white/50">Privacy Desk: support@unool.co / connect@pixenox.com</p>
-              <p className="text-white/50">Location: Prathipadu, Kakinada District, Andhra Pradesh, India</p>
+              <p className="text-white/50">Registered Office: {LEGAL_REGISTERED_OFFICE}</p>
             </div>
 
             {/* Quick jump menu */}
@@ -136,9 +140,10 @@ export default function PrivacyPolicyPage() {
             </div>
             <div className="text-sm text-white/70 leading-relaxed space-y-3">
               <p>
-                Pixenox Solutions (&ldquo;Pixenox&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;, or &ldquo;our&rdquo;)
-                operates the Unool platform (<strong>unool.co</strong> and its related web applications, API endpoints,
-                and subdomains). Our primary corporate portal is located at{' '}
+                {LEGAL_ENTITY_DUAL} (&ldquo;Pixenox&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;, or &ldquo;our&rdquo;),
+                incorporated under the Companies Act, 2013 ({LEGAL_CIN_DISPLAY}), operates the Unool platform (
+                <strong>unool.co</strong> and its related web applications, API endpoints, and subdomains). Our primary
+                corporate portal is located at{' '}
                 <a
                   href="https://www.pixenox.com"
                   target="_blank"
@@ -147,19 +152,19 @@ export default function PrivacyPolicyPage() {
                 >
                   www.pixenox.com
                 </a>
-                , with our registered operational office situated in Prathipadu, Kakinada District, Andhra Pradesh, India.
+                , with our registered operational office situated in {LEGAL_REGISTERED_OFFICE}.
               </p>
               <p>
                 <strong>Data Controller (Data Fiduciary):</strong> For personal data we collect and process to maintain
-                your Unool user account, manage subscriptions, process card payments, deliver security logs, and administer
-                workspace access, Pixenox Solutions acts as the Data Controller (and Data Fiduciary under the Digital
-                Personal Data Protection Act, 2023 of India).
+                your Unool user account, manage subscriptions, process payments, deliver security logs, and administer
+                workspace access, Pixenox Solutions Private Limited acts as the Data Controller (and Data Fiduciary under
+                the Digital Personal Data Protection Act, 2023 of India).
               </p>
               <p>
                 <strong>Data Processor:</strong> For audience personal data that you direct us to process on your behalf
                 through connected social channels (such as comments, direct message threads, and public mentions on your
-                Instagram, Threads, or LinkedIn accounts), you act as the Data Controller, and Pixenox Solutions acts strictly
-                as your Data Processor.
+                Instagram, Threads, or Facebook accounts), you act as the Data Controller, and Pixenox Solutions Private
+                Limited acts strictly as your Data Processor.
               </p>
             </div>
           </section>
@@ -478,7 +483,9 @@ export default function PrivacyPolicyPage() {
                 We use collected information solely to provide and secure the Unool service: authenticating logins,
                 hosting your public portfolio pages at <code>yourname.unool.co</code>, drafting and adapting content across
                 network limits, scheduling and publishing posts you explicitly approve, executing comment/DM automations you configure,
-                generating analytics, issuing tax invoices, providing customer support, preventing platform abuse, and fulfilling legal duties.
+                generating analytics, issuing Commercial Invoices / Bills of Supply (with 0% GST collected while exempt below the
+                ₹20,00,000 FY threshold under Notification No. 10/2017–Integrated Tax, or statutory GST Tax Invoices once registered),
+                providing customer support, preventing platform abuse, and fulfilling legal duties.
               </p>
               <div className="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
                 <p className="font-semibold text-white/90">Strict Guarantees &amp; Prohibitions:</p>
@@ -545,7 +552,7 @@ export default function PrivacyPolicyPage() {
                 <tbody className="divide-y divide-white/5 text-white/60">
                   <tr>
                     <td className="py-2.5 pr-4 font-medium text-white/90">Cashfree Payments</td>
-                    <td className="py-2.5 px-4">Payment gateway processing, recurring subscription billing, and tax invoice generation.</td>
+                    <td className="py-2.5 px-4">Payment gateway processing, UPI AutoPay / card mandates, recurring subscription billing, and Commercial Invoice / Bill of Supply generation.</td>
                     <td className="py-2.5 pl-4">India</td>
                   </tr>
                   <tr>
@@ -618,8 +625,8 @@ export default function PrivacyPolicyPage() {
                     <td className="py-3 pl-4">Retained only for your plan&apos;s active window (e.g., 30 to 90 days). Out-of-window metrics are permanently purged by scheduled cleanup tasks.</td>
                   </tr>
                   <tr>
-                    <td className="py-3 pr-4 font-medium text-white/90">Tax &amp; Financial Invoices</td>
-                    <td className="py-3 pl-4">Retained for 7 years as mandated under Indian statutory financial and taxation compliance requirements.</td>
+                    <td className="py-3 pr-4 font-medium text-white/90">Commercial Invoices &amp; Financial Records</td>
+                    <td className="py-3 pl-4">Retained for 7 years as mandated under the Companies Act, 2013 and Indian statutory financial compliance requirements ({GST_EXEMPTION_NOTE}).</td>
                   </tr>
                   <tr>
                     <td className="py-3 pr-4 font-medium text-white/90">Encrypted System Backups</td>
@@ -692,7 +699,7 @@ export default function PrivacyPolicyPage() {
                 <li><strong>Encryption in Transit:</strong> All communication between user browsers, Unool application servers, and external APIs is strictly enforced via Transport Layer Security (TLS 1.3).</li>
                 <li><strong>Encryption at Rest:</strong> Database records and sensitive OAuth tokens are encrypted at rest using AES-256-GCM symmetric authenticated encryption.</li>
                 <li><strong>Access Governance:</strong> Production environment access is strictly restricted to designated engineering personnel via multi-factor authentication (MFA) and least-privilege role-based access controls.</li>
-                <li><strong>Breach Notification Commitment:</strong> In the event of a verified security incident affecting personal data, Pixenox Solutions will notify impacted users and statutory authorities promptly in accordance with applicable laws.</li>
+                <li><strong>Breach Notification Commitment:</strong> In the event of a verified security incident affecting personal data, {LEGAL_ENTITY_DUAL} will notify impacted users and statutory authorities promptly in accordance with applicable laws.</li>
               </ul>
               <p className="text-xs text-white/50">
                 Security vulnerability disclosures may be submitted directly to <a href="mailto:connect@pixenox.com" className="text-[#C84B31] hover:underline">connect@pixenox.com</a>.
@@ -746,7 +753,7 @@ export default function PrivacyPolicyPage() {
               <p>
                 If you interact with social media accounts operated by our customers (for instance, by commenting on a customer&apos;s
                 Instagram post or sending a direct message), the customer is the Data Controller responsible for that information,
-                and Pixenox Solutions processes the data solely on the customer&apos;s instructions to facilitate comment moderation,
+                and {LEGAL_ENTITY_DUAL} processes the data solely on the customer&apos;s instructions to facilitate comment moderation,
                 inbox management, or automated concierge replies.
               </p>
               <p>
@@ -797,11 +804,40 @@ export default function PrivacyPolicyPage() {
             </p>
           </section>
 
-          {/* Section 15 */}
+          {/* Section 15 — Public Authority & Law Enforcement Request Protocol */}
           <section id="section-15" className="p-8 rounded-3xl bg-white/[0.02] border border-white/10 space-y-4">
             <div className="flex items-center gap-3">
+              <Scale className="w-6 h-6 text-[#C84B31]" />
+              <h2 className="text-xl font-bold text-white/95">15. Public Authority &amp; Law Enforcement Request Protocol</h2>
+            </div>
+            <div className="text-sm text-white/70 leading-relaxed space-y-3">
+              <p>
+                {LEGAL_ENTITY_DUAL} does not voluntarily disclose user or connected-platform data to government agencies or
+                third parties. Whenever a public authority, court, or law enforcement agency submits a request for user or
+                platform data, we apply our strict four-step protocol:
+              </p>
+              <ul className="list-disc list-inside space-y-2 text-xs text-white/60">
+                <li>
+                  <strong>1. Legality &amp; Jurisdiction Review:</strong> Every demand is reviewed by legal counsel to verify valid statutory authority, authentic judicial or statutory process (such as a binding order under BNSS/CrPC or IT Act Section 69A/91), and proper jurisdiction before any record is accessed.
+                </li>
+                <li>
+                  <strong>2. Challenge Overbroad or Unlawful Requests:</strong> We reject or legally challenge any request that lacks valid authority, is vague or overbroad, is extra-jurisdictional, or conflicts with the Digital Personal Data Protection Act, 2023 or applicable platform developer policies.
+                </li>
+                <li>
+                  <strong>3. Strict Data Minimization:</strong> Where disclosure is legally compelled after legal review, we disclose only the exact minimum records expressly required by the valid order — never bulk workspace exports or unrequested OAuth credentials.
+                </li>
+                <li>
+                  <strong>4. Documentation &amp; User Notification:</strong> Every request, legal assessment, and disclosure scope is logged in an immutable compliance register, and we notify the affected account owner prior to disclosure unless expressly prohibited by law or court gag order.
+                </li>
+              </ul>
+            </div>
+          </section>
+
+          {/* Section 16 */}
+          <section id="section-16" className="p-8 rounded-3xl bg-white/[0.02] border border-white/10 space-y-4">
+            <div className="flex items-center gap-3">
               <RefreshCw className="w-6 h-6 text-[#C84B31]" />
-              <h2 className="text-xl font-bold text-white/95">15. Changes to This Privacy Policy</h2>
+              <h2 className="text-xl font-bold text-white/95">16. Changes to This Privacy Policy</h2>
             </div>
             <p className="text-sm text-white/70 leading-relaxed">
               We may update this Privacy Policy periodically to reflect evolving legal requirements or platform features. When changes are made,
@@ -810,18 +846,19 @@ export default function PrivacyPolicyPage() {
             </p>
           </section>
 
-          {/* Section 16 */}
-          <section id="section-16" className="p-8 rounded-3xl bg-white/[0.02] border border-white/10 space-y-4">
+          {/* Section 17 */}
+          <section id="section-17" className="p-8 rounded-3xl bg-white/[0.02] border border-white/10 space-y-4">
             <div className="flex items-center gap-3">
               <Headphones className="w-6 h-6 text-[#C84B31]" />
-              <h2 className="text-xl font-bold text-white/95">16. Contact &amp; Grievance Officer</h2>
+              <h2 className="text-xl font-bold text-white/95">17. Contact &amp; Grievance Officer</h2>
             </div>
             <div className="text-sm text-white/70 leading-relaxed space-y-3">
               <p>
                 In accordance with the Information Technology Act, 2000, the Consumer Protection (E-Commerce) Rules, 2020, and the Digital Personal Data Protection Act, 2023, our appointed Data Protection and Grievance Officer details are:
               </p>
               <div className="p-5 rounded-2xl bg-white/[0.03] border border-white/10 text-xs text-white/80 space-y-2">
-                <p><strong>Operating Entity:</strong> Pixenox Solutions</p>
+                <p><strong>Operating Entity:</strong> {LEGAL_ENTITY_DUAL}</p>
+                <p><strong>CIN Reference:</strong> {LEGAL_CIN_DISPLAY}</p>
                 <p><strong>Designation:</strong> Data Protection &amp; Grievance Officer</p>
                 <p>
                   <strong>Email:</strong>{' '}
@@ -834,7 +871,7 @@ export default function PrivacyPolicyPage() {
                   </a>
                 </p>
                 <p><strong>Corporate Portal:</strong> <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer" className="text-[#C84B31] hover:underline">www.pixenox.com</a></p>
-                <p><strong>Operational Address:</strong> Prathipadu, Kakinada District, Andhra Pradesh, India</p>
+                <p><strong>Registered Address:</strong> {LEGAL_REGISTERED_OFFICE}</p>
                 <p><strong>Response SLA:</strong> Acknowledgment within 48 hours; resolution within 15 working days.</p>
               </div>
             </div>

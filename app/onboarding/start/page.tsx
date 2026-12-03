@@ -43,7 +43,7 @@ export default function OnboardingStartPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           role: selected,
-          ...(savedTemplate ? { theme: { template: savedTemplate } } : {}),
+          theme: { template: savedTemplate || 'lone' },
         }),
       });
     } catch {

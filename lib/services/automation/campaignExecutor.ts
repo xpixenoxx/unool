@@ -2,6 +2,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { logger } from '@/lib/logger';
 import {
   InstagramCommentAutomation,
+  sanitizeOutboundLinks,
   type MessagingUserProfile,
 } from '@/lib/services/InstagramCommentAutomation';
 import { classifyMetaError } from '@/lib/services/automation/metaErrors';
@@ -11,6 +12,11 @@ import {
   selectAbVariant,
   type InstagramCampaign,
 } from '@/lib/services/automation/campaignMatcher';
+import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
+import { detectMessageLanguageHint } from '@/lib/services/automation/aiReplyQuality';
+import { GroqProvider } from '@/lib/ai/providers/GroqProvider';
+import { config } from '@/lib/config/schema';
+import { z } from 'zod';
 import { upsertWorkspaceContact, type LeadCaptureState } from '@/lib/services/automation/leadCapture';
 import { createTrackedLink } from '@/lib/services/automation/trackedLinks';
 import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
@@ -85,6 +91,106 @@ async function claimUniqueCoupon(
     });
   }
   return null;
+}
+
+const humanizedOpeningSchema = z.object({
+  publicReply: z.string().min(4).max(220),
+  dmOpener: z.string().min(4).max(260),
+});
+
+const BANNED_ROBOTIC_PHRASES = /\b(check\s+(?:your\s+)?dms?|dm\s+sent|link\s+sent|thanks\s+for\s+reaching\s+out)\b/i;
+
+/**
+ * Anti-"Check DM 🚀" Human Starter Generator (`humanize_opening`).
+ * Wraps 100% deterministic campaign links & atomic coupons inside a unique,
+ * commenter-specific, thread-entropy-checked human public reply (with a threadHook
+ * question) and a natural conversational Turn-1 DM opener.
+ */
+export async function generateHumanizedCampaignOpening(params: {
+  workspaceId: string;
+  mediaId?: string | null;
+  campaignName: string;
+  brandUsername: string;
+  commenterUsername?: string;
+  inboundText: string;
+  baseDmBody: string;
+  recentThreadReplies: string[];
+}): Promise<{ publicReply: string | null; dmLeadIn: string | null }> {
+  const apiKey = config.GROQ_API_KEY || process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    return { publicReply: null, dmLeadIn: null };
+  }
+
+  try {
+    const recent =
+      params.recentThreadReplies.length > 0
+        ? params.recentThreadReplies
+        : await lexicalEntropyGuard.getRecentReplies(params.workspaceId, 25, params.mediaId || undefined);
+
+    const languageHint = detectMessageLanguageHint(params.inboundText);
+    const groq = new GroqProvider(apiKey, 'openai/gpt-oss-20b');
+
+    const prompt = `You write natural, human-sounding Instagram replies for ${params.brandUsername} (campaign: "${params.campaignName}").
+Commenter: ${params.commenterUsername ? `@${params.commenterUsername}` : 'a follower'}
+Their exact comment/message: "${params.inboundText.slice(0, 240)}"
+Core offer context: "${params.baseDmBody.slice(0, 220)}"
+${languageHint ? `Language mirror: ${languageHint}` : ''}
+Recent replies on this thread (NEVER repeat their first 2 words or phrasing):
+${recent.slice(-8).map((r, idx) => `${idx + 1}. "${r}"`).join('\n') || '(none yet)'}
+
+STRICT RULES:
+1. NEVER write "Check DM", "Check your DMs", "Sent!", "Link sent", "DM sent", "Hey!", "Great!", or "Thanks for reaching out".
+2. publicReply (max 24 words): Reference what they wrote or asked, mention casually that you dropped the details in their inbox, and END with a short, natural 4–8 word conversational question (thread hook) so they reply back in the comments. Max 1 emoji.
+3. dmOpener (1 short sentence, max 22 words): A warm, human conversational opening line acknowledging their comment BEFORE we append the exact resource link below it. Do NOT invent any URLs, prices, or promo codes.
+
+Return ONLY valid JSON:
+{"publicReply": "...", "dmOpener": "..."}`;
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timeoutHandle = setTimeout(() => resolve(null), 3500);
+    });
+
+    const genResult = await Promise.race([
+      groq.generateObject(prompt, humanizedOpeningSchema, {
+        model: 'openai/gpt-oss-20b',
+        temperature: 0.78,
+        maxTokens: 2000,
+      }),
+      timeoutPromise,
+    ]).finally(() => {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    });
+
+    if (!genResult || !genResult.ok) {
+      return { publicReply: null, dmLeadIn: null };
+    }
+
+    const rawPub = sanitizeOutboundLinks(genResult.value.publicReply.trim(), []);
+    const rawDmLead = sanitizeOutboundLinks(genResult.value.dmOpener.trim(), []);
+
+    const pubValid =
+      rawPub.length >= 8 &&
+      !BANNED_ROBOTIC_PHRASES.test(rawPub) &&
+      !lexicalEntropyGuard.isTooSimilar(rawPub, recent);
+
+    if (pubValid) {
+      lexicalEntropyGuard.recordReply(params.workspaceId, rawPub, params.mediaId || undefined);
+    }
+
+    const dmValid = rawDmLead.length >= 6 && !BANNED_ROBOTIC_PHRASES.test(rawDmLead);
+
+    return {
+      publicReply: pubValid ? rawPub : null,
+      dmLeadIn: dmValid ? rawDmLead : null,
+    };
+  } catch (err) {
+    logger.debug('generateHumanizedCampaignOpening fallback triggered', {
+      workspaceId: params.workspaceId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { publicReply: null, dmLeadIn: null };
+  }
 }
 
 /**
@@ -250,12 +356,31 @@ export async function executeMatchedCampaign(
     : { shortUrl: '', code: null };
 
   const cleanBrand = brandUsername.startsWith('@') ? brandUsername : `@${brandUsername}`;
-  const finalDmMessage = interpolateTemplate(rawDmTemplate, {
+  const baseDmMessage = interpolateTemplate(rawDmTemplate, {
     username: resolvedUsername ? `@${resolvedUsername}` : 'there',
     brand: cleanBrand,
     link: tracked.shortUrl || rawCtaUrl || '',
     coupon: couponCode || '',
   });
+
+  // Anti-"Check DM 🚀" Human Starter Mode (default ON unless explicitly set false)
+  const shouldHumanize = campaign.humanize_opening !== false;
+  const humanized = shouldHumanize
+    ? await generateHumanizedCampaignOpening({
+        workspaceId,
+        mediaId,
+        campaignName: campaign.name,
+        brandUsername: cleanBrand,
+        commenterUsername: resolvedUsername,
+        inboundText,
+        baseDmBody: baseDmMessage,
+        recentThreadReplies: recentPublicReplies,
+      })
+    : { publicReply: null, dmLeadIn: null };
+
+  const finalDmMessage = humanized.dmLeadIn
+    ? `${humanized.dmLeadIn}\n\n${baseDmMessage}`
+    : baseDmMessage;
 
   const finalDmWithLink =
     tracked.shortUrl && !finalDmMessage.includes(tracked.shortUrl) && !campaign.dm_card_title
@@ -268,13 +393,16 @@ export async function executeMatchedCampaign(
 
   // ── COMMENT / LIVE COMMENT EXECUTION PATH ─────────────────────────────────
   if (!isDmSurface) {
-    // Post rotating public reply if configured
-    const chosenPublic = pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
+    // Post humanized thread-entropy public reply (falling back to rotating public reply)
+    const chosenPublic =
+      humanized.publicReply || pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
     if (chosenPublic && surface === 'comment') {
-      const formattedPublic = interpolateTemplate(chosenPublic, {
-        username: resolvedUsername ? `@${resolvedUsername}` : 'there',
-        brand: cleanBrand,
-      });
+      const formattedPublic = humanized.publicReply
+        ? chosenPublic
+        : interpolateTemplate(chosenPublic, {
+            username: resolvedUsername ? `@${resolvedUsername}` : 'there',
+            brand: cleanBrand,
+          });
       const pubRes = await automation.postPublicReply(
         accessToken,
         mediaId || '',

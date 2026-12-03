@@ -4,6 +4,12 @@ import Link from 'next/link';
 import { motion, useScroll } from 'framer-motion';
 import { ArrowLeft, Zap, Shield, Mail, Globe, CheckCircle2 } from 'lucide-react';
 import { useRef } from 'react';
+import {
+  LEGAL_CIN_DISPLAY,
+  LEGAL_ENTITY_DUAL,
+  LEGAL_REGISTERED_OFFICE,
+  GST_EXEMPTION_NOTE,
+} from '@/lib/config/legal';
 
 export default function ShippingPolicyPage() {
   const containerRef = useRef(null);
@@ -14,19 +20,19 @@ export default function ShippingPolicyPage() {
       id: 'digital',
       icon: Zap,
       title: 'Digital SaaS Delivery — Instant Access',
-      content: 'Unool is an entirely cloud-hosted Software-as-a-Service (SaaS) platform owned and operated by Pixenox Solutions. We do not sell or ship physical merchandise. All services, account upgrades, and premium features are delivered digitally and instantly upon successful payment verification.'
+      content: `Unool is an entirely cloud-hosted Software-as-a-Service (SaaS) platform owned and operated by ${LEGAL_ENTITY_DUAL}. We do not sell or ship physical merchandise. All services, account upgrades, and premium features are delivered digitally and instantly upon successful payment verification.`
     },
     {
       id: 'timeline',
       icon: CheckCircle2,
       title: 'Delivery Timelines',
-      content: 'Access to your upgraded Unool Pro features (such as increased monthly posts, connected social profiles, customized themes, and advanced analytics) takes effect immediately—typically within 5 to 30 seconds of completing payment through Cashfree.'
+      content: 'Access to your upgraded Unool Growth or Agency plan (and any activated metered X add-on or 7-day trial) takes effect immediately—typically within 5 to 30 seconds of completing payment through Cashfree.'
     },
     {
       id: 'confirmation',
       icon: Mail,
-      title: 'Electronic Receipts & Invoices',
-      content: 'An electronic confirmation and formal tax invoice receipt containing your payment ID, plan details, and subscription terms will be sent automatically to your registered account email address immediately upon transaction success.'
+      title: 'Electronic Receipts & Commercial Invoices',
+      content: `An electronic confirmation and Commercial Invoice / Bill of Supply receipt containing your payment ID, plan details, and subscription terms is sent automatically to your registered email address upon transaction success. ${GST_EXEMPTION_NOTE}`
     },
     {
       id: 'charges',
@@ -52,7 +58,7 @@ export default function ShippingPolicyPage() {
             <span className="font-bold tracking-tight">Back to Unool</span>
           </Link>
           <div className="text-xs text-white/40 hidden sm:block">
-            Operated by <span className="text-white/80 font-medium">Pixenox Solutions</span>
+            Operated by <span className="text-white/80 font-medium">{LEGAL_ENTITY_DUAL}</span>
           </div>
         </div>
       </nav>
@@ -62,7 +68,7 @@ export default function ShippingPolicyPage() {
         <div className="lg:col-span-5 lg:sticky lg:top-40 h-fit">
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, ease: "easeOut" }}>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-medium text-[#D4B896] mb-4">
-              Pixenox Solutions • Fulfillment Policy
+              {LEGAL_ENTITY_DUAL} • Fulfillment Policy
             </div>
             <h1 className="text-5xl lg:text-7xl font-extrabold tracking-tighter leading-[1.1] mb-6">
               Shipping &amp; <br />
@@ -73,10 +79,11 @@ export default function ShippingPolicyPage() {
             <p className="text-xl text-white/50 font-medium leading-relaxed max-w-md">
               Instantaneous digital fulfillment. How your SaaS service access and plan features are activated.
             </p>
-            <div className="mt-8 p-4 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white/60">
+            <div className="mt-8 p-4 rounded-xl bg-white/[0.03] border border-white/10 text-sm text-white/60 space-y-1">
               <p className="font-semibold text-white/90 mb-1">Entity Information</p>
-              <p>Pixenox Solutions (<a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer" className="text-[#C84B31] hover:underline">www.pixenox.com</a>)</p>
-              <p className="mt-2 text-xs text-white/40">Product: Unool (https://unool.co)</p>
+              <p>{LEGAL_ENTITY_DUAL} (<a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer" className="text-[#C84B31] hover:underline">www.pixenox.com</a>)</p>
+              <p className="text-xs text-white/45">{LEGAL_CIN_DISPLAY}</p>
+              <p className="text-xs text-white/40">Product: Unool (https://unool.co)</p>
             </div>
           </motion.div>
         </div>
@@ -129,7 +136,7 @@ export default function ShippingPolicyPage() {
                   <li>Our operational team will manually provision your plan within 2 business hours</li>
                 </ul>
                 <p className="text-sm text-white/40 pt-4 border-t border-white/5">
-                  Legal Business Name: Pixenox Solutions • Main Portal: <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">www.pixenox.com</a> • Headquartered in Prathipadu, Kakinada District, Andhra Pradesh, India.
+                  Legal Business Name: {LEGAL_ENTITY_DUAL} • {LEGAL_CIN_DISPLAY} • Main Portal: <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">www.pixenox.com</a> • Headquartered in {LEGAL_REGISTERED_OFFICE}.
                 </p>
               </div>
             </motion.div>

@@ -19,15 +19,21 @@ const platformRepository = new SupabasePlatformRepository();
 const postRepository = new SupabasePostRepository();
 
 /**
- * Per-plan monthly X (Twitter) post safety caps to protect unit economics
- * against X API v2 pay-per-use link-post pricing ($0.015 text / $0.20 link).
+ * Base plans include 0 X (Twitter) posts so X API v2 pay-per-use charges
+ * ($0.015 text / $0.20 link) never erode core SaaS gross margin.
+ * Publishing to X requires an active Paid Metered X Pack (`features.x_addon === true`).
  */
 export const X_MONTHLY_POST_CAPS: Record<PlanId, number> = {
-  spark: 10,
-  creator: 30,
-  pro: 100,
-  studio: 300,
+  spark: 0,
+  creator: 0,
+  pro: 0,
+  studio: 0,
 };
+
+export const X_ADDON_MONTHLY_CAPS = {
+  pro: { linkPosts: 20, totalPosts: 150 },
+  studio: { linkPosts: 45, totalPosts: 350 },
+} as const;
 
 export function estimateXPostCostUsd(content: string): { costUsd: number; hasLink: boolean } {
   const hasLink = /https?:\/\/\S+/i.test(content || '');
@@ -80,36 +86,13 @@ export class PublishService {
       connection = await platformRepository.findByWorkspaceAndPlatform(input.workspaceId, input.platform);
     }
 
-    let isKickStreamReady = false;
-    if (input.platform === 'kick' && connection?.accessTokenEncrypted) {
-      try {
-        const decrypted = await decryptToken(connection.accessTokenEncrypted);
-        const parsed = JSON.parse(decrypted);
-        if (parsed?.streamUrl && parsed?.streamKey) {
-          isKickStreamReady = true;
-        }
-      } catch {
-        // Stream credentials not present or failed to decrypt
-      }
-    }
-
-    if (!connection || (connection.status !== 'connected' && !isKickStreamReady)) {
+    if (!connection || connection.status !== 'connected') {
       const errorMsg = `No active connection for ${input.platform}. Please connect this platform in settings.`;
       await postRepository.updateVariant(input.postVariantId, {
         status: 'failed',
         error: { code: 'NO_CONNECTION', message: errorMsg },
       });
       return err(new Error(errorMsg));
-    }
-
-    // Auto-heal connection status in DB if Kick stream credentials are ready
-    if (input.platform === 'kick' && isKickStreamReady && connection.status !== 'connected') {
-      try {
-        await supabaseAdmin
-          .from('platform_connections')
-          .update({ status: 'connected', updated_at: new Date().toISOString() })
-          .eq('id', connection.id);
-      } catch {}
     }
 
     // If variant is marked as failed due to unresolvable media validation, do not attempt to publish
@@ -180,30 +163,81 @@ export class PublishService {
       });
     }
 
-    // Enforce X (Twitter) API monthly cost protection cap per workspace plan
+    // Enforce X (Twitter) Paid Add-On & workspace-scoped fail-closed monthly caps
     if (input.platform === 'x' || (input.platform as string) === 'twitter') {
       try {
         const planCtx = await getPlanContext(connection.userId || '', input.workspaceId);
         const planId = normalizePlanId(planCtx?.plan || 'spark');
-        const xMonthlyCap = X_MONTHLY_POST_CAPS[planId] ?? X_MONTHLY_POST_CAPS.spark;
+        const hasXAddon = Boolean((planCtx?.features as Record<string, unknown> | undefined)?.x_addon);
+        const addonTier = planId === 'studio' ? X_ADDON_MONTHLY_CAPS.studio : (planId === 'pro' ? X_ADDON_MONTHLY_CAPS.pro : null);
+
+        if (!hasXAddon || !addonTier) {
+          const addonErrMsg = 'Monthly X (Twitter) cap reached (0/0 on base plan). X publishing requires the optional Paid Metered X Pack (+₹499/mo on Growth or +₹999/mo on Agency) due to X API pay-per-use charges.';
+          await postRepository.updateVariant(input.postVariantId, {
+            status: 'failed',
+            error: { code: 'X_ADDON_REQUIRED', message: addonErrMsg },
+          });
+          return ok({
+            success: false,
+            error: addonErrMsg,
+          });
+        }
 
         const monthStart = new Date();
         monthStart.setDate(1);
         monthStart.setHours(0, 0, 0, 0);
+        const monthStartIso = monthStart.toISOString();
 
-        const { count: xPublishedThisMonth } = await supabaseAdmin
-          .from('platform_posts')
-          .select('id', { count: 'exact', head: true })
-          .eq('platform_connection_id', connection.id)
-          .gte('published_at', monthStart.toISOString());
+        // Count across immutable workspace-scoped ledger in api_calls AND live workspace X connections
+        const [totalLedgerRes, linkLedgerRes, wsXConnsRes] = await Promise.all([
+          supabaseAdmin
+            .from('api_calls')
+            .select('id', { count: 'exact', head: true })
+            .eq('workspace_id', input.workspaceId)
+            .in('endpoint', ['x_publish:text', 'x_publish:link'])
+            .gte('created_at', monthStartIso),
+          supabaseAdmin
+            .from('api_calls')
+            .select('id', { count: 'exact', head: true })
+            .eq('workspace_id', input.workspaceId)
+            .eq('endpoint', 'x_publish:link')
+            .gte('created_at', monthStartIso),
+          supabaseAdmin
+            .from('platform_connections')
+            .select('id')
+            .eq('workspace_id', input.workspaceId)
+            .eq('platform', 'x'),
+        ]);
 
-        if ((xPublishedThisMonth || 0) >= xMonthlyCap) {
-          const capErrMsg = `Monthly X (Twitter) publishing cap reached (${xPublishedThisMonth}/${xMonthlyCap} posts on ${planId.toUpperCase()} plan) to protect against X API pay-per-use overages. Upgrade your plan for a higher X publishing allowance.`;
-          logger.warn('X API monthly cost protection cap triggered', {
+        if (totalLedgerRes.error || linkLedgerRes.error) {
+          throw new Error(totalLedgerRes.error?.message || linkLedgerRes.error?.message || 'Ledger query error');
+        }
+
+        let liveConnPostsCount = 0;
+        const xConnIds = (wsXConnsRes.data || []).map((r: { id: string }) => r.id);
+        if (xConnIds.length > 0) {
+          const { count: ppCount } = await supabaseAdmin
+            .from('platform_posts')
+            .select('id', { count: 'exact', head: true })
+            .in('platform_connection_id', xConnIds)
+            .gte('published_at', monthStartIso);
+          liveConnPostsCount = ppCount || 0;
+        }
+
+        const totalUsed = Math.max(totalLedgerRes.count || 0, liveConnPostsCount);
+        const linkUsed = linkLedgerRes.count || 0;
+        const { hasLink } = estimateXPostCostUsd(publishInput.content);
+
+        if (totalUsed >= addonTier.totalPosts || (hasLink && linkUsed >= addonTier.linkPosts)) {
+          const capErrMsg = hasLink && linkUsed >= addonTier.linkPosts
+            ? `Monthly X link-post cap reached (${linkUsed}/${addonTier.linkPosts} link posts in your Metered X Pack).`
+            : `Monthly X post cap reached (${totalUsed}/${addonTier.totalPosts} posts in your Metered X Pack).`;
+          logger.warn('X API monthly metered pack cap triggered', {
             workspaceId: input.workspaceId,
             planId,
-            xPublishedThisMonth,
-            xMonthlyCap,
+            totalUsed,
+            linkUsed,
+            hasLink,
           });
           await postRepository.updateVariant(input.postVariantId, {
             status: 'failed',
@@ -215,7 +249,20 @@ export class PublishService {
           });
         }
       } catch (xCapErr) {
-        logger.warn('Failed to verify X monthly post cap — continuing publish', { error: xCapErr });
+        // FAIL CLOSED: Never publish to paid X API if entitlement/quota verification fails
+        const failClosedMsg = 'Unable to verify X (Twitter) monthly quota right now. Publish paused to protect your workspace from unbilled X API charges.';
+        logger.error('Failed to verify X monthly post cap — blocking publish fail-closed', {
+          workspaceId: input.workspaceId,
+          error: xCapErr instanceof Error ? xCapErr : new Error(String(xCapErr)),
+        });
+        await postRepository.updateVariant(input.postVariantId, {
+          status: 'failed',
+          error: { code: 'X_CAP_VERIFICATION_FAILED', message: failClosedMsg },
+        });
+        return ok({
+          success: false,
+          error: failClosedMsg,
+        });
       }
     }
 
@@ -229,6 +276,17 @@ export class PublishService {
           const xCost = estimateXPostCostUsd(publishInput.content);
           engagementMeta.estimated_x_api_cost_usd = xCost.costUsd;
           engagementMeta.has_link = xCost.hasLink;
+
+          // Append to immutable workspace-scoped X ledger so deleting posts/connections never resets X quota
+          try {
+            await supabaseAdmin.from('api_calls').insert({
+              workspace_id: input.workspaceId,
+              endpoint: xCost.hasLink ? 'x_publish:link' : 'x_publish:text',
+              created_at: new Date().toISOString(),
+            });
+          } catch (ledgerErr) {
+            logger.warn('Failed to append X publish ledger entry', { error: ledgerErr, workspaceId: input.workspaceId });
+          }
         }
 
         // Save platform post record

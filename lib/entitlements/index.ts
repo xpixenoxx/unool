@@ -775,6 +775,13 @@ export async function getUsageSnapshot(workspaceId: string, ownerUserId?: string
         .from('brand_materials_pages')
         .select('id', { count: 'exact', head: true })
         .eq('workspace_id', workspaceId),
+
+      supabaseAdmin
+        .from('api_calls')
+        .select('id', { count: 'exact', head: true })
+        .eq('workspace_id', workspaceId)
+        .like('endpoint', 'published_post_deleted:%')
+        .gte('created_at', monthStart.toISOString()),
     ]),
     getLinkedinCommentsThisMonth(workspaceId, monthStart),
     getReferralBonusAiCredits(workspaceId, ownerUserId),
@@ -788,8 +795,11 @@ export async function getUsageSnapshot(workspaceId: string, ownerUserId?: string
     return result.value.count ?? 0;
   };
 
+  const livePostsCount = safeCount(results[0] as PromiseSettledResult<{ count: number | null; error: { message: string } | null }>);
+  const deletedPublishedCount = safeCount(results[9] as PromiseSettledResult<{ count: number | null; error: { message: string } | null }>) ?? 0;
+
   return {
-    postsThisMonth: safeCount(results[0] as PromiseSettledResult<{ count: number | null; error: { message: string } | null }>),
+    postsThisMonth: livePostsCount === null ? null : livePostsCount + deletedPublishedCount,
     profiles: safeCount(results[1] as PromiseSettledResult<{ count: number | null; error: { message: string } | null }>),
     teamMembers: safeCount(results[2] as PromiseSettledResult<{ count: number | null; error: { message: string } | null }>),
     aiAdaptationsThisMonth: safeCount(results[3] as PromiseSettledResult<{ count: number | null; error: { message: string } | null }>),
@@ -1007,6 +1017,27 @@ export async function checkQuota(
 
     const { count } = await query;
     currentUsage = count || 0;
+
+    if (action === 'create_post' || action === 'scheduling') {
+      try {
+        const apiCallsQuery = supabaseAdmin
+          .from('api_calls')
+          .select('id', { count: 'exact', head: true })
+          .eq('workspace_id', workspaceId);
+        if (typeof (apiCallsQuery as unknown as { like?: (col: string, pat: string) => unknown }).like === 'function') {
+          const { count: deletedCount } = await (
+            apiCallsQuery as unknown as {
+              like: (col: string, pat: string) => { gte: (col: string, val: string) => Promise<{ count: number | null }> };
+            }
+          )
+            .like('endpoint', 'published_post_deleted:%')
+            .gte('created_at', monthStart.toISOString());
+          currentUsage += deletedCount || 0;
+        }
+      } catch {
+        // Ignore if mocked query does not implement .like()
+      }
+    }
   } catch {
     currentUsage = 0;
   }

@@ -8,6 +8,62 @@ import { AutomationVideoPlayer } from '@/components/landing/AutomationVideoPlaye
 import type { ProfilePreviewTemplate } from '@/components/landing/profilePreviewTemplates';
 import { PROFILE_PREVIEW_TEMPLATES } from '@/components/landing/profilePreviewTemplates';
 import { initUaPlayer, renderPhoneMockups, PLATFORMS, useHomepagePricing, HOMEPAGE_PRICE_FALLBACK } from '@/components/landing/landingUtils';
+import { trackFunnelEvent } from '@/lib/analytics/posthog';
+import { LEGAL_ENTITY_DUAL } from '@/lib/config/legal';
+
+interface HumanVsBotScenario {
+  id: string;
+  label: string;
+  userComment: string;
+  botCommentReply: string;
+  botDmReply: string;
+  unoolCommentReply: string;
+  unoolDmReply: string;
+  signalBadge: string;
+}
+
+const HUMAN_ENGINE_SCENARIOS: HumanVsBotScenario[] = [
+  {
+    id: 'pp',
+    label: '"PP?"',
+    userComment: 'PP? Shipping to Pune?',
+    botCommentReply: 'Check DM 🚀',
+    botDmReply: 'Hi!! Thanks for commenting! Click here: link.com/shop (repeated 400x)',
+    unoolCommentReply: 'It’s ₹2,499 with free Pune dispatch in 48 hrs — dropped the exact product card in your inbox!',
+    unoolDmReply: 'Hey! Here’s the terracotta Linen Wrap Dress (₹2,499, free delivery to Pune). Which size are you looking at — S, M, or L?',
+    signalBadge: 'Zero flagged bot phrases · Contextual reply + buyer intent 3/3',
+  },
+  {
+    id: 'cod',
+    label: '"Bottle green XL COD milega?"',
+    userComment: 'Bottle green XL COD milega?',
+    botCommentReply: 'Check DM 📩',
+    botDmReply: 'Sorry I didn’t understand. Tap a button below:',
+    unoolCommentReply: 'Haanji! Bottle green XL ready hai aur COD available hai — direct order link DM mein bhej diya.',
+    unoolDmReply: 'Yes! Bottle Green XL is in stock and Cash on Delivery works for your pincode. Want me to reserve 1 piece for you here?',
+    signalBadge: 'Hinglish fluent · Stock + COD confirmation without human handoff',
+  },
+  {
+    id: 'praise',
+    label: '"Point #2 blew my mind 🔥"',
+    userComment: 'Point #2 blew my mind 🔥 how did you validate this?',
+    botCommentReply: 'Thanks! Check DM 🚀',
+    botDmReply: 'Here is our pricing page: example.com',
+    unoolCommentReply: 'Glad that landed! We ran 18 customer calls before writing a single line — happy to share the checklist.',
+    unoolDmReply: 'No pitch needed — just wanted to say thanks for reading deeply. Here’s the validation doc if helpful!',
+    signalBadge: 'No spam DM push on praise · Protects creator reputation',
+  },
+  {
+    id: 'voice',
+    label: '🎤 0:12 Hinglish Voice Note',
+    userComment: '🎤 Audio DM (0:12): "Bhai yeh studio template custom domain ke saath chalta hai kya?"',
+    botCommentReply: 'Voice notes unsupported',
+    botDmReply: '[Audio dropped — creator must listen & reply manually]',
+    unoolCommentReply: 'Transcribed instantly via Groq Whisper AI in 400ms',
+    unoolDmReply: 'Bilkul bhai — Growth (₹999/mo annual) mein custom domain + 23 studio templates included hain, 0% commission ke saath. 7-day trial ₹99 se test karoge?',
+    signalBadge: 'Whisper Hinglish Voice AI · Converts audio inquiries in real time',
+  },
+];
 
 export default function HomePage() {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -17,6 +73,7 @@ export default function HomePage() {
   const tipRef = useRef<HTMLDivElement>(null);
 
   const [activeProfileTpl, setActiveProfileTpl] = useState(0);
+  const [activeHumanScenario, setActiveHumanScenario] = useState(0);
   const currentTpl = PROFILE_PREVIEW_TEMPLATES[activeProfileTpl] || PROFILE_PREVIEW_TEMPLATES[0];
 
   const [activeSection, setActiveSection] = useState('overview');
@@ -274,11 +331,11 @@ export default function HomePage() {
     const chips = $('#chips');
     if (chips) {
       chips.innerHTML =
-        P.slice(0, 14)
+        P.slice(0, 11)
           .map(p => '<span>' + p[0] + '</span>')
           .join('') +
         '<span style="background:var(--terra)">+' +
-        (N - 14) +
+        Math.max(1, N - 11) +
         ' more</span>';
     }
 
@@ -848,15 +905,15 @@ export default function HomePage() {
           <div className="hero-content">
             <div className="hero-pill-badge">
               <span className="hero-pill-sparkle">✦</span>
-              <span className="hero-pill-tag">Unified Social Engine</span>
+              <span className="hero-pill-tag">Anti-&ldquo;Check DM 🚀&rdquo; Human Engine</span>
               <span className="hero-pill-sep">·</span>
-              <span className="hero-pill-text">30+ Channels Sync Live</span>
+              <span className="hero-pill-text">Core 4 + Creator Labs</span>
               <span className="hero-pill-arrow">→</span>
             </div>
             <h1 className="d">
               <span>
-                <s style={{ '--i': 1 } as React.CSSProperties}>One</s>{' '}
-                <s style={{ '--i': 2 } as React.CSSProperties}>link.</s>
+                <s style={{ '--i': 1 } as React.CSSProperties}>Reply</s>{' '}
+                <s style={{ '--i': 2 } as React.CSSProperties}>human.</s>
               </span>
               <span>
                 <em>
@@ -869,9 +926,8 @@ export default function HomePage() {
               </span>
             </h1>
             <p className="sub">
-              Unool is your social media command center. Paste a single link and we build your profile,
-              write platform-native posts, and publish to LinkedIn, X, Instagram, YouTube, Discord and
-              30+ more — in one click.
+              Stop replying &ldquo;Check DM 🚀&rdquo; like a bot. Publish everywhere in one click — and let Unool&apos;s
+              7-layer conversation engine, Hinglish voice triage, and 23 studio profiles close buyers like you.
             </p>
             <div className="go">
               <input
@@ -887,7 +943,7 @@ export default function HomePage() {
             </div>
             <div id="st">
               <span className="st-pulse-dot"></span>
-              <span>Ready · <b>30 platforms</b> connected live</span>
+              <span>Ready · <b>Core 4 + Labs</b> connected live</span>
             </div>
             <div className="stats">
               <div className="stat-card">
@@ -934,8 +990,8 @@ export default function HomePage() {
             One thought. <em>Every voice.</em>
           </h2>
           <p className="sub rv" style={{ margin: '24px auto 0' }}>
-            Unool adapts your content to each platform’s native format, tone, and limits. Here are just
-            three examples out of 30+.
+            Unool adapts your content to each platform’s native format, tone, and limits across Core 4,
+            YouTube, X (Metered), and 8 Creator Labs channels.
           </p>
 
           {/* Interactive Flow Step Switcher */}
@@ -1217,6 +1273,83 @@ export default function HomePage() {
             <AutomationVideoPlayer />
           </div>
 
+          {/* Interactive Split-Screen: Robotic "Check DM" Bot vs. Unool 7-Layer Human Engine */}
+          {(() => {
+            const sc = HUMAN_ENGINE_SCENARIOS[activeHumanScenario] || HUMAN_ENGINE_SCENARIOS[0];
+            return (
+              <div className="bt w12 rv hvb-card">
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                  <div>
+                    <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#e8a595' }}>
+                      Interactive Comparison · Live Output
+                    </span>
+                    <h3 style={{ color: '#fff', marginTop: 4 }}>
+                      Robotic &ldquo;Check DM 🚀&rdquo; Bot vs. Unool 7-Layer Human Engine
+                    </h3>
+                  </div>
+                  <Link
+                    href="/signup?plan=pro&trial=true"
+                    className="btn"
+                    style={{ fontSize: 13, padding: '10px 16px' }}
+                  >
+                    Try 7 days for ₹99 →
+                  </Link>
+                </div>
+
+                <div className="hvb-tabs" role="tablist" aria-label="Sample comment and voice note scenarios">
+                  {HUMAN_ENGINE_SCENARIOS.map((item, idx) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeHumanScenario === idx}
+                      className={`hvb-tab${activeHumanScenario === idx ? ' active' : ''}`}
+                      onClick={() => {
+                        setActiveHumanScenario(idx);
+                        trackFunnelEvent('landing_demo_interacted', { scenario: item.id });
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 12, background: 'rgba(255,255,255,0.06)', fontSize: 13 }}>
+                  <strong style={{ color: '#e8a595' }}>Incoming comment / DM:</strong>{' '}
+                  <span style={{ color: '#fff' }}>{sc.userComment}</span>
+                </div>
+
+                <div className="hvb-grid">
+                  <div className="hvb-pane">
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#9ca3af', marginBottom: 8 }}>
+                      Typical ManyChat / Zorcha Bot
+                    </div>
+                    <p style={{ fontSize: 13, color: '#d1d5db', marginBottom: 8 }}>
+                      <strong>Public Reply:</strong> &ldquo;{sc.botCommentReply}&rdquo;
+                    </p>
+                    <p style={{ fontSize: 13, color: '#9ca3af' }}>
+                      <strong>DM:</strong> {sc.botDmReply}
+                    </p>
+                  </div>
+                  <div className="hvb-pane hvb-pane--unool">
+                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#7dffb0', marginBottom: 8 }}>
+                      Unool 7-Layer Human Conversation Engine
+                    </div>
+                    <p style={{ fontSize: 13, color: '#fff', marginBottom: 8 }}>
+                      <strong>Public Reply:</strong> &ldquo;{sc.unoolCommentReply}&rdquo;
+                    </p>
+                    <p style={{ fontSize: 13, color: '#f3e7dc', marginBottom: 10 }}>
+                      <strong>DM:</strong> {sc.unoolDmReply}
+                    </p>
+                    <div style={{ fontSize: 11.5, color: '#e8a595', fontWeight: 600 }}>
+                      ✓ {sc.signalBadge}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
         </div>
       </section>
 
@@ -1458,97 +1591,76 @@ export default function HomePage() {
       <section id="pricing">
         <div className="pricing-header-wrap">
           <h2 className="d rv">
-            Start free. <em>Scale when you’re ready.</em>
+            Start free. <em>Scale like a human.</em>
           </h2>
           <div className="pricing-sublink rv">
             <Link href="/pricing">
-              Compare all 4 plans &amp; full features (including Studio for agencies) →
+              Compare Starter, Growth (₹99 7-day trial) &amp; Agency · 0% GST added today →
             </Link>
           </div>
         </div>
         <div className="pl">
-          {/* Spark (Free) */}
+          {/* Starter (Free) */}
           <div className="pc rv">
-            <h3>Spark</h3>
-            <div className="for">Perfect for solo creators &amp; founders</div>
+            <h3>Starter</h3>
+            <div className="for">Free forever · test your workflow</div>
             <div className="pr">
-              {getPriceById('spark')?.monthlyInr ?? '$0'}<small>/mo (Free forever)</small>
+              {getPriceById('spark')?.monthlyInr ?? '₹0'}<small>/mo (Free forever)</small>
             </div>
             <ul>
               <li>1 profile at yourname.unool.co</li>
-              <li>15 scheduled posts/month</li>
-              <li>2 connected platforms</li>
-              <li>5 persona templates</li>
-              <li>Follow-to-Unlock gates</li>
-              <li>250 automated IG comments/mo</li>
+              <li>15 scheduled posts / month · 2 Core channels</li>
+              <li>1,000 keyword DM triggers / month</li>
+              <li>30 Human AI replies + 5 Whisper voice notes / mo</li>
+              <li>5 starter persona templates · 0% sales fee</li>
+              <li>In-DM Verified Follow-to-Unlock</li>
             </ul>
             <Link className="btn" href="/signup">
               Get Started Free
             </Link>
           </div>
 
-          {/* Creator */}
-          <div className="pc rv">
-            <h3>Creator</h3>
-            <div className="for">For growing creators &amp; personal brands</div>
-            <div className="pr">
-              {getPriceById('creator')?.monthlyInr ?? '₹799'}<small>/mo</small>
-            </div>
-            <ul>
-              <li>Everything in Spark, plus:</li>
-              <li>Unlimited posts/month</li>
-              <li>4 connected platforms</li>
-              <li>All 24 persona templates</li>
-              <li>No "Made with Unool" badge</li>
-              <li>Basic DM Concierge &amp; 90-day analytics</li>
-            </ul>
-            <Link className="btn" href="/signup?plan=creator">
-              Choose Creator
-            </Link>
-          </div>
-
-          {/* Pro */}
+          {/* Growth */}
           <div className="pc pro rv">
-            <div className="pc-badge">Most Popular</div>
-            <h3>Pro</h3>
-            <div className="for">The full engine for serious creators &amp; teams</div>
+            <div className="pc-badge">Most Popular · ₹99 Trial</div>
+            <h3>Growth</h3>
+            <div className="for">Full 7-Layer Human AI + Core-4 Studio</div>
             <div className="pr">
-              {getPriceById('pro')?.monthlyInr ?? '₹1,999'}<small>/mo</small>
+              {getPriceById('pro')?.annualMonthlyInr ?? '₹999'}<small>/mo annual · ₹1,199 monthly</small>
             </div>
             <ul>
-              <li>Everything in Creator, plus:</li>
-              <li>8 connected platforms</li>
-              <li>Remove "Made with Unool" badge</li>
-              <li>Full DM Concierge + Knowledge Base</li>
-              <li>FlightPlan AI &amp; Lead Scoring</li>
-              <li>3 team seats &amp; priority support</li>
+              <li>Start 7-day trial for ₹99 ($1) via UPI AutoPay</li>
+              <li>300 posts/month · 12 channels (Core 4 + Labs)</li>
+              <li>Unlimited keyword DMs + 2,500 Human AI replies/mo</li>
+              <li>150 Hinglish voice notes + 150 Studio AI credits/mo</li>
+              <li>All 23 studio templates + custom domain</li>
+              <li>3 Brand Voices + 3 seats · 0% sales commission</li>
             </ul>
-            <Link className="btn" href="/signup?plan=pro">
-              Get Pro →
+            <Link className="btn" href="/signup?plan=pro&trial=true">
+              Start 7-Day Trial · ₹99 →
             </Link>
           </div>
 
-          {/* Studio (Agency) */}
+          {/* Agency */}
           <div className="pc studio rv">
             <div className="pc-badge" style={{ background: '#8b5cf6', boxShadow: '0 4px 12px rgba(139, 92, 246, .35)' }}>
               Agency
             </div>
-            <h3>Studio</h3>
-            <div className="for">For agencies &amp; teams</div>
+            <h3>Agency</h3>
+            <div className="for">For creator studios &amp; multi-brand teams</div>
             <div className="pr">
-              {getPriceById('studio')?.monthlyInr ?? '₹4,166'}<small>/mo</small>
+              {getPriceById('studio')?.annualMonthlyInr ?? '₹3,999'}<small>/mo annual · ₹4,999 monthly</small>
             </div>
             <ul>
-              <li>Everything in Pro, plus:</li>
-              <li>3 workspaces (3 brands/clients)</li>
-              <li>Zero Unool branding + custom domains</li>
-              <li>Unlimited channels &amp; AI credits</li>
-              <li>10 team seats + granular RBAC roles</li>
-              <li>Unlimited Voice DNA fingerprints</li>
-              <li>Priority support + onboarding call</li>
+              <li>5 client workspaces · 10 seats with RBAC</li>
+              <li>1,500 posts/month · 25 channels across Core + Labs</li>
+              <li>12,500 Human AI replies + 750 voice notes/mo</li>
+              <li>600 Studio AI credits + 10 Brand Voice DNAs</li>
+              <li>Full white-label + custom domains · 0% commission</li>
+              <li>Priority onboarding + CRM lead webhooks</li>
             </ul>
             <Link className="btn" href="/signup?plan=studio" style={{ background: '#8b5cf6' }}>
-              Choose Studio →
+              Choose Agency →
             </Link>
           </div>
         </div>
@@ -1557,12 +1669,12 @@ export default function HomePage() {
       {/* Final CTA Section */}
       <section id="cta">
         <h2 className="d rv">
-          Ready to own your
+          Ready to sound human
           <br />
-          <em>professional presence?</em>
+          <em>on every channel?</em>
         </h2>
-        <Link className="btn" href="/signup" style={{ padding: '20px 40px', fontSize: '18px' }}>
-          Get Started Free
+        <Link className="btn" href="/signup?plan=pro&trial=true" style={{ padding: '20px 40px', fontSize: '18px' }}>
+          Start 7-Day Trial for ₹99
         </Link>
       </section>
 
@@ -1579,11 +1691,11 @@ export default function HomePage() {
               <img src="/unool-logo.png" alt="UNOOL" className="lg-img" />
             </Link>
             <p className="footer-legal-text">
-              Unool is a personal branding and publishing platform owned and operated by{' '}
+              Unool is a creator commerce, publishing, and human conversation platform owned and operated by{' '}
               <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">
-                Pixenox Solutions
+                {LEGAL_ENTITY_DUAL}
               </a>
-              . Built to help founders, creators, and teams own their professional narrative.
+              . Built to help founders, creators, and agencies own their audience.
             </p>
             <p className="footer-legal-text" style={{ fontSize: '12px', marginTop: '6px', opacity: 0.8 }}>
               Corporate Portal:{' '}
@@ -1614,8 +1726,8 @@ export default function HomePage() {
         </div>
 
         <div className="footer-bottom">
-          <span>&copy; {new Date().getFullYear()} Pixenox Solutions. All rights reserved.</span>
-          <span>Unool &trade; is a registered trademark of Pixenox Solutions.</span>
+          <span>&copy; {new Date().getFullYear()} {LEGAL_ENTITY_DUAL}. All rights reserved.</span>
+          <span>Unool &trade; is a product of Pixenox Solutions Private Limited.</span>
         </div>
       </footer>
     </div>

@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { SwitchFromPageClient } from '../_shared/SwitchFromPageClient';
 
 export const metadata: Metadata = {
-  title: 'Switch from Zorcha to Unool — More Features at ₹799/mo',
+  title: 'Switch from Zorcha to Unool — Human AI DMs + Multi-Platform Studio at ₹999/mo',
   description:
-    'Tired of Zorcha\'s ₹1,199/mo for Instagram-only automation? Unool gives you Instagram + LinkedIn automation, a stunning profile, and multi-platform publishing — all at ₹799/mo. Switch in minutes.',
+    'Paying Zorcha ₹1,199/mo for Instagram-only "Check DM" templates? Unool Growth gives you the 7-Layer Anti-"Check DM" Human Conversation Engine, Whisper Hinglish voice triage, Core-4 publishing & 23 studio templates from ₹999/mo (or ₹99 7-day trial).',
   keywords: [
     'zorcha alternative',
     'zorcha vs unool',
@@ -15,8 +15,9 @@ export const metadata: Metadata = {
     'zorcha competitor',
   ],
   openGraph: {
-    title: 'Unool vs Zorcha — Everything Zorcha does + LinkedIn + Publishing at ₹799/mo',
-    description: 'Switch from Zorcha to Unool in minutes. Keep all your automations. Add LinkedIn, scheduling, and a premium profile.',
+    title: 'Unool vs Zorcha — Human AI Conversations + Core-4 Publishing from ₹999/mo',
+    description:
+      'Stop sounding like a "Check DM 🚀" bot. Switch from Zorcha to Unool Growth — start a 7-day trial for ₹99.',
     type: 'website',
   },
 };
@@ -28,34 +29,73 @@ export default function SwitchFromZorchaPage() {
       fromDisplayName="Zorcha"
       fromMonthlyPrice="₹1,199"
       fromPlanName="Zorcha Pro"
-      headline="You're paying ₹1,199/mo for Instagram-only."
-      subheadline="Unool gives you Instagram + LinkedIn automation, a premium profile, and multi-platform publishing — all at ₹799/mo."
+      headline="Stop replying “Check DM 🚀” like a bot."
+      subheadline="At ₹999/mo (annual) or ₹1,199/mo (monthly) — with a ₹99 7-day trial — Unool Growth replaces Zorcha with human-grade DM conversations, Whisper Hinglish voice triage, Core-4 publishing, and 23 interactive studio bio templates."
       painPoints={[
-        { icon: '📱', title: 'Instagram-only', desc: 'Zorcha locks you to one platform. Your audience is on LinkedIn, Threads, and X too.' },
-        { icon: '🎨', title: 'Three basic themes', desc: 'Zorcha\'s bio page has 3 generic themes. Unool has 16 studio-grade persona templates.' },
-        { icon: '📅', title: 'No publishing', desc: 'Zorcha has zero content scheduling. You still need Buffer or Later on top — that\'s ₹2,000+ extra.' },
-        { icon: '💸', title: '₹1,199/mo — only DMs', desc: 'You\'re paying Zorcha Pro pricing for a feature subset that Unool includes in Spark (free).' },
+        {
+          icon: '🤖',
+          title: 'Repetitive “Check DM 🚀” spam',
+          desc: 'Fixed auto-replies look robotic to buyers and risk Instagram spam throttling on viral reels.',
+        },
+        {
+          icon: '🎤',
+          title: 'Blind to voice notes & Hinglish',
+          desc: 'Zorcha drops audio DMs. Unool transcribes Hinglish & regional voice notes with Whisper and replies like you.',
+        },
+        {
+          icon: '📱',
+          title: 'Instagram-only isolation',
+          desc: 'Zorcha has zero publishing scheduler — forcing you to pay Buffer or Later ₹1,800+/mo separately.',
+        },
+        {
+          icon: '🎨',
+          title: '3 generic bio themes',
+          desc: 'Zorcha gives basic link lists. Unool includes 23 studio-grade interactive templates with 0% sales commission.',
+        },
       ]}
       gains={[
-        { icon: '🤖', title: 'Same IG automation — smarter', desc: 'AI semantic intent — no rigid "comment EBOOK below" triggers. Natural language works.' },
-        { icon: '💼', title: 'LinkedIn automation added', desc: 'Full comment classification, auto-reply, and B2B lead scoring on LinkedIn. Nobody else does this.' },
-        { icon: '🌐', title: 'Premium profile included', desc: '16 persona templates. Parallax, 3D, magnetic hover. Looks like a custom site — not a button list.' },
-        { icon: '📣', title: 'Multi-platform publishing', desc: 'IG, LinkedIn, X, Threads, Bluesky — one composer, one schedule, one bill.' },
-        { icon: '🔒', title: 'Follow-to-unlock gates', desc: 'Same feature Zorcha has — included on Unool\'s free tier.' },
-        { icon: '💬', title: 'AI DM Concierge', desc: 'Full knowledge-base-powered inbound DM responder. Zorcha has rigid FAQ slots. Unool understands your brand.' },
+        {
+          icon: '💬',
+          title: '7-Layer Anti-“Check DM” Engine',
+          desc: 'Unique, context-aware public comment openers + multi-turn human DM closing — never repetitive bot text.',
+        },
+        {
+          icon: '🎙️',
+          title: 'Hinglish Voice Note AI',
+          desc: 'Groq Whisper decodes customer audio DMs and answers price, sizing, or COD questions automatically.',
+        },
+        {
+          icon: '📣',
+          title: 'Core-4 Studio + Labs Publishing',
+          desc: 'Write once and schedule natively to Instagram, LinkedIn, Threads, Facebook, YouTube, and 8 beta channels.',
+        },
+        {
+          icon: '🔒',
+          title: 'In-DM Verified Follow-to-Unlock',
+          desc: 'Verify an Instagram follow right inside the DM flow before sending your link — included even on Starter (₹0).',
+        },
+        {
+          icon: '🌐',
+          title: '23 Studio Persona Templates',
+          desc: 'Custom domain included on Growth with tactile editorial, bento, and minimalist templates.',
+        },
+        {
+          icon: '💳',
+          title: '₹99 7-Day Trial · 0% GST Today',
+          desc: 'Test full Growth for ₹99 via Cashfree UPI AutoPay. Annual ₹11,988/yr clears single-tap RBI ₹15k mandates cleanly.',
+        },
       ]}
-      testimonialQuote="I was paying Zorcha ₹1,199 just for Instagram DMs. Unool does that AND LinkedIn AND has scheduling AND my profile looks 10x better — for ₹400 less."
-      testimonialAuthor="Rahul S., Content Creator, Hyderabad"
+      testimonialQuote="Buyers actually think I am replying to every comment personally. Moving from Zorcha gave us multi-turn DM closing AND scheduled Threads + LinkedIn posts under one bill."
+      testimonialAuthor="Rahul S., Creator Commerce Founder, Hyderabad"
       comparisonRows={[
-        { feature: 'IG Comment automation', from: true, unool: true },
-        { feature: 'Comment-to-DM flows', from: true, unool: true },
-        { feature: 'LinkedIn automation', from: false, unool: true },
-        { feature: 'Multi-platform publishing', from: false, unool: true },
-        { feature: 'Premium profile page', from: 'partial', unool: true },
-        { feature: 'AI content composer', from: false, unool: true },
-        { feature: 'Follow-to-unlock gates', from: true, unool: true },
-        { feature: 'DM Concierge (AI responder)', from: 'partial', unool: true },
-        { feature: 'Monthly price (India)', from: '₹1,199', unool: '₹799' },
+        { feature: 'Anti-"Check DM" human comment openers', from: false, unool: true },
+        { feature: '7-Layer multi-turn DM closer + Intent Lab', from: 'partial', unool: true },
+        { feature: 'Whisper Hinglish / regional audio DMs', from: false, unool: true },
+        { feature: 'Core-4 publishing & FlightPlan AI', from: false, unool: true },
+        { feature: '23 Interactive studio bio templates', from: 'partial', unool: true },
+        { feature: 'In-DM verified Follow-to-Unlock', from: true, unool: true },
+        { feature: '7-Day UPI AutoPay Trial', from: false, unool: '₹99 ($1)' },
+        { feature: 'Monthly price (India annual equiv.)', from: '₹999–₹1,199', unool: '₹999/mo' },
       ]}
     />
   );

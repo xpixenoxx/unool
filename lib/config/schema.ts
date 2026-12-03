@@ -176,6 +176,12 @@ const configSchema = z.object({
   CASHFREE_WEBHOOK_SECRET: z.string().optional(),
   CASHFREE_API_URL: z.string().url().optional().default('https://sandbox.cashfree.com/pg'),
   CASHFREE_MODE: z.enum(['sandbox', 'production']).optional().default('sandbox'),
+  CASHFREE_SUBSCRIPTIONS_ENABLED: z.coerce.boolean().optional().default(false),
+
+  // Cron & Telemetry
+  CRON_SECRET: z.string().optional(),
+  NEXT_PUBLIC_POSTHOG_KEY: z.string().optional(),
+  NEXT_PUBLIC_POSTHOG_HOST: z.string().url().optional(),
 
   // Vercel API (for custom domain management)
   VERCEL_TOKEN: z.string().optional(),

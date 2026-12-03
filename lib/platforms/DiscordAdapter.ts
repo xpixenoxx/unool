@@ -89,13 +89,27 @@ export class DiscordAdapter implements PlatformAdapter {
     });
   }
 
-  async refreshAccessToken(refreshToken: string): Promise<TokenResponse> {
+  async refreshAccessToken(refreshToken: string, previousTokenData?: string): Promise<TokenResponse> {
     const params = new URLSearchParams({
       client_id: this.authConfig.clientId,
       client_secret: this.authConfig.clientSecret,
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     });
+
+    let preservedWebhookUrl = '';
+    let preservedChannelId = '';
+    let preservedGuildId: string | undefined;
+    if (previousTokenData) {
+      try {
+        const parsedPrev = this.parseToken(previousTokenData);
+        preservedWebhookUrl = parsedPrev.webhookUrl || '';
+        preservedChannelId = parsedPrev.channelId || '';
+        preservedGuildId = parsedPrev.guildId;
+      } catch {
+        // Ignore non-JSON previous token
+      }
+    }
 
     return platformFetch('discord', async () => {
       const response = await fetchWithRetry('https://discord.com/api/v10/oauth2/token', {
@@ -111,16 +125,12 @@ export class DiscordAdapter implements PlatformAdapter {
       }
 
       const data = await response.json();
-      
-      // We don't get the webhook payload back on a refresh.
-      // NOTE: In Unool, standard refresh happens in a cron and the returned `accessToken` REPLACES the old one.
-      // If we replace it with this string, we lose webhookUrl! Since webhooks don't expire, there's no reason to refresh.
-      // But if forced, we leave the webhook data empty, which is a flaw.
-      // For now, let's just return the new bot token data but ideally this shouldn't be refreshed if the webhook is used.
+
       const tokenPayload: DiscordTokenPayload = {
         accessToken: data.access_token,
-        webhookUrl: '',
-        channelId: '',
+        webhookUrl: data.webhook?.url || preservedWebhookUrl,
+        channelId: data.webhook?.channel_id || preservedChannelId,
+        ...(data.webhook?.guild_id || preservedGuildId ? { guildId: data.webhook?.guild_id || preservedGuildId } : {}),
       };
 
       return {

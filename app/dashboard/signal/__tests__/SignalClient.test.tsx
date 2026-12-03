@@ -502,7 +502,7 @@ describe('SignalClient UI, Drill-Down, Multi-Account & Edge States', () => {
     await waitFor(() => {
       expect(screen.getByText('Per-Account & Channel Performance')).toBeTruthy();
       expect(screen.getAllByText('Publish-Only Pipe').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText('Open LinkedIn Insights')).toBeTruthy();
+      expect(screen.getByText('Publish to LinkedIn')).toBeTruthy();
     });
   });
 });

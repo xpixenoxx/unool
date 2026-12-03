@@ -15,13 +15,13 @@ import {
 import { getAccessToken } from '@/lib/supabase/browser';
 
 const accounts = [
-  { id: 'instagram', name: 'Instagram', icon: Instagram },
-  { id: 'x', name: 'Twitter/X', icon: Twitter },
-  { id: 'youtube', name: 'YouTube', icon: Youtube },
-  { id: 'facebook', name: 'Facebook', icon: Facebook },
+  { id: 'instagram', name: 'Instagram (Recommended · 1-Click Bio & Human DM)', icon: Instagram },
   { id: 'linkedin', name: 'LinkedIn', icon: Linkedin },
   { id: 'threads', name: 'Threads', icon: MessageCircle },
+  { id: 'facebook', name: 'Facebook', icon: Facebook },
+  { id: 'youtube', name: 'YouTube', icon: Youtube },
   { id: 'pinterest', name: 'Pinterest', icon: Pin },
+  { id: 'x', name: 'X (Metered Add-On)', icon: Twitter },
 ];
 
 export default function AddAccountsPage() {

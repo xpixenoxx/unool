@@ -42,6 +42,10 @@ vi.mock('@/lib/supabase/admin', () => ({
   },
 }));
 
+vi.mock('@/lib/utils/url-validation', () => ({
+  validateUrlForFetch: vi.fn().mockResolvedValue({ allowed: true }),
+}));
+
 import { DELETE as deletePostRoute } from '@/app/api/publish/[postId]/route';
 import { getCurrentAuth } from '@/lib/auth/server';
 import { requireWorkspaceRole } from '@/lib/auth/workspaceAccess';

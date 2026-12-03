@@ -10,6 +10,7 @@ import {
   PublishResult,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
+import { validateUrlForFetch } from '@/lib/utils/url-validation';
 
 const X_AUTH_URL = 'https://twitter.com/i/oauth2/authorize';
 const X_TOKEN_URL = 'https://api.twitter.com/2/oauth2/token';
@@ -218,6 +219,13 @@ export class XAdapter implements PlatformAdapter {
     const MAX_MEDIA_BYTES = 80 * 1024 * 1024; // 80MB safety ceiling for Cloudflare Workers memory
     const CHUNK_BYTES = 4 * 1024 * 1024; // 4MB chunks (X limit is 5MB per APPEND chunk)
 
+    if (!mediaUrl.startsWith('data:')) {
+      const ssrfCheck = await validateUrlForFetch(mediaUrl);
+      if (!ssrfCheck.allowed) {
+        throw new Error(`Blocked unsafe X media URL: ${ssrfCheck.reason || 'SSRF validation failed'}`);
+      }
+    }
+
     const downloadRes = await fetchWithRetry(
       mediaUrl,
       {},
@@ -389,11 +397,15 @@ export class XAdapter implements PlatformAdapter {
       const body: Record<string, unknown> = { text: input.content };
 
       if (input.mediaUrls && input.mediaUrls.length > 0) {
-        // X allows either 1 video/GIF OR up to 4 images per post
+        // X allows either 1 video/GIF OR up to 4 images per post — reject excess media instead of silently dropping it
         const firstMeta = this.inferMediaTypeAndCategory(input.mediaUrls[0], null);
-        const urlsToUpload = firstMeta.isVideoOrGif
-          ? input.mediaUrls.slice(0, 1)
-          : input.mediaUrls.slice(0, 4);
+        if (firstMeta.isVideoOrGif && input.mediaUrls.length > 1) {
+          throw new Error('X (Twitter) supports at most 1 video or GIF per post. Remove extra attachments before publishing.');
+        }
+        if (!firstMeta.isVideoOrGif && input.mediaUrls.length > 4) {
+          throw new Error('X (Twitter) supports up to 4 images per post. Reduce attachments to 4 or fewer.');
+        }
+        const urlsToUpload = input.mediaUrls;
 
         const mediaIds: string[] = [];
         for (const url of urlsToUpload) {

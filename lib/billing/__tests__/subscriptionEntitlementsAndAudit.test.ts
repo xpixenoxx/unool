@@ -147,9 +147,17 @@ import { getPlanContext, enforcePlanLimit } from '@/lib/middleware/plan-enforcem
 import { enforcePlanLimits } from '@/lib/plan-enforcement';
 import { activateWorkspacePlan, cancelSubscription } from '@/lib/billing/subscription';
 import { isTemplateAllowedForPlan } from '@/components/profile/templates/registry';
-import { whopAdapter } from '@/lib/platforms/WhopAdapter';
-import { PLATFORM_CAPABILITIES, getPlatformCapability } from '@/lib/platforms';
-import { X_MONTHLY_POST_CAPS, estimateXPostCostUsd } from '@/lib/services/PublishService';
+import {
+  SUPPORTED_PLATFORMS,
+  PLATFORM_CAPABILITIES,
+  getPlatformAdapter,
+  getPlatformCapability,
+} from '@/lib/platforms';
+import {
+  X_MONTHLY_POST_CAPS,
+  X_ADDON_MONTHLY_CAPS,
+  estimateXPostCostUsd,
+} from '@/lib/services/PublishService';
 import { sanitizeOutboundLinks } from '@/lib/services/InstagramCommentAutomation';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { verifyMetaSignedRequest } from '@/lib/webhooks/metaSignedRequest';
@@ -200,18 +208,26 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
 
   // ── 1. Canonical Plan Configuration Integrity ────────────────────────────
   describe('1. Canonical Plan Configuration & Pricing Integrity', () => {
-    it('preserves exact pricing and limits for Spark (Free), Creator, Pro, and Studio', () => {
+    it('preserves locked pricing and limits for Starter (spark), Growth (pro), Agency (studio), and legacy Creator', () => {
+      expect(PLANS_FALLBACK.spark.name).toBe('Starter');
       expect(PLANS_FALLBACK.spark.pricing.INR.monthly).toBe(0);
-      expect(PLANS_FALLBACK.creator.pricing.INR.monthly).toBe(79900); // ₹799
-      expect(PLANS_FALLBACK.pro.pricing.INR.monthly).toBe(199900);    // ₹1,999
+      expect(PLANS_FALLBACK.creator.isPubliclyListed).toBe(false);
+      expect(PLANS_FALLBACK.pro.name).toBe('Growth');
+      expect(PLANS_FALLBACK.pro.pricing.INR.monthly).toBe(119900);    // ₹1,199
+      expect(PLANS_FALLBACK.pro.pricing.INR.annual).toBe(1198800);    // ₹11,988/yr (< ₹15k UPI AutoPay cap)
+      expect(PLANS_FALLBACK.pro.pricing.INR.annualMonthly).toBe(99900); // ₹999/mo equiv
+      expect(PLANS_FALLBACK.studio.name).toBe('Agency');
       expect(PLANS_FALLBACK.studio.pricing.INR.monthly).toBe(499900); // ₹4,999
+      expect(PLANS_FALLBACK.studio.pricing.INR.annual).toBe(4798800); // ₹47,988/yr
 
       expect(PLANS_FALLBACK.spark.limits).toEqual({
         posts_per_month: 15,
         channels: 2,
-        ai_credits_per_month: 25,
-        ig_comments_per_month: 250,
-        linkedin_comments_per_month: 50,
+        ai_credits_per_month: 20,
+        ig_comments_per_month: 1000,
+        linkedin_comments_per_month: 0,
+        human_ai_replies_per_month: 30,
+        voice_notes_per_month: 5,
         team_seats: 1,
         brand_voices: 0,
         analytics_retention_days: 30,
@@ -223,7 +239,9 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
         channels: 4,
         ai_credits_per_month: 150,
         ig_comments_per_month: 500,
-        linkedin_comments_per_month: 250,
+        linkedin_comments_per_month: 0,
+        human_ai_replies_per_month: 250,
+        voice_notes_per_month: 25,
         team_seats: 1,
         brand_voices: 1,
         analytics_retention_days: 90,
@@ -231,11 +249,13 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       });
 
       expect(PLANS_FALLBACK.pro.limits).toEqual({
-        posts_per_month: -1,
-        channels: 8,
-        ai_credits_per_month: 500,
-        ig_comments_per_month: 3000,
-        linkedin_comments_per_month: 1500,
+        posts_per_month: 300,
+        channels: 12,
+        ai_credits_per_month: 150,
+        ig_comments_per_month: -1,
+        linkedin_comments_per_month: 0,
+        human_ai_replies_per_month: 2500,
+        voice_notes_per_month: 150,
         team_seats: 3,
         brand_voices: 5,
         analytics_retention_days: 365,
@@ -243,15 +263,17 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       });
 
       expect(PLANS_FALLBACK.studio.limits).toEqual({
-        posts_per_month: -1,
+        posts_per_month: 1500,
         channels: -1,
-        ai_credits_per_month: -1,
+        ai_credits_per_month: 600,
         ig_comments_per_month: -1,
-        linkedin_comments_per_month: -1,
+        linkedin_comments_per_month: 0,
+        human_ai_replies_per_month: 12500,
+        voice_notes_per_month: 750,
         team_seats: 10,
         brand_voices: -1,
-        analytics_retention_days: -1,
-        workspaces: 3,
+        analytics_retention_days: 365,
+        workspaces: 5,
       });
     });
 
@@ -264,7 +286,7 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       expect(ctx?.plan).toBe('spark');
       expect(ctx?.limits.posts_per_month).toBe(15);
       expect(ctx?.limits.channels).toBe(2);
-      expect(ctx?.limits.ai_credits_per_month).toBe(25);
+      expect(ctx?.limits.ai_credits_per_month).toBe(20);
     });
   });
 
@@ -285,7 +307,7 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       expect(isTemplateAllowedForPlan('lover', ctx.templateCount)).toBe(true);
     });
 
-    it('blocks Free users from Creator/Pro/Studio-exclusive features', async () => {
+    it('blocks Free users from Growth/Agency-exclusive features', async () => {
       mockState.workspace.plan = 'spark';
       const req = new NextRequest('http://localhost:3000/api/test');
       const ctx = (await getPlanContext('user-test-1', 'ws-test-1'))!;
@@ -305,7 +327,7 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       expect(isTemplateAllowedForPlan('the-studio', ctx.templateCount)).toBe(false);
     });
 
-    it('blocks Free users when exceeding Free numeric quotas (15 posts, 2 channels, 25 AI credits, 250 IG comments)', async () => {
+    it('blocks Free users when exceeding Starter numeric quotas (15 posts, 2 channels, 20 AI credits, 1000 IG comments)', async () => {
       mockState.workspace.plan = 'spark';
       const req = new NextRequest('http://localhost:3000/api/test');
       const ctx = (await getPlanContext('user-test-1', 'ws-test-1'))!;
@@ -316,22 +338,22 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       mockState.counts.platform_connections = 2;
       expect((await enforcePlanLimit(req, 'connect_channel', ctx)).allowed).toBe(false);
 
-      mockState.counts.ai_usage = 25;
+      mockState.counts.ai_usage = 20;
       expect((await enforcePlanLimit(req, 'use_ai', ctx)).allowed).toBe(false);
 
-      mockState.counts.instagram_comment_logs = 250;
+      mockState.counts.instagram_comment_logs = 1000;
       expect((await enforcePlanLimit(req, 'ig_comment_reply', ctx)).allowed).toBe(false);
     });
   });
 
-  // ── 3. CREATOR Tier Enforcement ──────────────────────────────────────────
+  // ── 3. CREATOR (Legacy) Tier Enforcement ─────────────────────────────────
   describe('3. CREATOR User Entitlements & Restrictions', () => {
-    it('grants all Creator benefits (unlimited posts, 4 channels, 150 AI credits, DM concierge, badge removal, 16 templates)', async () => {
+    it('grants all legacy Creator benefits (unlimited posts, 4 channels, 150 AI credits, DM concierge, badge removal)', async () => {
       mockState.workspace.plan = 'creator';
       const req = new NextRequest('http://localhost:3000/api/test');
       const ctx = (await getPlanContext('user-test-1', 'ws-test-1'))!;
 
-      // Even with 500 posts this month, Creator has unlimited posts (-1)
+      // Even with 500 posts this month, legacy Creator has unlimited posts (-1)
       mockState.counts.posts = 500;
       expect((await enforcePlanLimit(req, 'create_post', ctx)).allowed).toBe(true);
 
@@ -350,12 +372,12 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       expect(isTemplateAllowedForPlan('the-studio', ctx.templateCount)).toBe(true);
     });
 
-    it('blocks Creator users from Pro-exclusive features and enforces Creator limits', async () => {
+    it('blocks Creator users from Growth-exclusive features and enforces Creator limits', async () => {
       mockState.workspace.plan = 'creator';
       const req = new NextRequest('http://localhost:3000/api/test');
       const ctx = (await getPlanContext('user-test-1', 'ws-test-1'))!;
 
-      // Pro-only features must be denied on Creator
+      // Growth-only features must be denied on legacy Creator
       expect((await enforcePlanLimit(req, 'flightplan_ai', ctx)).allowed).toBe(false);
       expect((await enforcePlanLimit(req, 'content_humanizer', ctx)).allowed).toBe(false);
       expect((await enforcePlanLimit(req, 'first_comment', ctx)).allowed).toBe(false);
@@ -379,9 +401,9 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
     });
   });
 
-  // ── 4. PRO & STUDIO Tier Enforcement ─────────────────────────────────────
-  describe('4. PRO & STUDIO User Entitlements & Restrictions', () => {
-    it('grants Pro users all Pro-exclusive benefits and enforces Pro limits (8 channels, 500 AI credits, 3 seats)', async () => {
+  // ── 4. GROWTH (pro) & AGENCY (studio) Tier Enforcement ───────────────────
+  describe('4. GROWTH (pro) & AGENCY (studio) User Entitlements & Restrictions', () => {
+    it('grants Growth users all Pro-exclusive benefits and enforces Growth limits (12 channels, 150 AI credits, 3 seats)', async () => {
       mockState.workspace.plan = 'pro';
       const req = new NextRequest('http://localhost:3000/api/test');
       const ctx = (await getPlanContext('user-test-1', 'ws-test-1'))!;
@@ -395,23 +417,23 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       expect((await enforcePlanLimit(req, 'csv_export', ctx)).allowed).toBe(true);
       expect((await enforcePlanLimit(req, 'priority_support', ctx)).allowed).toBe(true);
 
-      // Studio-only features remain blocked for Pro
+      // Studio-only features remain blocked for Growth
       expect((await enforcePlanLimit(req, 'white_label', ctx)).allowed).toBe(false);
       expect((await enforcePlanLimit(req, 'api_access', ctx)).allowed).toBe(false);
       expect((await enforcePlanLimit(req, 'approval_workflows', ctx)).allowed).toBe(false);
 
-      // Pro numeric limits enforced at threshold
-      mockState.counts.platform_connections = 8;
+      // Growth numeric limits enforced at threshold
+      mockState.counts.platform_connections = 12;
       expect((await enforcePlanLimit(req, 'connect_channel', ctx)).allowed).toBe(false);
 
-      mockState.counts.ai_usage = 500;
+      mockState.counts.ai_usage = 150;
       expect((await enforcePlanLimit(req, 'use_ai', ctx)).allowed).toBe(false);
 
       mockState.counts.workspace_members = 3;
       expect((await enforcePlanLimit(req, 'invite_member', ctx)).allowed).toBe(false);
     });
 
-    it('grants Studio users white-label, API access, approval workflows, and 3 workspaces', async () => {
+    it('grants Agency (studio) users white-label, API access, approval workflows, and 5 workspaces', async () => {
       mockState.workspace.plan = 'studio';
       const req = new NextRequest('http://localhost:3000/api/test');
       const ctx = (await getPlanContext('user-test-1', 'ws-test-1'))!;
@@ -420,9 +442,9 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       expect((await enforcePlanLimit(req, 'api_access', ctx)).allowed).toBe(true);
       expect((await enforcePlanLimit(req, 'approval_workflows', ctx)).allowed).toBe(true);
 
-      mockState.counts.profiles = 2;
+      mockState.counts.profiles = 4;
       expect((await enforcePlanLimit(req, 'create_profile', ctx)).allowed).toBe(true);
-      mockState.counts.profiles = 3;
+      mockState.counts.profiles = 5;
       expect((await enforcePlanLimit(req, 'create_profile', ctx)).allowed).toBe(false);
     });
   });
@@ -488,9 +510,9 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       const ctx = (await getPlanContext('user-test-1', 'ws-test-1'))!;
       expect(ctx.plan).toBe('pro');
       expect(ctx.isExpired).toBe(false);
-      expect(ctx.limits.posts_per_month).toBe(-1); // Unlimited posts on Pro
+      expect(ctx.limits.posts_per_month).toBe(300); // 300 posts/month on Growth
 
-      // Allowed to create post even with 15 existing posts (solves the 15/15 limit issue)
+      // Allowed to create post with 15 existing posts (well below 300 Growth quota)
       mockState.counts.posts = 15;
       const check = await enforcePlanLimit(req, 'create_post', ctx);
       expect(check.allowed).toBe(true);
@@ -582,23 +604,30 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
       expect(delaySec).toBeLessThanOrEqual(3720);
     });
 
-    it('C-2 / P0-2 & C-9 / P2-4: WhopAdapter.publish throws explicit error instead of returning fake success', async () => {
-      await expect(
-        whopAdapter.publish('token', { content: 'Test Whop post' })
-      ).rejects.toThrow(/Whop API does not support programmatic post creation/i);
+    it('C-2 / P0-2 & C-9 / P2-4: Enforces 15-Channel 3-Bucket Registry (core / addon / labs) and removes dead adapters', () => {
+      expect(SUPPORTED_PLATFORMS.length).toBe(15);
+      expect(Object.keys(PLATFORM_CAPABILITIES).length).toBe(15);
 
-      expect(getPlatformCapability('whop')?.publishMode).toBe('unsupported');
-      expect(getPlatformCapability('whop')?.supportsDirectPublish).toBe(false);
+      expect(getPlatformAdapter('whop')).toBeNull();
+      expect(getPlatformAdapter('kick')).toBeNull();
+      expect(getPlatformAdapter('dribbble')).toBeNull();
+
+      expect(getPlatformCapability('instagram')?.channelBucket).toBe('core');
       expect(getPlatformCapability('instagram')?.publishMode).toBe('native');
-      expect(Object.keys(PLATFORM_CAPABILITIES).length).toBe(27);
+      expect(getPlatformCapability('x')?.channelBucket).toBe('addon');
+      expect(getPlatformCapability('bluesky')?.channelBucket).toBe('labs');
     });
 
-    it('C-3 / P0-3: enforces X API per-plan monthly caps and estimates link vs text post costs', () => {
+    it('C-3 / P0-3: gates X API behind Metered Add-On (0 base cap) and estimates link vs text post costs', () => {
       expect(X_MONTHLY_POST_CAPS).toEqual({
-        spark: 10,
-        creator: 30,
-        pro: 100,
-        studio: 300,
+        spark: 0,
+        creator: 0,
+        pro: 0,
+        studio: 0,
+      });
+      expect(X_ADDON_MONTHLY_CAPS).toEqual({
+        pro: { linkPosts: 20, totalPosts: 150 },
+        studio: { linkPosts: 45, totalPosts: 350 },
       });
       expect(estimateXPostCostUsd('Just shipping code today')).toEqual({ costUsd: 0.015, hasLink: false });
       expect(estimateXPostCostUsd('Check out https://unool.co/launch')).toEqual({ costUsd: 0.20, hasLink: true });

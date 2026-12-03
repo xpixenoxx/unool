@@ -36,7 +36,8 @@ const EMPTY_FORM = {
   ignore_sub_comments: false,
   ignore_tag_only_comments: true,
   dedup_user_post_hours: 24,
-  public_replies: 'Just dropped it in your DMs! 🙌\nSent it straight to your inbox — check your requests!',
+  humanize_opening: true,
+  public_replies: 'Just dropped the full breakdown in your inbox — are you testing this on your own brand or client accounts?\nSent the details straight over — curious which part caught your eye first!',
   dm_opening_enabled: false,
   dm_opening_text: 'Hey! Ready for the full breakdown? Tap below 👇',
   dm_opening_button_title: 'Send it to me',
@@ -134,6 +135,7 @@ export default function CampaignsPanel({
       exclude_keywords: (d.exclude_keywords || []).join(', '),
       ignore_tag_only_comments: d.ignore_tag_only_comments ?? true,
       dedup_user_post_hours: d.dedup_user_post_hours ?? 24,
+      humanize_opening: d.humanize_opening !== false,
       public_replies: (d.public_replies || []).join('\n'),
       dm_opening_enabled: Boolean(d.dm_opening_enabled),
       dm_opening_text: d.dm_opening_text || EMPTY_FORM.dm_opening_text,
@@ -637,8 +639,27 @@ export default function CampaignsPanel({
                 />
               </div>
 
+              <div className="un-field" style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={form.humanize_opening !== false}
+                    onChange={(e) => setForm({ ...form, humanize_opening: e.target.checked })}
+                    style={{ marginTop: 3 }}
+                  />
+                  <span>
+                    <strong style={{ display: 'block', fontSize: 12.5, color: '#14532D' }}>
+                      Anti-&ldquo;Check DM&rdquo; Human Starter Mode (Recommended)
+                    </strong>
+                    <span style={{ fontSize: 11.5, color: '#166534', lineHeight: 1.35, display: 'block', marginTop: 2 }}>
+                      Generates a unique, commenter-specific, thread-entropy-checked public reply (with a reach-boosting question) + warm human DM lead-in around your exact tracked /go/ link &amp; coupon. Falls back to the lines below only if AI is paused.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
               <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-pub`}>Rotating Public Comment Replies (1 per line)</label>
+                <label className="un-label" htmlFor={`${formUid}-pub`}>Fallback Public Comment Replies (1 per line)</label>
                 <textarea
                   id={`${formUid}-pub`}
                   name="public_replies"

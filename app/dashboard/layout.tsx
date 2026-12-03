@@ -11,7 +11,6 @@ import { Globe, PenTool, Settings, LogOut, ChevronLeft, Menu, LayoutDashboard, L
 import { UserProvider, useUserContext } from '@/lib/hooks/use-user-context';
 import { FeatureFlagsProvider, useFeatureFlags } from '@/lib/hooks/use-feature-flags';
 import { SignalStrip } from './signal/SignalStrip';
-import { SubdomainClaimPopup } from '@/components/onboarding/SubdomainClaimPopup';
 import { toast } from 'sonner';
 import { DashboardTimeTracker } from '@/components/analytics/DashboardTimeTracker';
 import { clearAllClientCaches } from '@/lib/utils/clientCache';
@@ -868,13 +867,11 @@ function DashboardMobileMenuButton({
 
 /**
  * DashboardOnboarding
- * Reads user context and renders the SubdomainClaimPopup after 30s
- * if the user has no subdomain yet and hasn't dismissed it before.
+ * Auto-clones Voice DNA in the background when a social account connects from the dashboard.
  */
 function DashboardOnboarding() {
-  const { profile, loading, refetch } = useUserContext();
+  const { refetch } = useUserContext();
   const pathname = usePathname();
-  const [refreshSubdomain, setRefreshSubdomain] = useState<string | undefined | null>(undefined);
 
   // Auto-clone Voice DNA in the background whenever a social account is connected from any Dashboard route
   useEffect(() => {
@@ -924,23 +921,7 @@ function DashboardOnboarding() {
     })();
   }, [pathname, refetch]);
 
-  // After a successful claim, refresh the displayed subdomain
-  const handleClaimed = useCallback((sub: string) => {
-    setRefreshSubdomain(sub);
-  }, []);
-
-  // Don't render until user context is loaded
-  if (loading) return null;
-
-  // Effective subdomain: either freshly claimed or from profile
-  const effectiveSubdomain = refreshSubdomain ?? profile?.subdomain;
-
-  return (
-    <SubdomainClaimPopup
-      currentSubdomain={effectiveSubdomain}
-      onClaimed={handleClaimed}
-    />
-  );
+  return null;
 }
 
 export default function DashboardLayout({

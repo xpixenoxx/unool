@@ -10,6 +10,27 @@ export interface VoiceTranscriptionResult {
 }
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
+const AUDIO_FETCH_TIMEOUT_MS = 10_000; // 10s strict SSRF / hang defense
+
+export function isAllowedMetaAudioUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'cdninstagram.com' ||
+      host.endsWith('.cdninstagram.com') ||
+      host === 'fbsbx.com' ||
+      host.endsWith('.fbsbx.com') ||
+      host === 'fbcdn.net' ||
+      host.endsWith('.fbcdn.net') ||
+      host === 'cdn.instagram.com' ||
+      host === 'lookaside.instagram.com'
+    );
+  } catch {
+    return false;
+  }
+}
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -38,12 +59,15 @@ export async function transcribeInstagramVoiceNote(
   if (!apiKey && !workersAi) {
     return { ok: false, transcript: '', error: 'GROQ_API_KEY and Cloudflare Workers AI not configured' };
   }
-  if (!audioUrl || !/^https:\/\//i.test(audioUrl)) {
-    return { ok: false, transcript: '', error: 'Invalid audio attachment URL' };
+  if (!audioUrl || !isAllowedMetaAudioUrl(audioUrl)) {
+    return { ok: false, transcript: '', error: 'Blocked non-Meta or invalid audio attachment URL' };
   }
 
   try {
-    const audioRes = await fetch(audioUrl);
+    const audioRes = await fetch(audioUrl, {
+      signal: AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS),
+      redirect: 'error',
+    });
     if (!audioRes.ok) {
       return { ok: false, transcript: '', error: `Audio fetch failed (${audioRes.status})` };
     }
