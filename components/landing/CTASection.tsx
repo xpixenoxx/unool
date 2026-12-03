@@ -6,6 +6,7 @@
  * This section has no shared state dependencies and is safe to render independently.
  */
 import Link from 'next/link';
+import { LEGAL_ENTITY_DUAL, LEGAL_REGISTERED_OFFICE } from '@/lib/config/legal';
 
 export default function CTASection({
   onScrollToSection,
@@ -39,7 +40,7 @@ export default function CTASection({
             <p className="footer-legal-text">
               Unool is a personal branding and publishing platform owned and operated by{' '}
               <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">
-                Pixenox Solutions
+                {LEGAL_ENTITY_DUAL}
               </a>
               . Built to help founders, creators, and teams own their professional narrative.
             </p>
@@ -48,7 +49,7 @@ export default function CTASection({
               <a href="https://www.pixenox.com" target="_blank" rel="noopener noreferrer">
                 www.pixenox.com
               </a>{' '}
-              · Prathipadu, Kakinada District, Andhra Pradesh, India
+              · {LEGAL_REGISTERED_OFFICE}
             </p>
           </div>
 
@@ -72,8 +73,8 @@ export default function CTASection({
         </div>
 
         <div className="footer-bottom">
-          <span>&copy; {new Date().getFullYear()} Pixenox Solutions. All rights reserved.</span>
-          <span>Unool &trade; is a registered trademark of Pixenox Solutions.</span>
+          <span>&copy; {new Date().getFullYear()} {LEGAL_ENTITY_DUAL}. All rights reserved.</span>
+          <span>Unool &trade; is a registered trademark of {LEGAL_ENTITY_DUAL}.</span>
         </div>
       </footer>
     </>

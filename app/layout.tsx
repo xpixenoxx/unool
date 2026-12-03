@@ -4,8 +4,9 @@ import { Toaster } from 'sonner';
 import { ClientErrorBoundary } from '@/components/ClientErrorBoundary';
 
 export const metadata: Metadata = {
-  title: 'Unool — One Link + One Click',
-  description: 'Create your professional presence and publish everywhere from one place.',
+  title: 'Unool — Stop Replying "Check DM" Like a Bot | Human AI & Core-4 Publishing',
+  description:
+    'Publish across Instagram, LinkedIn, Threads & Facebook in one click and convert comments, Hinglish DMs, and voice notes with Unool’s 7-Layer Human Engine.',
   icons: {
     icon: '/icon.png',
     apple: '/icon.png',

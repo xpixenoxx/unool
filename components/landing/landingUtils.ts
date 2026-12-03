@@ -592,7 +592,7 @@ export function renderPhoneMockups(root: HTMLElement, rawText: string) {
       '</div>' +
       '<div class="ig-author-meta">' +
       '<div class="ig-author-name">pixenox.atelier <svg viewBox="0 0 24 24" width="13" height="13" fill="#0095f6"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg></div>' +
-      '<span class="ig-location">Paris, France • Original audio</span>' +
+      '<span class="ig-location">Bengaluru, India • Original audio</span>' +
       '</div>' +
       '<span class="ig-more">···</span>' +
       '</div>' +
@@ -656,7 +656,7 @@ export function renderPhoneMockups(root: HTMLElement, rawText: string) {
       '<div class="li-body">' +
       '<p><b>🌿 Introducing the Linen Wrap Dress:</b></p>' +
       '<p>Hand-woven terracotta linen, crafted for warm days and effortless movement. Sizes XS–XL.</p>' +
-      '<p>→ 100% breathable organic European linen<br>→ Hand-dyed natural terracotta hue<br>→ Tailored zero-waste silhouette</p>' +
+      '<p>→ 100% breathable hand-woven Jaipur organic linen<br>→ Hand-dyed natural terracotta hue<br>→ Tailored zero-waste silhouette</p>' +
       '<p>First 50 pieces: <b>20% off this week only.</b></p>' +
       '<p class="li-tags">#SustainableFashion #SlowFashion #LinenDress #Atelier</p>' +
       '</div>' +

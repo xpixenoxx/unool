@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, Suspense, KeyboardEvent, ClipboardE
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { LEGAL_ENTITY_DUAL } from '@/lib/config/legal';
 import './signin.css';
 
 interface PlatformTileData {
@@ -755,7 +756,7 @@ function SignInComponent() {
 
         {/* Footer */}
         <footer>
-          <span>&copy; {new Date().getFullYear()} Pixenox Solutions · Unool</span>
+          <span>&copy; {new Date().getFullYear()} {LEGAL_ENTITY_DUAL} · Unool</span>
           <span>
             <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link> · <Link href="/refund">Refunds</Link> · <Link href="/contact">Contact</Link>
           </span>

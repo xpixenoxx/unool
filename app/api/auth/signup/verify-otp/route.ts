@@ -24,6 +24,7 @@ import { config } from '@/lib/config/schema';
 import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { findUserByEmail } from '@/lib/auth/findUserByEmail';
+import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
 
 const bodySchema = z.object({
   email: z.string().email(),
@@ -212,6 +213,12 @@ export async function POST(request: NextRequest) {
       userId: userData?.user?.id,
       email:  emailLower,
     });
+
+    if (userData?.user?.id) {
+      void trackServerFunnelEvent(userData.user.id, 'signup_completed', {
+        source: 'otp_signup',
+      });
+    }
 
     return await logUserInAndRedirect(userData.user.id, emailLower, Boolean(referral_code));
 

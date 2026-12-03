@@ -39,35 +39,48 @@ VALUES
   (
     'spark',
     'Starter',
-    'Free forever — test your profile, publishing, and human IG openers.',
+    'Free forever — publish on 2 channels & test real human AI replies.',
     0,
     0,
     '{
       "price_monthly_inr": 0,
       "price_yearly_inr": 0,
       "price_annual_monthly_inr": 0,
+      "is_publicly_listed": true,
+      "template_count": 5,
       "badge_removal": false,
       "dm_concierge": false,
       "dm_concierge_full": false,
       "lead_scoring": false,
       "follow_to_unlock": true,
+      "flightplan_ai": false,
+      "first_comment": false,
+      "content_humanizer": false,
+      "auto_hide_spam": false,
+      "csv_export": false,
       "custom_domain": false,
       "white_label": false,
       "api_access": false,
       "approval_workflows": false,
       "priority_support": false,
+      "campaigns_engine": true,
+      "audience_vault": false,
+      "adaptive_ai_voice": false,
       "x_addon": false
     }'::jsonb,
     '{
       "posts_per_month": 15,
       "channels": 2,
       "ai_credits_per_month": 20,
-      "ig_comments_per_month": 30,
+      "ig_comments_per_month": 1000,
       "linkedin_comments_per_month": 0,
+      "human_ai_replies_per_month": 30,
+      "voice_notes_per_month": 5,
       "team_seats": 1,
-      "brand_voices": 1,
+      "brand_voices": 0,
       "analytics_retention_days": 30,
-      "workspaces": 1
+      "workspaces": 1,
+      "template_count": 5
     }'::jsonb,
     true,
     0,
@@ -77,7 +90,7 @@ VALUES
   (
     'pro',
     'Growth',
-    '7-layer Anti-"Check DM" human engine, Hinglish Voice AI, Core-4 studio & 23 templates.',
+    'Kill "Check DM" bot spam. Publish everywhere & close in your real voice.',
     1900,
     18000,
     '{
@@ -87,28 +100,41 @@ VALUES
       "trial_inr": 9900,
       "trial_usd": 100,
       "trial_days": 7,
+      "is_publicly_listed": true,
+      "template_count": 23,
       "badge_removal": true,
       "dm_concierge": true,
       "dm_concierge_full": true,
       "lead_scoring": true,
       "follow_to_unlock": true,
+      "flightplan_ai": true,
+      "first_comment": true,
+      "content_humanizer": true,
+      "auto_hide_spam": true,
+      "csv_export": true,
       "custom_domain": true,
       "white_label": false,
       "api_access": false,
       "approval_workflows": false,
       "priority_support": true,
+      "campaigns_engine": true,
+      "audience_vault": true,
+      "adaptive_ai_voice": true,
       "x_addon": false
     }'::jsonb,
     '{
       "posts_per_month": 300,
       "channels": 12,
       "ai_credits_per_month": 150,
-      "ig_comments_per_month": 2500,
+      "ig_comments_per_month": -1,
       "linkedin_comments_per_month": 0,
+      "human_ai_replies_per_month": 2500,
+      "voice_notes_per_month": 150,
       "team_seats": 3,
-      "brand_voices": 3,
+      "brand_voices": 5,
       "analytics_retention_days": 365,
-      "workspaces": 1
+      "workspaces": 1,
+      "template_count": 23
     }'::jsonb,
     true,
     1,
@@ -118,35 +144,48 @@ VALUES
   (
     'studio',
     'Agency',
-    'Multi-brand studio with 5 workspaces, 10 RBAC seats, white-label & priority onboarding.',
+    'Multi-brand command center for agencies managing up to 5 client brands.',
     5900,
     58800,
     '{
       "price_monthly_inr": 499900,
       "price_yearly_inr": 4798800,
       "price_annual_monthly_inr": 399900,
+      "is_publicly_listed": true,
+      "template_count": 23,
       "badge_removal": true,
       "dm_concierge": true,
       "dm_concierge_full": true,
       "lead_scoring": true,
       "follow_to_unlock": true,
+      "flightplan_ai": true,
+      "first_comment": true,
+      "content_humanizer": true,
+      "auto_hide_spam": true,
+      "csv_export": true,
       "custom_domain": true,
       "white_label": true,
       "api_access": true,
       "approval_workflows": true,
       "priority_support": true,
+      "campaigns_engine": true,
+      "audience_vault": true,
+      "adaptive_ai_voice": true,
       "x_addon": false
     }'::jsonb,
     '{
       "posts_per_month": 1500,
-      "channels": 25,
+      "channels": -1,
       "ai_credits_per_month": 600,
-      "ig_comments_per_month": 12500,
+      "ig_comments_per_month": -1,
       "linkedin_comments_per_month": 0,
+      "human_ai_replies_per_month": 12500,
+      "voice_notes_per_month": 750,
       "team_seats": 10,
-      "brand_voices": 10,
-      "analytics_retention_days": -1,
-      "workspaces": 5
+      "brand_voices": -1,
+      "analytics_retention_days": 365,
+      "workspaces": 5,
+      "template_count": 23
     }'::jsonb,
     true,
     2,
@@ -163,28 +202,41 @@ VALUES
       "price_monthly_inr": 79900,
       "price_yearly_inr": 799000,
       "price_annual_monthly_inr": 66600,
+      "is_publicly_listed": false,
+      "template_count": 23,
       "badge_removal": true,
       "dm_concierge": true,
       "dm_concierge_full": false,
       "lead_scoring": false,
       "follow_to_unlock": true,
+      "flightplan_ai": false,
+      "first_comment": false,
+      "content_humanizer": false,
+      "auto_hide_spam": true,
+      "csv_export": false,
       "custom_domain": false,
       "white_label": false,
       "api_access": false,
       "approval_workflows": false,
       "priority_support": false,
+      "campaigns_engine": true,
+      "audience_vault": true,
+      "adaptive_ai_voice": false,
       "x_addon": false
     }'::jsonb,
     '{
-      "posts_per_month": 100,
+      "posts_per_month": -1,
       "channels": 4,
-      "ai_credits_per_month": 100,
+      "ai_credits_per_month": 150,
       "ig_comments_per_month": 500,
       "linkedin_comments_per_month": 0,
+      "human_ai_replies_per_month": 250,
+      "voice_notes_per_month": 25,
       "team_seats": 1,
       "brand_voices": 1,
       "analytics_retention_days": 90,
-      "workspaces": 1
+      "workspaces": 1,
+      "template_count": 23
     }'::jsonb,
     false,
     99,
@@ -227,11 +279,11 @@ BEGIN
           $cmd$
           SELECT net.http_get(
             url := 'https://unool.co/api/cron/publish-scheduled',
-            headers := jsonb_build_object('Authorization', 'Bearer %s'),
+            headers := jsonb_build_object('Authorization', %L),
             timeout_milliseconds := 30000
           );
           $cmd$,
-          v_secret
+          'Bearer ' || v_secret
         )
       );
 
@@ -246,11 +298,11 @@ BEGIN
           $cmd$
           SELECT net.http_post(
             url := 'https://unool.co/api/cron/dpdp-retention-purge',
-            headers := jsonb_build_object('Authorization', 'Bearer %s'),
+            headers := jsonb_build_object('Authorization', %L),
             timeout_milliseconds := 30000
           );
           $cmd$,
-          v_secret
+          'Bearer ' || v_secret
         )
       );
     ELSE

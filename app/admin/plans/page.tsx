@@ -93,7 +93,7 @@ function PlanCardPreview({
           disabled
           className="w-full py-2.5 px-4 rounded-full bg-zinc-950 text-white dark:bg-white dark:text-zinc-950 text-xs font-bold shadow-md cursor-default text-center"
         >
-          Start 14-day trial
+          Start ₹99 7-day trial
         </button>
       </div>
     </div>

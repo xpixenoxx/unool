@@ -73,6 +73,8 @@ import { POST as dpdpPurgePOST } from '@/app/api/cron/dpdp-retention-purge/route
 import { generateHumanizedCampaignOpening } from '@/lib/services/automation/campaignExecutor';
 import { GroqProvider } from '@/lib/ai/providers/GroqProvider';
 import { markOrderPaid, markSubscriptionPastDueWithGrace } from '@/lib/billing/subscription';
+import fs from 'node:fs';
+import path from 'node:path';
 
 describe('Unool Lockdown Security & Human Engine Regression Suite', () => {
   const originalFetch = globalThis.fetch;
@@ -241,5 +243,25 @@ describe('Unool Lockdown Security & Human Engine Regression Suite', () => {
     const graceDiffDays = (new Date(String(graceWsUpdate?.plan_expires_at)).getTime() - graceBefore) / (24 * 60 * 60 * 1000);
     expect(graceDiffDays).toBeGreaterThan(2.9);
     expect(graceDiffDays).toBeLessThan(3.1);
+  });
+
+  it('staged lockdown SQL migration matches PLANS_FALLBACK quotas & uses %L for Vault cron_secret escaping', () => {
+    const sqlPath = path.resolve(
+      process.cwd(),
+      'supabase/migrations/20261202000001_unool_lockdown_plans_humanize_dpdp_cron.sql'
+    );
+    const sql = fs.readFileSync(sqlPath, 'utf8');
+
+    expect(sql).toContain('"ig_comments_per_month": 1000');
+    expect(sql).toContain('"ig_comments_per_month": -1');
+    expect(sql).toContain('"human_ai_replies_per_month": 30');
+    expect(sql).toContain('"human_ai_replies_per_month": 2500');
+    expect(sql).toContain('"human_ai_replies_per_month": 12500');
+    expect(sql).toContain('"voice_notes_per_month": 5');
+    expect(sql).toContain('"voice_notes_per_month": 150');
+    expect(sql).toContain('"voice_notes_per_month": 750');
+    expect(sql).toContain('"is_publicly_listed": false');
+    expect(sql).toContain("headers := jsonb_build_object('Authorization', %L)");
+    expect(sql).not.toContain("'Bearer %s'");
   });
 });

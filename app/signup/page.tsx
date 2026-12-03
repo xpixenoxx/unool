@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect, useCallback, Suspense, KeyboardEven
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { LEGAL_ENTITY_DUAL } from '@/lib/config/legal';
 import './signup.css';
 
 // Calendar static events
@@ -857,7 +858,7 @@ function SignUpComponent() {
         </div>
 
         <footer>
-          <span>&copy; {new Date().getFullYear()} Pixenox Solutions · Unool</span>
+          <span>&copy; {new Date().getFullYear()} {LEGAL_ENTITY_DUAL} · Unool</span>
           <span>
             <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link> · <Link href="/refund">Refunds</Link> · <Link href="/contact">Contact</Link>
           </span>

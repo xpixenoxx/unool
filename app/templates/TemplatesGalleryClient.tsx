@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState, useMemo } from 'react';
 import { ArrowRight, Zap, Star, Layers } from 'lucide-react';
 import type { TemplateMeta } from '@/components/profile/templates/types';
+import { LEGAL_ENTITY_DUAL } from '@/lib/config/legal';
 import './templates.css';
 
 // ── Category config ────────────────────────────────────────────────────────────
@@ -220,7 +221,7 @@ export function TemplatesGalleryClient({ templates }: { templates: TemplateMeta[
       <section className="tg-bottom-cta">
         <Star className="h-8 w-8 tg-cta-star" />
         <h2 className="tg-cta-title">Start with any template. Free.</h2>
-        <p className="tg-cta-sub">14-day full Pro trial. No credit card. Downgrade to Spark (free) anytime.</p>
+        <p className="tg-cta-sub">Start free on Starter (5 templates) or unlock all 23 signature templates on Growth (₹99 7-day trial · ₹999/mo billed annually).</p>
         <div className="tg-cta-actions">
           <Link href="/signup" className="tg-cta-primary" id="templates-signup-cta">
             Pick a template and start →
@@ -231,7 +232,7 @@ export function TemplatesGalleryClient({ templates }: { templates: TemplateMeta[
 
       {/* Footer */}
       <footer className="tg-footer">
-        <p>© 2026 Pixenox Solutions</p>
+        <p>© {new Date().getFullYear()} {LEGAL_ENTITY_DUAL}</p>
         <div className="tg-footer-links">
           <Link href="/pricing">Pricing</Link>
           <Link href="/terms">Terms</Link>

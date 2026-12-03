@@ -456,7 +456,7 @@ export function WorkspaceTab({
           {isOwner && !billing.isFreeTier && !billing.cancelAtPeriodEnd && (
             <SettingRow
               label="Cancel subscription"
-              description="Downgrade to Spark at the end of the current paid period."
+              description="Downgrade to Starter (Free) at the end of the current paid period."
               last
             >
               <Button

@@ -1079,7 +1079,7 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
                   <SectionGuide
                     title="Pricing Plans"
                     description="The subscription tiers available on Unool. Prices are stored in USD. Limits define what users on each plan can do (profiles, posts/month, team members, etc.)."
-                    example="spark — ₹0/mo (free, 1 profile, 10 posts)\ncreator — ₹499/mo (3 profiles, 60 posts)\npro — ₹999/mo (10 profiles, unlimited)\nstudio — ₹2499/mo (team features)"
+                    example="spark — Starter ₹0/mo\npro — Growth ₹1,199/mo (₹999/mo annual)\nstudio — Agency ₹4,999/mo (₹3,999/mo annual)\ncreator — Legacy grandfathered"
                   />
                 </Flex>
                 <CardDescription>Manage your subscription tiers</CardDescription>

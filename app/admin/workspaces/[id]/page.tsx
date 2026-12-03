@@ -272,7 +272,7 @@ export default function WorkspaceDetailPage() {
                   <SectionGuide
                     title="Workspace Identity & Plan"
                     description="Workspace overview and current subscription entitlements. Modifying the plan directly changes feature quotas (connected platforms, schedule queue depth, and member limits)."
-                    example="Plan: Creator (₹799/mo)\nChannels: Up to 3 accounts\nPosts: 60 scheduled posts/mo"
+                    example="Plan: Growth (₹1,199/mo · ₹999/mo annual)\nChannels: All Core 4 + 8 Creator Labs\nPosts: 300 scheduled posts/mo"
                   />
                 </Flex>
                 <Text size="xs" color="muted" className="font-mono mt-1">

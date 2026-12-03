@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Mail, MapPin, Clock, ShieldAlert, Send, CheckCircle2, Globe, Building2 } from 'lucide-react';
 import { useState } from 'react';
+import { LEGAL_ENTITY_DUAL, LEGAL_CIN_DISPLAY, LEGAL_REGISTERED_OFFICE } from '@/lib/config/legal';
 
 export default function ContactUsPage() {
   const [submitted, setSubmitted] = useState(false);
@@ -37,7 +38,7 @@ export default function ContactUsPage() {
             <span className="font-bold tracking-tight">Back to Unool</span>
           </Link>
           <div className="text-xs text-white/40 hidden sm:block">
-            Owned &amp; Operated by <span className="text-white/80 font-medium">Pixenox Solutions</span>
+            Owned &amp; Operated by <span className="text-white/80 font-medium">{LEGAL_ENTITY_DUAL}</span>
           </div>
         </div>
       </nav>
@@ -47,7 +48,7 @@ export default function ContactUsPage() {
         <div className="lg:col-span-5 lg:sticky lg:top-40 h-fit">
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8, ease: "easeOut" }}>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs font-medium text-[#D4B896] mb-4">
-              Pixenox Solutions • Support Desk
+              {LEGAL_ENTITY_DUAL} • Support Desk
             </div>
             <h1 className="text-5xl lg:text-7xl font-extrabold tracking-tighter leading-[1.1] mb-6">
               Contact <br />
@@ -65,8 +66,9 @@ export default function ContactUsPage() {
                 <Building2 className="w-5 h-5 text-[#C84B31] shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-sm font-semibold text-white/90">Legal Business Entity</h4>
-                  <p className="text-sm text-white/60">Pixenox Solutions</p>
-                  <p className="text-xs text-white/40 mt-1">Platform: Unool (https://unool.co)</p>
+                  <p className="text-sm text-white/60">{LEGAL_ENTITY_DUAL}</p>
+                  <p className="text-xs text-white/40 mt-1">{LEGAL_CIN_DISPLAY}</p>
+                  <p className="text-xs text-white/40 mt-0.5">Platform: Unool (https://unool.co)</p>
                 </div>
               </div>
 
@@ -84,7 +86,7 @@ export default function ContactUsPage() {
                 <MapPin className="w-5 h-5 text-[#C84B31] shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-sm font-semibold text-white/90">Operational &amp; Registered Office</h4>
-                  <p className="text-sm text-white/60">Prathipadu, Kakinada District, Andhra Pradesh, India</p>
+                  <p className="text-sm text-white/60">{LEGAL_REGISTERED_OFFICE}</p>
                 </div>
               </div>
 
@@ -135,7 +137,7 @@ export default function ContactUsPage() {
                 </div>
                 <h3 className="text-lg font-bold text-white">Thank you for reaching out!</h3>
                 <p className="text-sm text-white/50 max-w-sm mx-auto">
-                  Your message has been dispatched to Pixenox Solutions support desk. We will respond to {form.email || 'your email'} shortly.
+                  Your message has been dispatched to {LEGAL_ENTITY_DUAL} support desk. We will respond to {form.email || 'your email'} shortly.
                 </p>
               </div>
             ) : (
@@ -210,7 +212,7 @@ export default function ContactUsPage() {
               In accordance with the Information Technology Act, 2000 and the Consumer Protection (E-Commerce) Rules, 2020, if you have any unaddressed complaint or dispute, you may contact our appointed Grievance Officer:
             </p>
             <div className="mt-3 p-3 rounded-xl bg-black/40 border border-white/5 text-xs text-white/70 space-y-1">
-              <p><strong>Designation:</strong> Grievance Redressal Officer, Pixenox Solutions</p>
+              <p><strong>Designation:</strong> Grievance Redressal Officer, {LEGAL_ENTITY_DUAL}</p>
               <p><strong>Email:</strong> <a href="mailto:connect@pixenox.com" className="text-[#C84B31]">connect@pixenox.com</a> (Attn: Grievance Officer)</p>
               <p><strong>Response SLA:</strong> Acknowledgment within 48 hours; resolution within 15 working days.</p>
               <p><strong>Jurisdiction:</strong> Courts in Prathipadu, Kakinada District, Andhra Pradesh, India.</p>

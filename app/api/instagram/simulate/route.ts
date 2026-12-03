@@ -17,6 +17,7 @@ import {
   matchCampaignWaterfall,
 } from '@/lib/services/automation/campaignMatcher';
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
+import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
 
 
 
@@ -183,6 +184,11 @@ export async function POST(request: NextRequest) {
         conversationTurn || 1
       );
 
+      void trackServerFunnelEvent(user.id, 'intent_lab_previewed', {
+        workspaceId,
+        mode: 'dm',
+      });
+
       return NextResponse.json({
         type: 'dm',
         classification: result.classification,
@@ -217,6 +223,11 @@ export async function POST(request: NextRequest) {
       automationConfig,
       [] // No recent replies in simulation
     );
+
+    void trackServerFunnelEvent(user.id, 'intent_lab_previewed', {
+      workspaceId,
+      mode: 'comment',
+    });
 
     return NextResponse.json({
       type: 'comment',
