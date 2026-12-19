@@ -45,6 +45,32 @@ export async function POST(request: NextRequest) {
       workspaceId === auth.workspaceId || (await verifyWorkspaceAccess(auth.userId, workspaceId));
     if (!hasAccess) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
+    const sevenDaysAgoIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    if (body.action === 'dismiss_dead_letters') {
+      const nowIso = new Date().toISOString();
+      const { data: dismissedRows, error: dismissErr } = await supabaseAdmin
+        .from('instagram_outbound_jobs')
+        .update({
+          status: 'dismissed',
+          completed_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('workspace_id', workspaceId)
+        .eq('status', 'needs_review')
+        .select('id');
+
+      if (dismissErr) {
+        logger.error('Failed to dismiss dead-letter jobs', { workspaceId, error: dismissErr });
+        return NextResponse.json({ error: 'Failed to dismiss failed jobs' }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        dismissed: Array.isArray(dismissedRows) ? dismissedRows.length : 0,
+      });
+    }
+
     if (body.action !== 'replay_dead_letters') {
       return NextResponse.json({ error: 'Unsupported action' }, { status: 400 });
     }
@@ -54,6 +80,7 @@ export async function POST(request: NextRequest) {
       .select('*')
       .eq('workspace_id', workspaceId)
       .eq('status', 'needs_review')
+      .gte('created_at', sevenDaysAgoIso)
       .order('updated_at', { ascending: false })
       .limit(25);
 

@@ -169,6 +169,7 @@ export async function loadTodayIntelligence(workspaceId: string): Promise<TodayI
         .select('id', { count: 'exact', head: true })
         .eq('workspace_id', workspaceId)
         .eq('status', 'needs_review')
+        .gte('created_at', sevenDaysAgoIso)
     ),
     safeQuery(
       supabaseAdmin
@@ -310,7 +311,7 @@ export async function loadTodayIntelligence(workspaceId: string): Promise<TodayI
   }
   const deadLetterCount = deadLetterRes.count;
   if (deadLetterCount > 0) {
-    warnings.push(`${deadLetterCount} failed outbound job(s) waiting for 1-click Replay.`);
+    warnings.push(`${deadLetterCount} failed outbound job(s) in the last 7 days waiting for 1-click Replay.`);
   }
 
   // Momentum Score (0..100)
