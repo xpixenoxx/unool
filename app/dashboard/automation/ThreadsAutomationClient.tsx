@@ -28,6 +28,7 @@ interface ThreadsReplyLog {
   id: string;
   reply_id: string;
   post_id?: string;
+  permalink?: string | null;
   reply_text: string;
   replier_id?: string;
   event_type?: 'reply' | 'mention';
@@ -958,7 +959,12 @@ export default function ThreadsAutomationClient({
                       </div>
                       <div style={{ flexShrink: 0 }}>
                         <a
-                          href={`https://www.threads.net/t/${item.post_id}`}
+                          href={
+                            item.permalink ||
+                            (threadsConnection?.username
+                              ? `https://www.threads.com/@${threadsConnection.username.replace(/^@/, '')}`
+                              : 'https://www.threads.com')
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="un-btn un-btn-secondary"
