@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { threadsAdapter } from '../ThreadsAdapter';
-import { TokenExpiredError } from '@/lib/utils/retry';
+import { TokenExpiredError, AuthenticationError } from '@/lib/utils/retry';
 
 describe('ThreadsAdapter - getEngagement', () => {
   const originalFetch = globalThis.fetch;
@@ -95,6 +95,36 @@ describe('ThreadsAdapter - getEngagement', () => {
     await expect(
       threadsAdapter.getEngagement('expired_token', '178912345678903')
     ).rejects.toThrow(TokenExpiredError);
+  });
+
+  it('throws immediately on HTTP 403 (AuthenticationError) without trying fallback candidates', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => '{"error":{"message":"Permissions error"}}',
+      headers: new Headers(),
+    } as unknown as Response);
+    globalThis.fetch = fetchMock;
+
+    await expect(
+      threadsAdapter.getEngagement('forbidden_token', '178912345678905')
+    ).rejects.toThrow(AuthenticationError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws lastError when all metric candidates fail instead of returning fake zeros', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => '{"error":{"message":"Unsupported metric"}}',
+      headers: new Headers(),
+    } as unknown as Response);
+    globalThis.fetch = fetchMock;
+
+    await expect(
+      threadsAdapter.getEngagement('mock_token', '178912345678906')
+    ).rejects.toThrow(/Unsupported metric/);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('handles empty data array (repost facade or no metrics) safely', async () => {

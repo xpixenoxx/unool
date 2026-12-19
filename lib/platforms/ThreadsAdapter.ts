@@ -8,7 +8,7 @@ import {
   PublishInput,
   PublishResult,
 } from './adapter';
-import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
+import { platformFetch, fetchWithRetry, TokenExpiredError, AuthenticationError } from '@/lib/utils/retry';
 
 const META_AUTH_URL = 'https://threads.net/oauth/authorize';
 const META_TOKEN_URL = 'https://graph.threads.net/oauth/access_token';
@@ -539,6 +539,7 @@ export class ThreadsAdapter implements PlatformAdapter {
 
       let insightsData: { data?: Array<{ name: string; values?: Array<{ value: number }>; total_value?: { value: number } }> } | null = null;
       let hasViewsAttempted = false;
+      let lastError: Error | null = null;
 
       for (const metrics of metricQueryCandidates) {
         try {
@@ -561,6 +562,7 @@ export class ThreadsAdapter implements PlatformAdapter {
             break;
           } else {
             const errText = await response.text().catch(() => '');
+            lastError = new Error(`Threads insights failed (${response.status}): ${errText.slice(0, 200)}`);
             logger.warn('Threads insights query candidate failed, trying fallback candidate', {
               platformPostId,
               metrics,
@@ -569,11 +571,14 @@ export class ThreadsAdapter implements PlatformAdapter {
             });
           }
         } catch (fetchErr) {
-          if (fetchErr instanceof TokenExpiredError) throw fetchErr;
+          if (fetchErr instanceof TokenExpiredError || fetchErr instanceof AuthenticationError) {
+            throw fetchErr;
+          }
+          lastError = fetchErr instanceof Error ? fetchErr : new Error(String(fetchErr));
           logger.warn('Threads insights query candidate error', {
             platformPostId,
             metrics,
-            error: fetchErr instanceof Error ? fetchErr.message : String(fetchErr),
+            error: lastError.message,
           });
         }
       }
@@ -601,6 +606,9 @@ export class ThreadsAdapter implements PlatformAdapter {
 
       if (!insightsData || !Array.isArray(insightsData.data)) {
         logger.error('Threads engagement fetch returned no usable insights data', { platformPostId });
+        if (lastError) {
+          throw lastError;
+        }
         return engagement;
       }
 
@@ -644,7 +652,9 @@ export class ThreadsAdapter implements PlatformAdapter {
 
       const totalLikes = Number(engagement.likes || 0);
       const totalComments = Number(engagement.comments || 0);
-      engagement.totalInteractions = totalLikes + totalComments + totalShares;
+      const totalInteractions = totalLikes + totalComments + totalShares;
+      engagement.totalInteractions = totalInteractions;
+      engagement.hasRealData = totalInteractions > 0 || Number(engagement.views || 0) > 0;
 
       return engagement;
     });

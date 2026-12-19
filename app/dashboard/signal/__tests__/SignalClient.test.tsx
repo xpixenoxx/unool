@@ -505,4 +505,56 @@ describe('SignalClient UI, Drill-Down, Multi-Account & Edge States', () => {
       expect(screen.getByText('Open LinkedIn Insights')).toBeTruthy();
     });
   });
+
+  it('triggers a silent &sync=auto refresh when stale published metrics are returned on load', async () => {
+    const stalePayload = buildMockPayload({
+      syncHealth: {
+        status: 'partial',
+        connectedAccountCount: 1,
+        expiredAccountCount: 0,
+        totalPublishedVariants: 1,
+        syncedVariants: 0,
+        pendingVariants: 1,
+        unsupportedVariants: 0,
+        erroredOrRateLimitedVariants: 0,
+        lastSyncedAt: null,
+      },
+    });
+    const refreshedPayload = buildMockPayload({
+      kpis: {
+        ...stalePayload.kpis,
+        views: { value: 942, priorValue: 300, deltaPct: 214, eligibleVariants: 1 },
+      },
+      syncHealth: {
+        ...stalePayload.syncHealth,
+        status: 'healthy',
+        syncedVariants: 1,
+        pendingVariants: 0,
+        lastSyncedAt: new Date().toISOString(),
+      },
+    });
+
+    const calledUrls: string[] = [];
+    vi.mocked(global.fetch).mockImplementation(async url => {
+      const u = String(url);
+      calledUrls.push(u);
+      if (u.includes('/api/signal/analytics') && u.includes('sync=auto')) {
+        return new Response(JSON.stringify(refreshedPayload), { status: 200 });
+      }
+      if (u.includes('/api/signal/analytics')) {
+        return new Response(JSON.stringify(stalePayload), { status: 200 });
+      }
+      if (u.includes('/api/profile')) {
+        return new Response(JSON.stringify({ profile: { subdomain: 'alex' } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    render(<SignalClient />);
+
+    await waitFor(() => {
+      expect(calledUrls.some(u => u.includes('/api/signal/analytics') && u.includes('sync=auto'))).toBe(true);
+      expect(screen.getAllByText('942').length).toBeGreaterThanOrEqual(1);
+    });
+  });
 });

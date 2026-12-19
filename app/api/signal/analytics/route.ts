@@ -33,14 +33,16 @@ export async function GET(request: NextRequest) {
     workspaceId = requestedWorkspaceId;
   }
 
-  const shouldSync = request.nextUrl.searchParams.get('sync') === 'true';
+  const syncParam = request.nextUrl.searchParams.get('sync');
+  const shouldSync = syncParam === 'true';
+  const shouldAutoSync = syncParam === 'auto';
   const isBackgroundPoll = request.nextUrl.searchParams.get('poll') === '1';
   let syncSummary = null;
 
   // Non-blocking background self-heal & passive sync on standard view load.
-  // Skip on silent polls and inside Cloudflare Workers (where `after()` shares the 10ms CPU limit
-  // and cron/QStash + explicit "Sync Live Metrics" already handle syncing cleanly).
-  if (!shouldSync && !isBackgroundPoll && !isEdgeWorkerRuntime()) {
+  // Skip on silent polls and inside Cloudflare Workers (where `after()` shares the 10ms CPU limit;
+  // SignalClient invokes `?sync=auto` cleanly on load/poll when stale published metrics exist).
+  if (!shouldSync && !shouldAutoSync && !isBackgroundPoll && !isEdgeWorkerRuntime()) {
     const now = Date.now();
     const lastPassiveAt = lastPassiveSyncByWorkspace.get(workspaceId) ?? 0;
     if (now - lastPassiveAt >= PASSIVE_SYNC_COOLDOWN_MS) {
@@ -64,11 +66,24 @@ export async function GET(request: NextRequest) {
   } else if (shouldSync) {
     try {
       syncSummary = await syncWorkspaceEngagement(workspaceId, {
-        maxPosts: 50,
+        maxPosts: 30,
         forceRefresh: true,
       });
     } catch (err) {
       logger.warn('Signal manual sync failed cleanly', {
+        workspaceId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  } else if (shouldAutoSync) {
+    try {
+      syncSummary = await syncWorkspaceEngagement(workspaceId, {
+        maxPosts: 16,
+        forceRefresh: false,
+        staleMs: 5 * 60 * 1000,
+      });
+    } catch (err) {
+      logger.warn('Signal auto sync failed cleanly', {
         workspaceId,
         error: err instanceof Error ? err.message : String(err),
       });
@@ -79,20 +94,29 @@ export async function GET(request: NextRequest) {
     const filters = parseSignalFilterSearchParams(request.nextUrl.searchParams);
     const { analytics } = await loadWorkspaceSignalAnalytics(workspaceId, filters);
 
-    return NextResponse.json({
-      ...analytics,
-      syncSummary: syncSummary
+    return NextResponse.json(
+      {
+        ...analytics,
+        syncSummary: syncSummary
+          ? {
+              syncedCount: syncSummary.syncedCount,
+              failedCount: syncSummary.failedCount,
+              skippedCount: syncSummary.skippedCount,
+              unsupportedCount: syncSummary.unsupportedCount,
+              expiredTokenCount: syncSummary.expiredTokenCount,
+              rateLimitedCount: syncSummary.rateLimitedCount,
+              errors: syncSummary.errors.slice(0, 10),
+            }
+          : null,
+      },
+      shouldSync || shouldAutoSync
         ? {
-            syncedCount: syncSummary.syncedCount,
-            failedCount: syncSummary.failedCount,
-            skippedCount: syncSummary.skippedCount,
-            unsupportedCount: syncSummary.unsupportedCount,
-            expiredTokenCount: syncSummary.expiredTokenCount,
-            rateLimitedCount: syncSummary.rateLimitedCount,
-            errors: syncSummary.errors.slice(0, 10),
+            headers: {
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+            },
           }
-        : null,
-    });
+        : undefined
+    );
   } catch (err) {
     logger.error('Failed to compute Signal analytics', {
       workspaceId,

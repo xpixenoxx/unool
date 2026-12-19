@@ -7,7 +7,7 @@ import {
   UniversalEngagement,
 } from './normalize';
 import { isPublishOnlyPlatform, canonicalPlatformId } from '@/lib/analytics/platformCapabilities';
-import { TokenExpiredError } from '@/lib/utils/retry';
+import { TokenExpiredError, AuthenticationError } from '@/lib/utils/retry';
 import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
@@ -53,9 +53,15 @@ export async function syncWorkspaceEngagement(
     maxPosts?: number;
     forceRefresh?: boolean;
     postIds?: string[];
+    staleMs?: number;
   } = {}
 ): Promise<SyncResult> {
-  const { maxPosts = 25, forceRefresh = false, postIds } = options;
+  const {
+    maxPosts = 25,
+    forceRefresh = false,
+    postIds,
+    staleMs = 5 * 60 * 1000,
+  } = options;
   const inflightKey = !postIds || postIds.length === 0
     ? `${workspaceId}:${forceRefresh ? 'force' : 'auto'}`
     : null;
@@ -120,6 +126,7 @@ export async function syncWorkspaceEngagement(
           platform_post_id,
           platform_url,
           engagement,
+          last_synced_at,
           created_at,
           post_variant:post_variant_id!inner(
             post_id,
@@ -142,34 +149,141 @@ export async function syncWorkspaceEngagement(
         return result;
       }
 
-      // Partition posts by platform to ensure multi-platform fairness
-      const postsByPlatform = new Map<string, any[]>();
-      for (const pp of rawPPosts as any[]) {
-        const variantObj = Array.isArray(pp.post_variant) ? pp.post_variant[0] : pp.post_variant;
-        const p = canonicalPlatformId(String(variantObj?.platform || ''));
-        if (!postsByPlatform.has(p)) {
-          postsByPlatform.set(p, []);
-        }
-        postsByPlatform.get(p)!.push(pp);
-      }
-
-      const selectedPosts: any[] = [];
-      const maxPerPlatform = Math.max(Math.floor(maxPosts / Math.max(postsByPlatform.size, 1)), 10);
-
-      for (const [, platPosts] of postsByPlatform.entries()) {
-        platPosts.sort((a, b) => {
-          const aSynced = a.engagement?.syncedAt ? new Date(a.engagement.syncedAt).getTime() : 0;
-          const bSynced = b.engagement?.syncedAt ? new Date(b.engagement.syncedAt).getTime() : 0;
-          if (!aSynced && bSynced) return -1;
-          if (aSynced && !bSynced) return 1;
-          return (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0);
-        });
-        selectedPosts.push(...platPosts.slice(0, maxPerPlatform));
-      }
-
-      const pPosts = selectedPosts.length > 0 ? selectedPosts : rawPPosts.slice(0, maxPosts);
       const now = Date.now();
-      const thirtyMinutesAgo = now - 30 * 60 * 1000;
+      const staleCutoffMs = now - Math.max(0, staleMs);
+      const failureCooldownCutoffMs = now - 10 * 60 * 1000;
+      const recentUnsyncedWindowMs = now - 72 * 60 * 60 * 1000;
+
+      type EligiblePost = {
+        pp: any;
+        variantObj: any;
+        platform: string;
+        connInfo: { id: string; platform: string; token: string };
+        adapter: NonNullable<ReturnType<typeof getPlatformAdapter>>;
+        createdMs: number;
+        lastSyncedMs: number;
+      };
+
+      // Pre-filter eligible posts BEFORE partitioning & selecting so revoked accounts,
+      // publish-only channels, and fresh/cooldown rows never starve recent posts.
+      const eligibleByPlatform = new Map<string, EligiblePost[]>();
+
+      for (const pp of rawPPosts as any[]) {
+        const platformPostId = pp.platform_post_id;
+        const variantObj = Array.isArray(pp.post_variant) ? pp.post_variant[0] : pp.post_variant;
+        const targetConnId = pp.platform_connection_id || variantObj?.platform_connection_id;
+        const variantPlatform = canonicalPlatformId(String(variantObj?.platform || ''));
+
+        if (isPublishOnlyPlatform(variantPlatform)) {
+          result.unsupportedCount++;
+          result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+          continue;
+        }
+
+        let connInfo: { id: string; platform: string; token: string } | undefined;
+        if (targetConnId) {
+          // Strict account isolation: if the owning connection is revoked/disconnected,
+          // never borrow a different active account's token on the same platform.
+          connInfo = connectionMap.get(targetConnId);
+        } else if (variantPlatform) {
+          // Legacy row without platform_connection_id: fall back to first active connection matching platform.
+          for (const conn of connectionMap.values()) {
+            if (conn.platform === variantPlatform) {
+              connInfo = conn;
+              break;
+            }
+          }
+        }
+
+        const platform = canonicalPlatformId(connInfo?.platform || variantPlatform);
+        if (isPublishOnlyPlatform(platform)) {
+          result.unsupportedCount++;
+          result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+          continue;
+        }
+
+        if (!platformPostId || !connInfo) {
+          result.skippedCount++;
+          result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+          continue;
+        }
+
+        const adapter = getPlatformAdapter(platform);
+        if (!adapter || typeof adapter.getEngagement !== 'function') {
+          result.unsupportedCount++;
+          result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+          continue;
+        }
+
+        const lastSyncedStr = pp.last_synced_at || pp.engagement?.syncedAt || pp.engagement?._lastSyncedAt;
+        const lastSyncedMs = lastSyncedStr ? new Date(lastSyncedStr).getTime() : 0;
+        const safeLastSyncedMs = Number.isFinite(lastSyncedMs) ? lastSyncedMs : 0;
+
+        if (!forceRefresh) {
+          if (safeLastSyncedMs > staleCutoffMs) {
+            result.skippedCount++;
+            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+            continue;
+          }
+          const lastAttemptStr = pp.engagement?._lastAttemptAt;
+          const lastAttemptMs = lastAttemptStr ? new Date(lastAttemptStr).getTime() : 0;
+          if (pp.engagement?._syncError && Number.isFinite(lastAttemptMs) && lastAttemptMs > failureCooldownCutoffMs) {
+            result.skippedCount++;
+            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+            continue;
+          }
+        }
+
+        const createdMs = pp.created_at ? new Date(pp.created_at).getTime() : 0;
+        const safeCreatedMs = Number.isFinite(createdMs) ? createdMs : 0;
+
+        if (!eligibleByPlatform.has(platform)) {
+          eligibleByPlatform.set(platform, []);
+        }
+        eligibleByPlatform.get(platform)!.push({
+          pp,
+          variantObj,
+          platform,
+          connInfo,
+          adapter,
+          createdMs: safeCreatedMs,
+          lastSyncedMs: safeLastSyncedMs,
+        });
+      }
+
+      // Within each platform: prioritize recent (<72h) unsynced posts first, then newest created_at desc.
+      for (const platPosts of eligibleByPlatform.values()) {
+        platPosts.sort((a, b) => {
+          const aRecentUnsynced = a.createdMs >= recentUnsyncedWindowMs && a.lastSyncedMs === 0;
+          const bRecentUnsynced = b.createdMs >= recentUnsyncedWindowMs && b.lastSyncedMs === 0;
+          if (aRecentUnsynced && !bRecentUnsynced) return -1;
+          if (!aRecentUnsynced && bRecentUnsynced) return 1;
+          return b.createdMs - a.createdMs;
+        });
+      }
+
+      // Round-robin across eligible platforms up to maxPosts (or all matching rows when postIds is set)
+      const selectedPosts: EligiblePost[] = [];
+      if (postIds && postIds.length > 0) {
+        for (const platPosts of eligibleByPlatform.values()) {
+          selectedPosts.push(...platPosts);
+        }
+      } else {
+        const buckets = Array.from(eligibleByPlatform.values());
+        let round = 0;
+        while (selectedPosts.length < maxPosts) {
+          let addedThisRound = false;
+          for (const bucket of buckets) {
+            if (round < bucket.length && selectedPosts.length < maxPosts) {
+              selectedPosts.push(bucket[round]);
+              addedThisRound = true;
+            }
+          }
+          if (!addedThisRound) break;
+          round++;
+        }
+      }
+
       const snapshotsToInsert: Array<Record<string, unknown>> = [];
 
       const updatePlatformPostSafe = async (ppId: string, fields: Record<string, unknown>) => {
@@ -186,167 +300,147 @@ export async function syncWorkspaceEngagement(
         }
       };
 
-      // 3. Sync each platform post with timeout protection
-      await Promise.all(
-        pPosts.map(async (pp: any) => {
-          const platformPostId = pp.platform_post_id;
-          const variantObj = Array.isArray(pp.post_variant) ? pp.post_variant[0] : pp.post_variant;
-          const targetConnId = pp.platform_connection_id || variantObj?.platform_connection_id;
-          let connInfo = targetConnId ? connectionMap.get(targetConnId) : undefined;
-          const platform = canonicalPlatformId(
-            connInfo?.platform || String(variantObj?.platform || '')
-          );
+      // 3. Sync selected posts with bounded concurrency (4 workers) to respect Cloudflare Workers' 6-fetch limit
+      const CONCURRENCY = 4;
+      let nextIdx = 0;
 
-          // Skip publish-only channels cleanly without wasting network timeouts
-          if (isPublishOnlyPlatform(platform)) {
-            result.unsupportedCount++;
-            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
-            return;
+      const processOne = async (entry: EligiblePost) => {
+        const { pp, variantObj, platform, connInfo, adapter } = entry;
+        const platformPostId = pp.platform_post_id;
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+          const fetchPromise = adapter.getEngagement!(connInfo.token, platformPostId);
+          const timeoutPromise = new Promise<Record<string, unknown>>((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error('Timeout')), 8000);
+          });
+
+          const rawEngagement = await Promise.race([fetchPromise, timeoutPromise]);
+          const rawObj = rawEngagement && typeof rawEngagement === 'object' ? rawEngagement : {};
+          const nowIso = new Date().toISOString();
+
+          const freshNormalized = extractNormalizedEngagement({
+            ...rawObj,
+            syncedAt: nowIso,
+          });
+          const prevNormalized = extractNormalizedEngagement(pp.engagement);
+          const freshExt = extractExtendedEngagement({ ...rawObj, syncedAt: nowIso });
+          const prevExt = extractExtendedEngagement(pp.engagement);
+
+          const hasFreshPositiveSignal =
+            Object.keys(rawObj).length > 0 &&
+            (freshExt.total > 0 ||
+              freshExt.views > 0 ||
+              freshExt.clicks > 0 ||
+              freshExt.saves > 0 ||
+              rawObj.hasRealData === true ||
+              Object.keys(rawObj).some(k => !k.startsWith('_') && typeof rawObj[k] === 'number'));
+
+          const normalized = hasFreshPositiveSignal
+            ? freshNormalized
+            : prevNormalized.hasRealData
+            ? prevNormalized
+            : freshNormalized;
+          const activeExt = hasFreshPositiveSignal
+            ? freshExt
+            : prevExt.hasRealData
+            ? prevExt
+            : freshExt;
+
+          const updatedPayload: Record<string, unknown> = {
+            ...(pp.engagement || {}),
+            ...(hasFreshPositiveSignal ? rawObj : {}),
+            syncedAt: nowIso,
+            _lastSyncedAt: nowIso,
+            _syncError: null,
+            _normalized: normalized,
+          };
+
+          const updateFields: Record<string, unknown> = {
+            engagement: updatedPayload,
+            sync_status: 'synced',
+            sync_error: null,
+            last_synced_at: nowIso,
+          };
+          if (connInfo.id && pp.platform_connection_id !== connInfo.id) {
+            updateFields.platform_connection_id = connInfo.id;
           }
 
-          if (!connInfo && platform) {
-            for (const conn of connectionMap.values()) {
-              if (conn.platform === platform) {
-                connInfo = conn;
-                break;
-              }
-            }
-          }
+          await updatePlatformPostSafe(pp.id, updateFields);
 
-          if (!platformPostId || !connInfo) {
-            result.skippedCount++;
-            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
-            return;
-          }
-
-          const lastSyncedStr = pp.engagement?.syncedAt || pp.engagement?._lastSyncedAt;
-          const lastSyncedMs = lastSyncedStr ? new Date(lastSyncedStr).getTime() : 0;
-          if (!forceRefresh && lastSyncedMs > thirtyMinutesAgo) {
-            result.skippedCount++;
-            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
-            return;
-          }
-
-          const adapter = getPlatformAdapter(platform);
-          if (!adapter || typeof adapter.getEngagement !== 'function') {
-            result.unsupportedCount++;
-            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
-            return;
-          }
-
-          try {
-            const fetchPromise = adapter.getEngagement(connInfo.token, platformPostId);
-            const timeoutPromise = new Promise<Record<string, unknown>>((_, reject) =>
-              setTimeout(() => reject(new Error('Timeout')), 6000)
-            );
-
-            const rawEngagement = await Promise.race([fetchPromise, timeoutPromise]);
-            const rawObj = rawEngagement && typeof rawEngagement === 'object' ? rawEngagement : {};
-            const nowIso = new Date().toISOString();
-
-            const freshNormalized = extractNormalizedEngagement({
-              ...rawObj,
-              syncedAt: nowIso,
+          if (
+            hasFreshPositiveSignal &&
+            (freshExt.total !== prevExt.total ||
+              freshExt.views !== prevExt.views ||
+              freshExt.clicks !== prevExt.clicks)
+          ) {
+            snapshotsToInsert.push({
+              workspace_id: workspaceId,
+              platform_post_id: pp.id,
+              post_id: variantObj?.post_id ?? null,
+              platform,
+              platform_connection_id: connInfo.id,
+              captured_at: nowIso,
+              likes: activeExt.likes,
+              comments: activeExt.comments,
+              shares: activeExt.shares,
+              saves: activeExt.saves,
+              clicks: activeExt.clicks,
+              views: activeExt.views > 0 ? activeExt.views : null,
+              total_engagements: activeExt.total,
+              raw_metrics: rawObj,
             });
-            const prevNormalized = extractNormalizedEngagement(pp.engagement);
-            const freshExt = extractExtendedEngagement({ ...rawObj, syncedAt: nowIso });
-            const prevExt = extractExtendedEngagement(pp.engagement);
-
-            const hasFreshPositiveSignal =
-              Object.keys(rawObj).length > 0 &&
-              (freshExt.total > 0 ||
-                freshExt.views > 0 ||
-                freshExt.clicks > 0 ||
-                freshExt.saves > 0 ||
-                rawObj.hasRealData === true ||
-                Object.keys(rawObj).some(k => !k.startsWith('_') && typeof rawObj[k] === 'number'));
-
-            const normalized = hasFreshPositiveSignal
-              ? freshNormalized
-              : prevNormalized.hasRealData
-              ? prevNormalized
-              : freshNormalized;
-            const activeExt = hasFreshPositiveSignal
-              ? freshExt
-              : prevExt.hasRealData
-              ? prevExt
-              : freshExt;
-
-            const updatedPayload: Record<string, unknown> = {
-              ...(pp.engagement || {}),
-              ...(hasFreshPositiveSignal ? rawObj : {}),
-              syncedAt: nowIso,
-              _lastSyncedAt: nowIso,
-              _syncError: null,
-              _normalized: normalized,
-            };
-
-            const updateFields: Record<string, unknown> = {
-              engagement: updatedPayload,
-              sync_status: 'synced',
-              sync_error: null,
-              last_synced_at: nowIso,
-            };
-            if (connInfo.id && pp.platform_connection_id !== connInfo.id) {
-              updateFields.platform_connection_id = connInfo.id;
-            }
-
-            await updatePlatformPostSafe(pp.id, updateFields);
-
-            if (
-              hasFreshPositiveSignal &&
-              (freshExt.total !== prevExt.total ||
-                freshExt.views !== prevExt.views ||
-                freshExt.clicks !== prevExt.clicks)
-            ) {
-              snapshotsToInsert.push({
-                workspace_id: workspaceId,
-                platform_post_id: pp.id,
-                post_id: variantObj?.post_id ?? null,
-                platform,
-                platform_connection_id: connInfo.id,
-                captured_at: nowIso,
-                likes: activeExt.likes,
-                comments: activeExt.comments,
-                shares: activeExt.shares,
-                saves: activeExt.saves,
-                clicks: activeExt.clicks,
-                views: activeExt.views > 0 ? activeExt.views : null,
-                total_engagements: activeExt.total,
-                raw_metrics: rawObj,
-              });
-            }
-
-            result.syncedCount++;
-            result.postsEngagement[pp.id] = normalized;
-          } catch (syncErr) {
-            const nowIso = new Date().toISOString();
-            const safeMsg = sanitizeSyncError(syncErr);
-            const isExpired = syncErr instanceof TokenExpiredError || /token.*expired|401/i.test(safeMsg);
-            const isRateLimited = /429|rate.?limit/i.test(safeMsg);
-            const syncStatus = isExpired ? 'token_expired' : isRateLimited ? 'rate_limited' : 'error';
-
-            if (isExpired) result.expiredTokenCount++;
-            else if (isRateLimited) result.rateLimitedCount++;
-            result.failedCount++;
-            result.errors.push({ platform, platformPostId, code: syncStatus, message: safeMsg });
-
-            const preservedPayload = {
-              ...(pp.engagement || {}),
-              _syncError: safeMsg,
-              _syncErrorCode: syncStatus,
-              _lastAttemptAt: nowIso,
-            };
-            await updatePlatformPostSafe(pp.id, {
-              engagement: preservedPayload,
-              sync_status: syncStatus,
-              sync_error: safeMsg,
-            }).catch(() => {});
-
-            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
           }
-        })
-      );
+
+          result.syncedCount++;
+          result.postsEngagement[pp.id] = normalized;
+        } catch (syncErr) {
+          const nowIso = new Date().toISOString();
+          const safeMsg = sanitizeSyncError(syncErr);
+          const isAuthForbidden = syncErr instanceof AuthenticationError;
+          const isExpired =
+            syncErr instanceof TokenExpiredError ||
+            (!isAuthForbidden && /token.*expired|401/i.test(safeMsg)) ||
+            (isAuthForbidden && /token.*expired|401/i.test(safeMsg));
+          const isRateLimited = /429|rate.?limit/i.test(safeMsg);
+          const syncStatus = isExpired ? 'token_expired' : isRateLimited ? 'rate_limited' : 'error';
+
+          if (isExpired) result.expiredTokenCount++;
+          else if (isRateLimited) result.rateLimitedCount++;
+          result.failedCount++;
+          result.errors.push({ platform, platformPostId, code: syncStatus, message: safeMsg });
+
+          const preservedPayload = {
+            ...(pp.engagement || {}),
+            _syncError: safeMsg,
+            _syncErrorCode: syncStatus,
+            _lastAttemptAt: nowIso,
+          };
+          await updatePlatformPostSafe(pp.id, {
+            engagement: preservedPayload,
+            sync_status: syncStatus,
+            sync_error: safeMsg,
+          }).catch(() => {});
+
+          result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+        } finally {
+          if (timeoutId !== undefined) {
+            clearTimeout(timeoutId);
+          }
+        }
+      };
+
+      const workerCount = Math.min(CONCURRENCY, selectedPosts.length);
+      if (workerCount > 0) {
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (nextIdx < selectedPosts.length) {
+              const current = selectedPosts[nextIdx++];
+              await processOne(current);
+            }
+          })
+        );
+      }
 
       if (snapshotsToInsert.length > 0 && typeof config !== 'undefined') {
         try {

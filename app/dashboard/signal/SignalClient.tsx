@@ -84,11 +84,37 @@ const COMMON_TIMEZONES = [
 // Workspace-scoped in-memory SWR cache (registered with clientCache for safe logout/account switch reset)
 let memorySignalAnalytics: SignalAnalyticsPayload | null = null;
 let memoryAnalyticsKey: string | null = null;
+const AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+const lastAutoSyncByWorkspace = new Map<string, number>();
 
 registerClientCacheReset(() => {
   memorySignalAnalytics = null;
   memoryAnalyticsKey = null;
+  lastAutoSyncByWorkspace.clear();
 });
+
+function hasStalePublishedMetrics(data: SignalAnalyticsPayload): boolean {
+  if (!data?.syncHealth || data.syncHealth.connectedAccountCount === 0) {
+    return false;
+  }
+  if (data.syncHealth.pendingVariants > 0) {
+    return true;
+  }
+  if (!Array.isArray(data.posts)) {
+    return false;
+  }
+  const nowMs = Date.now();
+  return data.posts.slice(0, 20).some((post) =>
+    Array.isArray(post.variants) &&
+    post.variants.some((v) => {
+      if (v.status !== 'published' || !v.platformPostId) return false;
+      if (v.capability?.telemetryTier === 'publish_only') return false;
+      if (!v.lastSyncedAt) return true;
+      const syncedMs = Date.parse(v.lastSyncedAt);
+      return !Number.isFinite(syncedMs) || nowMs - syncedMs > AUTO_SYNC_COOLDOWN_MS;
+    })
+  );
+}
 
 function formatCompact(num: number): string {
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
@@ -250,25 +276,34 @@ export function SignalClient() {
   }, [queryString, view]);
 
   const fetchAnalytics = useCallback(
-    async (options: { sync?: boolean; silent?: boolean } = {}) => {
-      const { sync = false, silent = false } = options;
+    async (options: { sync?: boolean; autoSync?: boolean; silent?: boolean } = {}) => {
+      const { sync = false, autoSync = false, silent = false } = options;
       const cacheKey = `${activeWorkspaceId || 'default'}:${queryString}`;
 
-      if (!silent && (!hasLoadedOnce.current || memoryAnalyticsKey !== cacheKey) && !sync) {
+      if (!silent && (!hasLoadedOnce.current || memoryAnalyticsKey !== cacheKey) && !sync && !autoSync) {
         if (!memorySignalAnalytics) setLoading(true);
       }
 
       if (sync) {
         setIsSyncing(true);
         setSyncNotice(null);
-      } else if (!silent) {
+      } else if (!silent && !autoSync) {
         setLoadError(null);
       }
 
       try {
-        const extraParams = `${sync ? '&sync=true' : ''}${silent && !sync ? '&poll=1' : ''}`;
+        const extraParams = sync
+          ? '&sync=true'
+          : autoSync
+          ? '&sync=auto'
+          : silent
+          ? '&poll=1'
+          : '';
         const url = `/api/signal/analytics?${queryString}${extraParams}`;
-        const res = await fetch(url, { credentials: 'include' });
+        const res = await fetch(url, {
+          credentials: 'include',
+          ...(sync || autoSync ? { cache: 'no-store' as const } : {}),
+        });
 
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({}));
@@ -276,7 +311,7 @@ export function SignalClient() {
           if (sync) {
             setSyncNotice(`Sync failed: ${msg}`);
             toast.error(`Live sync failed: ${msg}`);
-          } else {
+          } else if (!autoSync) {
             setLoadError(msg);
           }
           return;
@@ -293,6 +328,15 @@ export function SignalClient() {
           );
         }
         setLoadError(null);
+
+        if (!sync && !autoSync) {
+          const wsKey = activeWorkspaceId || 'default';
+          const lastAuto = lastAutoSyncByWorkspace.get(wsKey) ?? 0;
+          if (hasStalePublishedMetrics(data) && Date.now() - lastAuto >= AUTO_SYNC_COOLDOWN_MS) {
+            lastAutoSyncByWorkspace.set(wsKey, Date.now());
+            void fetchAnalytics({ autoSync: true, silent: true });
+          }
+        }
 
         // Notify sidebar badge of current 24h drafts cleanly
         if (typeof window !== 'undefined' && Array.isArray(data.posts)) {
