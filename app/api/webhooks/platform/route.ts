@@ -425,7 +425,7 @@ async function processThreadsReplyEvent(
       ...(parentReplyId ? { parentReplyId } : {}),
       ...(postContextText ? { postContextText } : {}),
       replyText: replyText || undefined,
-      replierId: replierId || undefined,
+      replierId: replierUsername || replierId || undefined,
       eventType: field === 'mentions' ? 'mention' : 'reply',
     };
 

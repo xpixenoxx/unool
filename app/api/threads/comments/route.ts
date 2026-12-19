@@ -146,6 +146,7 @@ export async function GET(request: NextRequest) {
 
     // 2. Fallback to Threads Graph API for up to 5 missing items (prioritizing flagged triage rows)
     const permalinkByItemId = new Map<string, string>();
+    const usernameByItemId = new Map<string, string>();
     const missingItems = replyRows
       .filter((r: { post_id?: string | null }) => {
         const pid = typeof r.post_id === 'string' ? r.post_id.trim() : '';
@@ -189,6 +190,9 @@ export async function GET(request: NextRequest) {
 
                     if (replyId) {
                       const replyCtx = await threadsAdapter.getMediaContext(accessToken!, replyId);
+                      if (typeof replyCtx?.username === 'string' && replyCtx.username.trim()) {
+                        usernameByItemId.set(item.id, replyCtx.username.trim().replace(/^@/, ''));
+                      }
                       if (isSafeHttpUrl(replyCtx?.permalink)) {
                         permalinkByItemId.set(item.id, replyCtx.permalink.trim());
                         return;
@@ -217,13 +221,17 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const enrichedReplies = replyRows.map((r: { id: string; post_id?: string | null }) => {
+    const enrichedReplies = replyRows.map((r: { id: string; post_id?: string | null; replier_id?: string | null }) => {
       const pid = typeof r.post_id === 'string' ? r.post_id.trim() : '';
       const permalink =
         permalinkByItemId.get(r.id) || (pid ? permalinkByPostId.get(pid) : undefined) || null;
+      const rawReplier = typeof r.replier_id === 'string' ? r.replier_id.trim().replace(/^@/, '') : '';
+      const replier_username =
+        usernameByItemId.get(r.id) || (rawReplier && !/^\d+$/.test(rawReplier) ? rawReplier : null);
       return {
         ...r,
         permalink,
+        replier_username,
       };
     });
 

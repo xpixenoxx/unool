@@ -110,6 +110,18 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     return NextResponse.json({ error: errorMsg, deadLetter: true });
   }
 
+  // ── Username-based self-reply guard (when webhook passes replier username as replierId) ──
+  const normalizedReplier = typeof params.replierId === 'string' ? params.replierId.trim().replace(/^@/, '').toLowerCase() : '';
+  const normalizedConnUsername = typeof connection.username === 'string' ? connection.username.trim().replace(/^@/, '').toLowerCase() : '';
+  if (normalizedReplier && normalizedConnUsername && normalizedReplier === normalizedConnUsername) {
+    logger.info('Threads outbound: skipping self-authored reply (matches connected username)', {
+      replyId,
+      username: normalizedConnUsername,
+    });
+    await markJobSent(workspaceId, jobType, replyId);
+    return NextResponse.json({ success: true, action: 'self_reply_skipped' });
+  }
+
   let accessToken: string;
   try {
     accessToken = await decryptToken(connection.access_token_encrypted);

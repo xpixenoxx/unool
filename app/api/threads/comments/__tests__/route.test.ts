@@ -199,4 +199,81 @@ describe('GET /api/threads/comments permalink resolution', () => {
     const json = await res.json();
     expect(json.comments[0].permalink).toBeNull();
   });
+
+  it('returns non-numeric replier_id as replier_username without calling Threads API when permalink is in DB', async () => {
+    setupMocks({
+      replyRows: [
+        {
+          id: 'log-4',
+          reply_id: 'reply_444',
+          post_id: '18206964739377565',
+          replier_id: '@swiha_sri',
+          reply_text: 'Nice post!',
+          classification: 'positive',
+          flagged_for_review: false,
+          auto_replied: true,
+          event_type: 'reply',
+        },
+      ],
+      platformPostRows: [
+        {
+          platform_post_id: '18206964739377565',
+          platform_url: 'https://www.threads.com/@dino_saur2926/post/DhHnoTkjaaU',
+        },
+      ],
+    });
+
+    const { GET } = await import('../route');
+    const res = await GET(new NextRequest('http://localhost:3000/api/threads/comments?workspaceId=ws-1'));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.comments[0].replier_username).toBe('swiha_sri');
+    expect(mockGetMediaContext).not.toHaveBeenCalled();
+  });
+
+  it('does not treat numeric replier_id as username and enriches it from getMediaContext fallback', async () => {
+    setupMocks({
+      replyRows: [
+        {
+          id: 'log-5',
+          reply_id: 'reply_555',
+          post_id: 'missing_post_1',
+          replier_id: '987654321',
+          reply_text: 'How does this work?',
+          classification: 'question',
+          flagged_for_review: true,
+          auto_replied: false,
+          event_type: 'mention',
+        },
+        {
+          id: 'log-6',
+          reply_id: 'reply_666',
+          post_id: 'missing_post_2',
+          replier_id: '123456789',
+          reply_text: 'Check this',
+          classification: 'unrelated',
+          flagged_for_review: false,
+          auto_replied: false,
+          event_type: 'reply',
+        },
+      ],
+      platformPostRows: [],
+    });
+
+    mockGetMediaContext
+      .mockResolvedValueOnce({
+        id: 'reply_555',
+        username: 'alice_threads',
+        permalink: 'https://www.threads.com/@alice_threads/post/XyZ123',
+      })
+      .mockResolvedValueOnce(null);
+
+    const { GET } = await import('../route');
+    const res = await GET(new NextRequest('http://localhost:3000/api/threads/comments?workspaceId=ws-1'));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.comments[0].replier_username).toBe('alice_threads');
+    expect(json.comments[0].permalink).toBe('https://www.threads.com/@alice_threads/post/XyZ123');
+    expect(json.comments[1].replier_username).toBeNull();
+  });
 });
