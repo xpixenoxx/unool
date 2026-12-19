@@ -94,11 +94,13 @@ export class GroqProvider implements AIProvider {
     const model = options?.model || this.defaultModel || 'openai/gpt-oss-120b';
     const systemPrompt = options?.systemPrompt || '';
     const requestedMaxTokens = options?.maxTokens || 4000;
+    const isGroqEndpoint = !this.baseUrl.includes('api.openai.com');
+    const isGptOss = isGroqEndpoint && model.includes('gpt-oss');
     const isReasoningModel =
-      !this.baseUrl.includes('api.openai.com') &&
+      isGroqEndpoint &&
       (model.includes('gpt-oss') || model.includes('qwen3') || model.includes('deepseek-r1'));
     // Reasoning models consume internal reasoning tokens before generating output JSON/text.
-    const maxTokens = isReasoningModel ? Math.max(requestedMaxTokens, 3200) : requestedMaxTokens;
+    const maxTokens = isReasoningModel ? Math.max(requestedMaxTokens, 6000) : requestedMaxTokens;
     const temperature = options?.temperature ?? 0.7;
 
     const requestBody: Record<string, unknown> = {
@@ -110,6 +112,10 @@ export class GroqProvider implements AIProvider {
       max_tokens: maxTokens,
       temperature,
     };
+
+    if (isGptOss) {
+      requestBody.reasoning_effort = 'low';
+    }
 
     if (options?.responseFormatJson) {
       requestBody.response_format = { type: 'json_object' };
@@ -176,11 +182,22 @@ export class GroqProvider implements AIProvider {
           totalTokens: data.usage?.total_tokens || 0,
         };
 
+        const contentText = data.choices[0]?.message?.content || '';
+        const finishReason = data.choices[0]?.finish_reason || 'stop';
+
+        if (!contentText.trim()) {
+          logger.warn('Groq returned empty visible message content', {
+            model,
+            finishReason,
+            completionTokens: usage.completionTokens,
+          });
+        }
+
         return ok({
-          text: data.choices[0]?.message?.content || '',
+          text: contentText,
           usage,
           model,
-          finishReason: data.choices[0]?.finish_reason || 'stop',
+          finishReason,
         });
       } catch (error: unknown) {
         const errorObj = error instanceof Error ? error : new Error(String(error));
@@ -229,8 +246,48 @@ export class GroqProvider implements AIProvider {
       ? prompt
       : `${prompt}\n\nYou MUST respond with valid JSON matching this schema: {"content": string, "characterCount": number, "hashtags": string[], "mediaSuggestions": string[], "firstCommentHint": string | null}`;
 
-    const strictMaxTokens = Math.max(options?.maxTokens || 4000, 3200);
+    const strictMaxTokens = Math.max(options?.maxTokens || 4000, 6000);
     const strictSystemPrompt = `${systemPrompt} Respond with ONLY a raw JSON object and nothing else.`;
+    const activeModel = options?.model || this.defaultModel || 'openai/gpt-oss-120b';
+    const isGroqReasoningModel =
+      !this.baseUrl.includes('api.openai.com') &&
+      (activeModel.includes('gpt-oss') || activeModel.includes('qwen3') || activeModel.includes('deepseek-r1'));
+
+    const tryNonReasoningFallback = async (
+      fallbackPrompt: string
+    ): Promise<Result<z.infer<T>, AIError> | null> => {
+      if (!isGroqReasoningModel) return null;
+      logger.warn('Groq reasoning model failed to produce valid JSON, falling back to llama-3.3-70b-versatile', {
+        failedModel: activeModel,
+      });
+      const fallbackRes = await this.generateText(fallbackPrompt, {
+        ...options,
+        model: 'llama-3.3-70b-versatile',
+        systemPrompt: strictSystemPrompt,
+        temperature: options?.temperature ?? 0.7,
+        maxTokens: 2400,
+        responseFormatJson: true,
+      });
+      if (!fallbackRes.ok) {
+        return err(fallbackRes.error);
+      }
+      try {
+        return ok(parseAndValidateObject(fallbackRes.value.text, schema));
+      } catch (fallbackParseErr: unknown) {
+        const errorObj = fallbackParseErr instanceof Error ? fallbackParseErr : new Error(String(fallbackParseErr));
+        logger.error('Groq non-reasoning fallback JSON parse/validation error', {
+          error: errorObj,
+          text: fallbackRes.value.text,
+        });
+        return err({
+          code: 'PARSE_ERROR',
+          message: errorObj.message,
+          provider: this.name,
+          retryable: false,
+          name: 'GroqError',
+        });
+      }
+    };
 
     const result = await this.generateText(enhancedPrompt, {
       ...options,
@@ -272,6 +329,8 @@ export class GroqProvider implements AIProvider {
           } catch (retryParseErr: unknown) {
             const errorObj = retryParseErr instanceof Error ? retryParseErr : new Error(String(retryParseErr));
             logger.error('Groq retry JSON parse/validation error', { error: errorObj, text: retryResult.value.text });
+            const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt);
+            if (fallbackAttempt) return fallbackAttempt;
             return err({
               code: 'PARSE_ERROR',
               message: errorObj.message,
@@ -281,6 +340,8 @@ export class GroqProvider implements AIProvider {
             });
           }
         }
+        const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt);
+        if (fallbackAttempt) return fallbackAttempt;
         return err(retryResult.error);
       }
 
@@ -296,16 +357,14 @@ export class GroqProvider implements AIProvider {
         error: errorObj.message,
       });
 
-      const retryResult = await this.generateText(
-        `${enhancedPrompt}\n\nREMINDER: Output ONLY a raw JSON object matching the exact schema keys with no prose or markdown fences.`,
-        {
-          ...options,
-          systemPrompt: strictSystemPrompt,
-          temperature: options?.temperature ?? 0.7,
-          maxTokens: strictMaxTokens,
-          responseFormatJson: false,
-        }
-      );
+      const retryPrompt = `${enhancedPrompt}\n\nREMINDER: Output ONLY a raw JSON object matching the exact schema keys with no prose or markdown fences.`;
+      const retryResult = await this.generateText(retryPrompt, {
+        ...options,
+        systemPrompt: strictSystemPrompt,
+        temperature: options?.temperature ?? 0.7,
+        maxTokens: strictMaxTokens,
+        responseFormatJson: false,
+      });
 
       if (retryResult.ok) {
         try {
@@ -317,6 +376,8 @@ export class GroqProvider implements AIProvider {
             error: retryErrObj,
             text: retryResult.value.text,
           });
+          const fallbackAttempt = await tryNonReasoningFallback(retryPrompt);
+          if (fallbackAttempt) return fallbackAttempt;
           return err({
             code: 'PARSE_ERROR',
             message: retryErrObj.message,
@@ -326,6 +387,9 @@ export class GroqProvider implements AIProvider {
           });
         }
       }
+
+      const fallbackAttempt = await tryNonReasoningFallback(retryPrompt);
+      if (fallbackAttempt) return fallbackAttempt;
 
       logger.error('Groq JSON parse/validation error', { error: errorObj, text: result.value.text });
       return err({
