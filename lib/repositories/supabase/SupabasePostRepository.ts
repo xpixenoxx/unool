@@ -22,6 +22,7 @@ import type {
   ScheduleStrategy,
 } from '../interfaces/IPostRepository';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { queryInChunks } from '@/lib/supabase/chunkedQuery';
 
 const DB_SAFE_HOOK_TYPES = new Set(['question', 'story', 'statement', 'statistic']);
 const DB_SAFE_STORY_TYPES = new Set(['shipped', 'learned', 'milestone', 'opinion']);
@@ -536,13 +537,24 @@ export class SupabasePostRepository implements IPostRepository {
 
   async findVariantsByPostIds(postIds: string[]): Promise<PostVariant[]> {
     if (postIds.length === 0) return [];
-    const { data, error } = await this.supabase
-      .from('post_variants')
-      .select('*')
-      .in('post_id', postIds)
-      .order('created_at', { ascending: true });
+    const { data, error } = await queryInChunks(
+      postIds,
+      60,
+      (chunk) =>
+        this.supabase
+          .from('post_variants')
+          .select('*')
+          .in('post_id', chunk)
+          .order('created_at', { ascending: true }),
+      { concurrency: 3 }
+    );
     if (error) throw error;
-    return data.map(this.mapVariantRow.bind(this));
+    const sorted = [...data].sort((a, b) => {
+      const aMs = a?.created_at ? Date.parse(String(a.created_at)) : 0;
+      const bMs = b?.created_at ? Date.parse(String(b.created_at)) : 0;
+      return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
+    });
+    return sorted.map(this.mapVariantRow.bind(this));
   }
 
   // ── Content Arc CRUD ─────────────────────────────────────────────────────

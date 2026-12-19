@@ -542,3 +542,28 @@ describe('API version routing', () => {
   });
 });
 
+describe('subscribeAccountToWebhook fallback without messaging scope', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('falls back to comments-only subscription when messages fields are rejected (missing instagram_business_manage_messages)', async () => {
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes('messages')) {
+        throw new Error('HTTP 403: Missing instagram_business_manage_messages permission');
+      }
+      return makeJsonResponse({ success: true }, 200);
+    });
+
+    const subscribed = await InstagramCommentAutomation.subscribeAccountToWebhook(
+      'IGqxNON_TESTER_TOKEN',
+      '17841400000000999'
+    );
+
+    expect(subscribed).toBe(true);
+    const successfulCallUrl = String(mockFetch.mock.calls.at(-1)?.[0] ?? '');
+    expect(successfulCallUrl).toContain('subscribed_fields=comments');
+    expect(successfulCallUrl).not.toContain('messages');
+  });
+});
+

@@ -1806,6 +1806,8 @@ Return ONLY valid JSON:
       const fieldSets = [
         'comments,messages,live_comments,messaging_postbacks,messaging_referral,messaging_reactions,message_edit',
         'comments,messages',
+        'comments,live_comments',
+        'comments',
       ];
 
       // Priority list of subscription hosts — ordered by token type likelihood.

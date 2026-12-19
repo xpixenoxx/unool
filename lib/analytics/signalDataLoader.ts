@@ -7,6 +7,8 @@
  */
 
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { queryInChunks, selectPrimaryPlatformPost } from '@/lib/supabase/chunkedQuery';
+import { logger } from '@/lib/logger';
 import { getWorkspacePlanInfo } from '@/lib/plan-enforcement';
 import {
   computeSignalAnalytics,
@@ -95,11 +97,17 @@ export async function loadWorkspaceSignalAnalytics(
   // Fetch variants + analytics_events + automation logs + tracked clicks + contacts in parallel
   const [variantsRes, eventsRes, commentLogsRes, dmLogsRes, flaggedRes, trackedClicksRes, vaultLeadsRes] = await Promise.all([
     postIds.length > 0
-      ? supabaseAdmin
-          .from('post_variants')
-          .select('*')
-          .in('post_id', postIds)
-          .order('created_at', { ascending: true })
+      ? queryInChunks(
+          postIds,
+          60,
+          (chunk) =>
+            supabaseAdmin
+              .from('post_variants')
+              .select('*')
+              .in('post_id', chunk)
+              .order('created_at', { ascending: true }),
+          { concurrency: 3 }
+        )
       : Promise.resolve({ data: [], error: null }),
     supabaseAdmin
       .from('analytics_events')
@@ -143,17 +151,35 @@ export async function loadWorkspaceSignalAnalytics(
     throw new Error(`Failed to fetch post variants: ${variantsRes.error.message}`);
   }
 
-  const rawVariants = variantsRes.data || [];
+  const rawVariants = [...(variantsRes.data || [])].sort((a: any, b: any) => {
+    const aMs = a?.created_at ? Date.parse(String(a.created_at)) : 0;
+    const bMs = b?.created_at ? Date.parse(String(b.created_at)) : 0;
+    return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
+  });
   const variantIds = rawVariants.map((v: any) => v.id);
 
   const platformPostsByVariant: Record<string, any[]> = {};
   if (variantIds.length > 0) {
-    const { data: pPosts } = await supabaseAdmin
-      .from('platform_posts')
-      .select('*')
-      .in('post_variant_id', variantIds);
+    const { data: pPosts, error: ppError } = await queryInChunks(
+      variantIds,
+      80,
+      (chunk) =>
+        supabaseAdmin
+          .from('platform_posts')
+          .select('*')
+          .in('post_variant_id', chunk),
+      { concurrency: 4 }
+    );
 
-    for (const pp of pPosts || []) {
+    if (ppError) {
+      logger.error('Failed to fetch platform_posts in loadWorkspaceSignalAnalytics', {
+        workspaceId,
+        variantCount: variantIds.length,
+        error: ppError.message || 'Unknown error',
+      });
+    }
+
+    for (const pp of pPosts) {
       if (!platformPostsByVariant[pp.post_variant_id]) {
         platformPostsByVariant[pp.post_variant_id] = [];
       }
@@ -175,7 +201,7 @@ export async function loadWorkspaceSignalAnalytics(
     if (!variantsByPostInput[v.post_id]) variantsByPostInput[v.post_id] = [];
 
     const ppList = platformPostsByVariant[v.id] || [];
-    const primaryPp = ppList[0];
+    const primaryPp = selectPrimaryPlatformPost(ppList);
     const resolvedConnId = v.platform_connection_id || primaryPp?.platform_connection_id || null;
     const connMeta = resolvedConnId ? connectionById[resolvedConnId] : undefined;
 

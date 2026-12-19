@@ -54,6 +54,7 @@ export class ThreadsAdapter implements PlatformAdapter {
       redirect_uri: effectiveRedirectUri,
       scope: this.authConfig.scopes.join(','),
       response_type: 'code',
+      force_reauth: 'true',
       state,
     });
     return `${META_AUTH_URL}?${params.toString()}`;

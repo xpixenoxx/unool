@@ -133,6 +133,7 @@ describe('ThreadsAdapter - authConfig & getAuthUrl', () => {
     const parsed = new URL(authUrl);
     expect(parsed.origin + parsed.pathname).toBe('https://threads.net/oauth/authorize');
     expect(parsed.searchParams.get('scope')).toBe(expectedScopes.join(','));
+    expect(parsed.searchParams.get('force_reauth')).toBe('true');
     expect(parsed.searchParams.get('state')).toBe('test_state');
   });
 });
