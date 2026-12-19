@@ -345,10 +345,28 @@ async function processThreadsReplyEvent(
   const replierId = (fromObj?.id as string | undefined) || (value?.username as string | undefined);
   const replierUsername = (value?.username as string | undefined) || (fromObj?.username as string | undefined);
   const rootOwnerUsername = field === 'replies' ? (rootPost?.username as string | undefined) : undefined;
+  const rootPostId = typeof rootPost?.id === 'string' ? rootPost.id : undefined;
+  const parentReplyId = typeof repliedTo?.id === 'string' ? repliedTo.id : undefined;
+  const rootPostInlineText = typeof rootPost?.text === 'string' ? rootPost.text.trim() : '';
+  const parentReplyInlineText = typeof repliedTo?.text === 'string' ? repliedTo.text.trim() : '';
+  const inlineContextParts: string[] = [];
+  if (rootPostInlineText) {
+    const rootAuthor = typeof rootPost?.username === 'string' && rootPost.username.trim()
+      ? ` by @${rootPost.username.trim()}`
+      : '';
+    inlineContextParts.push(`Original Threads post${rootAuthor}: "${rootPostInlineText}"`);
+  }
+  if (parentReplyInlineText && parentReplyInlineText !== rootPostInlineText) {
+    const parentAuthor = typeof repliedTo?.username === 'string' && repliedTo.username.trim()
+      ? ` by @${repliedTo.username.trim()}`
+      : '';
+    inlineContextParts.push(`Parent comment${parentAuthor}: "${parentReplyInlineText}"`);
+  }
+  const postContextText = inlineContextParts.length > 0 ? inlineContextParts.join('\n') : undefined;
   const postId =
     (value?.media as Record<string, unknown> | undefined)?.id as string | undefined ||
-    (rootPost?.id as string | undefined) ||
-    (repliedTo?.id as string | undefined) ||
+    rootPostId ||
+    parentReplyId ||
     (field === 'replies' ? targetId : undefined);
 
   if (!replyId || (!threadsUserId && !rootOwnerUsername)) {
@@ -403,6 +421,9 @@ async function processThreadsReplyEvent(
       threadsUserId: effectiveThreadsUserId,
       replyId,
       postId: postId || undefined,
+      ...(rootPostId ? { rootPostId } : {}),
+      ...(parentReplyId ? { parentReplyId } : {}),
+      ...(postContextText ? { postContextText } : {}),
       replyText: replyText || undefined,
       replierId: replierId || undefined,
       eventType: field === 'mentions' ? 'mention' : 'reply',

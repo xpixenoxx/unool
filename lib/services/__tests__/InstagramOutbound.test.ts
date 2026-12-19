@@ -567,3 +567,52 @@ describe('subscribeAccountToWebhook fallback without messaging scope', () => {
   });
 });
 
+describe('classifyAndGenerateReply Threads public-only prompt', () => {
+  it('uses a Threads-native prompt grounded in parent post context and disables DMs', async () => {
+    const automation = new InstagramCommentAutomation('mock-groq-key');
+    const mockGenerateObject = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      value: {
+        classification: 'question',
+        confidence: 0.91,
+        suggestedReply: 'For that recipe, baking at 180C for 25 minutes keeps the crumb tender—are you using a convection oven?',
+        suggestedDM: 'Should be stripped on Threads',
+        threadHook: 'Are you using a convection oven?',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldSendDM: true,
+        shouldFlagForReview: false,
+        reasoning: 'Answers the question using parent post context.',
+      },
+    });
+    (automation as unknown as { groq: { generateObject: typeof mockGenerateObject } }).groq.generateObject =
+      mockGenerateObject;
+
+    const result = await automation.classifyAndGenerateReply(
+      {
+        commentId: 'mention_1',
+        mediaId: 'root_1',
+        text: '@dino_saur2926 how long does this bake?',
+        username: 'baker_alice',
+        timestamp: '2026-12-19T09:00:00Z',
+      },
+      'Original Threads post by @baker_alice: "Testing my sourdough banana bread recipe."',
+      {
+        ...DEFAULT_AUTOMATION_CONFIG,
+        platform: 'threads',
+        eventType: 'mention',
+        linkUrl: 'https://example.com/recipe',
+      },
+      []
+    );
+
+    const promptSent = String(mockGenerateObject.mock.calls[0]?.[0] ?? '');
+    expect(promptSent).toContain('Meta Threads public engagement engine');
+    expect(promptSent).not.toContain('autonomous Instagram engagement engine');
+    expect(promptSent).toContain('Testing my sourdough banana bread recipe.');
+    expect(promptSent).toContain('PUBLIC ONLY — NO DMs');
+    expect(result.shouldSendDM).toBe(false);
+    expect(result.suggestedDM).toBeNull();
+  });
+});
+

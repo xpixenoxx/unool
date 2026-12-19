@@ -482,6 +482,7 @@ describe('Platform Webhooks Route (/api/webhooks/platform)', () => {
       expect(mockThreadsEnqueue).toHaveBeenCalledWith(expect.objectContaining({
         replyId: 'mention_reply_888',
         threadsUserId: 'threads_owner_999',
+        rootPostId: 'alice_post_1',
         replyText: 'Hey @creator_handle check this out!',
         eventType: 'mention',
       }));

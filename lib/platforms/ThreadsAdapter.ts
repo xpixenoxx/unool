@@ -8,7 +8,17 @@ import {
   PublishInput,
   PublishResult,
 } from './adapter';
-import { platformFetch, fetchWithRetry, TokenExpiredError, AuthenticationError } from '@/lib/utils/retry';
+import { platformFetch, fetchWithRetry, TokenExpiredError, AuthenticationError, ValidationError } from '@/lib/utils/retry';
+
+export interface ThreadsMediaContext {
+  id: string;
+  text?: string;
+  username?: string;
+  mediaType?: string;
+  permalink?: string;
+  repliedToId?: string;
+  rootPostId?: string;
+}
 
 const META_AUTH_URL = 'https://threads.net/oauth/authorize';
 const META_TOKEN_URL = 'https://graph.threads.net/oauth/access_token';
@@ -474,6 +484,67 @@ export class ThreadsAdapter implements PlatformAdapter {
         throw new Error(`Hide reply failed: ${error}`);
       }
     });
+  }
+
+  /**
+   * Fetch text/author metadata for a Threads post or reply so automated replies
+   * (especially @mentions) are grounded in the actual parent/root thread context.
+   * Falls back to minimal fields if `replied_to`/`root_post` are rejected on top-level posts.
+   * Never throws — returns null when unavailable (e.g. private or deleted posts).
+   */
+  async getMediaContext(accessToken: string, mediaId: string): Promise<ThreadsMediaContext | null> {
+    const trimmedId = (mediaId || '').trim();
+    if (!trimmedId) return null;
+
+    const cleanId = encodeURIComponent(trimmedId);
+    const baseHeaders = { Authorization: `Bearer ${accessToken}` };
+    const fieldCandidates = [
+      'id,text,username,media_type,permalink,replied_to,root_post',
+      'id,text,username,media_type,permalink',
+    ];
+
+    for (let i = 0; i < fieldCandidates.length; i++) {
+      const fields = fieldCandidates[i];
+      try {
+        const url = `${THREADS_API_BASE}/${cleanId}?fields=${fields}&access_token=${encodeURIComponent(accessToken)}`;
+        const response = await fetchWithRetry(
+          url,
+          { method: 'GET', headers: baseHeaders },
+          { maxRetries: 1, baseDelayMs: 200 }
+        );
+        if (!response.ok) {
+          if (i === 0 && response.status === 400) continue;
+          return null;
+        }
+        const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!data || typeof data.id !== 'string') return null;
+
+        const repliedTo = data.replied_to as Record<string, unknown> | undefined;
+        const rootPost = data.root_post as Record<string, unknown> | undefined;
+
+        return {
+          id: data.id,
+          text: typeof data.text === 'string' ? data.text : undefined,
+          username: typeof data.username === 'string' ? data.username : undefined,
+          mediaType: typeof data.media_type === 'string' ? data.media_type : undefined,
+          permalink: typeof data.permalink === 'string' ? data.permalink : undefined,
+          repliedToId: typeof repliedTo?.id === 'string' ? repliedTo.id : undefined,
+          rootPostId: typeof rootPost?.id === 'string' ? rootPost.id : undefined,
+        };
+      } catch (err) {
+        if (i === 0 && err instanceof ValidationError) {
+          continue;
+        }
+        logger.debug('Threads getMediaContext unavailable', {
+          mediaId: trimmedId,
+          fields,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      }
+    }
+
+    return null;
   }
 
   /**

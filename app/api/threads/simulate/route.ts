@@ -43,7 +43,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Load actual config
-    let automationConfig: AutomationConfig = DEFAULT_AUTOMATION_CONFIG;
+    let automationConfig: AutomationConfig = {
+      ...DEFAULT_AUTOMATION_CONFIG,
+      platform: 'threads',
+      eventType: 'reply',
+    };
     try {
       const { data } = await supabaseAdmin
         .from('threads_automation_config')
@@ -54,6 +58,8 @@ export async function POST(request: NextRequest) {
 
       if (data) {
         automationConfig = {
+          platform: 'threads',
+          eventType: 'reply',
           enabled: true,
           autoReplyPositive: data.auto_reply_positive ?? true,
           autoReplyQuestions: data.auto_reply_questions ?? true,

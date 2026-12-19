@@ -167,3 +167,93 @@ describe('ThreadsAdapter - authConfig & getAuthUrl', () => {
     expect(parsed.searchParams.get('state')).toBe('test_state');
   });
 });
+
+describe('ThreadsAdapter - getMediaContext', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it('returns full context including text, username, repliedToId, and rootPostId', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id: 'reply_999',
+        text: 'Does this support WebGL export?',
+        username: 'alice',
+        media_type: 'TEXT_POST',
+        permalink: 'https://www.threads.com/@alice/post/abc',
+        replied_to: { id: 'comment_555' },
+        root_post: { id: 'root_111' },
+      }),
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const ctx = await threadsAdapter.getMediaContext('mock_token', 'reply_999');
+    expect(ctx).toEqual({
+      id: 'reply_999',
+      text: 'Does this support WebGL export?',
+      username: 'alice',
+      mediaType: 'TEXT_POST',
+      permalink: 'https://www.threads.com/@alice/post/abc',
+      repliedToId: 'comment_555',
+      rootPostId: 'root_111',
+    });
+  });
+
+  it('falls back to minimal fields on HTTP 400 when replied_to/root_post are unsupported on top-level posts', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('replied_to')) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => '{"error":{"message":"Unsupported field replied_to"}}',
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 'root_111',
+          text: 'Launching our new 3D shader library today!',
+          username: 'creator',
+          media_type: 'IMAGE',
+          permalink: 'https://www.threads.com/@creator/post/xyz',
+        }),
+        headers: new Headers(),
+      } as unknown as Response;
+    });
+    globalThis.fetch = fetchMock;
+
+    const ctx = await threadsAdapter.getMediaContext('mock_token', 'root_111');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(ctx).toEqual({
+      id: 'root_111',
+      text: 'Launching our new 3D shader library today!',
+      username: 'creator',
+      mediaType: 'IMAGE',
+      permalink: 'https://www.threads.com/@creator/post/xyz',
+      repliedToId: undefined,
+      rootPostId: undefined,
+    });
+  });
+
+  it('returns null gracefully on HTTP 403 or API errors without throwing', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => '{"error":{"message":"Forbidden"}}',
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const ctx = await threadsAdapter.getMediaContext('mock_token', 'private_post_1');
+    expect(ctx).toBeNull();
+  });
+});

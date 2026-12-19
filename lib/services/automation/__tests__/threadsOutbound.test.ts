@@ -4,6 +4,7 @@ const {
   mockDecryptToken,
   mockPostReply,
   mockHideReply,
+  mockGetMediaContext,
   mockClassifyAndGenerateReply,
   mockCanReply,
   mockRecordReply,
@@ -43,6 +44,7 @@ const {
     mockDecryptToken: vi.fn(),
     mockPostReply: vi.fn(),
     mockHideReply: vi.fn(),
+    mockGetMediaContext: vi.fn(),
     mockClassifyAndGenerateReply: vi.fn(),
     mockCanReply: vi.fn(),
     mockRecordReply: vi.fn(),
@@ -72,6 +74,7 @@ vi.mock('@/lib/platforms/ThreadsAdapter', () => ({
   threadsAdapter: {
     postReply: (...args: unknown[]) => mockPostReply(...args),
     hideReply: (...args: unknown[]) => mockHideReply(...args),
+    getMediaContext: (...args: unknown[]) => mockGetMediaContext(...args),
   },
   clampThreadsText: (text?: string) => (text || '').trim().slice(0, 500),
 }));
@@ -144,6 +147,7 @@ describe('processThreadsOutboundJob', () => {
     vi.clearAllMocks();
     mockDecryptToken.mockResolvedValue('th_access_token');
     mockHideReply.mockResolvedValue(undefined);
+    mockGetMediaContext.mockResolvedValue(null);
     mockPostReply.mockResolvedValue({ id: 'reply_out_1' });
     mockCanReply.mockResolvedValue(true);
     mockRecordReply.mockResolvedValue(undefined);
@@ -290,5 +294,108 @@ describe('processThreadsOutboundJob', () => {
     expect(replyLog).toBeDefined();
     expect(replyLog?.data.auto_replied).toBe(false);
     expect(replyLog?.data.flagged_for_review).toBe(true);
+  });
+
+  it('fetches root post context for a Threads mention and passes platform=threads and eventType=mention', async () => {
+    mockGetMediaContext.mockImplementation(async (_token: string, id: string) => {
+      if (id === 'root_post_1') {
+        return {
+          id: 'root_post_1',
+          username: 'alice',
+          text: 'How do you handle CSS grid subgrids in Safari 17?',
+        };
+      }
+      return null;
+    });
+    mockClassifyAndGenerateReply.mockResolvedValue({
+      classification: 'question',
+      confidence: 0.92,
+      suggestedReply: 'In Safari 17, keep subgrid tracks explicit on the parent container first—are you hitting a sizing bug?',
+      suggestedDM: null,
+      threadHook: 'Are you hitting a sizing bug?',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Grounded in root post',
+    });
+
+    const res = await processThreadsOutboundJob({
+      jobId: 'job-mention-ctx-1',
+      jobType: 'reply',
+      workspaceId: 'ws_1',
+      connectionId: 'conn_th_1',
+      threadsUserId: 'th_user_1',
+      replyId: 'mention_1',
+      postId: 'root_post_1',
+      rootPostId: 'root_post_1',
+      replyText: '@dino_saur2926 how does this work?',
+      replierId: 'alice',
+      eventType: 'mention',
+    });
+
+    expect((await res.json()).success).toBe(true);
+    expect(mockGetMediaContext).toHaveBeenCalledWith('th_access_token', 'root_post_1');
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledWith(
+      expect.objectContaining({ commentId: 'mention_1', text: '@dino_saur2926 how does this work?' }),
+      'Original Threads post by @alice: "How do you handle CSS grid subgrids in Safari 17?"',
+      expect.objectContaining({ platform: 'threads', eventType: 'mention' }),
+      []
+    );
+  });
+
+  it('includes both root post and parent comment text when a nested mention resolves both IDs', async () => {
+    mockGetMediaContext.mockImplementation(async (_token: string, id: string) => {
+      if (id === 'mention_nested_1') {
+        return {
+          id: 'mention_nested_1',
+          rootPostId: 'root_post_2',
+          repliedToId: 'parent_comment_2',
+        };
+      }
+      if (id === 'root_post_2') {
+        return {
+          id: 'root_post_2',
+          username: 'bob',
+          text: 'Comparing Supabase vs Neon for edge apps.',
+        };
+      }
+      if (id === 'parent_comment_2') {
+        return {
+          id: 'parent_comment_2',
+          username: 'carol',
+          text: 'Does connection pooling work on Cloudflare Workers?',
+        };
+      }
+      return null;
+    });
+    mockClassifyAndGenerateReply.mockResolvedValue({
+      classification: 'question',
+      confidence: 0.9,
+      suggestedReply: 'On Workers, use Hyperdrive or HTTP drivers to avoid TCP pool exhaustion—which DB are you leaning toward?',
+      suggestedDM: null,
+      threadHook: 'Which DB are you leaning toward?',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Nested context resolved',
+    });
+
+    await processThreadsOutboundJob({
+      jobId: 'job-mention-nested-1',
+      jobType: 'reply',
+      workspaceId: 'ws_1',
+      connectionId: 'conn_th_1',
+      threadsUserId: 'th_user_1',
+      replyId: 'mention_nested_1',
+      replyText: '@dino_saur2926 thoughts?',
+      replierId: 'carol',
+      eventType: 'mention',
+    });
+
+    const passedContext = mockClassifyAndGenerateReply.mock.calls[0][1];
+    expect(passedContext).toContain('Original Threads post by @bob: "Comparing Supabase vs Neon for edge apps."');
+    expect(passedContext).toContain('Parent comment by @carol: "Does connection pooling work on Cloudflare Workers?"');
   });
 });
