@@ -31,10 +31,12 @@ interface FacebookAutomationConfig {
 
 interface FacebookCommentLog {
   id: string;
+  item_type?: 'comment' | 'dm';
   comment_id: string;
-  post_id?: string;
+  post_id?: string | null;
   comment_text: string;
   commenter_name?: string;
+  sender_id?: string | null;
   classification?: string;
   confidence?: number;
   suggested_reply?: string | null;
@@ -79,6 +81,8 @@ const CLASSIFICATION_STYLES: Record<string, { label: string; bg: string; color: 
   question: { label: 'Audience Question', bg: '#EFF6FF', color: '#1E40AF', border: '#BFDBFE', dot: '#3B82F6' },
   link_request: { label: 'Resource / Link Ask', bg: '#F5F3FF', color: '#5B21B6', border: '#DDD6FE', dot: '#8B5CF6' },
   purchase_intent: { label: 'Commercial / Buyer Intent', bg: '#FFFBEB', color: '#92400E', border: '#FDE68A', dot: '#F59E0B' },
+  greeting: { label: 'Greeting', bg: '#ECFDF5', color: '#065F46', border: '#A7F3D0', dot: '#10B981' },
+  support: { label: 'Support Query', bg: '#FFFBEB', color: '#92400E', border: '#FDE68A', dot: '#D97706' },
   negative: { label: 'Negative / Critical', bg: '#FFF1F2', color: '#9F1239', border: '#FECDD3', dot: '#EF4444' },
   spam: { label: 'Spam / Automated', bg: '#FEF2F2', color: '#991B1B', border: '#FECACA', dot: '#94A3B8' },
   harmful: { label: 'Flagged / Moderation', bg: '#450A0A', color: '#FEE2E2', border: '#7F1D1D', dot: '#F43F5E' },
@@ -184,7 +188,7 @@ export default function FacebookAutomationClient({
 
   // Feed & comments
   const [comments, setComments] = useState<FacebookCommentLog[]>([]);
-  const [commentStats, setCommentStats] = useState<{ total: number; autoReplied: number; flagged: number } | null>(null);
+  const [commentStats, setCommentStats] = useState<{ total: number; commentsCount?: number; dmsCount?: number; autoReplied: number; flagged: number } | null>(null);
   const [loadingComments, setLoadingComments] = useState(false);
 
   // Triage (flagged)
@@ -945,12 +949,18 @@ export default function FacebookAutomationClient({
                 <div className="un-card-title-icon" style={{ background: '#F0FDF4', color: '#16A34A' }}><SvgLedger /></div>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 15, color: '#3D2B1F' }}>Facebook Dispatch Ledger</div>
-                  <div style={{ fontSize: 12.5, color: '#8B7355', marginTop: 2 }}>Real-time audit log of Facebook comments processed by the autonomous engine.</div>
+                  <div style={{ fontSize: 12.5, color: '#8B7355', marginTop: 2 }}>Real-time audit log of Facebook comments and Messenger DMs processed by the autonomous engine.</div>
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 {commentStats && (
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {typeof commentStats.commentsCount === 'number' && (
+                      <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#F1F5F9', color: '#334155', border: '1px solid #CBD5E1' }}>{commentStats.commentsCount} comments</span>
+                    )}
+                    {typeof commentStats.dmsCount === 'number' && (
+                      <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE' }}>{commentStats.dmsCount} DMs</span>
+                    )}
                     <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#F0FDF4', color: '#059669', border: '1px solid #A7F3D0' }}>{commentStats.autoReplied} replied</span>
                     {commentStats.flagged > 0 && <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#FEF2F2', color: '#DC2626', border: '1px solid #FECACA' }}>{commentStats.flagged} flagged</span>}
                   </div>
@@ -972,16 +982,17 @@ export default function FacebookAutomationClient({
             ) : comments.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '50px 20px', color: '#8B7355' }}>
                 <div style={{ fontSize: 32, marginBottom: 12 }}>📋</div>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#3D2B1F', marginBottom: 6 }}>No Facebook Comments Recorded Yet</div>
-                <div style={{ fontSize: 13 }}>When audience members comment on your Facebook Page posts, interactions will be logged here automatically.</div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: '#3D2B1F', marginBottom: 6 }}>No Facebook Comments or DMs Recorded Yet</div>
+                <div style={{ fontSize: 13 }}>When audience members comment on your Facebook Page posts or message you on Messenger, interactions will be logged here automatically.</div>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ borderBottom: '1.5px solid #EBE5D8', textAlign: 'left', color: '#8B7355' }}>
+                      <th style={{ padding: '10px 12px' }}>Type</th>
                       <th style={{ padding: '10px 12px' }}>Commenter</th>
-                      <th style={{ padding: '10px 12px' }}>Comment</th>
+                      <th style={{ padding: '10px 12px' }}>Comment / DM</th>
                       <th style={{ padding: '10px 12px' }}>Intent</th>
                       <th style={{ padding: '10px 12px' }}>AI Reply</th>
                       <th style={{ padding: '10px 12px' }}>DM</th>
@@ -992,9 +1003,15 @@ export default function FacebookAutomationClient({
                   <tbody>
                     {comments.map((c) => {
                       const cls = CLASSIFICATION_STYLES[c.classification || 'unrelated'] || CLASSIFICATION_STYLES.unrelated;
+                      const isDm = c.item_type === 'dm';
                       return (
                         <tr key={c.id} style={{ borderBottom: '1px solid #F3EFE6' }}>
-                          <td style={{ padding: '12px', fontWeight: 600, color: '#3D2B1F' }}>{c.commenter_name || 'Community Member'}</td>
+                          <td style={{ padding: '12px' }}>
+                            <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 8, whiteSpace: 'nowrap', background: isDm ? '#EFF6FF' : '#F1F5F9', color: isDm ? '#1D4ED8' : '#334155', border: `1px solid ${isDm ? '#BFDBFE' : '#CBD5E1'}` }}>
+                              {isDm ? 'Messenger DM' : 'Comment'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '12px', fontWeight: 600, color: '#3D2B1F', whiteSpace: 'nowrap' }}>{c.commenter_name || (isDm ? 'Messenger User' : 'Community Member')}</td>
                           <td style={{ padding: '12px', color: '#3D2B1F', maxWidth: 200 }}>{c.comment_text}</td>
                           <td style={{ padding: '12px' }}>
                             <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 12, background: cls.bg, color: cls.color, border: `1px solid ${cls.border}` }}>
@@ -1058,6 +1075,7 @@ export default function FacebookAutomationClient({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {triageItems.map(item => {
                   const cls = CLASSIFICATION_STYLES[item.classification || 'negative'] || CLASSIFICATION_STYLES.negative;
+                  const isDm = item.item_type === 'dm';
                   return (
                     <div
                       key={item.id}
@@ -1073,11 +1091,14 @@ export default function FacebookAutomationClient({
                       }}
                     >
                       <div style={{ flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 8, background: isDm ? '#EFF6FF' : '#F1F5F9', color: isDm ? '#1D4ED8' : '#334155', border: `1px solid ${isDm ? '#BFDBFE' : '#CBD5E1'}` }}>
+                            {isDm ? 'Messenger DM' : 'Comment'}
+                          </span>
                           <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 12, background: cls.bg, color: cls.color, border: `1px solid ${cls.border}` }}>
                             {cls.label}
                           </span>
-                          <span style={{ fontSize: 11.5, fontWeight: 600, color: '#3D2B1F' }}>{item.commenter_name || 'Community Member'}</span>
+                          <span style={{ fontSize: 11.5, fontWeight: 600, color: '#3D2B1F' }}>{item.commenter_name || (isDm ? 'Messenger User' : 'Community Member')}</span>
                           <span style={{ fontSize: 11, color: '#8B7355' }}>{new Date(item.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                         </div>
                         <div style={{ fontSize: 14, color: '#3D2B1F', lineHeight: 1.5, marginBottom: 8 }}>
@@ -1091,13 +1112,17 @@ export default function FacebookAutomationClient({
                       </div>
                       <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <a
-                          href={formatFacebookPostUrl(item.post_id)}
+                          href={
+                            item.post_id
+                              ? formatFacebookPostUrl(item.post_id)
+                              : 'https://business.facebook.com/latest/inbox/messenger'
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="un-btn un-btn-secondary"
                           style={{ fontSize: 11.5, padding: '5px 12px' }}
                         >
-                          View on Facebook
+                          {item.post_id ? 'View on Facebook' : 'Open Messenger Inbox'}
                         </a>
                       </div>
                     </div>
