@@ -8,6 +8,8 @@ import { scheduleService } from '@/lib/services/ScheduleService';
 import { extractPostTelemetry } from '@/lib/analytics/postTelemetry';
 import { getPlatformCapability } from '@/lib/analytics/platformCapabilities';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { queryInChunks, selectPrimaryPlatformPost } from '@/lib/supabase/chunkedQuery';
+import { logger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,27 +80,53 @@ export async function GET(request: NextRequest) {
 
   const postIds = posts.map((p: any) => p.id);
 
-  // Fetch all variants for these posts in one query
-  const { data: variants, error: variantsError } = await supabaseAdmin
-    .from('post_variants')
-    .select('*')
-    .in('post_id', postIds)
-    .order('created_at', { ascending: true });
+  // Fetch all variants for these posts in bounded chunks
+  const { data: rawVariants, error: variantsError } = await queryInChunks(
+    postIds,
+    60,
+    (chunk) =>
+      supabaseAdmin
+        .from('post_variants')
+        .select('*')
+        .in('post_id', chunk)
+        .order('created_at', { ascending: true }),
+    { concurrency: 3 }
+  );
 
   if (variantsError) {
     return NextResponse.json({ error: 'Failed to fetch variants' }, { status: 500 });
   }
 
+  const variants = [...rawVariants].sort((a: any, b: any) => {
+    const aMs = a?.created_at ? Date.parse(String(a.created_at)) : 0;
+    const bMs = b?.created_at ? Date.parse(String(b.created_at)) : 0;
+    return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
+  });
+
   // Fetch real platform_posts records containing live engagement & sync provenance
-  const variantIds = (variants || []).map((v: any) => v.id);
+  const variantIds = variants.map((v: any) => v.id);
   const platformPostsByVariant: Record<string, any[]> = {};
   if (variantIds.length > 0) {
-    const { data: pPosts } = await supabaseAdmin
-      .from('platform_posts')
-      .select('*')
-      .in('post_variant_id', variantIds);
+    const { data: pPosts, error: ppError } = await queryInChunks(
+      variantIds,
+      80,
+      (chunk) =>
+        supabaseAdmin
+          .from('platform_posts')
+          .select('*')
+          .in('post_variant_id', chunk),
+      { concurrency: 4 }
+    );
 
-    for (const pp of pPosts || []) {
+    if (ppError) {
+      logger.error('Failed to fetch platform_posts in GET /api/signal/posts', {
+        workspaceId,
+        variantCount: variantIds.length,
+        error: ppError.message || 'Unknown error',
+      });
+    }
+
+    for (const pp of pPosts) {
       if (!platformPostsByVariant[pp.post_variant_id]) platformPostsByVariant[pp.post_variant_id] = [];
       platformPostsByVariant[pp.post_variant_id].push(pp);
     }
@@ -107,7 +135,7 @@ export async function GET(request: NextRequest) {
   const signalConnIds = Array.from(
     new Set(
       [
-        ...(variants || []).map((v: any) => v.platform_connection_id),
+        ...variants.map((v: any) => v.platform_connection_id),
         ...Object.values(platformPostsByVariant)
           .flat()
           .map((pp: any) => pp.platform_connection_id),
@@ -116,11 +144,24 @@ export async function GET(request: NextRequest) {
   );
   const connectionMetaById: Record<string, { username?: string | null; displayName?: string | null }> = {};
   if (signalConnIds.length > 0) {
-    const { data: connRows } = await supabaseAdmin
-      .from('platform_connections')
-      .select('id, username, display_name')
-      .in('id', signalConnIds);
-    for (const row of connRows || []) {
+    const { data: connRows, error: connError } = await queryInChunks(
+      signalConnIds,
+      80,
+      (chunk) =>
+        supabaseAdmin
+          .from('platform_connections')
+          .select('id, username, display_name')
+          .in('id', chunk),
+      { concurrency: 3 }
+    );
+    if (connError) {
+      logger.error('Failed to fetch platform_connections in GET /api/signal/posts', {
+        workspaceId,
+        connectionCount: signalConnIds.length,
+        error: connError.message || 'Unknown error',
+      });
+    }
+    for (const row of connRows) {
       connectionMetaById[row.id] = {
         username: row.username ?? null,
         displayName: row.display_name ?? null,
@@ -139,7 +180,7 @@ export async function GET(request: NextRequest) {
     }
 
     const ppList = platformPostsByVariant[v.id] || [];
-    const primaryPp = ppList[0];
+    const primaryPp = selectPrimaryPlatformPost(ppList);
     const normalizedEngagement = extractExtendedEngagement(primaryPp?.engagement);
     const resolvedConnId = v.platform_connection_id || primaryPp?.platform_connection_id || null;
     const connMeta = resolvedConnId ? connectionMetaById[resolvedConnId] : undefined;

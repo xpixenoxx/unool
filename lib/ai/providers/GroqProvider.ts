@@ -4,6 +4,64 @@ import { logger } from '@/lib/logger';
 import { resolveAiGatewayEndpoint } from '@/lib/cloudflare/edgeBindings';
 import { z } from 'zod';
 
+type GroqErrorWithGeneration = AIError & { failedGeneration?: string };
+
+function stripCodeFences(rawText: string): string {
+  let text = rawText.trim();
+  if (text.startsWith('```json')) {
+    text = text.slice(7);
+  } else if (text.startsWith('```')) {
+    text = text.slice(3);
+  }
+  if (text.endsWith('```')) {
+    text = text.slice(0, -3);
+  }
+  return text.trim();
+}
+
+function parseAndValidateObject<T extends z.ZodTypeAny>(rawText: string, schema: T): z.infer<T> {
+  const cleaned = stripCodeFences(rawText);
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace === -1 || lastBrace <= firstBrace) {
+      throw new Error('No valid JSON object found in model output');
+    }
+    parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+  }
+
+  // Resilient normalization for common LLM field variations (for social post generation)
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    ('post' in parsed || 'caption' in parsed || 'text' in parsed || 'hashtags' in parsed || 'mediaSuggestions' in parsed)
+  ) {
+    if (!parsed.content) {
+      if (typeof parsed.caption === 'string') parsed.content = parsed.caption;
+      else if (typeof parsed.post === 'string') parsed.content = parsed.post;
+      else if (typeof parsed.text === 'string') parsed.content = parsed.text;
+    }
+    if (typeof parsed.characterCount !== 'number' && typeof parsed.content === 'string') {
+      parsed.characterCount = parsed.content.length;
+    }
+    if (!Array.isArray(parsed.hashtags)) {
+      parsed.hashtags = [];
+    } else {
+      parsed.hashtags = parsed.hashtags.map((h) => String(h).trim()).filter(Boolean);
+    }
+    if (!Array.isArray(parsed.mediaSuggestions)) {
+      parsed.mediaSuggestions = [];
+    } else {
+      parsed.mediaSuggestions = parsed.mediaSuggestions.map((m) => String(m).trim()).filter(Boolean);
+    }
+  }
+
+  return schema.parse(parsed);
+}
+
 /**
  * Groq AI provider — uses the OpenAI-compatible API at api.groq.com.
  * Supports high-throughput generation using models like openai/gpt-oss-120b.
@@ -36,11 +94,13 @@ export class GroqProvider implements AIProvider {
     const model = options?.model || this.defaultModel || 'openai/gpt-oss-120b';
     const systemPrompt = options?.systemPrompt || '';
     const requestedMaxTokens = options?.maxTokens || 4000;
+    const isGroqEndpoint = !this.baseUrl.includes('api.openai.com');
+    const isGptOss = isGroqEndpoint && model.includes('gpt-oss');
     const isReasoningModel =
-      !this.baseUrl.includes('api.openai.com') &&
+      isGroqEndpoint &&
       (model.includes('gpt-oss') || model.includes('qwen3') || model.includes('deepseek-r1'));
     // Reasoning models consume internal reasoning tokens before generating output JSON/text.
-    const maxTokens = isReasoningModel ? Math.max(requestedMaxTokens, 2000) : requestedMaxTokens;
+    const maxTokens = isReasoningModel ? Math.max(requestedMaxTokens, 6000) : requestedMaxTokens;
     const temperature = options?.temperature ?? 0.7;
 
     const requestBody: Record<string, unknown> = {
@@ -53,13 +113,17 @@ export class GroqProvider implements AIProvider {
       temperature,
     };
 
+    if (isGptOss) {
+      requestBody.reasoning_effort = 'low';
+    }
+
     if (options?.responseFormatJson) {
       requestBody.response_format = { type: 'json_object' };
     }
 
     // Retry up to 3 times for rate-limit (429) responses with exponential backoff
     const MAX_RETRIES = 3;
-    let lastError: AIError | null = null;
+    let lastError: GroqErrorWithGeneration | null = null;
 
     const gatewayProvider = this.baseUrl.includes('api.openai.com') ? 'openai' : 'groq';
     const gatewayTarget = resolveAiGatewayEndpoint(gatewayProvider, this.baseUrl, {
@@ -105,6 +169,9 @@ export class GroqProvider implements AIProvider {
             provider: this.name,
             retryable: isRateLimit || isServerError,
             name: 'GroqError',
+            ...(typeof data.error?.failed_generation === 'string'
+              ? { failedGeneration: data.error.failed_generation }
+              : {}),
           };
           return err(lastError);
         }
@@ -115,11 +182,22 @@ export class GroqProvider implements AIProvider {
           totalTokens: data.usage?.total_tokens || 0,
         };
 
+        const contentText = data.choices[0]?.message?.content || '';
+        const finishReason = data.choices[0]?.finish_reason || 'stop';
+
+        if (!contentText.trim()) {
+          logger.warn('Groq returned empty visible message content', {
+            model,
+            finishReason,
+            completionTokens: usage.completionTokens,
+          });
+        }
+
         return ok({
-          text: data.choices[0]?.message?.content || '',
+          text: contentText,
           usage,
           model,
-          finishReason: data.choices[0]?.finish_reason || 'stop',
+          finishReason,
         });
       } catch (error: unknown) {
         const errorObj = error instanceof Error ? error : new Error(String(error));
@@ -160,13 +238,56 @@ export class GroqProvider implements AIProvider {
     const hasExplicitSchema =
       prompt.includes('"content"') ||
       prompt.includes('"classification"') ||
-      prompt.includes('OUTPUT FORMAT') ||
-      prompt.includes('valid JSON matching') ||
-      prompt.includes('Return ONLY valid JSON');
+      prompt.includes('"posts"') ||
+      prompt.includes('"ideas"') ||
+      prompt.includes('OUTPUT FORMAT');
 
     const enhancedPrompt = hasExplicitSchema
       ? prompt
       : `${prompt}\n\nYou MUST respond with valid JSON matching this schema: {"content": string, "characterCount": number, "hashtags": string[], "mediaSuggestions": string[], "firstCommentHint": string | null}`;
+
+    const strictMaxTokens = Math.max(options?.maxTokens || 4000, 6000);
+    const strictSystemPrompt = `${systemPrompt} Respond with ONLY a raw JSON object and nothing else.`;
+    const activeModel = options?.model || this.defaultModel || 'openai/gpt-oss-120b';
+    const isGroqReasoningModel =
+      !this.baseUrl.includes('api.openai.com') &&
+      (activeModel.includes('gpt-oss') || activeModel.includes('qwen3') || activeModel.includes('deepseek-r1'));
+
+    const tryNonReasoningFallback = async (
+      fallbackPrompt: string
+    ): Promise<Result<z.infer<T>, AIError> | null> => {
+      if (!isGroqReasoningModel) return null;
+      logger.warn('Groq reasoning model failed to produce valid JSON, falling back to llama-3.3-70b-versatile', {
+        failedModel: activeModel,
+      });
+      const fallbackRes = await this.generateText(fallbackPrompt, {
+        ...options,
+        model: 'llama-3.3-70b-versatile',
+        systemPrompt: strictSystemPrompt,
+        temperature: options?.temperature ?? 0.7,
+        maxTokens: 2400,
+        responseFormatJson: true,
+      });
+      if (!fallbackRes.ok) {
+        return err(fallbackRes.error);
+      }
+      try {
+        return ok(parseAndValidateObject(fallbackRes.value.text, schema));
+      } catch (fallbackParseErr: unknown) {
+        const errorObj = fallbackParseErr instanceof Error ? fallbackParseErr : new Error(String(fallbackParseErr));
+        logger.error('Groq non-reasoning fallback JSON parse/validation error', {
+          error: errorObj,
+          text: fallbackRes.value.text,
+        });
+        return err({
+          code: 'PARSE_ERROR',
+          message: errorObj.message,
+          provider: this.name,
+          retryable: false,
+          name: 'GroqError',
+        });
+      }
+    };
 
     const result = await this.generateText(enhancedPrompt, {
       ...options,
@@ -176,45 +297,100 @@ export class GroqProvider implements AIProvider {
       responseFormatJson: true,
     });
 
-    if (!result.ok) return err(result.error);
+    if (!result.ok) {
+      const groqErr = result.error as GroqErrorWithGeneration;
+      const isJsonValidationError = /failed to validate json|json_validate_failed/i.test(groqErr.message);
+
+      if (isJsonValidationError && groqErr.failedGeneration) {
+        try {
+          const recovered = parseAndValidateObject(groqErr.failedGeneration, schema);
+          logger.info('Groq recovered valid JSON directly from failed_generation');
+          return ok(recovered);
+        } catch {
+          // Fall through to single retry without response_format
+        }
+      }
+
+      if (isJsonValidationError) {
+        logger.warn('Groq JSON validation failed, retrying once without response_format', {
+          error: groqErr.message,
+        });
+        const retryResult = await this.generateText(enhancedPrompt, {
+          ...options,
+          systemPrompt: strictSystemPrompt,
+          temperature: options?.temperature ?? 0.7,
+          maxTokens: strictMaxTokens,
+          responseFormatJson: false,
+        });
+        if (retryResult.ok) {
+          try {
+            const validated = parseAndValidateObject(retryResult.value.text, schema);
+            return ok(validated);
+          } catch (retryParseErr: unknown) {
+            const errorObj = retryParseErr instanceof Error ? retryParseErr : new Error(String(retryParseErr));
+            logger.error('Groq retry JSON parse/validation error', { error: errorObj, text: retryResult.value.text });
+            const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt);
+            if (fallbackAttempt) return fallbackAttempt;
+            return err({
+              code: 'PARSE_ERROR',
+              message: errorObj.message,
+              provider: this.name,
+              retryable: false,
+              name: 'GroqError',
+            });
+          }
+        }
+        const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt);
+        if (fallbackAttempt) return fallbackAttempt;
+        return err(retryResult.error);
+      }
+
+      return err(result.error);
+    }
 
     try {
-      let text = result.value.text.trim();
-      if (text.startsWith('```json')) {
-        text = text.slice(7);
-      } else if (text.startsWith('```')) {
-        text = text.slice(3);
-      }
-      if (text.endsWith('```')) {
-        text = text.slice(0, -3);
-      }
-      text = text.trim();
-
-      const parsed: any = JSON.parse(text);
-
-      // Resilient normalization for common LLM field variations (for social post generation)
-      if (parsed && typeof parsed === 'object' && ('post' in parsed || 'hashtags' in parsed || 'mediaSuggestions' in parsed)) {
-        if (parsed.post && !parsed.content) parsed.content = parsed.post;
-        if (parsed.text && !parsed.content) parsed.content = parsed.text;
-        if (typeof parsed.characterCount !== 'number' && typeof parsed.content === 'string') {
-          parsed.characterCount = parsed.content.length;
-        }
-        if (!Array.isArray(parsed.hashtags)) {
-          parsed.hashtags = [];
-        } else {
-          parsed.hashtags = parsed.hashtags.map((h: any) => String(h).trim()).filter(Boolean);
-        }
-        if (!Array.isArray(parsed.mediaSuggestions)) {
-          parsed.mediaSuggestions = [];
-        } else {
-          parsed.mediaSuggestions = parsed.mediaSuggestions.map((m: any) => String(m).trim()).filter(Boolean);
-        }
-      }
-
-      const validated = schema.parse(parsed);
+      const validated = parseAndValidateObject(result.value.text, schema);
       return ok(validated);
     } catch (parseError: unknown) {
       const errorObj = parseError instanceof Error ? parseError : new Error(String(parseError));
+      logger.warn('Groq JSON parse/validation error, retrying once without response_format', {
+        error: errorObj.message,
+      });
+
+      const retryPrompt = `${enhancedPrompt}\n\nREMINDER: Output ONLY a raw JSON object matching the exact schema keys with no prose or markdown fences.`;
+      const retryResult = await this.generateText(retryPrompt, {
+        ...options,
+        systemPrompt: strictSystemPrompt,
+        temperature: options?.temperature ?? 0.7,
+        maxTokens: strictMaxTokens,
+        responseFormatJson: false,
+      });
+
+      if (retryResult.ok) {
+        try {
+          const validated = parseAndValidateObject(retryResult.value.text, schema);
+          return ok(validated);
+        } catch (retryParseErr: unknown) {
+          const retryErrObj = retryParseErr instanceof Error ? retryParseErr : new Error(String(retryParseErr));
+          logger.error('Groq JSON parse/validation error after retry', {
+            error: retryErrObj,
+            text: retryResult.value.text,
+          });
+          const fallbackAttempt = await tryNonReasoningFallback(retryPrompt);
+          if (fallbackAttempt) return fallbackAttempt;
+          return err({
+            code: 'PARSE_ERROR',
+            message: retryErrObj.message,
+            provider: this.name,
+            retryable: false,
+            name: 'GroqError',
+          });
+        }
+      }
+
+      const fallbackAttempt = await tryNonReasoningFallback(retryPrompt);
+      if (fallbackAttempt) return fallbackAttempt;
+
       logger.error('Groq JSON parse/validation error', { error: errorObj, text: result.value.text });
       return err({
         code: 'PARSE_ERROR',

@@ -14,6 +14,8 @@ import type { PlatformType } from '@/lib/ai/PostAdapter';
 import { optimizeMediaForPlatform } from '@/lib/media/ImageOptimizer';
 import { config } from '@/lib/config/schema';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
+import type { PinterestPublishOptions } from '@/lib/platforms/adapter';
 
 const postRepository = new SupabasePostRepository();
 const workspaceRepository = new SupabaseWorkspaceRepository();
@@ -34,6 +36,7 @@ export interface SchedulePostInput {
     autoFirstComment?: string;
     mediaUrls?: Array<{ url: string; type: 'image' | 'video' }>;
     schedulingOffsetMinutes?: number;  // For cascading: offset from base time
+    pinterestOptions?: PinterestPublishOptions;
   }>;
   arcId?: string;            // Link post to a content arc
   arcBeat?: string;          // Narrative beat label (e.g. "Hook", "Proof")
@@ -213,6 +216,10 @@ export class ScheduleService {
 
         const normalizedMedia = (platformInput.mediaUrls ?? []).filter(m => Boolean(m.url));
         const finalMedia = await optimizeMediaForPlatform(normalizedMedia, platformInput.platform);
+        const pinterestOptions =
+          platformInput.platform === 'pinterest'
+            ? sanitizePinterestOptions(platformInput.pinterestOptions)
+            : undefined;
 
         return {
           platformInput,
@@ -229,6 +236,7 @@ export class ScheduleService {
             autoFirstComment: platformInput.autoFirstComment ?? null,
             status: 'scheduled' as const,
             scheduledAt: variantScheduledAt,
+            ...(pinterestOptions ? { platformMetadata: { pinterest: pinterestOptions } } : {}),
           },
         };
       })

@@ -9,6 +9,7 @@ import {
   detectMessageLanguageHint,
   evaluateAiReplyQuality,
 } from '@/lib/services/automation/aiReplyQuality';
+import { recordAutomatedOutboundMid } from '@/lib/services/automation/echoTracker';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -96,6 +97,8 @@ export interface DmEvent {
 }
 
 export interface AutomationConfig {
+  platform?: 'instagram' | 'threads' | 'facebook' | 'linkedin';
+  eventType?: 'comment' | 'reply' | 'mention';
   enabled: boolean;
   autoReplyPositive: boolean;
   autoReplyQuestions: boolean;
@@ -364,7 +367,12 @@ export class InstagramCommentAutomation {
     config: AutomationConfig,
     recentReplies: string[] = []
   ): Promise<ClassifiedComment> {
-    const linkInstruction = config.linkUrl
+    const isThreads = config.platform === 'threads';
+    const linkInstruction = isThreads
+      ? config.linkUrl
+        ? `Public link/resource URL (share directly inside the public reply ONLY when the user asks for it): ${config.linkUrl}`
+        : 'No link URL configured — do not promise to send a link.'
+      : config.linkUrl
       ? `The link/resource URL to DM is: ${config.linkUrl}`
       : 'No link URL configured — do not promise to send a link.';
     const languageHint = detectMessageLanguageHint(comment.text);
@@ -372,7 +380,81 @@ export class InstagramCommentAutomation {
       ? `\n${config.creatorVoiceContext.trim()}\n`
       : '';
 
-    const prompt = `You are an autonomous Instagram engagement engine for a brand account.
+    const threadsContextLine = postCaption.trim()
+      ? `Thread / Parent Post context:\n${postCaption.trim()}`
+      : 'Thread / Parent Post context: (unavailable — parent post text could not be fetched)';
+    const threadsInboundLabel = config.eventType === 'mention' ? 'Inbound @Mention' : 'Inbound Reply';
+
+    const prompt = isThreads
+      ? `You are an autonomous Meta Threads public engagement engine for a brand account.
+
+═══════════════════════════════════════════════════════════
+CONTEXT
+═══════════════════════════════════════════════════════════
+${threadsContextLine}
+${threadsInboundLabel} by @${comment.username}: "${comment.text}"
+${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
+${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
+${languageHint ? `Language & Register Mirror: ${languageHint}` : ''}
+${linkInstruction}${adaptiveContextBlock}
+Recent replies already sent (DO NOT repeat these patterns):
+${recentReplies.slice(-10).map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)'}
+
+═══════════════════════════════════════════════════════════
+CLASSIFICATION RULES
+═══════════════════════════════════════════════════════════
+Classify into ONE category:
+- "positive": Friendly greetings (e.g. "Hi", "Hey", "Hello", "GM"), compliments, praise, friendly reactions, emoji reactions (❤️🔥👏)
+- "question": Genuine questions about the thread, content, product, or process
+- "link_request": ANY form of asking for a link, resource, template, file — even implicit ones like "Where can I get this?", "Send it to me", "Need this"
+- "purchase_intent": Price inquiries, buying signals ("How much?", "Need this for my agency")
+- "negative": Criticism, complaints, anger, disappointment
+- "spam": Bot comments, self-promotion, crypto/forex scams, irrelevant links
+- "harmful": Terrorism, hate speech, doxxing, CSAM references, threats
+- "unrelated": Comments that don't fit any category
+
+═══════════════════════════════════════════════════════════
+THREADS REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
+═══════════════════════════════════════════════════════════
+RULE 1 (PUBLIC ONLY — NO DMs): Meta Threads has NO direct messaging (DM) API. NEVER mention DMs, NEVER say "I've DM'd you", "check your DMs", "sent it to your inbox", or "DM us". ALWAYS set "shouldSendDM": false and "suggestedDM": null.
+
+RULE 2 (GROUNDED IN POST CONTEXT): Read the Thread / Parent Post context above carefully and answer directly based on what that post/comment is actually about and what @${comment.username} wrote.
+- If the Thread / Parent Post context IS available: directly address the specific topic, detail, or question from that parent post.
+- If the Thread / Parent Post context is UNAVAILABLE: DO NOT guess, invent, or hallucinate what the post/product/workflow is about (do not make up triggers, walkthroughs, or features). Acknowledge what they asked naturally and ask a brief, specific clarifying question.
+
+RULE 3 (LINKS): If the user asks for a link or resource ("link_request" or "purchase_intent") AND a link URL is configured above, include that URL directly in the public reply. Otherwise, never promise to send a link.
+
+RULE 4 (LENGTH & HUMAN TONE): Keep replies concise and strictly under 500 characters. Write like a real human running the account — avoid generic filler openers ("Hey!", "Great!", "Thanks!", "Absolutely!"), avoid repeating recent reply openings, and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative").
+
+RULE 5 (THREAD HOOK): For positive/question/link_request, end with a short, natural conversational follow-up question where appropriate. Maximum 2 emojis.
+
+RULE 6 (MODERATION): For "negative" — set shouldFlagForReview to true and write a calm, empathetic, non-defensive public reply without asking them to DM. For "spam" or "harmful" — set suggestedReply to "SKIP" and shouldFlagForReview to true.
+
+RULE 7: threadHook should be ONLY the question portion (no full reply), or null for harmful/spam/unrelated.
+
+LEAD SCORING:
+- 0: Not a lead (positive emoji, spam, unrelated)
+- 1: Warm — asked a question, showed interest
+- 2: Hot — link request, purchase question, mentioned budget/agency/clients
+- 3: Ready to buy — explicit "how do I pay", "send invoice", "how much for X"
+
+═══════════════════════════════════════════════════════════
+OUTPUT FORMAT
+═══════════════════════════════════════════════════════════
+Return ONLY valid JSON (no markdown, no explanation):
+{
+  "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
+  "confidence": 0.0-1.0,
+  "suggestedReply": "the public Threads reply text (under 500 chars, no DM mentions, or SKIP)",
+  "suggestedDM": null,
+  "threadHook": "the conversational question embedded in the reply, or null",
+  "leadScore": 0-3,
+  "shouldAutoReply": true/false,
+  "shouldSendDM": false,
+  "shouldFlagForReview": true/false,
+  "reasoning": "1-sentence explanation"
+}`
+      : `You are an autonomous Instagram engagement engine for a brand account.
 
 ═══════════════════════════════════════════════════════════
 CONTEXT
@@ -510,7 +592,12 @@ Return ONLY valid JSON (no markdown, no explanation):
     }
     classified.shouldAutoReply = this.resolveAutoReplyFlag(classified, config);
     classified.shouldFlagForReview = resolveCommentReviewFlag(classified, config);
-    classified.shouldSendDM = classified.shouldSendDM && !!config.linkUrl;
+    if (isThreads) {
+      classified.shouldSendDM = false;
+      classified.suggestedDM = null;
+    } else {
+      classified.shouldSendDM = classified.shouldSendDM && !!config.linkUrl;
+    }
 
     // Intelligent Quality-Stop Gate: score every candidate reply & stop if not good enough
     if (classified.suggestedReply && classified.suggestedReply !== 'SKIP') {
@@ -994,6 +1081,7 @@ Return ONLY valid JSON:
         }
       )).json();
 
+      await recordAutomatedOutboundMid(data.message_id);
       logger.info('Instagram DM sent via Messaging API', {
         recipientIgScopedId,
         messageId: data.message_id,
@@ -1107,6 +1195,7 @@ Return ONLY valid JSON:
         }
       )).json();
 
+      await recordAutomatedOutboundMid(data.message_id);
       logger.info('Instagram Quick Reply DM sent successfully', {
         recipientIgScopedId,
         messageId: data.message_id,
@@ -1408,6 +1497,7 @@ Return ONLY valid JSON:
       )).json();
 
       const messageId = data.message_id || data.id || 'sent';
+      await recordAutomatedOutboundMid(messageId);
       logger.info('Private reply sent to comment via Instagram Messaging API', {
         commentId,
         messageId,
@@ -1635,7 +1725,9 @@ Return ONLY valid JSON:
         })
       ).json();
 
-      return { messageId: data.message_id || data.id || 'sent', usedFallback: false };
+      const templateMessageId = data.message_id || data.id || 'sent';
+      await recordAutomatedOutboundMid(templateMessageId);
+      return { messageId: templateMessageId, usedFallback: false };
     } catch (err) {
       logger.warn('Generic template card rejected — falling back to plain text', {
         error: err instanceof Error ? err.message : String(err),
@@ -1806,6 +1898,8 @@ Return ONLY valid JSON:
       const fieldSets = [
         'comments,messages,live_comments,messaging_postbacks,messaging_referral,messaging_reactions,message_edit',
         'comments,messages',
+        'comments,live_comments',
+        'comments',
       ];
 
       // Priority list of subscription hosts — ordered by token type likelihood.

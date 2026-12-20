@@ -110,13 +110,32 @@ export async function PATCH(
       if (key in body) patch[key] = body[key];
     }
 
-    const { data, error } = await supabaseAdmin
+    let { data, error } = await supabaseAdmin
       .from('instagram_campaigns')
       .update(patch)
       .eq('id', id)
       .eq('workspace_id', workspaceId)
       .select('*')
       .single();
+
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        String(error.message || '').includes('humanize_opening')) &&
+      'humanize_opening' in patch
+    ) {
+      delete patch.humanize_opening;
+      const retry = await supabaseAdmin
+        .from('instagram_campaigns')
+        .update(patch)
+        .eq('id', id)
+        .eq('workspace_id', workspaceId)
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ campaign: data });

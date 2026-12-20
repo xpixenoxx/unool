@@ -60,14 +60,18 @@ export async function resolveFacebookAutomationTarget(pageId: string): Promise<F
   const tag = `fb_page_id:${pageId}`;
 
   // 1. Connections that own this page (newest first)
-  const { data: initialConns } = await supabaseAdmin
+  const { data: initialConns, error: initialConnsErr } = await supabaseAdmin
     .from('platform_connections')
     .select('id, workspace_id, scopes, updated_at')
     .eq('platform', 'facebook')
     .eq('status', 'connected')
-    .contains('scopes', [tag])
+    .contains('scopes', JSON.stringify([tag]))
     .order('updated_at', { ascending: false })
     .limit(20);
+
+  if (initialConnsErr) {
+    logger.warn('Facebook page scope lookup failed', { pageId, error: initialConnsErr });
+  }
 
   let conns: ConnRow[] = (initialConns as ConnRow[] | null) || [];
 

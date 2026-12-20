@@ -8,7 +8,17 @@ import {
   PublishInput,
   PublishResult,
 } from './adapter';
-import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
+import { platformFetch, fetchWithRetry, TokenExpiredError, AuthenticationError, ValidationError } from '@/lib/utils/retry';
+
+export interface ThreadsMediaContext {
+  id: string;
+  text?: string;
+  username?: string;
+  mediaType?: string;
+  permalink?: string;
+  repliedToId?: string;
+  rootPostId?: string;
+}
 
 const META_AUTH_URL = 'https://threads.net/oauth/authorize';
 const META_TOKEN_URL = 'https://graph.threads.net/oauth/access_token';
@@ -54,6 +64,7 @@ export class ThreadsAdapter implements PlatformAdapter {
       redirect_uri: effectiveRedirectUri,
       scope: this.authConfig.scopes.join(','),
       response_type: 'code',
+      force_reauth: 'true',
       state,
     });
     return `${META_AUTH_URL}?${params.toString()}`;
@@ -476,6 +487,67 @@ export class ThreadsAdapter implements PlatformAdapter {
   }
 
   /**
+   * Fetch text/author metadata for a Threads post or reply so automated replies
+   * (especially @mentions) are grounded in the actual parent/root thread context.
+   * Falls back to minimal fields if `replied_to`/`root_post` are rejected on top-level posts.
+   * Never throws — returns null when unavailable (e.g. private or deleted posts).
+   */
+  async getMediaContext(accessToken: string, mediaId: string): Promise<ThreadsMediaContext | null> {
+    const trimmedId = (mediaId || '').trim();
+    if (!trimmedId) return null;
+
+    const cleanId = encodeURIComponent(trimmedId);
+    const baseHeaders = { Authorization: `Bearer ${accessToken}` };
+    const fieldCandidates = [
+      'id,text,username,media_type,permalink,replied_to,root_post',
+      'id,text,username,media_type,permalink',
+    ];
+
+    for (let i = 0; i < fieldCandidates.length; i++) {
+      const fields = fieldCandidates[i];
+      try {
+        const url = `${THREADS_API_BASE}/${cleanId}?fields=${fields}&access_token=${encodeURIComponent(accessToken)}`;
+        const response = await fetchWithRetry(
+          url,
+          { method: 'GET', headers: baseHeaders },
+          { maxRetries: 1, baseDelayMs: 200 }
+        );
+        if (!response.ok) {
+          if (i === 0 && response.status === 400) continue;
+          return null;
+        }
+        const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!data || typeof data.id !== 'string') return null;
+
+        const repliedTo = data.replied_to as Record<string, unknown> | undefined;
+        const rootPost = data.root_post as Record<string, unknown> | undefined;
+
+        return {
+          id: data.id,
+          text: typeof data.text === 'string' ? data.text : undefined,
+          username: typeof data.username === 'string' ? data.username : undefined,
+          mediaType: typeof data.media_type === 'string' ? data.media_type : undefined,
+          permalink: typeof data.permalink === 'string' ? data.permalink : undefined,
+          repliedToId: typeof repliedTo?.id === 'string' ? repliedTo.id : undefined,
+          rootPostId: typeof rootPost?.id === 'string' ? rootPost.id : undefined,
+        };
+      } catch (err) {
+        if (i === 0 && err instanceof ValidationError) {
+          continue;
+        }
+        logger.debug('Threads getMediaContext unavailable', {
+          mediaId: trimmedId,
+          fields,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * Get replies to a Threads post.
    * Returns reply objects: { id, text, username, timestamp }
    */
@@ -538,6 +610,7 @@ export class ThreadsAdapter implements PlatformAdapter {
 
       let insightsData: { data?: Array<{ name: string; values?: Array<{ value: number }>; total_value?: { value: number } }> } | null = null;
       let hasViewsAttempted = false;
+      let lastError: Error | null = null;
 
       for (const metrics of metricQueryCandidates) {
         try {
@@ -560,6 +633,7 @@ export class ThreadsAdapter implements PlatformAdapter {
             break;
           } else {
             const errText = await response.text().catch(() => '');
+            lastError = new Error(`Threads insights failed (${response.status}): ${errText.slice(0, 200)}`);
             logger.warn('Threads insights query candidate failed, trying fallback candidate', {
               platformPostId,
               metrics,
@@ -568,11 +642,14 @@ export class ThreadsAdapter implements PlatformAdapter {
             });
           }
         } catch (fetchErr) {
-          if (fetchErr instanceof TokenExpiredError) throw fetchErr;
+          if (fetchErr instanceof TokenExpiredError || fetchErr instanceof AuthenticationError) {
+            throw fetchErr;
+          }
+          lastError = fetchErr instanceof Error ? fetchErr : new Error(String(fetchErr));
           logger.warn('Threads insights query candidate error', {
             platformPostId,
             metrics,
-            error: fetchErr instanceof Error ? fetchErr.message : String(fetchErr),
+            error: lastError.message,
           });
         }
       }
@@ -600,6 +677,9 @@ export class ThreadsAdapter implements PlatformAdapter {
 
       if (!insightsData || !Array.isArray(insightsData.data)) {
         logger.error('Threads engagement fetch returned no usable insights data', { platformPostId });
+        if (lastError) {
+          throw lastError;
+        }
         return engagement;
       }
 
@@ -643,7 +723,9 @@ export class ThreadsAdapter implements PlatformAdapter {
 
       const totalLikes = Number(engagement.likes || 0);
       const totalComments = Number(engagement.comments || 0);
-      engagement.totalInteractions = totalLikes + totalComments + totalShares;
+      const totalInteractions = totalLikes + totalComments + totalShares;
+      engagement.totalInteractions = totalInteractions;
+      engagement.hasRealData = totalInteractions > 0 || Number(engagement.views || 0) > 0;
 
       return engagement;
     });

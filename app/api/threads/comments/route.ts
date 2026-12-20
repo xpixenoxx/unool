@@ -4,6 +4,15 @@ import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
+import { queryInChunks } from '@/lib/supabase/chunkedQuery';
+import { decryptToken } from '@/lib/crypto/encryption';
+import { threadsAdapter } from '@/lib/platforms/ThreadsAdapter';
+
+function isSafeHttpUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return /^https?:\/\//i.test(trimmed);
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -98,8 +107,140 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    const replyRows = replies || [];
+    const postIds = Array.from(
+      new Set(
+        replyRows
+          .map((r: { post_id?: string | null }) => (typeof r.post_id === 'string' ? r.post_id.trim() : ''))
+          .filter((id): id is string => id.length > 0)
+      )
+    );
+
+    // 1. Resolve canonical Threads permalinks from platform_posts (instant DB lookup)
+    const permalinkByPostId = new Map<string, string>();
+    if (postIds.length > 0) {
+      try {
+        const { data: platformPostRows } = await queryInChunks(
+          postIds,
+          80,
+          (chunk) =>
+            supabaseAdmin
+              .from('platform_posts')
+              .select('platform_post_id, platform_url')
+              .in('platform_post_id', chunk)
+              .not('platform_url', 'is', null),
+          { concurrency: 3 }
+        );
+        for (const row of platformPostRows) {
+          if (
+            typeof row.platform_post_id === 'string' &&
+            isSafeHttpUrl(row.platform_url) &&
+            !permalinkByPostId.has(row.platform_post_id)
+          ) {
+            permalinkByPostId.set(row.platform_post_id, row.platform_url.trim());
+          }
+        }
+      } catch (lookupErr) {
+        logger.debug('Failed to resolve Threads permalinks from platform_posts', {
+          workspaceId,
+          error: lookupErr instanceof Error ? lookupErr.message : String(lookupErr),
+        });
+      }
+    }
+
+    // 2. Fallback to Threads Graph API for up to 5 missing items (prioritizing flagged triage rows)
+    const permalinkByItemId = new Map<string, string>();
+    const usernameByItemId = new Map<string, string>();
+    const missingItems = replyRows
+      .filter((r: { post_id?: string | null }) => {
+        const pid = typeof r.post_id === 'string' ? r.post_id.trim() : '';
+        return !pid || !permalinkByPostId.has(pid);
+      })
+      .sort(
+        (
+          a: { flagged_for_review?: boolean | null },
+          b: { flagged_for_review?: boolean | null }
+        ) => Number(Boolean(b.flagged_for_review)) - Number(Boolean(a.flagged_for_review))
+      )
+      .slice(0, 5);
+
+    if (missingItems.length > 0) {
+      try {
+        const { data: conn } = await supabaseAdmin
+          .from('platform_connections')
+          .select('access_token_encrypted')
+          .eq('workspace_id', workspaceId)
+          .eq('platform', 'threads')
+          .eq('status', 'connected')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (conn?.access_token_encrypted) {
+          let accessToken: string | null = null;
+          try {
+            accessToken = await decryptToken(conn.access_token_encrypted);
+          } catch {
+            accessToken = null;
+          }
+
+          if (accessToken) {
+            await Promise.all(
+              missingItems.map(
+                async (item: { id: string; reply_id?: string | null; post_id?: string | null }) => {
+                  try {
+                    const replyId = typeof item.reply_id === 'string' ? item.reply_id.trim() : '';
+                    const postId = typeof item.post_id === 'string' ? item.post_id.trim() : '';
+
+                    if (replyId) {
+                      const replyCtx = await threadsAdapter.getMediaContext(accessToken!, replyId);
+                      if (typeof replyCtx?.username === 'string' && replyCtx.username.trim()) {
+                        usernameByItemId.set(item.id, replyCtx.username.trim().replace(/^@/, ''));
+                      }
+                      if (isSafeHttpUrl(replyCtx?.permalink)) {
+                        permalinkByItemId.set(item.id, replyCtx.permalink.trim());
+                        return;
+                      }
+                    }
+
+                    if (postId && postId !== replyId) {
+                      const postCtx = await threadsAdapter.getMediaContext(accessToken!, postId);
+                      if (isSafeHttpUrl(postCtx?.permalink)) {
+                        permalinkByItemId.set(item.id, postCtx.permalink.trim());
+                      }
+                    }
+                  } catch {
+                    // Best-effort permalink lookup — never fail the comments list
+                  }
+                }
+              )
+            );
+          }
+        }
+      } catch (apiErr) {
+        logger.debug('Threads API permalink fallback failed', {
+          workspaceId,
+          error: apiErr instanceof Error ? apiErr.message : String(apiErr),
+        });
+      }
+    }
+
+    const enrichedReplies = replyRows.map((r: { id: string; post_id?: string | null; replier_id?: string | null }) => {
+      const pid = typeof r.post_id === 'string' ? r.post_id.trim() : '';
+      const permalink =
+        permalinkByItemId.get(r.id) || (pid ? permalinkByPostId.get(pid) : undefined) || null;
+      const rawReplier = typeof r.replier_id === 'string' ? r.replier_id.trim().replace(/^@/, '') : '';
+      const replier_username =
+        usernameByItemId.get(r.id) || (rawReplier && !/^\d+$/.test(rawReplier) ? rawReplier : null);
+      return {
+        ...r,
+        permalink,
+        replier_username,
+      };
+    });
+
     return NextResponse.json({
-      comments: replies || [],
+      comments: enrichedReplies,
       stats,
       page,
       limit,

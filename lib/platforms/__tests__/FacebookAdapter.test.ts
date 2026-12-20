@@ -331,6 +331,240 @@ describe('FacebookAdapter', () => {
       access_token: 'page_tok_1',
     });
   });
+
+  it('batches insights with period=lifetime and caches Page token across posts on the same Page', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      calledUrls.push(url);
+      if (url.includes('/555?fields=access_token')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ access_token: 'cached_page_token_555' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('fields=shares,reactions.summary')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            reactions: { summary: { total_count: 4 } },
+            comments: { summary: { total_count: 5 } },
+            shares: { count: 2 },
+          }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/insights?metric=post_media_view,post_total_media_view_unique,post_clicks&period=lifetime')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [
+              { name: 'post_media_view', values: [{ value: 142 }] },
+              { name: 'post_total_media_view_unique', values: [{ value: 98 }] },
+              { name: 'post_clicks', values: [{ value: 7 }] },
+            ],
+          }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, text: async () => 'not found', headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const first = await adapter.getEngagement('user_tok_cache_test_1234', '555_1001');
+    const second = await adapter.getEngagement('user_tok_cache_test_1234', '555_1002');
+
+    expect(first).toEqual({
+      impressions: 142,
+      views: 142,
+      reach: 98,
+      engagedUsers: 0,
+      likes: 4,
+      comments: 5,
+      clicks: 7,
+      shares: 2,
+      videoViews: 0,
+      hasRealData: true,
+    });
+    expect(second.views).toBe(142);
+
+    const pageTokenCalls = calledUrls.filter((u) => u.includes('/555?fields=access_token'));
+    expect(pageTokenCalls).toHaveLength(1);
+    const insightsCalls = calledUrls.filter((u) => u.includes('/insights?'));
+    expect(insightsCalls).toHaveLength(2);
+  });
+
+  it('falls back sequentially to post_media_view and legacy post_impressions on HTTP 400 batch rejection', async () => {
+    const insightMetricsQueried: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/888?fields=access_token')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ access_token: 'page_tok_888' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('fields=shares,reactions.summary')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ reactions: { summary: { total_count: 1 } }, comments: { summary: { total_count: 2 } } }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/insights?')) {
+        const parsed = new URL(url);
+        const metric = parsed.searchParams.get('metric') || '';
+        insightMetricsQueried.push(metric);
+        if (metric === 'post_media_view,post_total_media_view_unique,post_clicks') {
+          return {
+            ok: false,
+            status: 400,
+            statusText: 'Bad Request',
+            text: async () => JSON.stringify({ error: { message: 'Invalid metric', code: 100 } }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+        if (metric === 'post_media_view') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ data: [{ name: 'post_media_view', values: [{ value: 0 }] }] }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+        if (metric === 'post_total_media_view_unique') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ data: [] }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+        if (metric === 'post_impressions,post_impressions_unique') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              data: [
+                { name: 'post_impressions', values: [{ value: 64 }] },
+                { name: 'post_impressions_unique', values: [{ value: 41 }] },
+              ],
+            }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+      }
+      return { ok: false, status: 404, text: async () => 'not found', headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const res = await adapter.getEngagement('user_tok_fallback_123456', '888_1001');
+    expect(res.views).toBe(64);
+    expect(res.impressions).toBe(64);
+    expect(res.reach).toBe(41);
+    expect(insightMetricsQueried).toEqual([
+      'post_media_view,post_total_media_view_unique,post_clicks',
+      'post_media_view',
+      'post_total_media_view_unique',
+      'post_impressions,post_impressions_unique',
+    ]);
+  });
+
+  it('rethrows Cloudflare subrequest limit error instead of silently returning views: 0', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/991?fields=access_token')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ access_token: 'page_tok_991' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      throw new Error('Too many subrequests by single Worker invocation.');
+    });
+
+    const adapter = new FacebookAdapter();
+    await expect(
+      adapter.getEngagement('user_tok_limit_123456789', '991_1001')
+    ).rejects.toThrow(/Too many subrequests/i);
+  });
+
+  it('resolves Messenger sender name from Page Conversations API without calling profile endpoint', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      calledUrls.push(url);
+      if (url.includes('/page_100/conversations')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [
+              {
+                participants: {
+                  data: [
+                    { id: 'page_100', name: 'Kaaka' },
+                    { id: 'psid_777', name: 'Priya Sharma' },
+                  ],
+                },
+              },
+            ],
+          }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, text: async () => 'not found', headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const name = await adapter.getMessengerSenderName('page_tok_1', 'page_100', 'psid_777');
+    expect(name).toBe('Priya Sharma');
+    expect(calledUrls).toHaveLength(1);
+    expect(calledUrls[0]).toContain('/page_100/conversations');
+  });
+
+  it('falls back to Messenger User Profile API when Conversations API has no match', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/page_100/conversations')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [] }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/psid_888?fields=name,first_name,last_name')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ first_name: 'Arjun', last_name: 'Rao' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, text: async () => 'not found', headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const name = await adapter.getMessengerSenderName('page_tok_1', 'page_100', 'psid_888');
+    expect(name).toBe('Arjun Rao');
+  });
+
+  it('returns null gracefully when both Messenger sender lookup APIs fail', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => 'forbidden',
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const adapter = new FacebookAdapter();
+    const name = await adapter.getMessengerSenderName('page_tok_1', 'page_100', 'psid_999');
+    expect(name).toBeNull();
+  });
 });
 
 describe('OAuth State redirectUri persistence', () => {

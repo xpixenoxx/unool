@@ -150,6 +150,19 @@ describe('Multi-Platform Engagement Normalization & Adapters', () => {
             headers: new Headers(),
           } as unknown as Response;
         }
+        if (url.includes('metric=post_media_view,post_total_media_view_unique,post_clicks')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              data: [
+                { name: 'post_media_view', values: [{ value: 420 }] },
+                { name: 'post_total_media_view_unique', values: [{ value: 310 }] },
+              ],
+            }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
         if (url.includes('metric=post_media_view')) {
           return {
             ok: true,
@@ -211,7 +224,7 @@ describe('Multi-Platform Engagement Normalization & Adapters', () => {
             headers: new Headers(),
           } as unknown as Response;
         }
-        if (url.includes('metric=post_total_media_view_unique')) {
+        if (url.includes('metric=post_total_media_view_unique') || url.includes('metric=post_media_view,post_total_media_view_unique,post_clicks')) {
           seenInsightsToken = new URL(url).searchParams.get('access_token') || '';
           return {
             ok: true,

@@ -439,9 +439,7 @@ export class PostAdapter {
 
       const systemPrompt = getPostAdapterSystemPrompt(resolvedStudioContext);
 
-      const prompt = `${systemPrompt}
-
-**Target Platform: ${platform.toUpperCase()}**
+      const prompt = `**Target Platform: ${platform.toUpperCase()}**
 - Max characters: ${spec.maxChars}
 - Writing style: ${spec.style}
 - Tone: ${spec.tone}
@@ -461,13 +459,22 @@ ${context?.profileName ? `**Author Context:** ${context.profileName}${context.pr
 4. Stay within ${spec.maxChars} characters
 5. Choose ${spec.hashtagStrategy.includes('No hashtags') ? 'zero hashtags' : 'specific, discoverable hashtags'} that real ${platform} users follow
 6. ${platform === 'linkedin' || platform === 'x' ? 'Suggest a first comment that drives engagement (a follow-up question, additional resource, or contrarian angle)' : 'If appropriate, suggest a first comment hint'}
-7. The result must sound like it was written by a native ${platform} user, NOT like a reworded version of the source`;
+7. The result must sound like it was written by a native ${platform} user, NOT like a reworded version of the source
+
+**Required JSON Output Format (return ONLY valid JSON, no markdown fences):**
+{
+  "content": string,
+  "characterCount": number,
+  "hashtags": string[],
+  "mediaSuggestions": string[],
+  "firstCommentHint": string | null
+}`;
 
       const result = await generateWithFallback(
         prompt,
         {
           temperature: 0.75,
-          maxTokens: 1200,
+          maxTokens: 2400,
           systemPrompt,
         },
         AdaptedPostSchema
@@ -557,9 +564,7 @@ ${context?.profileName ? `**Author Context:** ${context.profileName}${context.pr
           return `### Platform: ${p.toUpperCase()}\n- Max characters: ${s.maxChars}\n- Style: ${s.style}\n- Tone: ${s.tone}\n- Hashtags: ${s.hashtagStrategy}\n- SEO: ${s.seoFocus}`;
         }).join('\n\n');
 
-        const batchPrompt = `${systemPrompt}
-
-Transform the source content for EACH of the following platforms: ${batch.join(', ')}.
+        const batchPrompt = `Transform the source content for EACH of the following platforms: ${batch.join(', ')}.
 
 ${specsText}
 
@@ -573,7 +578,7 @@ You MUST return a JSON object with this exact shape:
   "variants": {
 ${batch.map(p => `    "${p}": { "content": "...", "characterCount": 100, "hashtags": ["#Tag"], "mediaSuggestions": [], "firstCommentHint": null }`).join(',\n')}
   }
-} `;
+}`;
 
         const batchResult = await generateWithFallback(
           batchPrompt,
@@ -589,10 +594,20 @@ ${batch.map(p => `    "${p}": { "content": "...", "characterCount": 100, "hashta
           try {
             let text = batchResult.value.text.trim();
             if (text.startsWith('```json')) text = text.slice(7);
-            if (text.startsWith('```')) text = text.slice(3);
+            else if (text.startsWith('```')) text = text.slice(3);
             if (text.endsWith('```')) text = text.slice(0, -3);
             text = text.trim();
-            const rawJson = JSON.parse(text);
+            let rawJson: Record<string, any>;
+            try {
+              rawJson = JSON.parse(text);
+            } catch {
+              const firstBrace = text.indexOf('{');
+              const lastBrace = text.lastIndexOf('}');
+              if (firstBrace === -1 || lastBrace <= firstBrace) {
+                throw new Error('No JSON object found in batch response');
+              }
+              rawJson = JSON.parse(text.slice(firstBrace, lastBrace + 1));
+            }
             parsedVariants = rawJson.variants || rawJson;
           } catch (pe) {
             logger.warn('Failed to parse batch JSON response', { error: pe });

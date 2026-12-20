@@ -180,10 +180,10 @@ export const PLATFORM_CONFIG: Record<
     shortName: 'Pinterest',
     color: 'bg-[#E60023]',
     hoverBorder: 'hover:border-[#E60023]/30',
-    description: 'Visual discovery & ideas',
+    description: 'Image, video & carousel Pins across boards',
     audience: 'Shoppers & visual planners',
     available: true,
-    tier: 'labs',
+    tier: 'core',
   },
   telegram: {
     icon: PlatformSVGs.telegram,
@@ -1518,7 +1518,7 @@ export function PlatformConnections({
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Sparkles className="h-3.5 w-3.5 text-primary/70" />
                 <span>
-                  Creator Labs includes {hiddenLabsCount} additional beta publishing channels (Bluesky, Pinterest, Telegram, Discord, Reddit, Mastodon, Hashnode, Dev.to).
+                  Creator Labs includes {hiddenLabsCount} additional beta publishing channels (Bluesky, Telegram, Discord, Reddit, Mastodon, Hashnode, Dev.to).
                 </span>
               </div>
               <Button
@@ -1536,7 +1536,7 @@ export function PlatformConnections({
                 ) : (
                   <>
                     <ChevronDown className="h-3.5 w-3.5" />
-                    Show Creator Labs (8 Beta Channels)
+                    Show Creator Labs ({hiddenLabsCount} Beta Channels)
                   </>
                 )}
               </Button>

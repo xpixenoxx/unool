@@ -8,6 +8,7 @@ import type {
   Platform,
 } from '../interfaces/IPlatformRepository';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { queryInChunks } from '@/lib/supabase/chunkedQuery';
 import { invalidateOverviewCache } from '@/lib/cache/overviewCache';
 import { invalidateConnectionsCache } from '@/lib/cache/connectionsCache';
 import { normalizeFacebookUrl } from '@/lib/platforms/facebookUrl';
@@ -446,12 +447,18 @@ export class SupabasePlatformRepository implements IPlatformRepository {
 
   async findPlatformPostsByVariantIds(variantIds: string[]): Promise<PlatformPost[]> {
     if (variantIds.length === 0) return [];
-    const { data, error } = await this.supabase
-      .from('platform_posts')
-      .select('*')
-      .in('post_variant_id', variantIds);
+    const { data, error } = await queryInChunks(
+      variantIds,
+      80,
+      (chunk) =>
+        this.supabase
+          .from('platform_posts')
+          .select('*')
+          .in('post_variant_id', chunk),
+      { concurrency: 4 }
+    );
     if (error) throw this.toDbError(error, 'Error finding platform posts by variant ids');
-    return (data || []).map(this.mapPostRow);
+    return data.map(this.mapPostRow);
   }
 
   async updateEngagement(id: string, engagement: Record<string, unknown>): Promise<PlatformPost> {

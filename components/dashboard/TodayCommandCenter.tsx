@@ -11,6 +11,7 @@ interface TodayCommandCenterProps {
 export function TodayCommandCenter({ workspaceId }: TodayCommandCenterProps) {
   const [data, setData] = useState<TodayIntelligencePayload | null>(null);
   const [replaying, setReplaying] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
   const [replayNotice, setReplayNotice] = useState<string | null>(null);
   const [copiedCard, setCopiedCard] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -79,6 +80,24 @@ export function TodayCommandCenter({ workspaceId }: TodayCommandCenterProps) {
     }
   };
 
+  const dismissDeadLetters = async () => {
+    setDismissing(true);
+    try {
+      const res = await fetch('/api/automation/intelligence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId, action: 'dismiss_dead_letters' }),
+      });
+      if (res.ok) {
+        const j = await res.json();
+        setReplayNotice(`Dismissed ${j.dismissed} failed job(s).`);
+        loadIntel();
+      }
+    } finally {
+      setDismissing(false);
+    }
+  };
+
   if (!data) return null;
 
   const { todayPulse, surge, momentum, nextBestActions, expiringHotLeads, demandRadar, watchdog, recentWins } = data;
@@ -115,14 +134,24 @@ export function TodayCommandCenter({ workspaceId }: TodayCommandCenterProps) {
             <strong>Watchdog:</strong> {watchdog.warnings[0]}
           </div>
           {watchdog.deadLetterCount > 0 && (
-            <button
-              type="button"
-              disabled={replaying}
-              onClick={replayDeadLetters}
-              className="text-xs font-bold px-3 py-1.5 rounded-lg bg-rose-700 text-white hover:bg-rose-800 cursor-pointer"
-            >
-              {replaying ? 'Replaying...' : `Replay ${watchdog.deadLetterCount} Failed Job(s)`}
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={replaying || dismissing}
+                onClick={replayDeadLetters}
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-rose-700 text-white hover:bg-rose-800 cursor-pointer disabled:opacity-60"
+              >
+                {replaying ? 'Replaying...' : `Replay ${watchdog.deadLetterCount} Failed Job(s)`}
+              </button>
+              <button
+                type="button"
+                disabled={replaying || dismissing}
+                onClick={dismissDeadLetters}
+                className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-rose-800 hover:bg-rose-100 cursor-pointer disabled:opacity-60"
+              >
+                {dismissing ? 'Dismissing...' : 'Dismiss'}
+              </button>
+            </div>
           )}
         </div>
       )}

@@ -149,7 +149,7 @@ const FAQS: [string, string][] = [
   ],
   [
     'Is X (Twitter) included in every plan?',
-    'X API v2 charges per tweet/link. To keep Growth and Starter affordable without subsidizing heavy X volume, X publishing uses an optional Metered Add-On (₹499/mo on Growth or ₹999/mo on Agency). Core 4 (Instagram, LinkedIn, Threads, Facebook) + YouTube + 8 Creator Labs channels are built in.',
+    'X API v2 charges per tweet/link. To keep Growth and Starter affordable without subsidizing heavy X volume, X publishing uses an optional Metered Add-On (₹499/mo on Growth or ₹999/mo on Agency). Core Channels (Instagram, LinkedIn, Threads, Facebook, YouTube & Pinterest) + 7 Creator Labs channels are built in.',
   ],
   [
     'Is GST added at checkout?',

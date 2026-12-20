@@ -110,6 +110,18 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     return NextResponse.json({ error: errorMsg, deadLetter: true });
   }
 
+  // ── Username-based self-reply guard (when webhook passes replier username as replierId) ──
+  const normalizedReplier = typeof params.replierId === 'string' ? params.replierId.trim().replace(/^@/, '').toLowerCase() : '';
+  const normalizedConnUsername = typeof connection.username === 'string' ? connection.username.trim().replace(/^@/, '').toLowerCase() : '';
+  if (normalizedReplier && normalizedConnUsername && normalizedReplier === normalizedConnUsername) {
+    logger.info('Threads outbound: skipping self-authored reply (matches connected username)', {
+      replyId,
+      username: normalizedConnUsername,
+    });
+    await markJobSent(workspaceId, jobType, replyId);
+    return NextResponse.json({ success: true, action: 'self_reply_skipped' });
+  }
+
   let accessToken: string;
   try {
     accessToken = await decryptToken(connection.access_token_encrypted);
@@ -157,6 +169,9 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
       return NextResponse.json({ success: true, deferred: true, delaySeconds });
     }
 
+    // Resolve parent / root Threads post context so @mentions and replies are grounded in the actual post
+    const postContext = await resolveThreadsPostContext(accessToken, params);
+
     // AI classification
     const recentReplies = await lexicalEntropyGuard.getRecentReplies(`threads:${workspaceId}`, 15);
     const classified = await automation.classifyAndGenerateReply(
@@ -167,8 +182,10 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
         username: params.replierId || '',
         timestamp: new Date().toISOString(),
       },
-      '',
+      postContext,
       {
+        platform: 'threads',
+        eventType: params.eventType,
         enabled: cfg?.enabled ?? true,
         autoReplyPositive: cfg?.auto_reply_positive ?? true,
         autoReplyQuestions: cfg?.auto_reply_questions ?? true,
@@ -281,6 +298,110 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     }
     return NextResponse.json({ error: errorMsg }, { status: 500 });
   }
+}
+
+async function resolveThreadsPostContext(
+  accessToken: string,
+  params: ThreadsOutboundJobParams
+): Promise<string> {
+  const inlineContext = params.postContextText?.trim() || '';
+  let rootPostId = params.rootPostId || (params.eventType === 'reply' ? params.postId : undefined);
+  let parentReplyId = params.parentReplyId;
+
+  const triedIds = new Set<string>();
+  const contextParts: string[] = [];
+
+  if (typeof threadsAdapter.getMediaContext === 'function') {
+    // Discover parent/root IDs from the inbound reply/mention if webhook payload omitted them
+    if (!rootPostId && !parentReplyId) {
+      triedIds.add(params.replyId);
+      const inboundCtx = await threadsAdapter.getMediaContext(accessToken, params.replyId);
+      if (inboundCtx?.rootPostId) rootPostId = inboundCtx.rootPostId;
+      if (inboundCtx?.repliedToId) parentReplyId = inboundCtx.repliedToId;
+    }
+
+    const idsToFetch: Array<{ kind: 'root' | 'parent'; id: string }> = [];
+    if (rootPostId && rootPostId !== params.replyId && !triedIds.has(rootPostId)) {
+      idsToFetch.push({ kind: 'root', id: rootPostId });
+      triedIds.add(rootPostId);
+    }
+    if (
+      parentReplyId &&
+      parentReplyId !== params.replyId &&
+      parentReplyId !== rootPostId &&
+      !triedIds.has(parentReplyId)
+    ) {
+      idsToFetch.push({ kind: 'parent', id: parentReplyId });
+      triedIds.add(parentReplyId);
+    }
+
+    if (idsToFetch.length > 0) {
+      const fetched = await Promise.all(
+        idsToFetch.map(async (entry) => ({
+          kind: entry.kind,
+          ctx: await threadsAdapter.getMediaContext(accessToken, entry.id),
+        }))
+      );
+      for (const item of fetched) {
+        const text = item.ctx?.text?.trim();
+        if (!text) continue;
+        const author = item.ctx?.username?.trim() ? ` by @${item.ctx.username.trim()}` : '';
+        if (item.kind === 'root') {
+          contextParts.push(`Original Threads post${author}: "${text}"`);
+        } else {
+          contextParts.push(`Parent comment${author}: "${text}"`);
+        }
+      }
+    }
+
+    // Fallback to params.postId when neither rootPostId nor parentReplyId yielded text
+    if (
+      contextParts.length === 0 &&
+      params.postId &&
+      params.postId !== params.replyId &&
+      !triedIds.has(params.postId)
+    ) {
+      const postCtx = await threadsAdapter.getMediaContext(accessToken, params.postId);
+      const text = postCtx?.text?.trim();
+      if (text) {
+        const author = postCtx?.username?.trim() ? ` by @${postCtx.username.trim()}` : '';
+        contextParts.push(`Original Threads post${author}: "${text}"`);
+      }
+    }
+  }
+
+  let resolved = contextParts.length > 0 ? contextParts.join('\n') : inlineContext;
+
+  // DB fallback for creator's own Threads posts if API lookup returned nothing
+  const lookupPostId = rootPostId || params.postId;
+  if (!resolved && lookupPostId) {
+    try {
+      const { data: platformPost } = await supabaseAdmin
+        .from('platform_posts')
+        .select('post_variant_id')
+        .eq('platform_post_id', lookupPostId)
+        .limit(1)
+        .maybeSingle();
+
+      if (platformPost?.post_variant_id) {
+        const { data: variant } = await supabaseAdmin
+          .from('post_variants')
+          .select('adapted_content')
+          .eq('id', platformPost.post_variant_id)
+          .maybeSingle();
+        if (typeof variant?.adapted_content === 'string' && variant.adapted_content.trim()) {
+          resolved = `Original Threads post: "${variant.adapted_content.trim()}"`;
+        }
+      }
+    } catch (dbErr) {
+      logger.debug('Threads DB post context fallback failed', {
+        lookupPostId,
+        error: dbErr instanceof Error ? dbErr.message : String(dbErr),
+      });
+    }
+  }
+
+  return resolved.slice(0, 1200);
 }
 
 async function markJobSent(workspaceId: string, jobType: string, targetId: string) {

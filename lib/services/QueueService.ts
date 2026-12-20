@@ -73,6 +73,9 @@ export interface ThreadsOutboundJobParams {
   threadsUserId: string;
   replyId: string;
   postId?: string;
+  rootPostId?: string;
+  parentReplyId?: string;
+  postContextText?: string;
   replyText?: string;
   replierId?: string;
   eventType: 'reply' | 'mention';

@@ -184,6 +184,12 @@ export async function GET(request: NextRequest) {
       } else if (platform === 'discord') {
         parsed.searchParams.set('prompt', 'consent');
         authUrl = parsed.toString();
+      } else if (platform === 'threads' || platform === 'instagram') {
+        parsed.searchParams.set('force_reauth', 'true');
+        authUrl = parsed.toString();
+      } else if (platform === 'facebook') {
+        parsed.searchParams.set('auth_type', 'reauthenticate');
+        authUrl = parsed.toString();
       }
     } catch {
       // keep generated authUrl as-is

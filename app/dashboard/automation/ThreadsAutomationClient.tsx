@@ -28,8 +28,10 @@ interface ThreadsReplyLog {
   id: string;
   reply_id: string;
   post_id?: string;
+  permalink?: string | null;
   reply_text: string;
   replier_id?: string;
+  replier_username?: string | null;
   event_type?: 'reply' | 'mention';
   classification?: string;
   confidence?: number;
@@ -39,6 +41,31 @@ interface ThreadsReplyLog {
   flagged_for_review?: boolean;
   reasoning?: string | null;
   created_at: string;
+}
+
+function getThreadsReplierDisplay(
+  item: Pick<ThreadsReplyLog, 'replier_username' | 'replier_id'>
+): { kind: 'handle' | 'id' | 'unknown'; label: string; href: string | null } {
+  const username = item.replier_username?.trim().replace(/^@/, '') || '';
+  if (username) {
+    return {
+      kind: 'handle',
+      label: `@${username}`,
+      href: `https://www.threads.com/@${encodeURIComponent(username)}`,
+    };
+  }
+  const fallback = item.replier_id?.trim().replace(/^@/, '') || '';
+  if (fallback && !/^\d+$/.test(fallback)) {
+    return {
+      kind: 'handle',
+      label: `@${fallback}`,
+      href: `https://www.threads.com/@${encodeURIComponent(fallback)}`,
+    };
+  }
+  if (fallback) {
+    return { kind: 'id', label: `ID: ${fallback}`, href: null };
+  }
+  return { kind: 'unknown', label: '@anonymous', href: null };
 }
 
 const DEFAULT_CONFIG: ThreadsAutomationConfig = {
@@ -841,6 +868,7 @@ export default function ThreadsAutomationClient({
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ borderBottom: '1.5px solid #EBE5D8', textAlign: 'left', color: '#8B7355' }}>
+                      <th style={{ padding: '10px 12px' }}>Account</th>
                       <th style={{ padding: '10px 12px' }}>Type</th>
                       <th style={{ padding: '10px 12px' }}>Content</th>
                       <th style={{ padding: '10px 12px' }}>Intent</th>
@@ -854,8 +882,29 @@ export default function ThreadsAutomationClient({
                     {replies.map((r) => {
                       const cls = CLASSIFICATION_STYLES[r.classification || 'unrelated'] || CLASSIFICATION_STYLES.unrelated;
                       const charCount = r.suggested_reply?.length || 0;
+                      const replier = getThreadsReplierDisplay(r);
                       return (
                         <tr key={r.id} style={{ borderBottom: '1px solid #F3EFE6' }}>
+                          <td style={{ padding: '12px' }}>
+                            {replier.href ? (
+                              <a
+                                href={replier.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ fontWeight: 700, color: '#3D2B1F', fontSize: 12.5, whiteSpace: 'nowrap', textDecoration: 'none' }}
+                              >
+                                {replier.label}
+                              </a>
+                            ) : replier.kind === 'id' ? (
+                              <span style={{ fontFamily: 'monospace', color: '#5D4330', fontSize: 12, whiteSpace: 'nowrap' }}>
+                                {replier.label}
+                              </span>
+                            ) : (
+                              <span style={{ fontStyle: 'italic', color: '#8B7355', fontSize: 12, whiteSpace: 'nowrap' }}>
+                                {replier.label}
+                              </span>
+                            )}
+                          </td>
                           <td style={{ padding: '12px' }}>
                             <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 8, background: r.event_type === 'mention' ? '#EFF6FF' : '#F1F5F9', color: r.event_type === 'mention' ? '#1D4ED8' : '#0F172A' }}>
                               {r.event_type === 'mention' ? '@Mention' : 'Reply'}
@@ -924,6 +973,7 @@ export default function ThreadsAutomationClient({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {triageItems.map(item => {
                   const cls = CLASSIFICATION_STYLES[item.classification || 'negative'] || CLASSIFICATION_STYLES.negative;
+                  const replier = getThreadsReplierDisplay(item);
                   return (
                     <div
                       key={item.id}
@@ -938,7 +988,25 @@ export default function ThreadsAutomationClient({
                       }}
                     >
                       <div style={{ flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                          {replier.href ? (
+                            <a
+                              href={replier.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ fontWeight: 700, color: '#3D2B1F', fontSize: 13, whiteSpace: 'nowrap', textDecoration: 'none' }}
+                            >
+                              {replier.label}
+                            </a>
+                          ) : replier.kind === 'id' ? (
+                            <span style={{ fontFamily: 'monospace', color: '#5D4330', fontSize: 12, whiteSpace: 'nowrap' }}>
+                              {replier.label}
+                            </span>
+                          ) : (
+                            <span style={{ fontStyle: 'italic', color: '#8B7355', fontSize: 12.5, whiteSpace: 'nowrap' }}>
+                              {replier.label}
+                            </span>
+                          )}
                           <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 8, background: item.event_type === 'mention' ? '#EFF6FF' : '#F1F5F9', color: item.event_type === 'mention' ? '#1D4ED8' : '#0F172A' }}>
                             {item.event_type === 'mention' ? '@Mention' : 'Reply'}
                           </span>
@@ -958,7 +1026,12 @@ export default function ThreadsAutomationClient({
                       </div>
                       <div style={{ flexShrink: 0 }}>
                         <a
-                          href={`https://www.threads.net/t/${item.post_id}`}
+                          href={
+                            item.permalink ||
+                            (threadsConnection?.username
+                              ? `https://www.threads.com/@${threadsConnection.username.replace(/^@/, '')}`
+                              : 'https://www.threads.com')
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="un-btn un-btn-secondary"

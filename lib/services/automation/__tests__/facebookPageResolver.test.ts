@@ -9,12 +9,17 @@ vi.mock('@/lib/platforms/FacebookAdapter', () => ({
 
 type Result = { data: unknown; error: null };
 const updates: Array<{ table: string; values: unknown }> = [];
+const containsCalls: Array<{ table: string; column: string; value: unknown }> = [];
 let tables: Record<string, Result[]>;
 
 // Thenable query builder: every chained call returns itself; awaiting yields the next queued result.
 function builder(table: string) {
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'contains', 'order', 'limit']) b[m] = () => b;
+  for (const m of ['select', 'eq', 'order', 'limit']) b[m] = () => b;
+  b.contains = (column: string, value: unknown) => {
+    containsCalls.push({ table, column, value });
+    return b;
+  };
   b.update = (values: unknown) => {
     updates.push({ table, values });
     return b;
@@ -29,10 +34,11 @@ import { resolveFacebookAutomationTarget } from '../facebookPageResolver';
 describe('resolveFacebookAutomationTarget', () => {
   beforeEach(() => {
     updates.length = 0;
+    containsCalls.length = 0;
     mockGetUserPages.mockReset();
   });
 
-  it('resolves via page-tagged connection and heals placeholder page_id', async () => {
+  it('resolves via page-tagged connection using JSON-serialized JSONB contains and heals placeholder page_id', async () => {
     tables = {
       platform_connections: [{ data: [{ id: 'c1', workspace_id: 'w1', scopes: ['fb_page_id:P1'] }], error: null }],
       facebook_automation_config: [
@@ -43,6 +49,11 @@ describe('resolveFacebookAutomationTarget', () => {
     const r = await resolveFacebookAutomationTarget('P1');
     expect(r?.connectionId).toBe('c1');
     expect(r?.cfg.workspace_id).toBe('w1');
+    expect(containsCalls).toContainEqual({
+      table: 'platform_connections',
+      column: 'scopes',
+      value: JSON.stringify(['fb_page_id:P1']),
+    });
     expect(updates.some((u) => u.table === 'facebook_automation_config')).toBe(true);
   });
 
@@ -132,6 +143,26 @@ describe('resolveFacebookAutomationTarget', () => {
     const r = await resolveFacebookAutomationTarget('P_SHARED');
     expect(r?.connectionId).toBe('c_new');
     expect(r?.cfg.workspace_id).toBe('ws_new');
+  });
+
+  it('resolves new connected page even when facebook_automation_config still holds an old page_id', async () => {
+    tables = {
+      platform_connections: [
+        { data: [{ id: 'c_new_page', workspace_id: 'ws_switch', scopes: ['fb_page_id:NEW_PAGE'] }], error: null },
+      ],
+      facebook_automation_config: [
+        { data: [], error: null }, // no exact config row for NEW_PAGE yet
+        { data: [{ id: 'cfg_1', workspace_id: 'ws_switch', page_id: 'OLD_PAGE', enabled: true }], error: null },
+      ],
+    };
+    const r = await resolveFacebookAutomationTarget('NEW_PAGE');
+    expect(r?.connectionId).toBe('c_new_page');
+    expect(r?.cfg.workspace_id).toBe('ws_switch');
+    expect(containsCalls).toContainEqual({
+      table: 'platform_connections',
+      column: 'scopes',
+      value: JSON.stringify(['fb_page_id:NEW_PAGE']),
+    });
   });
 
   it('returns null when no workspace owns the page', async () => {

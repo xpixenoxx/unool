@@ -28,7 +28,8 @@ export type GuardResult =
   | { safe: true; sanitizedContent: string; warnings: GuardViolation[] }
   | { safe: false; violation: GuardViolation };
 
-// ─── BLOCKED PATTERNS ────────────────────────────────────────────────────────const HARD_BLOCKED_PATTERNS: Array<{ pattern: RegExp; code: string; internal: string }> = [
+// ─── BLOCKED PATTERNS ────────────────────────────────────────────────────────
+const HARD_BLOCKED_PATTERNS: Array<{ pattern: RegExp; code: string; internal: string }> = [
   // 1. Terrorism, Mass Violence & Violent Extremism Incitement / Celebration / Organization Mentions
   {
     pattern:
@@ -269,11 +270,13 @@ export class ContentGuard {
   static calculateEntropy(str: string): number {
     if (!str || str.length === 0) return 0;
     const counts: Record<string, number> = {};
+    let len = 0;
     for (const char of str) {
       counts[char] = (counts[char] || 0) + 1;
+      len += 1;
     }
+    if (len === 0) return 0;
     let entropy = 0;
-    const len = str.length;
     for (const char in counts) {
       const p = counts[char] / len;
       entropy -= p * Math.log2(p);
@@ -432,11 +435,20 @@ export class ContentGuard {
     }
 
     // 9. Shannon entropy / character repetition check
+    // Do not apply a fixed uniqueChars/length ratio to long prose: a natural
+    // alphabet (~26 letters + punctuation) saturates around ~35-45 unique chars,
+    // so the ratio shrinks as O(1/N) and false-positives on normal long drafts.
+    // Shannon entropy is length-invariant.
     const strippedContent = content.replace(/\s/g, '').toLowerCase();
-    if (strippedContent.length >= 20) {
+    const strippedCharCount = Array.from(strippedContent).length;
+    if (strippedCharCount >= 20) {
       const entropy = ContentGuard.calculateEntropy(strippedContent);
       const uniqueChars = new Set(strippedContent).size;
-      if (entropy < 2.2 || uniqueChars / strippedContent.length < 0.10) {
+      const isLowEntropy = entropy < 2.2;
+      const isDegenerateAlphabet = uniqueChars < 6;
+      const isShortRepetitive =
+        strippedCharCount <= 100 && uniqueChars / strippedCharCount < 0.10;
+      if (isLowEntropy || isDegenerateAlphabet || isShortRepetitive) {
         return {
           safe: false,
           violation: {

@@ -90,6 +90,7 @@ export async function GET(request: NextRequest) {
     // Resolve connected Facebook Page metadata (page_name / page_id) for UI clarity
     let connectedPageName: string | undefined;
     let connectedPageId: string | undefined;
+    const activePageIds: string[] = [];
     try {
       const { data: fbConnMeta } = await supabaseAdmin
         .from('platform_connections')
@@ -97,6 +98,7 @@ export async function GET(request: NextRequest) {
         .eq('workspace_id', workspaceId)
         .eq('platform', 'facebook')
         .eq('status', 'connected')
+        .order('updated_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       const meta = (fbConnMeta?.metadata as Record<string, unknown> | null) || {};
@@ -104,11 +106,26 @@ export async function GET(request: NextRequest) {
         connectedPageName = meta.page_name;
       }
       if (typeof meta.page_id === 'string' && meta.page_id.length > 0) {
-        connectedPageId = meta.page_id;
-      } else if (Array.isArray(fbConnMeta?.scopes)) {
-        const tag = (fbConnMeta.scopes as string[]).find((s) => typeof s === 'string' && s.startsWith('fb_page_id:'));
-        if (tag) connectedPageId = tag.slice('fb_page_id:'.length);
+        activePageIds.push(meta.page_id);
       }
+      if (Array.isArray(meta.page_ids)) {
+        for (const pid of meta.page_ids) {
+          if (typeof pid === 'string' && pid.length > 0 && !activePageIds.includes(pid)) {
+            activePageIds.push(pid);
+          }
+        }
+      }
+      if (Array.isArray(fbConnMeta?.scopes)) {
+        for (const s of fbConnMeta.scopes as string[]) {
+          if (typeof s === 'string' && s.startsWith('fb_page_id:')) {
+            const pid = s.slice('fb_page_id:'.length);
+            if (pid.length > 0 && !activePageIds.includes(pid)) {
+              activePageIds.push(pid);
+            }
+          }
+        }
+      }
+      connectedPageId = activePageIds[0];
     } catch {
       // Non-fatal metadata lookup
     }
@@ -121,6 +138,14 @@ export async function GET(request: NextRequest) {
         pageName: connectedPageName,
       });
     }
+
+    const storedPageId =
+      (configRow.page_id && configRow.page_id !== 'default_page' ? configRow.page_id : undefined) ||
+      configRow.pageId;
+    const effectivePageId =
+      connectedPageId && (!storedPageId || !activePageIds.includes(String(storedPageId)))
+        ? connectedPageId
+        : storedPageId || connectedPageId;
 
     return NextResponse.json({
       ...DEFAULT_FACEBOOK_CONFIG,
@@ -141,7 +166,7 @@ export async function GET(request: NextRequest) {
       dmMaxRepliesPerHour: configRow.dm_max_replies_per_hour ?? configRow.dmMaxRepliesPerHour ?? 20,
       jitterMinSeconds: configRow.jitter_min_seconds ?? configRow.jitterMinSeconds ?? 20,
       jitterMaxSeconds: configRow.jitter_max_seconds ?? configRow.jitterMaxSeconds ?? 90,
-      pageId: (configRow.page_id && configRow.page_id !== 'default_page' ? configRow.page_id : undefined) || configRow.pageId || connectedPageId,
+      pageId: effectivePageId,
       pageName: connectedPageName,
     });
   } catch (error) {
@@ -175,20 +200,44 @@ export async function PUT(request: NextRequest) {
     let pageId: string | undefined = rest.pageId && rest.pageId !== 'default_page' ? String(rest.pageId) : undefined;
     const { data: fbConn } = await supabaseAdmin
       .from('platform_connections')
-      .select('id, platform_user_id, access_token_encrypted, scopes')
+      .select('id, platform_user_id, access_token_encrypted, scopes, metadata')
       .eq('workspace_id', workspaceId)
       .eq('platform', 'facebook')
       .eq('status', 'connected')
+      .order('updated_at', { ascending: false })
       .limit(1)
       .maybeSingle();
 
     const existingScopes = Array.isArray(fbConn?.scopes) ? (fbConn.scopes as string[]) : [];
-    const scopePageTag = existingScopes.find((s) => typeof s === 'string' && s.startsWith('fb_page_id:'));
-    const scopePageId = scopePageTag ? scopePageTag.slice('fb_page_id:'.length) : undefined;
+    const connMeta = (fbConn?.metadata as Record<string, unknown> | null) || {};
+    const activePageIds: string[] = [];
+    if (typeof connMeta.page_id === 'string' && connMeta.page_id.length > 0) {
+      activePageIds.push(connMeta.page_id);
+    }
+    if (Array.isArray(connMeta.page_ids)) {
+      for (const pid of connMeta.page_ids) {
+        if (typeof pid === 'string' && pid.length > 0 && !activePageIds.includes(pid)) {
+          activePageIds.push(pid);
+        }
+      }
+    }
+    for (const s of existingScopes) {
+      if (typeof s === 'string' && s.startsWith('fb_page_id:')) {
+        const pid = s.slice('fb_page_id:'.length);
+        if (pid.length > 0 && !activePageIds.includes(pid)) {
+          activePageIds.push(pid);
+        }
+      }
+    }
 
-    if (!pageId || (fbConn?.platform_user_id && pageId === fbConn.platform_user_id)) {
-      if (typeof scopePageId === 'string' && scopePageId.length > 0) {
-        pageId = scopePageId;
+    const isStaleOrUnboundPageId =
+      !pageId ||
+      (Boolean(fbConn?.platform_user_id) && pageId === fbConn?.platform_user_id) ||
+      (activePageIds.length > 0 && !activePageIds.includes(pageId));
+
+    if (isStaleOrUnboundPageId) {
+      if (activePageIds.length > 0) {
+        pageId = activePageIds[0];
       } else if (fbConn?.access_token_encrypted) {
         try {
           const { decryptToken } = await import('@/lib/crypto/encryption');

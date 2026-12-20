@@ -11,6 +11,7 @@ import { getCurrentAuth } from '@/lib/auth/server';
 import { optimizeMediaForPlatform } from '@/lib/media/ImageOptimizer';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 
 
 const postRepository = new SupabasePostRepository();
@@ -32,7 +33,8 @@ export async function POST(request: NextRequest) {
       const { userId, workspaceId } = auth;
 
       const body = await request.json();
-      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, postId: existingPostId } = body;
+      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, postId: existingPostId, pinterestOptions } = body;
+      const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
 
       if (!content || typeof content !== 'string' || !content.trim()) {
         return NextResponse.json({ error: 'Content is required' }, { status: 400 });
@@ -251,12 +253,9 @@ export async function POST(request: NextRequest) {
         if (target.platform === 'threads' && hasVideo) {
           status = 'failed';
           errorObj = { code: 'UNSUPPORTED_MEDIA', message: 'Threads does not support video uploads.' };
-        } else if (target.platform === 'pinterest' && hasVideo) {
+        } else if (target.platform === 'pinterest' && !hasImage && !hasVideo) {
           status = 'failed';
-          errorObj = { code: 'UNSUPPORTED_MEDIA', message: 'Pinterest does not support video uploads.' };
-        } else if (target.platform === 'pinterest' && !hasImage) {
-          status = 'failed';
-          errorObj = { code: 'MEDIA_REQUIRED', message: 'Pinterest requires at least one image to create a Pin.' };
+          errorObj = { code: 'MEDIA_REQUIRED', message: 'Pinterest requires at least one image or video to create a Pin.' };
         } else if (target.platform === 'dribbble' && !hasImage) {
           status = 'failed';
           errorObj = { code: 'MEDIA_REQUIRED', message: 'Dribbble requires an image to create a Shot.' };
@@ -275,6 +274,9 @@ export async function POST(request: NextRequest) {
           firstCommentHint: adapted.firstCommentHint || undefined,
           status,
           error: errorObj,
+          ...(target.platform === 'pinterest' && sanitizedPinterestOptions
+            ? { platformMetadata: { pinterest: sanitizedPinterestOptions } }
+            : {}),
         });
 
         createdTargetVariants.push({

@@ -448,7 +448,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       // Load multi-turn conversation history for this Messenger sender
       const { data: previousLogs } = await supabaseAdmin
         .from('facebook_dm_logs')
-        .select('message_text, ai_reply, escalated, created_at')
+        .select('message_text, ai_reply, escalated, sender_name, created_at')
         .eq('workspace_id', workspaceId)
         .eq('sender_id', senderId)
         .order('created_at', { ascending: true })
@@ -457,16 +457,28 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       const conversationHistory: ConversationMessage[] = [];
       let priorTurnCount = 0;
       let alreadyEscalated = false;
+      let cachedSenderName: string | null = null;
 
       if (Array.isArray(previousLogs)) {
         for (const l of previousLogs) {
           if (l.escalated === true) alreadyEscalated = true;
+          if (!cachedSenderName && typeof l.sender_name === 'string' && l.sender_name.trim()) {
+            cachedSenderName = l.sender_name.trim();
+          }
           if (l.message_text) conversationHistory.push({ role: 'user', text: l.message_text });
           if (l.ai_reply && l.ai_reply !== 'SKIP') {
             conversationHistory.push({ role: 'assistant', text: l.ai_reply });
             priorTurnCount++;
           }
         }
+      }
+
+      let resolvedSenderName: string | null =
+        (typeof params.senderName === 'string' && params.senderName.trim()) ||
+        cachedSenderName ||
+        null;
+      if (!resolvedSenderName && typeof facebookAdapter.getMessengerSenderName === 'function') {
+        resolvedSenderName = await facebookAdapter.getMessengerSenderName(pageAccessToken, pageId, senderId);
       }
 
       const DM_TURN_LIMIT = 15;
@@ -478,6 +490,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           alreadyEscalated,
         });
         await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+          senderName: resolvedSenderName,
           classification: 'unrelated',
           confidence: 1,
           aiReply: 'SKIP',
@@ -500,7 +513,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         {
           messageId,
           senderId,
-          senderUsername: params.senderName,
+          senderUsername: resolvedSenderName || undefined,
           text: dmText,
           timestamp: new Date().toISOString(),
         },
@@ -531,6 +544,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
 
       if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
         await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+          senderName: resolvedSenderName,
           classification: classified.classification,
           confidence: classified.confidence,
           aiReply: classified.suggestedReply || 'SKIP',
@@ -546,6 +560,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       await facebookAdapter.sendMessengerMessage(pageAccessToken, pageId, senderId, finalReply);
 
       await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+        senderName: resolvedSenderName,
         classification: classified.classification,
         confidence: classified.confidence,
         aiReply: finalReply,
@@ -564,7 +579,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           workspaceId,
           platform: 'facebook',
           platformUserId: senderId,
-          fullName: params.senderName || null,
+          fullName: resolvedSenderName || null,
           incrementDms: true,
           intentScore: classified.leadScore >= 2 ? 70 : 30,
         });
@@ -659,6 +674,7 @@ async function upsertDmLog(
   senderId: string,
   dmText: string,
   fields: {
+    senderName?: string | null;
     classification: string;
     confidence: number;
     aiReply: string;
@@ -669,7 +685,7 @@ async function upsertDmLog(
   }
 ) {
   const now = new Date().toISOString();
-  const { error } = await supabaseAdmin.from('facebook_dm_logs').upsert({
+  const corePayload = {
     workspace_id: workspaceId,
     page_id: pageId,
     message_id: messageId,
@@ -683,7 +699,22 @@ async function upsertDmLog(
     escalated: fields.escalated,
     reply_sent_at: fields.replySentAt || null,
     created_at: now,
-  }, { onConflict: 'message_id' });
+  };
+
+  let { error } = await supabaseAdmin.from('facebook_dm_logs').upsert(
+    {
+      ...corePayload,
+      sender_name: fields.senderName || null,
+    },
+    { onConflict: 'message_id' }
+  );
+
+  if (error && (error.code === 'PGRST204' || error.code === '42703' || error.message?.includes('column'))) {
+    const retry = await supabaseAdmin
+      .from('facebook_dm_logs')
+      .upsert(corePayload, { onConflict: 'message_id' });
+    error = retry.error;
+  }
 
   if (error) {
     logger.warn('Failed to upsert facebook_dm_logs', { messageId, errorMessage: formatDbError(error) });

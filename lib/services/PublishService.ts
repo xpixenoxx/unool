@@ -14,6 +14,7 @@ import { getPlatformLimit } from '@/lib/config/platformLimits';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { normalizePlanId, type PlanId } from '@/lib/billing/plans';
 import { getPlanContext } from '@/lib/middleware/plan-enforcement-middleware';
+import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 
 const platformRepository = new SupabasePlatformRepository();
 const postRepository = new SupabasePostRepository();
@@ -123,24 +124,43 @@ export class PublishService {
     }
 
     // Prepare publish input
-    // Normalize mediaUrls — DB may contain either PostMedia objects {url,type} or legacy plain strings
-    const mediaUrls: string[] = (variant.mediaUrls || [])
+    // Normalize mediaUrls & mediaItems — DB may contain either PostMedia objects {url,type,alt} or legacy plain strings
+    const mediaItems: Array<{ url: string; type: 'image' | 'video'; alt?: string }> = (variant.mediaUrls || [])
       .map((m: any) => {
-        if (typeof m === 'string') return m as string;
-        if (m && typeof m === 'object' && typeof m.url === 'string') return m.url;
+        if (typeof m === 'string' && m.trim().length > 0) {
+          const url = m.trim();
+          const isVideo = /\.(mp4|mov|m4v|webm)(\?|$)/i.test(url);
+          return { url, type: (isVideo ? 'video' : 'image') as 'image' | 'video' };
+        }
+        if (m && typeof m === 'object' && typeof m.url === 'string' && m.url.trim().length > 0) {
+          return {
+            url: m.url.trim(),
+            type: (m.type === 'video' ? 'video' : 'image') as 'image' | 'video',
+            ...(typeof m.alt === 'string' && m.alt.trim() ? { alt: m.alt.trim() } : {}),
+          };
+        }
         return null;
       })
-      .filter((u): u is string => typeof u === 'string' && u.length > 0);
+      .filter((m): m is { url: string; type: 'image' | 'video'; alt?: string } => Boolean(m));
+
+    const mediaUrls: string[] = mediaItems.map(m => m.url);
 
     const hasDelayedQStashFirstComment = Boolean(config.QSTASH_TOKEN);
+
+    const pinterestOptions =
+      input.platform === 'pinterest'
+        ? sanitizePinterestOptions((variant.platformMetadata as Record<string, unknown> | null)?.pinterest)
+        : undefined;
 
     const publishInput: PublishInput = {
       content: variant.adaptedContent,
       mediaUrls,
+      mediaItems,
       // When QStash is active, first comments are dispatched 90s later via QStash across all supported platforms
       firstComment: !hasDelayedQStashFirstComment && variant.autoFirstComment ? variant.autoFirstComment : undefined,
       platformUserId: connection.platformUserId || undefined,
       username: connection.username || undefined,
+      ...(pinterestOptions ? { pinterestOptions } : {}),
     };
 
     logger.info('PublishService: prepared publish input', {
@@ -152,7 +172,7 @@ export class PublishService {
     const limit = getPlatformLimit(input.platform);
     if (limit.requiresMedia && mediaUrls.length === 0) {
       const friendlyName = input.platform.charAt(0).toUpperCase() + input.platform.slice(1);
-      const errMsg = `${friendlyName} requires an image to be uploaded. Please attach media to publish to this platform.`;
+      const errMsg = `${friendlyName} requires media (image or video) to be uploaded. Please attach media to publish to this platform.`;
       await postRepository.updateVariant(input.postVariantId, {
         status: 'failed',
         error: { code: 'MEDIA_REQUIRED', message: errMsg },
