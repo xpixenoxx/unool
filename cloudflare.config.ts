@@ -41,6 +41,7 @@ export default defineConfig({
       AI: bindings.ai(),
       AVATARS_BUCKET: bindings.r2({ name: "avatars" }),
       POST_MEDIA_BUCKET: bindings.r2({ name: "post-media" }),
+      PINTEREST_USE_SANDBOX: { type: "text", value: "true" },
     },
   }),
 });
