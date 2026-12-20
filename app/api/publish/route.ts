@@ -7,6 +7,7 @@ import { requireWorkspaceRole, verifyWorkspaceAccess } from '@/lib/auth/workspac
 
 import { SupabasePostRepository } from '@/lib/repositories/supabase/SupabasePostRepository';
 import { config } from '@/lib/config/schema';
+import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 
 export const maxDuration = 300; // 5 minutes (max allowed on Vercel Pro/Hobby for long-running publish tasks)
 
@@ -21,7 +22,8 @@ export async function POST(request: NextRequest) {
       }
 
       const body = await request.json();
-      const { postId, workspaceId, drafts, mediaItems, automationRule } = body;
+      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions } = body;
+      const defaultPinterestOptions = sanitizePinterestOptions(pinterestOptions);
 
       if (!postId) {
         return NextResponse.json(
@@ -141,8 +143,19 @@ export async function POST(request: NextRequest) {
             return !d.platformConnectionId && v.platform === d.platform;
           });
 
+          const draftPinterestOptions =
+            d.platform === 'pinterest'
+              ? sanitizePinterestOptions(d.pinterestOptions) ?? defaultPinterestOptions
+              : undefined;
+
           if (targetVariant) {
             matchedVariantIds.add(targetVariant.id);
+            const mergedPinterestMetadata = draftPinterestOptions
+              ? {
+                  ...(targetVariant.platformMetadata || {}),
+                  pinterest: draftPinterestOptions,
+                }
+              : undefined;
             await postRepository.updateVariant(targetVariant.id, {
               status: 'publishing',
               error: null,
@@ -150,6 +163,7 @@ export async function POST(request: NextRequest) {
               adaptedContent: d.content,
               characterCount: d.content.length,
               hashtagStrategy: d.hashtags || targetVariant.hashtagStrategy,
+              ...(mergedPinterestMetadata ? { platformMetadata: mergedPinterestMetadata } : {}),
             });
           } else {
             const templateVariant = existingVariants.find(v => v.platform === d.platform);
@@ -163,6 +177,7 @@ export async function POST(request: NextRequest) {
               hashtagStrategy: d.hashtags || templateVariant?.hashtagStrategy || [],
               firstCommentHint: d.firstCommentHint || templateVariant?.firstCommentHint || undefined,
               status: 'publishing',
+              ...(draftPinterestOptions ? { platformMetadata: { pinterest: draftPinterestOptions } } : {}),
             });
           }
         }
@@ -176,9 +191,17 @@ export async function POST(request: NextRequest) {
         }
       } else {
         for (const v of existingVariants) {
+          const mergedPinterestMetadata =
+            v.platform === 'pinterest' && defaultPinterestOptions
+              ? {
+                  ...(v.platformMetadata || {}),
+                  pinterest: defaultPinterestOptions,
+                }
+              : undefined;
           await postRepository.updateVariant(v.id, {
             status: 'publishing',
             error: null,
+            ...(mergedPinterestMetadata ? { platformMetadata: mergedPinterestMetadata } : {}),
           });
         }
       }

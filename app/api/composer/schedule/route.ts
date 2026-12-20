@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger';
 import type { ScheduleStrategy } from '@/lib/repositories/interfaces/IPostRepository';
 import { PlatformType, PLATFORM_SPECS } from '@/lib/ai/PostAdapter';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
+import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 
 const profileRepository = new SupabaseProfileRepository();
 
@@ -194,6 +195,10 @@ export async function POST(request: NextRequest) {
                         type: /\.(mp4|mov|webm)$/i.test(p.imageUrl) ? 'video' : /\.(pdf|ppt|pptx)$/i.test(p.imageUrl) ? 'document' : 'image',
                       }] : [])),
               schedulingOffsetMinutes: pf.schedulingOffsetMinutes ?? 0,
+              pinterestOptions:
+                pf.platform === 'pinterest'
+                  ? sanitizePinterestOptions(pf.pinterestOptions ?? p.pinterestOptions)
+                  : undefined,
             };
           }),
           arcBeat: p.arcBeat ?? '',
@@ -270,6 +275,10 @@ export async function POST(request: NextRequest) {
           autoFirstComment: p.autoFirstComment,
           mediaUrls: p.mediaUrls,
           schedulingOffsetMinutes: p.schedulingOffsetMinutes ?? 0,
+          pinterestOptions:
+            p.platform === 'pinterest'
+              ? sanitizePinterestOptions(p.pinterestOptions ?? singlePost.pinterestOptions)
+              : undefined,
         };
       }),
     });

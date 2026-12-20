@@ -51,6 +51,7 @@ export interface PostVariant {
   platformPostId: string | null;
   status: PostVariantStatus;
   error: PostError | null;
+  platformMetadata?: Record<string, unknown> | null;
   // Scheduling engine fields
   scheduledAt: Date | null;
   qstashMessageId: string | null;
@@ -199,6 +200,7 @@ export interface CreatePostVariantInput {
   status?: PostVariantStatus;
   scheduledAt?: Date | null;
   error?: PostError | null;
+  platformMetadata?: Record<string, unknown> | null;
 }
 
 export interface UpdatePostVariantInput {
@@ -211,6 +213,7 @@ export interface UpdatePostVariantInput {
   platformPostId?: string;
   status?: PostVariantStatus;
   error?: PostError | null;
+  platformMetadata?: Record<string, unknown> | null;
   // Scheduling
   scheduledAt?: Date | null;
   qstashMessageId?: string | null;

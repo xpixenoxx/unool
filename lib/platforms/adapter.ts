@@ -22,14 +22,27 @@ export interface UserProfile {
   accountType?: string;
 }
 
+export interface PinterestPublishOptions {
+  boardId?: string;
+  boardSectionId?: string;
+  title?: string;
+  link?: string;
+  altText?: string;
+  coverImageUrl?: string;
+  coverImageKeyFrameTime?: number;
+}
+
 export interface PublishInput {
   content: string;
   mediaUrls?: string[];
+  mediaItems?: Array<{ url: string; type: 'image' | 'video'; alt?: string }>;
   firstComment?: string;
   /** Pre-fetched from the stored connection — avoids an extra API call during publish */
   platformUserId?: string;
   /** Pre-fetched username from the stored connection */
   username?: string;
+  /** Optional Pinterest-specific Pin metadata (board, title, destination link, alt text, cover image) */
+  pinterestOptions?: PinterestPublishOptions;
 }
 
 export interface PublishResult {

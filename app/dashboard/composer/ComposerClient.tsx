@@ -119,6 +119,11 @@ import {
   DEFAULT_STUDIO_AUTO_DM_RULE,
   type StudioAutoDmRuleState,
 } from '@/components/composer/StudioAutoDmCard';
+import {
+  PinterestPinOptionsCard,
+  DEFAULT_PINTEREST_PIN_OPTIONS,
+  type PinterestPinOptionsState,
+} from '@/components/composer/PinterestPinOptionsCard';
 import type { PlatformType, ConnectedAccount, PlatformDraft, AdaptedPost, AdaptResponse, Profile, ComposerClientProps } from './types';
 import { PLATFORM_CONFIG } from '@/lib/config/platformConfig';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
@@ -168,6 +173,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const hasLoadedTargetPost = useRef<string | null>(null);
   const hasAppliedSeed = useRef(false);
   const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
+  const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
   const [activeHookInspiration, setActiveHookInspiration] = useState<{
     hookLabel: string;
     hookColor: string;
@@ -219,6 +225,17 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const selectedPlatforms = useMemo(
     () => Array.from(new Set(selectedAccounts.map(a => a.platform))),
     [selectedAccounts]
+  );
+  const activePinterestAccount = useMemo(
+    () =>
+      selectedAccounts.find(a => a.platform === 'pinterest' && a.status === 'connected') ||
+      (selectedAccounts.length === 0
+        ? connectedAccounts.find(a => a.platform === 'pinterest' && a.status === 'connected')
+        : undefined),
+    [selectedAccounts, connectedAccounts]
+  );
+  const hasPinterestOptions = Boolean(
+    pinterestOptions.boardId || pinterestOptions.title.trim() || pinterestOptions.link.trim() || pinterestOptions.altText.trim()
   );
   const [previewPlatform, setPreviewPlatform] = useState<PlatformType>('linkedin');
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
@@ -1305,11 +1322,13 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           workspaceId,
           mediaItems: media,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
+          pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           drafts: readyDrafts.map(d => ({
             platform: d.platform,
             platformConnectionId: d.platformConnectionId ?? undefined,
             content: d.content,
             hashtags: d.hashtags,
+            ...(d.platform === 'pinterest' && hasPinterestOptions ? { pinterestOptions } : {}),
           })),
         }),
       });
@@ -1364,6 +1383,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setSourceContent('');
       setPostId(null);
       setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
+      setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Publish failed';
       studioToast.error(errorMsg);
@@ -1405,6 +1425,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               hashtags: d.hashtags,
               firstCommentHint: d.firstCommentHint,
               mediaUrls: media.map(m => ({ url: m.url, type: m.type })),
+              ...(d.platform === 'pinterest' && hasPinterestOptions ? { pinterestOptions } : {}),
             })),
           }],
         }),
@@ -1422,6 +1443,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setDrafts([]);
       setSourceContent('');
       setPostId(null);
+      setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Scheduling failed';
       studioToast.error(errorMsg);
@@ -1490,6 +1512,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           studioProfile: profile?.studioProfile || null,
           postId: postId || undefined,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
+          pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
         }),
       });
 
@@ -2224,6 +2247,18 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 </div>
               </div>
 
+              {/* Pinterest Pin Options Card for Quick Broadcast */}
+              {activePinterestAccount && (
+                <div className="pt-2">
+                  <PinterestPinOptionsCard
+                    workspaceId={workspaceId}
+                    connectionId={activePinterestAccount.id}
+                    value={pinterestOptions}
+                    onChange={setPinterestOptions}
+                  />
+                </div>
+              )}
+
               {/* Brand Materials Page Card for Quick Broadcast (Image 2) */}
               {featureFlags.automationEnabled && (
                 <div className="pt-2 space-y-2.5">
@@ -2465,6 +2500,18 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 </div>
               </div>
             </MotionBox>
+
+            {/* Pinterest Pin Options Card for AI Composer */}
+            {activePinterestAccount && (
+              <div className="pt-1">
+                <PinterestPinOptionsCard
+                  workspaceId={workspaceId}
+                  connectionId={activePinterestAccount.id}
+                  value={pinterestOptions}
+                  onChange={setPinterestOptions}
+                />
+              </div>
+            )}
 
             {/* Brand Materials Page for this Post (Image 4) */}
             {featureFlags.automationEnabled && (

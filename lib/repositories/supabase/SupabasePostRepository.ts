@@ -69,6 +69,7 @@ export class SupabasePostRepository implements IPostRepository {
       platformPostId: row.platform_post_id as string | null,
       status: row.status as PostVariantStatus,
       error: row.error as PostError | null,
+      platformMetadata: (row.platform_metadata as Record<string, unknown> | null) ?? null,
       scheduledAt: row.scheduled_at ? new Date(row.scheduled_at as string) : null,
       qstashMessageId: (row.qstash_message_id as string | null) ?? null,
       autoFirstComment: (row.auto_first_comment as string | null) ?? null,
@@ -306,17 +307,29 @@ export class SupabasePostRepository implements IPostRepository {
     if (input.platformConnectionId !== undefined) {
       insertRow.platform_connection_id = input.platformConnectionId ?? null;
     }
+    if (input.platformMetadata !== undefined) {
+      insertRow.platform_metadata = input.platformMetadata ?? null;
+    }
 
     const { data, error } = await this.supabase
       .from('post_variants')
       .insert(insertRow)
       .select()
       .single();
-    if (error && input.platformConnectionId !== undefined && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('platform_connection_id'))) {
-      delete insertRow.platform_connection_id;
+    if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('platform_connection_id') || String(error.message || '').includes('platform_metadata'))) {
+      if (String(error.message || '').includes('platform_connection_id') || error.code === '42703' || error.code === 'PGRST204') {
+        delete insertRow.platform_connection_id;
+      }
+      if (String(error.message || '').includes('platform_metadata') || error.code === '42703' || error.code === 'PGRST204') {
+        delete insertRow.platform_metadata;
+      }
       const retry = await this.supabase.from('post_variants').insert(insertRow).select().single();
       if (retry.error) throw retry.error;
-      return { ...this.mapVariantRow(retry.data), platformConnectionId: input.platformConnectionId ?? null };
+      return {
+        ...this.mapVariantRow(retry.data),
+        ...(input.platformConnectionId !== undefined ? { platformConnectionId: input.platformConnectionId ?? null } : {}),
+        ...(input.platformMetadata !== undefined ? { platformMetadata: input.platformMetadata ?? null } : {}),
+      };
     }
     if (error) throw error;
     return this.mapVariantRow(data);
@@ -324,11 +337,12 @@ export class SupabasePostRepository implements IPostRepository {
 
   async createVariantsBatch(inputs: CreatePostVariantInput[]): Promise<PostVariant[]> {
     if (inputs.length === 0) return [];
-    const buildRows = (includeConnectionId: boolean) =>
+    const buildRows = (includeConnectionId: boolean, includeMetadata: boolean) =>
       inputs.map((input) => ({
         post_id: input.postId,
         platform: input.platform,
         ...(includeConnectionId ? { platform_connection_id: input.platformConnectionId ?? null } : {}),
+        ...(includeMetadata && input.platformMetadata !== undefined ? { platform_metadata: input.platformMetadata ?? null } : {}),
         adapted_content: input.adaptedContent,
         media_urls: input.mediaUrls || [],
         character_count: input.characterCount,
@@ -341,16 +355,21 @@ export class SupabasePostRepository implements IPostRepository {
         error: input.error ?? null,
       }));
 
+    const hasMetadata = inputs.some((input) => input.platformMetadata !== undefined);
     const { data, error } = await this.supabase
       .from('post_variants')
-      .insert(buildRows(true))
+      .insert(buildRows(true, hasMetadata))
       .select();
-    if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('platform_connection_id'))) {
-      const retry = await this.supabase.from('post_variants').insert(buildRows(false)).select();
+    if (error && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('platform_connection_id') || String(error.message || '').includes('platform_metadata'))) {
+      const msg = String(error.message || '');
+      const dropConnectionId = msg.includes('platform_connection_id') || (!msg.includes('platform_metadata') && (error.code === '42703' || error.code === 'PGRST204'));
+      const dropMetadata = msg.includes('platform_metadata') || error.code === '42703' || error.code === 'PGRST204';
+      const retry = await this.supabase.from('post_variants').insert(buildRows(!dropConnectionId, hasMetadata && !dropMetadata)).select();
       if (retry.error) throw retry.error;
       return (retry.data || []).map((row, idx) => ({
         ...this.mapVariantRow(row),
-        platformConnectionId: inputs[idx]?.platformConnectionId ?? null,
+        ...(dropConnectionId ? { platformConnectionId: inputs[idx]?.platformConnectionId ?? null } : {}),
+        ...(dropMetadata && inputs[idx]?.platformMetadata !== undefined ? { platformMetadata: inputs[idx]?.platformMetadata ?? null } : {}),
       }));
     }
     if (error) throw error;
@@ -390,11 +409,18 @@ export class SupabasePostRepository implements IPostRepository {
     if (data.platformPostId !== undefined) updateData.platform_post_id = data.platformPostId;
     if (data.status !== undefined) updateData.status = data.status;
     if (data.error !== undefined) updateData.error = data.error;
+    if (data.platformMetadata !== undefined) updateData.platform_metadata = data.platformMetadata;
     if (data.scheduledAt !== undefined) updateData.scheduled_at = data.scheduledAt?.toISOString() ?? null;
     if (data.qstashMessageId !== undefined) updateData.qstash_message_id = data.qstashMessageId;
     if (data.autoFirstComment !== undefined) updateData.auto_first_comment = data.autoFirstComment;
 
     const { data: row, error } = await this.supabase.from('post_variants').update(updateData).eq('id', id).select().single();
+    if (error && data.platformMetadata !== undefined && (error.code === '42703' || error.code === 'PGRST204' || String(error.message || '').includes('platform_metadata'))) {
+      delete updateData.platform_metadata;
+      const retry = await this.supabase.from('post_variants').update(updateData).eq('id', id).select().single();
+      if (retry.error) throw retry.error;
+      return { ...this.mapVariantRow(retry.data), platformMetadata: data.platformMetadata ?? null };
+    }
     if (error) throw error;
     return this.mapVariantRow(row);
   }
