@@ -493,6 +493,78 @@ describe('FacebookAdapter', () => {
       adapter.getEngagement('user_tok_limit_123456789', '991_1001')
     ).rejects.toThrow(/Too many subrequests/i);
   });
+
+  it('resolves Messenger sender name from Page Conversations API without calling profile endpoint', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      calledUrls.push(url);
+      if (url.includes('/page_100/conversations')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [
+              {
+                participants: {
+                  data: [
+                    { id: 'page_100', name: 'Kaaka' },
+                    { id: 'psid_777', name: 'Priya Sharma' },
+                  ],
+                },
+              },
+            ],
+          }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, text: async () => 'not found', headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const name = await adapter.getMessengerSenderName('page_tok_1', 'page_100', 'psid_777');
+    expect(name).toBe('Priya Sharma');
+    expect(calledUrls).toHaveLength(1);
+    expect(calledUrls[0]).toContain('/page_100/conversations');
+  });
+
+  it('falls back to Messenger User Profile API when Conversations API has no match', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/page_100/conversations')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [] }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/psid_888?fields=name,first_name,last_name')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ first_name: 'Arjun', last_name: 'Rao' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, text: async () => 'not found', headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const name = await adapter.getMessengerSenderName('page_tok_1', 'page_100', 'psid_888');
+    expect(name).toBe('Arjun Rao');
+  });
+
+  it('returns null gracefully when both Messenger sender lookup APIs fail', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      text: async () => 'forbidden',
+      headers: new Headers(),
+    } as unknown as Response);
+
+    const adapter = new FacebookAdapter();
+    const name = await adapter.getMessengerSenderName('page_tok_1', 'page_100', 'psid_999');
+    expect(name).toBeNull();
+  });
 });
 
 describe('OAuth State redirectUri persistence', () => {

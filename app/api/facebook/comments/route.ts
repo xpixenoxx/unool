@@ -3,6 +3,8 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { decryptToken } from '@/lib/crypto/encryption';
+import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
 
 export const dynamic = 'force-dynamic';
 
@@ -152,29 +154,125 @@ export async function GET(request: NextRequest) {
       })
     );
 
-    const dmItems: UnifiedFacebookLogItem[] = dmRows.map((row) => ({
-      id: String(row.id),
-      item_type: 'dm',
-      comment_id: String(row.message_id),
-      post_id: null,
-      page_id: row.page_id ?? null,
-      comment_text: String(row.message_text || ''),
-      commenter_name:
+    // Best-effort backfill of missing Messenger sender_name (capped at 5 unique senders/request)
+    const resolvedNameBySenderId = new Map<string, string>();
+    const missingSenders: Array<{ pageId: string; senderId: string }> = [];
+    const seenSenders = new Set<string>();
+    for (const row of dmRows) {
+      const existingName = typeof row.sender_name === 'string' ? row.sender_name.trim() : '';
+      const senderId = typeof row.sender_id === 'string' ? row.sender_id.trim() : '';
+      const pageId = typeof row.page_id === 'string' ? row.page_id.trim() : '';
+      if (!existingName && senderId && pageId && !seenSenders.has(senderId)) {
+        seenSenders.add(senderId);
+        missingSenders.push({ pageId, senderId });
+        if (missingSenders.length >= 5) break;
+      }
+    }
+
+    if (missingSenders.length > 0) {
+      try {
+        const { data: fbConns } = await supabaseAdmin
+          .from('platform_connections')
+          .select('id, access_token_encrypted, scopes, metadata, updated_at')
+          .eq('workspace_id', workspaceId)
+          .eq('platform', 'facebook')
+          .eq('status', 'connected')
+          .order('updated_at', { ascending: false })
+          .limit(5);
+
+        const connRows = (fbConns || []) as Array<{
+          id: string;
+          access_token_encrypted?: string | null;
+          scopes?: string[] | null;
+          metadata?: Record<string, unknown> | null;
+        }>;
+
+        const pageTokenByPageId = new Map<string, string | null>();
+        const getPageTokenFor = async (pageId: string): Promise<string | null> => {
+          if (pageTokenByPageId.has(pageId)) return pageTokenByPageId.get(pageId) ?? null;
+          const matchingConn =
+            connRows.find((c) => {
+              const scopes = Array.isArray(c.scopes) ? c.scopes : [];
+              const meta = c.metadata || {};
+              const metaIds = Array.isArray(meta.page_ids) ? meta.page_ids : [];
+              return (
+                scopes.includes(`fb_page_id:${pageId}`) ||
+                meta.page_id === pageId ||
+                metaIds.includes(pageId)
+              );
+            }) || connRows[0];
+
+          if (!matchingConn?.access_token_encrypted) {
+            pageTokenByPageId.set(pageId, null);
+            return null;
+          }
+          try {
+            const userToken = await decryptToken(matchingConn.access_token_encrypted);
+            const pageToken = await facebookAdapter.getPageAccessToken(userToken, pageId);
+            pageTokenByPageId.set(pageId, pageToken || null);
+            return pageToken || null;
+          } catch {
+            pageTokenByPageId.set(pageId, null);
+            return null;
+          }
+        };
+
+        await Promise.all(
+          missingSenders.map(async ({ pageId, senderId }) => {
+            try {
+              const pageToken = await getPageTokenFor(pageId);
+              if (!pageToken) return;
+              const name = await facebookAdapter.getMessengerSenderName(pageToken, pageId, senderId);
+              if (name) {
+                resolvedNameBySenderId.set(senderId, name);
+                await supabaseAdmin
+                  .from('facebook_dm_logs')
+                  .update({ sender_name: name })
+                  .eq('workspace_id', workspaceId)
+                  .eq('sender_id', senderId)
+                  .is('sender_name', null);
+              }
+            } catch {
+              // Best-effort per-sender enrichment
+            }
+          })
+        );
+      } catch (enrichErr) {
+        logger.debug('Facebook Messenger sender name backfill failed', {
+          workspaceId,
+          error: enrichErr instanceof Error ? enrichErr.message : String(enrichErr),
+        });
+      }
+    }
+
+    const dmItems: UnifiedFacebookLogItem[] = dmRows.map((row) => {
+      const senderId = typeof row.sender_id === 'string' ? row.sender_id.trim() : '';
+      const resolvedName =
         (typeof row.sender_name === 'string' && row.sender_name.trim()) ||
-        (typeof row.sender_id === 'string' && row.sender_id.trim()
-          ? `Messenger User (${row.sender_id.trim().slice(-6)})`
-          : 'Messenger User'),
-      sender_id: row.sender_id ?? null,
-      classification: row.classification ?? null,
-      confidence: row.confidence ?? null,
-      suggested_reply: row.ai_reply ?? null,
-      auto_replied: Boolean(row.auto_replied),
-      delivery_status: row.delivery_status ?? null,
-      flagged_for_review: Boolean(row.escalated),
-      reasoning: row.reasoning ?? null,
-      dm_sent: Boolean(row.auto_replied),
-      created_at: String(row.created_at),
-    }));
+        (senderId ? resolvedNameBySenderId.get(senderId) : undefined) ||
+        '';
+      return {
+        id: String(row.id),
+        item_type: 'dm',
+        comment_id: String(row.message_id),
+        post_id: null,
+        page_id: row.page_id ?? null,
+        comment_text: String(row.message_text || ''),
+        commenter_name:
+          resolvedName ||
+          (senderId ? `Messenger User (${senderId.slice(-6)})` : 'Messenger User'),
+        sender_id: row.sender_id ?? null,
+        classification: row.classification ?? null,
+        confidence: row.confidence ?? null,
+        suggested_reply: row.ai_reply ?? null,
+        auto_replied: Boolean(row.auto_replied),
+        delivery_status: row.delivery_status ?? null,
+        flagged_for_review: Boolean(row.escalated),
+        reasoning: row.reasoning ?? null,
+        dm_sent: Boolean(row.auto_replied),
+        created_at: String(row.created_at),
+      };
+    });
 
     const merged = [...commentItems, ...dmItems].sort((a, b) => {
       const bMs = Date.parse(b.created_at);

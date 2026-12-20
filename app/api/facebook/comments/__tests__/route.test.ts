@@ -4,6 +4,9 @@ import { NextRequest } from 'next/server';
 const mockGetUser = vi.fn();
 const mockVerifyWorkspaceAccess = vi.fn();
 const mockSupabaseFrom = vi.fn();
+const mockDecryptToken = vi.fn();
+const mockGetPageAccessToken = vi.fn();
+const mockGetMessengerSenderName = vi.fn();
 
 vi.mock('@/lib/supabase/server', () => ({
   createSupabaseServerClient: async () => ({
@@ -15,6 +18,17 @@ vi.mock('@/lib/supabase/server', () => ({
 
 vi.mock('@/lib/auth/workspaceAccess', () => ({
   verifyWorkspaceAccess: (...args: unknown[]) => mockVerifyWorkspaceAccess(...args),
+}));
+
+vi.mock('@/lib/crypto/encryption', () => ({
+  decryptToken: (...args: unknown[]) => mockDecryptToken(...args),
+}));
+
+vi.mock('@/lib/platforms/FacebookAdapter', () => ({
+  facebookAdapter: {
+    getPageAccessToken: (...args: unknown[]) => mockGetPageAccessToken(...args),
+    getMessengerSenderName: (...args: unknown[]) => mockGetMessengerSenderName(...args),
+  },
 }));
 
 vi.mock('@/lib/logger', () => ({
@@ -32,12 +46,19 @@ vi.mock('@/lib/supabase/admin', () => ({
   },
 }));
 
-function makeQueryChain(result: { data?: unknown[]; error?: unknown; count?: number | null }) {
+function makeQueryChain(
+  result: { data?: unknown[]; error?: unknown; count?: number | null },
+  onUpdate?: (values: unknown) => void
+) {
   const filters: Record<string, unknown> = {};
   const chain: Record<string, any> = {};
-  for (const method of ['select', 'not', 'order', 'range', 'ilike']) {
+  for (const method of ['select', 'not', 'order', 'range', 'ilike', 'limit', 'is']) {
     chain[method] = vi.fn(() => chain);
   }
+  chain.update = vi.fn((values: unknown) => {
+    onUpdate?.(values);
+    return chain;
+  });
   chain.eq = vi.fn((col: string, val: unknown) => {
     filters[col] = val;
     return chain;
@@ -63,6 +84,9 @@ describe('GET /api/facebook/comments', () => {
     vi.clearAllMocks();
     mockGetUser.mockResolvedValue({ data: { user: { id: 'u-1' } } });
     mockVerifyWorkspaceAccess.mockResolvedValue(true);
+    mockDecryptToken.mockResolvedValue('fb_user_tok');
+    mockGetPageAccessToken.mockResolvedValue('fb_page_tok');
+    mockGetMessengerSenderName.mockResolvedValue(null);
   });
 
   it('merges facebook_comment_logs and facebook_dm_logs newest-first with stats and Messenger fallback name', async () => {
@@ -197,5 +221,53 @@ describe('GET /api/facebook/comments', () => {
     expect(json.comments[0].flagged_for_review).toBe(true);
     expect(json.comments[0].commenter_name).toBe('Alex');
     expect(json.stats.flagged).toBe(2);
+  });
+
+  it('backfills missing Messenger sender_name via FacebookAdapter and persists it to facebook_dm_logs', async () => {
+    const dmUpdates: unknown[] = [];
+    const dmRows = [
+      {
+        id: 'dm-missing',
+        page_id: '1312602685275570',
+        message_id: 'm_missing',
+        sender_id: '29577146938617426',
+        sender_name: null,
+        message_text: 'Hey hi',
+        classification: 'greeting',
+        ai_reply: 'Hello!',
+        auto_replied: true,
+        escalated: false,
+        created_at: '2026-12-20T06:44:53.128Z',
+      },
+    ];
+    const fbConns = [
+      {
+        id: 'conn-kaaka',
+        access_token_encrypted: 'enc_tok',
+        scopes: ['fb_page_id:1312602685275570'],
+        metadata: { page_id: '1312602685275570' },
+      },
+    ];
+
+    mockGetMessengerSenderName.mockResolvedValueOnce('Priya Sharma');
+
+    mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'facebook_dm_logs') return makeQueryChain({ data: dmRows }, (vals) => dmUpdates.push(vals));
+      if (table === 'platform_connections') return makeQueryChain({ data: fbConns });
+      return makeQueryChain({ data: [] });
+    });
+
+    const { GET } = await import('../route');
+    const res = await GET(new NextRequest('http://localhost:3000/api/facebook/comments?workspaceId=ws-1'));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.comments[0].commenter_name).toBe('Priya Sharma');
+    expect(mockGetMessengerSenderName).toHaveBeenCalledWith(
+      'fb_page_tok',
+      '1312602685275570',
+      '29577146938617426'
+    );
+    expect(dmUpdates).toContainEqual({ sender_name: 'Priya Sharma' });
   });
 });

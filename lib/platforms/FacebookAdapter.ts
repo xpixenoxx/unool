@@ -972,6 +972,80 @@ export class FacebookAdapter implements PlatformAdapter {
       }
     });
   }
+
+  /**
+   * Resolve a Messenger sender's display name from their PSID.
+   * Tries the Page Conversations API first (covered by `pages_messaging`),
+   * then falls back to the Messenger User Profile API (when Business Asset
+   * User Profile Access is granted). Never throws — returns null if unavailable.
+   */
+  async getMessengerSenderName(
+    pageAccessToken: string,
+    pageId: string,
+    senderId: string
+  ): Promise<string | null> {
+    const token = (pageAccessToken || '').trim();
+    const cleanPageId = (pageId || '').trim();
+    const cleanSenderId = (senderId || '').trim();
+    if (!token || !cleanPageId || !cleanSenderId) return null;
+
+    // Candidate 1: Page Conversations API (participants list)
+    try {
+      const convUrl =
+        `${FACEBOOK_API_BASE}/${encodeURIComponent(cleanPageId)}/conversations` +
+        `?platform=messenger&user_id=${encodeURIComponent(cleanSenderId)}` +
+        `&fields=participants&access_token=${encodeURIComponent(token)}`;
+      const convRes = await fetchWithRetry(convUrl, { method: 'GET' }, { maxRetries: 0 });
+      if (convRes.ok) {
+        const convData = (await convRes.json().catch(() => null)) as {
+          data?: Array<{ participants?: { data?: Array<{ id?: string; name?: string }> } }>;
+        } | null;
+        const participants = convData?.data?.[0]?.participants?.data || [];
+        const exact = participants.find((p) => String(p.id || '') === cleanSenderId);
+        const match = exact || participants.find((p) => String(p.id || '') !== cleanPageId);
+        if (typeof match?.name === 'string' && match.name.trim()) {
+          return match.name.trim();
+        }
+      }
+    } catch (err) {
+      logger.debug('Facebook conversations sender name lookup failed', {
+        pageId: cleanPageId,
+        senderId: cleanSenderId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // Candidate 2: Messenger User Profile API fallback
+    try {
+      const profileUrl =
+        `${FACEBOOK_API_BASE}/${encodeURIComponent(cleanSenderId)}` +
+        `?fields=name,first_name,last_name&access_token=${encodeURIComponent(token)}`;
+      const profileRes = await fetchWithRetry(profileUrl, { method: 'GET' }, { maxRetries: 0 });
+      if (profileRes.ok) {
+        const profileData = (await profileRes.json().catch(() => null)) as {
+          name?: string;
+          first_name?: string;
+          last_name?: string;
+        } | null;
+        if (typeof profileData?.name === 'string' && profileData.name.trim()) {
+          return profileData.name.trim();
+        }
+        const fullName = [profileData?.first_name, profileData?.last_name]
+          .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+          .map((part) => part.trim())
+          .join(' ');
+        if (fullName) return fullName;
+      }
+    } catch (err) {
+      logger.debug('Facebook user profile sender name lookup failed', {
+        pageId: cleanPageId,
+        senderId: cleanSenderId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    return null;
+  }
 }
 
 export const facebookAdapter = new FacebookAdapter();
