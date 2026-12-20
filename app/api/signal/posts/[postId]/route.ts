@@ -8,6 +8,7 @@ import { logger } from '@/lib/logger';
 export const dynamic = 'force-dynamic';
 
 const STALE_INSPECTOR_SYNC_MS = 5 * 60 * 1000;
+const MISSING_VIEWS_RETRY_MS = 30 * 1000;
 
 export async function GET(
   request: NextRequest,
@@ -63,7 +64,12 @@ export async function GET(
         if (v.capability.telemetryTier === 'publish_only') return false;
         if (!v.lastSyncedAt) return true;
         const syncedMs = Date.parse(v.lastSyncedAt);
-        return !Number.isFinite(syncedMs) || nowMs - syncedMs > STALE_INSPECTOR_SYNC_MS;
+        const missingViewsWithEngagement =
+          v.capability.supportedMetrics.views &&
+          v.totalEngagements > 0 &&
+          (v.views ?? 0) === 0;
+        const thresholdMs = missingViewsWithEngagement ? MISSING_VIEWS_RETRY_MS : STALE_INSPECTOR_SYNC_MS;
+        return !Number.isFinite(syncedMs) || nowMs - syncedMs > thresholdMs;
       });
 
       if (needsFreshSync) {

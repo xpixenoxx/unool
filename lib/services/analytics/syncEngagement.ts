@@ -303,6 +303,7 @@ export async function syncWorkspaceEngagement(
       // 3. Sync selected posts with bounded concurrency (4 workers) to respect Cloudflare Workers' 6-fetch limit
       const CONCURRENCY = 4;
       let nextIdx = 0;
+      let subrequestBudgetExhausted = false;
 
       const processOne = async (entry: EligiblePost) => {
         const { pp, variantObj, platform, connInfo, adapter } = entry;
@@ -319,20 +320,34 @@ export async function syncWorkspaceEngagement(
           const rawObj = rawEngagement && typeof rawEngagement === 'object' ? rawEngagement : {};
           const nowIso = new Date().toISOString();
 
+          const prevNormalized = extractNormalizedEngagement(pp.engagement);
+          const freshExtInitial = extractExtendedEngagement({ ...rawObj, syncedAt: nowIso });
+          const prevExt = extractExtendedEngagement(pp.engagement);
+
+          // Preserve monotonic views/reach when a transient insights hiccup returns 0 views
+          const prevReach = Number((pp.engagement as Record<string, unknown> | null)?.reach ?? 0);
+          const freshReach = Number(rawObj.reach ?? 0);
+          const effectiveRawObj: Record<string, unknown> = { ...rawObj };
+          if (freshExtInitial.views === 0 && prevExt.views > 0) {
+            effectiveRawObj.views = prevExt.views;
+            effectiveRawObj.impressions = prevExt.views;
+          }
+          if (prevReach > 0 && freshReach === 0) {
+            effectiveRawObj.reach = prevReach;
+          }
+
           const freshNormalized = extractNormalizedEngagement({
-            ...rawObj,
+            ...effectiveRawObj,
             syncedAt: nowIso,
           });
-          const prevNormalized = extractNormalizedEngagement(pp.engagement);
-          const freshExt = extractExtendedEngagement({ ...rawObj, syncedAt: nowIso });
-          const prevExt = extractExtendedEngagement(pp.engagement);
+          const freshExt = extractExtendedEngagement({ ...effectiveRawObj, syncedAt: nowIso });
 
           const hasFreshPositiveSignal =
             Object.keys(rawObj).length > 0 &&
-            (freshExt.total > 0 ||
-              freshExt.views > 0 ||
-              freshExt.clicks > 0 ||
-              freshExt.saves > 0 ||
+            (freshExtInitial.total > 0 ||
+              freshExtInitial.views > 0 ||
+              freshExtInitial.clicks > 0 ||
+              freshExtInitial.saves > 0 ||
               rawObj.hasRealData === true ||
               Object.keys(rawObj).some(k => !k.startsWith('_') && typeof rawObj[k] === 'number'));
 
@@ -349,7 +364,7 @@ export async function syncWorkspaceEngagement(
 
           const updatedPayload: Record<string, unknown> = {
             ...(pp.engagement || {}),
-            ...(hasFreshPositiveSignal ? rawObj : {}),
+            ...(hasFreshPositiveSignal ? effectiveRawObj : {}),
             syncedAt: nowIso,
             _lastSyncedAt: nowIso,
             _syncError: null,
@@ -397,6 +412,21 @@ export async function syncWorkspaceEngagement(
         } catch (syncErr) {
           const nowIso = new Date().toISOString();
           const safeMsg = sanitizeSyncError(syncErr);
+
+          if (/too many subrequests/i.test(safeMsg)) {
+            if (!subrequestBudgetExhausted) {
+              logger.warn('Engagement sync stopping early due to Worker subrequest limit', {
+                workspaceId,
+                platform,
+                platformPostId,
+              });
+            }
+            subrequestBudgetExhausted = true;
+            result.errors.push({ platform, platformPostId, code: 'subrequest_limit', message: safeMsg });
+            result.postsEngagement[pp.id] = extractNormalizedEngagement(pp.engagement);
+            return;
+          }
+
           const isAuthForbidden = syncErr instanceof AuthenticationError;
           const isExpired =
             syncErr instanceof TokenExpiredError ||
@@ -434,7 +464,7 @@ export async function syncWorkspaceEngagement(
       if (workerCount > 0) {
         await Promise.all(
           Array.from({ length: workerCount }, async () => {
-            while (nextIdx < selectedPosts.length) {
+            while (nextIdx < selectedPosts.length && !subrequestBudgetExhausted) {
               const current = selectedPosts[nextIdx++];
               await processOne(current);
             }

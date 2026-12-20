@@ -80,7 +80,7 @@ export async function resolveInstagramConnection(
       .select('*')
       .eq('platform', 'instagram')
       .eq('status', 'connected')
-      .contains('scopes', [aliasTag])
+      .contains('scopes', JSON.stringify([aliasTag]))
       .limit(1);
 
     if (scopeMatches && scopeMatches.length > 0) {

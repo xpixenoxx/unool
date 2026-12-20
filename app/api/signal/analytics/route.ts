@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
   } else if (shouldSync) {
     try {
       syncSummary = await syncWorkspaceEngagement(workspaceId, {
-        maxPosts: 30,
+        maxPosts: isEdgeWorkerRuntime() ? 8 : 30,
         forceRefresh: true,
       });
     } catch (err) {
@@ -78,7 +78,7 @@ export async function GET(request: NextRequest) {
   } else if (shouldAutoSync) {
     try {
       syncSummary = await syncWorkspaceEngagement(workspaceId, {
-        maxPosts: 16,
+        maxPosts: isEdgeWorkerRuntime() ? 6 : 16,
         forceRefresh: false,
         staleMs: 5 * 60 * 1000,
       });

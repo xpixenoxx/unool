@@ -327,4 +327,103 @@ describe('syncWorkspaceEngagement', () => {
     expect(forceRes.syncedCount).toBe(1);
     expect(getEngagementMock).toHaveBeenCalledTimes(1);
   });
+
+  it('preserves stored positive views when a fresh sync returns views: 0 alongside engagement', async () => {
+    const now = Date.now();
+    const updates: Array<{ ppId: string; fields: Record<string, unknown> }> = [];
+    const posts: MockRow[] = [
+      {
+        id: 'pp-fb-views',
+        post_variant_id: 'v-fb-1',
+        platform_connection_id: 'conn-fb',
+        platform_post_id: '1312602685275570_999',
+        platform_url: null,
+        engagement: {
+          likes: 1,
+          comments: 2,
+          shares: 0,
+          views: 11,
+          impressions: 11,
+          reach: 3,
+          hasRealData: true,
+        },
+        created_at: new Date(now - 60 * 60 * 1000).toISOString(),
+        post_variant: {
+          post_id: 'p-fb-1',
+          platform: 'facebook',
+          platform_connection_id: 'conn-fb',
+          post: { workspace_id: 'ws-5', status: 'published' },
+        },
+      },
+    ];
+
+    setupSupabaseMock(
+      [{ id: 'conn-fb', platform: 'facebook', access_token_encrypted: 'tok-fb', status: 'connected' }],
+      posts,
+      (ppId, fields) => updates.push({ ppId, fields })
+    );
+
+    mockGetPlatformAdapter.mockReturnValue({
+      getEngagement: vi.fn(async () => ({
+        likes: 2,
+        comments: 5,
+        shares: 1,
+        views: 0,
+        impressions: 0,
+        reach: 0,
+        hasRealData: true,
+      })),
+    });
+
+    const { syncWorkspaceEngagement } = await import('../syncEngagement');
+    const res = await syncWorkspaceEngagement('ws-5', { maxPosts: 5, forceRefresh: true });
+
+    expect(res.syncedCount).toBe(1);
+    expect(updates).toHaveLength(1);
+    const saved = updates[0].fields.engagement as Record<string, unknown>;
+    expect(saved.likes).toBe(2);
+    expect(saved.comments).toBe(5);
+    expect(saved.views).toBe(11);
+    expect(saved.impressions).toBe(11);
+    expect(saved.reach).toBe(3);
+  });
+
+  it('stops early without writing DB errors when Worker subrequest limit is hit', async () => {
+    const now = Date.now();
+    const updates: Array<{ ppId: string; fields: Record<string, unknown> }> = [];
+    const posts: MockRow[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `pp-sub-${i}`,
+      post_variant_id: `v-sub-${i}`,
+      platform_connection_id: 'conn-fb',
+      platform_post_id: `1312602685275570_${i}`,
+      platform_url: null,
+      engagement: { views: 5, likes: 1, hasRealData: true },
+      created_at: new Date(now - i * 1000).toISOString(),
+      post_variant: {
+        post_id: `p-sub-${i}`,
+        platform: 'facebook',
+        platform_connection_id: 'conn-fb',
+        post: { workspace_id: 'ws-6', status: 'published' },
+      },
+    }));
+
+    setupSupabaseMock(
+      [{ id: 'conn-fb', platform: 'facebook', access_token_encrypted: 'tok-fb', status: 'connected' }],
+      posts,
+      (ppId, fields) => updates.push({ ppId, fields })
+    );
+
+    const getEngagementMock = vi.fn(async () => {
+      throw new Error('Too many subrequests by single Worker invocation.');
+    });
+    mockGetPlatformAdapter.mockReturnValue({ getEngagement: getEngagementMock });
+
+    const { syncWorkspaceEngagement } = await import('../syncEngagement');
+    const res = await syncWorkspaceEngagement('ws-6', { maxPosts: 6, forceRefresh: true });
+
+    expect(res.errors.some((e) => e.code === 'subrequest_limit')).toBe(true);
+    expect(updates).toHaveLength(0);
+    // At most the initial concurrent batch starts; remaining queued items are aborted cleanly.
+    expect(getEngagementMock.mock.calls.length).toBeLessThan(6);
+  });
 });

@@ -574,7 +574,10 @@ async function processFacebookMessengerEvent(pageId: string, msg: Record<string,
 
   try {
     const target = await resolveFacebookAutomationTarget(pageId);
-    if (!target) return;
+    if (!target) {
+      logger.warn('Facebook automation not configured or disabled for page (Messenger)', { pageId, messageId });
+      return;
+    }
     const cfg = target.cfg;
 
     const { data: existing } = await supabaseAdmin

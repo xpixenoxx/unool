@@ -9,15 +9,22 @@ import {
   PublishInput,
   PublishResult,
 } from './adapter';
-import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
+import { platformFetch, fetchWithRetry, TokenExpiredError, ValidationError } from '@/lib/utils/retry';
 import { formatFacebookPostUrl, normalizeFacebookUrl } from './facebookUrl';
 
 const META_AUTH_URL = `https://www.facebook.com/${API_VERSIONS.facebook}/dialog/oauth`;
 const META_TOKEN_URL = `https://graph.facebook.com/${API_VERSIONS.facebook}/oauth/access_token`;
 const FACEBOOK_API_BASE = `https://graph.facebook.com/${API_VERSIONS.facebook}`;
+const PAGE_TOKEN_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function isSubrequestLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /too many subrequests/i.test(msg);
+}
 
 export class FacebookAdapter implements PlatformAdapter {
   readonly platform = 'facebook' as const;
+  private pageTokenCache = new Map<string, { token: string; expiresAt: number }>();
 
   get authConfig(): PlatformAuthConfig {
     const clientId =
@@ -570,15 +577,32 @@ export class FacebookAdapter implements PlatformAdapter {
     const match = platformPostId.match(/^(\d+)_/);
     try {
       if (match) {
+        const cacheKey = `${accessToken.slice(-24)}:${match[1]}`;
+        const cached = this.pageTokenCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          return cached.token;
+        }
         const pageToken = await this.getPageAccessToken(accessToken, match[1]);
-        return pageToken || accessToken;
+        if (pageToken) {
+          if (this.pageTokenCache.size > 100) {
+            const oldestKey = this.pageTokenCache.keys().next().value;
+            if (oldestKey) this.pageTokenCache.delete(oldestKey);
+          }
+          this.pageTokenCache.set(cacheKey, {
+            token: pageToken,
+            expiresAt: Date.now() + PAGE_TOKEN_CACHE_TTL_MS,
+          });
+          return pageToken;
+        }
+        return accessToken;
       }
       // Video/photo posts may use a bare numeric ID without `{pageId}_`; resolve the Page token.
       if (/^\d+$/.test(platformPostId)) {
         const pages = await this.getUserPages(accessToken);
         return pages.find((p) => p.accessToken)?.accessToken || accessToken;
       }
-    } catch {
+    } catch (err) {
+      if (isSubrequestLimitError(err)) throw err;
       // Fall through to original token when Page lookup fails or token is already a Page token.
     }
     return accessToken;
@@ -626,6 +650,8 @@ export class FacebookAdapter implements PlatformAdapter {
       let clicks = 0;
       const videoViews = 0;
 
+      let subrequestLimitErr: unknown = null;
+
       // Step 1: Standard Graph API post fields (reactions, comments, shares) — no read_insights required.
       const basicPromise = fetchWithRetry(
         `${FACEBOOK_API_BASE}/${platformPostId}?fields=shares,reactions.summary(total_count),comments.summary(total_count)&access_token=${token}`,
@@ -648,56 +674,134 @@ export class FacebookAdapter implements PlatformAdapter {
           }
         })
         .catch((basicErr) => {
+          if (isSubrequestLimitError(basicErr)) {
+            subrequestLimitErr = basicErr;
+            return;
+          }
           logger.warn('Facebook basic post engagement fetch threw', { platformPostId, error: basicErr });
         });
 
-      // Step 2: Query each Insights metric independently so one deprecated or unsupported metric
-      // (e.g. Meta retiring post_impressions / post_engaged_users with #100) does not fail the batch.
-      const insightMetrics = [
-        'post_media_view',
-        'post_total_media_view_unique',
-        'post_impressions',
-        'post_clicks',
-        'post_reactions_like_total',
-      ] as const;
+      // Step 2: Fetch Insights in a single batched `period=lifetime` request to stay well within
+      // Cloudflare Workers' subrequest limit. Fall back sequentially only if Meta rejects a metric
+      // in the batch with HTTP 400 (ValidationError).
+      const applyInsightsPayload = (insightData: { data?: Array<{ name?: string; values?: Array<{ value?: unknown }> }> }) => {
+        for (const metric of insightData.data || []) {
+          const values = metric.values || [];
+          const latest = values[values.length - 1];
+          const val = this.parseInsightValue(latest?.value);
+          if (metric.name === 'post_media_view' && val > 0) mediaViews = val;
+          if (metric.name === 'post_total_media_view_unique' && val > 0) uniqueMediaViews = val;
+          if (metric.name === 'post_impressions' && val > 0) legacyImpressions = val;
+          if (metric.name === 'post_impressions_unique' && val > 0 && uniqueMediaViews === 0) uniqueMediaViews = val;
+          if (metric.name === 'post_engaged_users' && val > 0) engagedUsers = val;
+          if ((metric.name === 'post_clicks' || metric.name === 'post_clicks_total') && val > 0) clicks = val;
+          if (metric.name === 'post_reactions_like_total' && val > 0 && likes === 0) likes = val;
+        }
+      };
 
-      const insightsPromise = Promise.allSettled(
-        insightMetrics.map(async (metricName) => {
-          const insightRes = await fetchWithRetry(
-            `${FACEBOOK_API_BASE}/${platformPostId}/insights?metric=${metricName}&access_token=${token}`,
-            { method: 'GET' },
-            { maxRetries: 0 }
-          );
+      const fetchInsightsMetric = async (metricParam: string): Promise<void> => {
+        const insightRes = await fetchWithRetry(
+          `${FACEBOOK_API_BASE}/${platformPostId}/insights?metric=${metricParam}&period=lifetime&access_token=${token}`,
+          { method: 'GET' },
+          { maxRetries: 0 }
+        );
 
-          if (!insightRes.ok) {
-            const errText = await insightRes.text().catch(() => '');
-            logger.warn('Facebook insights metric request failed', {
-              platformPostId,
-              metric: metricName,
-              status: insightRes.status,
-              errorMessage: errText.slice(0, 300),
-            });
+        if (!insightRes.ok) {
+          const errText = await insightRes.text().catch(() => '');
+          logger.warn('Facebook insights metric request failed', {
+            platformPostId,
+            metric: metricParam,
+            status: insightRes.status,
+            errorMessage: errText.slice(0, 300),
+          });
+          return;
+        }
+
+        const insightData = await insightRes.json().catch(() => ({}));
+        applyInsightsPayload(insightData);
+      };
+
+      const insightsPromise = (async () => {
+        try {
+          await fetchInsightsMetric('post_media_view,post_total_media_view_unique,post_clicks');
+        } catch (batchErr) {
+          if (isSubrequestLimitError(batchErr)) {
+            subrequestLimitErr = batchErr;
             return;
           }
+          if (batchErr instanceof ValidationError) {
+            logger.warn('Facebook batched insights rejected with 400, trying sequential fallback', {
+              platformPostId,
+              errorMessage: batchErr.message.slice(0, 300),
+            });
+            try {
+              await fetchInsightsMetric('post_media_view');
+            } catch (err) {
+              if (isSubrequestLimitError(err)) {
+                subrequestLimitErr = err;
+                return;
+              }
+              if (!(err instanceof ValidationError)) {
+                logger.warn('Facebook insights metric request failed', {
+                  platformPostId,
+                  metric: 'post_media_view',
+                  errorMessage: err instanceof Error ? err.message.slice(0, 300) : String(err),
+                });
+              }
+            }
 
-          const insightData = await insightRes.json().catch(() => ({}));
-          for (const metric of insightData.data || []) {
-            const values = metric.values || [];
-            const latest = values[values.length - 1];
-            const val = this.parseInsightValue(latest?.value);
-            if (metric.name === 'post_media_view' && val > 0) mediaViews = val;
-            if (metric.name === 'post_total_media_view_unique' && val > 0) uniqueMediaViews = val;
-            if (metric.name === 'post_impressions' && val > 0) legacyImpressions = val;
-            if (metric.name === 'post_engaged_users' && val > 0) engagedUsers = val;
-            if ((metric.name === 'post_clicks' || metric.name === 'post_clicks_total') && val > 0) clicks = val;
-            if (metric.name === 'post_reactions_like_total' && val > 0 && likes === 0) likes = val;
+            if (mediaViews === 0) {
+              try {
+                await fetchInsightsMetric('post_total_media_view_unique');
+              } catch (err) {
+                if (isSubrequestLimitError(err)) {
+                  subrequestLimitErr = err;
+                  return;
+                }
+                if (!(err instanceof ValidationError)) {
+                  logger.warn('Facebook insights metric request failed', {
+                    platformPostId,
+                    metric: 'post_total_media_view_unique',
+                    errorMessage: err instanceof Error ? err.message.slice(0, 300) : String(err),
+                  });
+                }
+              }
+            }
+
+            if (mediaViews === 0 && uniqueMediaViews === 0) {
+              try {
+                await fetchInsightsMetric('post_impressions,post_impressions_unique');
+              } catch (err) {
+                if (isSubrequestLimitError(err)) {
+                  subrequestLimitErr = err;
+                  return;
+                }
+                if (!(err instanceof ValidationError)) {
+                  logger.warn('Facebook insights metric request failed', {
+                    platformPostId,
+                    metric: 'post_impressions,post_impressions_unique',
+                    errorMessage: err instanceof Error ? err.message.slice(0, 300) : String(err),
+                  });
+                }
+              }
+            }
+          } else {
+            logger.warn('Facebook insights metric request failed', {
+              platformPostId,
+              metric: 'post_media_view,post_total_media_view_unique,post_clicks',
+              errorMessage: batchErr instanceof Error ? batchErr.message.slice(0, 300) : String(batchErr),
+            });
           }
-        })
-      );
+        }
+      })();
 
       await Promise.all([basicPromise, insightsPromise]);
 
-      const resolvedViews = mediaViews || uniqueMediaViews || legacyImpressions;
+      if (subrequestLimitErr) {
+        throw subrequestLimitErr;
+      }
+
+      const resolvedViews = mediaViews || legacyImpressions || uniqueMediaViews;
 
       return {
         impressions: resolvedViews,
