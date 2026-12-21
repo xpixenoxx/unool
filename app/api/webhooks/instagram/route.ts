@@ -1254,6 +1254,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     } else {
       resolvedText = '❤️';
     }
+  } else if (!resolvedText && attachmentType === 'like_heart') {
+    resolvedText = '❤️';
   } else if (!resolvedText && attachmentType === 'story_mention') {
     resolvedText = '[Story Mention]';
   } else if (!resolvedText && (attachmentType === 'ig_reel' || attachmentType === 'share')) {
@@ -1275,8 +1277,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     ...(storyUrl ? { storyUrl } : {}),
   };
 
-  const isStoryEmojiReaction =
-    triggerSurface === 'story_reply' && classifyStoryEmojiReaction(dmEvent.text).isEmojiOnly;
+  const isEmojiOnlyReaction = classifyStoryEmojiReaction(dmEvent.text).isEmojiOnly;
+  const isStoryEmojiReaction = triggerSurface === 'story_reply' && isEmojiOnlyReaction;
 
   const hasAudioAttachment = attachmentType === 'audio' && Boolean(attachmentUrl);
   const hasImageAttachment = attachmentType === 'image';
@@ -1332,7 +1334,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   // When require_follow_for_dm is enabled, every inbound DM must be intercepted
   // to check follow status — even if DM auto-reply is disabled. This ensures the
   // "please follow" prompt is always sent, independent of the AI reply setting.
-  if (automationConfig.enabled && automationConfig.requireFollowForDm && !isStoryEmojiReaction) {
+  if (automationConfig.enabled && automationConfig.requireFollowForDm && !isEmojiOnlyReaction) {
     const eligibility = await checkFollowGateDmEligibility(connection.workspace_id, connection.user_id);
     if (!eligibility.allowed) {
       logger.info('DM follow-gate skipped due to policy/quota', {
@@ -1617,7 +1619,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       });
       return;
     }
-    if (contactStatus.optedOut || (contactStatus.aiPaused && !isStoryEmojiReaction)) {
+    if (contactStatus.optedOut || (contactStatus.aiPaused && !isEmojiOnlyReaction)) {
       await logDmEvent(connection.workspace_id, dmEvent, {
         classification: 'unrelated',
         confidence: 1,
@@ -1862,7 +1864,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   if (queueService.isAvailable()) {
     try {
       const debounceSec =
-        triggerSurface === 'story_reply'
+        triggerSurface === 'story_reply' || isEmojiOnlyReaction
           ? 0
           : Math.max(0, Math.min(15, automationConfig.dmDebounceSeconds || 0));
       let isDebounced = false;
@@ -2005,10 +2007,11 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
 
   const automation = new InstagramCommentAutomation(groqApiKey || '');
 
-  // ── Story Reactions & Context-Aware Story Reply AI (distinct from generic DM funnel) ──
-  if (triggerSurface === 'story_reply') {
+  // ── Story Reactions & Context-Aware Story Reply AI (plus standalone emoji reactions) ──
+  // Standalone emoji-only reactions attach a native reaction only (never a text DM reply).
+  if (triggerSurface === 'story_reply' || isEmojiOnlyReaction) {
     let adaptiveStoryCtx: string | undefined;
-    if (automationConfig.adaptiveVoiceEnabled && !isStoryEmojiReaction) {
+    if (automationConfig.adaptiveVoiceEnabled && !isEmojiOnlyReaction) {
       const ctx = await loadAdaptiveAiContext(connection.workspace_id, 'dm');
       adaptiveStoryCtx = ctx.combinedPromptBlock || undefined;
     }
@@ -2025,6 +2028,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       brandPersona: automationConfig.brandPersona,
       customInstructions: automationConfig.customInstructions,
       creatorVoiceContext: adaptiveStoryCtx,
+      triggerSurface: triggerSurface === 'story_reply' ? 'story_reply' : 'dm_keyword',
+      reactionOnlyNoDmFallback: triggerSurface !== 'story_reply',
       onReplySent: async () => {
         await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
       },

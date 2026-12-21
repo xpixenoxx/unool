@@ -69,12 +69,14 @@ import {
   SignalStoriesPanel,
   type SignalStoriesFilterState,
 } from '@/components/analytics/SignalStoriesPanel';
+import { SignalYouTubePanel } from '@/components/analytics/SignalYouTubePanel';
 import type { SignalStoriesPayload } from '@/lib/stories/storyAnalytics';
+import type { SignalYouTubePayload } from '@/lib/platforms/youtube/analytics';
 
 import { getDraftOrigin, getDraftRedirect, type SignalPost } from './types';
 export { getDraftOrigin, getDraftRedirect, type SignalPost };
 
-type SignalView = 'overview' | 'explore' | 'audience' | 'content' | 'stories' | 'timing' | 'channels';
+type SignalView = 'overview' | 'explore' | 'audience' | 'content' | 'stories' | 'youtube' | 'timing' | 'channels';
 
 const COMMON_TIMEZONES = [
   'UTC',
@@ -174,7 +176,7 @@ export function SignalClient() {
   // Persistent filter & view state initialized from URL searchParams
   const [view, setView] = useState<SignalView>(() => {
     const v = urlParams?.get('view');
-    if (v === 'explore' || v === 'audience' || v === 'content' || v === 'stories' || v === 'timing' || v === 'channels') return v;
+    if (v === 'explore' || v === 'audience' || v === 'content' || v === 'stories' || v === 'youtube' || v === 'timing' || v === 'channels') return v;
     // Map legacy ?tab=analytics|dna|feed gracefully
     const legacy = urlParams?.get('tab');
     if (legacy === 'analytics') return 'overview';
@@ -229,6 +231,12 @@ export function SignalClient() {
     sort: 'newest',
     search: '',
   });
+  const [youtubeData, setYoutubeData] = useState<SignalYouTubePayload | null>(null);
+  const [youtubeLoading, setYoutubeLoading] = useState<boolean>(false);
+  const [youtubeError, setYoutubeError] = useState<string | null>(null);
+  const [youtubeReconnectUrl, setYoutubeReconnectUrl] = useState<string | null>(null);
+  const [isSyncingYouTube, setIsSyncingYouTube] = useState<boolean>(false);
+  const [selectedYouTubeConnId, setSelectedYouTubeConnId] = useState<string | null>(null);
   const [profileSubdomain, setProfileSubdomain] = useState<string | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
 
@@ -480,6 +488,55 @@ export function SignalClient() {
   useEffect(() => {
     void fetchStories();
   }, [fetchStories]);
+
+  const fetchYouTube = useCallback(
+    async (options: { sync?: boolean; connectionId?: string | null } = {}) => {
+      const { sync = false, connectionId = selectedYouTubeConnId } = options;
+      if (sync) {
+        setIsSyncingYouTube(true);
+      } else {
+        setYoutubeLoading(true);
+      }
+      setYoutubeError(null);
+      try {
+        const sp = new URLSearchParams();
+        sp.set('range', range);
+        if (connectionId) sp.set('connectionId', connectionId);
+        if (activeWorkspaceId) sp.set('workspaceId', activeWorkspaceId);
+        if (sync) sp.set('sync', 'true');
+
+        const res = await fetch(`/api/signal/youtube?${sp.toString()}`, {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        const payload = await res.json().catch(() => null);
+        if (!res.ok) {
+          if (payload?.reconnectUrl) {
+            setYoutubeReconnectUrl(String(payload.reconnectUrl));
+          }
+          setYoutubeError(payload?.error || `Request failed (${res.status})`);
+          return;
+        }
+        if (payload && typeof payload.connected === 'boolean' && payload.permissions) {
+          setYoutubeData(payload as SignalYouTubePayload);
+          setYoutubeReconnectUrl(payload.permissions.reconnectUrl || null);
+          if (sync) toast.success('YouTube analytics synced!');
+        }
+      } catch (err) {
+        setYoutubeError(err instanceof Error ? err.message : 'Network error');
+      } finally {
+        setYoutubeLoading(false);
+        setIsSyncingYouTube(false);
+      }
+    },
+    [range, selectedYouTubeConnId, activeWorkspaceId]
+  );
+
+  useEffect(() => {
+    if (view === 'youtube') {
+      void fetchYouTube();
+    }
+  }, [view, fetchYouTube]);
 
   // Listen to Studio / SignalStrip broadcast events + gently poll while publishing is active.
   // When idle (no posts publishing), poll every 5 minutes instead of every 30s and pause
@@ -738,6 +795,9 @@ export function SignalClient() {
             onClick={() => {
               fetchAnalytics({ sync: true });
               void fetchStories({ sync: true });
+              if (view === 'youtube' || youtubeData?.connected) {
+                void fetchYouTube({ sync: true });
+              }
             }}
             disabled={isSyncing}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E8E0D4] text-xs font-semibold text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
@@ -875,6 +935,12 @@ export function SignalClient() {
                     ? `${storiesData.operational.draft} draft`
                     : null,
               },
+              {
+                id: 'youtube',
+                label: 'YouTube',
+                icon: Radio,
+                badge: youtubeData?.permissions?.needsAnalyticsReconnect ? 'Reconnect' : null,
+              },
               { id: 'timing', label: 'Timing', icon: Clock, badge: null },
               { id: 'channels', label: 'Channels & Funnel', icon: BarChart3, badge: null },
             ] as const
@@ -904,6 +970,8 @@ export function SignalClient() {
                     className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
                       t.id === 'explore'
                         ? 'bg-[#C8613D]/15 text-[#C8613D]'
+                        : t.id === 'youtube'
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
                         : (analytics?.audienceGrowth?.netFollowers ?? 0) >= 0
                         ? 'bg-emerald-50 text-emerald-700'
                         : 'bg-rose-50 text-rose-700'
@@ -1070,7 +1138,7 @@ export function SignalClient() {
       </section>
 
       {/* ── Brand-New Onboarding Empty State ─────────────────────────────────── */}
-      {isBrandNewWorkspace && analytics && view !== 'stories' && (storiesData?.operational.total ?? 0) === 0 && (
+      {isBrandNewWorkspace && analytics && view !== 'stories' && view !== 'youtube' && (storiesData?.operational.total ?? 0) === 0 && (
         <section className="bg-white border border-[#E8E0D4] rounded-2xl p-6 sm:p-8 text-center space-y-4">
           <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-[#E8E0D4] flex items-center justify-center mx-auto">
             <Radio className="w-6 h-6 text-[#C8613D]" />
@@ -1880,6 +1948,25 @@ export function SignalClient() {
           onSync={() => void fetchStories({ sync: true })}
           onRefresh={() => void fetchStories()}
           onFilterChange={setStoryFilters}
+        />
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* VIEW 6: YOUTUBE CHANNEL & VIDEO PERFORMANCE ANALYTICS                  */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {view === 'youtube' && (
+        <SignalYouTubePanel
+          data={youtubeData}
+          loading={youtubeLoading}
+          syncing={isSyncingYouTube}
+          error={youtubeError}
+          reconnectUrl={youtubeReconnectUrl}
+          selectedConnectionId={selectedYouTubeConnId}
+          onSelectConnection={(connId) => {
+            setSelectedYouTubeConnId(connId);
+            void fetchYouTube({ connectionId: connId });
+          }}
+          onSync={() => void fetchYouTube({ sync: true })}
         />
       )}
 

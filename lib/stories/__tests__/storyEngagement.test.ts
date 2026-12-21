@@ -303,5 +303,93 @@ describe('Story Engagement Engine', () => {
       expect(payload.message).toEqual({ text: '🔥' });
       fetchSpy.mockRestore();
     });
+
+    it('skips DM text reply fallback when allowDmFallback=false and native react fails', async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('Unsupported sender_action', { status: 400 }));
+
+      const automation = new InstagramCommentAutomation('gsk_test');
+      const res = await automation.sendMessageReaction(
+        'IGAA_test_token',
+        'ig_biz_1',
+        'igsid_1',
+        'mid_in_heart_no_dm',
+        '❤️',
+        { allowDmFallback: false }
+      );
+
+      expect(res.ok).toBe(false);
+      expect(res.mode).toBe('native_reaction');
+      expect(res.fallbackFromNative).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      fetchSpy.mockRestore();
+    });
+  });
+
+  describe('InstagramCommentAutomation.classifyAndReplyDM emoji-only guard', () => {
+    it('never generates a text DM reply for positive emoji-only reactions', async () => {
+      const automation = new InstagramCommentAutomation('gsk_test');
+      for (const emoji of ['❤️', '😍', '🔥']) {
+        const res = await automation.classifyAndReplyDM(
+          {
+            messageId: `mid_${emoji}`,
+            senderId: 'igsid_1',
+            text: emoji,
+            timestamp: new Date().toISOString(),
+          },
+          {
+            enabled: true,
+            dmAutoReplyEnabled: true,
+            autoReplyPositive: true,
+            autoReplyQuestions: true,
+            autoReplyLinkRequests: true,
+            autoReplyPurchaseIntent: true,
+            flagNegative: true,
+            flagSpam: true,
+            maxRepliesPerHour: 30,
+            jitterMinSeconds: 2,
+            jitterMaxSeconds: 5,
+            threadChainingEnabled: false,
+            linkUrl: null,
+          }
+        );
+        expect(res.shouldAutoReply).toBe(false);
+        expect(res.suggestedReply).toBe('');
+      }
+      expect(mockGenerateObject).not.toHaveBeenCalled();
+    });
+
+    it('flags negative emoji-only reactions without generating a text DM reply', async () => {
+      const automation = new InstagramCommentAutomation('gsk_test');
+      const res = await automation.classifyAndReplyDM(
+        {
+          messageId: 'mid_neg',
+          senderId: 'igsid_1',
+          text: '😡',
+          timestamp: new Date().toISOString(),
+        },
+        {
+          enabled: true,
+          dmAutoReplyEnabled: true,
+          autoReplyPositive: true,
+          autoReplyQuestions: true,
+          autoReplyLinkRequests: true,
+          autoReplyPurchaseIntent: true,
+          flagNegative: true,
+          flagSpam: true,
+          maxRepliesPerHour: 30,
+          jitterMinSeconds: 2,
+          jitterMaxSeconds: 5,
+          threadChainingEnabled: false,
+          linkUrl: null,
+        }
+      );
+      expect(res.classification).toBe('negative');
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.suggestedReply).toBe('');
+      expect(mockGenerateObject).not.toHaveBeenCalled();
+    });
   });
 });

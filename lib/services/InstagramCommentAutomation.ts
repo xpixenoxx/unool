@@ -10,6 +10,7 @@ import {
   evaluateAiReplyQuality,
 } from '@/lib/services/automation/aiReplyQuality';
 import { recordAutomatedOutboundMid } from '@/lib/services/automation/echoTracker';
+import { classifyStoryEmojiReaction } from '@/lib/stories/storyEngagement';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -660,6 +661,31 @@ Return ONLY valid JSON (no markdown, no explanation):
         shouldAutoReply: false,
         shouldEscalate: false,
         reasoning: 'DM automation disabled',
+      };
+    }
+
+    // Never generate a text DM reply for standalone emoji-only reactions (e.g. ❤️, 😍, 🔥)
+    const emojiCheck = classifyStoryEmojiReaction(dm.text || '');
+    if (emojiCheck.isEmojiOnly) {
+      if (emojiCheck.sentiment === 'negative') {
+        return {
+          classification: 'negative',
+          confidence: 0.95,
+          suggestedReply: '',
+          leadScore: 1,
+          shouldAutoReply: false,
+          shouldEscalate: true,
+          reasoning: 'Negative emoji-only reaction — flagged for human review without auto-reply',
+        };
+      }
+      return {
+        classification: emojiCheck.sentiment === 'positive' ? 'greeting' : 'unrelated',
+        confidence: 0.95,
+        suggestedReply: '',
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldEscalate: false,
+        reasoning: 'Emoji-only reaction — no text DM reply dispatched',
       };
     }
 
@@ -1647,7 +1673,7 @@ Return ONLY valid JSON:
     recipientIgScopedId: string,
     messageId: string,
     emoji: string,
-    options?: { allowCustomNativeReaction?: boolean }
+    options?: { allowCustomNativeReaction?: boolean; allowDmFallback?: boolean }
   ): Promise<{
     ok: boolean;
     mode: 'native_reaction' | 'emoji_dm_reply';
@@ -1719,6 +1745,16 @@ Return ONLY valid JSON:
           error: msg,
         });
       }
+    }
+
+    if (options?.allowDmFallback === false) {
+      return {
+        ok: false,
+        mode: 'native_reaction',
+        reactionSent: isHeart ? '❤️' : cleaned,
+        error: 'Native reaction unavailable (DM text fallback disabled)',
+        ...(nativeFailed ? { fallbackFromNative: true } : {}),
+      };
     }
 
     const dmSent = await this.sendPrivateMessage(

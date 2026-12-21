@@ -166,9 +166,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
   }
 
   const isEmojiStoryReactionJob =
-    jobType === 'dm_reply' &&
-    params.triggerSurface === 'story_reply' &&
-    classifyStoryEmojiReaction(dmText || '').isEmojiOnly;
+    jobType === 'dm_reply' && classifyStoryEmojiReaction(dmText || '').isEmojiOnly;
 
   const groqApiKey =
     config.GROQ_API_KEY ||
@@ -668,12 +666,12 @@ async function handleJob(params: InstagramOutboundJobParams) {
         ...(params.storyUrl ? { storyUrl: params.storyUrl } : {}),
       };
 
+      const isEmojiOnlyReaction = classifyStoryEmojiReaction(effectiveDmText).isEmojiOnly;
       const isStoryEmojiReaction =
-        params.triggerSurface === 'story_reply' &&
-        classifyStoryEmojiReaction(effectiveDmText).isEmojiOnly;
+        params.triggerSurface === 'story_reply' && isEmojiOnlyReaction;
 
       // ── Follow-to-Unlock Gate Enforcement ──────────────────────────────────
-      if (cfg?.require_follow_for_dm && !isStoryEmojiReaction) {
+      if (cfg?.require_follow_for_dm && !isEmojiOnlyReaction) {
         const eligibility = await checkFollowGateDmEligibility(workspaceId, connection.user_id);
         if (!eligibility.allowed) {
           const skipReason = eligibility.reason || 'Follow gate paused by automation policy/quota';
@@ -749,12 +747,12 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      // ── Story Reactions & Context-Aware Story Reply AI ─────────────────────
-      // Processed BEFORE generic `dm_auto_reply_enabled === false` check so Stories Studio
-      // reaction/reply toggles work independently of the general DM funnel.
-      if (params.triggerSurface === 'story_reply') {
+      // ── Story Reactions & Context-Aware Story Reply AI (plus standalone emoji reactions) ──
+      // Processed BEFORE generic `dm_auto_reply_enabled === false` and `classifyAndReplyDM`
+      // so standalone emoji reactions only attach a native reaction (never a text DM reply).
+      if (params.triggerSurface === 'story_reply' || isEmojiOnlyReaction) {
         let adaptiveStoryCtx: string | undefined;
-        if (cfg?.adaptive_voice_enabled && !isStoryEmojiReaction) {
+        if (cfg?.adaptive_voice_enabled && !isEmojiOnlyReaction) {
           const ctx = await loadAdaptiveAiContext(workspaceId, 'dm');
           adaptiveStoryCtx = ctx.combinedPromptBlock || undefined;
         }
@@ -771,6 +769,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           brandPersona: cfg?.brand_persona || undefined,
           customInstructions: cfg?.custom_instructions || undefined,
           creatorVoiceContext: adaptiveStoryCtx,
+          triggerSurface: params.triggerSurface === 'story_reply' ? 'story_reply' : 'dm_keyword',
+          reactionOnlyNoDmFallback: params.triggerSurface !== 'story_reply',
           onReplySent: async () => {
             await velocityThrottle.recordReply(`dm:${workspaceId}`);
           },

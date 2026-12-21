@@ -859,6 +859,8 @@ export async function processStoryReplyInbound(params: {
   brandPersona?: string;
   customInstructions?: string;
   creatorVoiceContext?: string;
+  triggerSurface?: 'story_reply' | 'dm_keyword';
+  reactionOnlyNoDmFallback?: boolean;
   onReplySent?: () => Promise<void>;
 }): Promise<ProcessStoryReplyResult> {
   const {
@@ -873,6 +875,8 @@ export async function processStoryReplyInbound(params: {
     brandPersona,
     customInstructions,
     creatorVoiceContext,
+    triggerSurface = 'story_reply',
+    reactionOnlyNoDmFallback = false,
     onReplySent,
   } = params;
 
@@ -905,7 +909,7 @@ export async function processStoryReplyInbound(params: {
           escalated: true,
           delivery_status: 'needs_review',
           lead_score: 1,
-          trigger_surface: 'story_reply',
+          trigger_surface: triggerSurface,
           reasoning: reason,
         },
         { onConflict: 'message_id', ignoreDuplicates: false }
@@ -959,7 +963,7 @@ export async function processStoryReplyInbound(params: {
             auto_replied: false,
             escalated: false,
             lead_score: 0,
-            trigger_surface: 'story_reply',
+            trigger_surface: triggerSurface,
             reasoning: `[Story Reaction] Auto-reaction disabled for Story ${storyLabel}`,
           },
           { onConflict: 'message_id', ignoreDuplicates: false }
@@ -983,7 +987,8 @@ export async function processStoryReplyInbound(params: {
         igUserId,
         dmEvent.senderId,
         dmEvent.messageId,
-        targetEmoji
+        targetEmoji,
+        { allowDmFallback: !reactionOnlyNoDmFallback }
       );
 
       if (reactRes.ok) {
@@ -1007,7 +1012,7 @@ export async function processStoryReplyInbound(params: {
             delivery_status: 'sent',
             reply_sent_at: new Date().toISOString(),
             lead_score: 0,
-            trigger_surface: 'story_reply',
+            trigger_surface: triggerSurface,
             reasoning: reason,
           },
           { onConflict: 'message_id', ignoreDuplicates: false }
@@ -1036,6 +1041,37 @@ export async function processStoryReplyInbound(params: {
         };
       }
 
+      // For standalone DM emoji reactions with DM text fallback disabled, skip cleanly
+      // without flagging as an error or sending any text message.
+      if (reactionOnlyNoDmFallback) {
+        const skipReason = `[Emoji Reaction] Native reaction unavailable — skipped text DM reply`;
+        await supabaseClient.from('instagram_dm_logs').upsert(
+          {
+            workspace_id: workspaceId,
+            message_id: dmEvent.messageId,
+            sender_id: dmEvent.senderId,
+            sender_username: dmEvent.senderUsername,
+            message_text: dmEvent.text,
+            classification: 'positive',
+            confidence: 0.95,
+            ai_reply: 'SKIP',
+            auto_replied: false,
+            escalated: false,
+            delivery_status: 'logged',
+            lead_score: 0,
+            trigger_surface: triggerSurface,
+            reasoning: skipReason,
+          },
+          { onConflict: 'message_id', ignoreDuplicates: false }
+        );
+        return {
+          handled: true,
+          outcome: 'ambiguous_reaction_skipped',
+          storyContext,
+          reactionMode: reactRes.mode,
+        };
+      }
+
       const failReason = `[Story Reaction] Failed to deliver ${targetEmoji} (${reactRes.mode}) on Story ${storyLabel}: ${reactRes.error || 'Meta API error'}`;
       await supabaseClient.from('instagram_dm_logs').upsert(
         {
@@ -1051,7 +1087,7 @@ export async function processStoryReplyInbound(params: {
           escalated: true,
           delivery_status: 'needs_review',
           lead_score: 0,
-          trigger_surface: 'story_reply',
+          trigger_surface: triggerSurface,
           reasoning: failReason,
         },
         { onConflict: 'message_id', ignoreDuplicates: false }
@@ -1108,7 +1144,7 @@ export async function processStoryReplyInbound(params: {
         auto_replied: false,
         escalated: false,
         lead_score: 0,
-        trigger_surface: 'story_reply',
+        trigger_surface: triggerSurface,
         reasoning: `[Story Reaction] ${emojiClass.reasoning} on Story ${storyLabel} — skipped auto-reaction`,
       },
       { onConflict: 'message_id', ignoreDuplicates: false }
