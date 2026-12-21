@@ -8,6 +8,7 @@ import { requireWorkspaceRole, verifyWorkspaceAccess } from '@/lib/auth/workspac
 import { SupabasePostRepository } from '@/lib/repositories/supabase/SupabasePostRepository';
 import { config } from '@/lib/config/schema';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
+import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 
 export const maxDuration = 300; // 5 minutes (max allowed on Vercel Pro/Hobby for long-running publish tasks)
 
@@ -22,8 +23,9 @@ export async function POST(request: NextRequest) {
       }
 
       const body = await request.json();
-      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions } = body;
+      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover } = body;
       const defaultPinterestOptions = sanitizePinterestOptions(pinterestOptions);
+      const defaultVideoCover = sanitizeVideoCoverOptions(videoCover);
 
       if (!postId) {
         return NextResponse.json(
@@ -147,15 +149,21 @@ export async function POST(request: NextRequest) {
             d.platform === 'pinterest'
               ? sanitizePinterestOptions(d.pinterestOptions) ?? defaultPinterestOptions
               : undefined;
+          const draftVideoCover =
+            d.platform === 'instagram' || d.platform === 'facebook'
+              ? sanitizeVideoCoverOptions(d.videoCover) ?? defaultVideoCover
+              : undefined;
 
           if (targetVariant) {
             matchedVariantIds.add(targetVariant.id);
-            const mergedPinterestMetadata = draftPinterestOptions
-              ? {
-                  ...(targetVariant.platformMetadata || {}),
-                  pinterest: draftPinterestOptions,
-                }
-              : undefined;
+            const mergedMetadata =
+              draftPinterestOptions || draftVideoCover
+                ? {
+                    ...(targetVariant.platformMetadata || {}),
+                    ...(draftPinterestOptions ? { pinterest: draftPinterestOptions } : {}),
+                    ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
+                  }
+                : undefined;
             await postRepository.updateVariant(targetVariant.id, {
               status: 'publishing',
               error: null,
@@ -163,10 +171,14 @@ export async function POST(request: NextRequest) {
               adaptedContent: d.content,
               characterCount: d.content.length,
               hashtagStrategy: d.hashtags || targetVariant.hashtagStrategy,
-              ...(mergedPinterestMetadata ? { platformMetadata: mergedPinterestMetadata } : {}),
+              ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
             });
           } else {
             const templateVariant = existingVariants.find(v => v.platform === d.platform);
+            const createdMetadata = {
+              ...(draftPinterestOptions ? { pinterest: draftPinterestOptions } : {}),
+              ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
+            };
             await postRepository.createVariant({
               postId,
               platform: d.platform,
@@ -177,7 +189,7 @@ export async function POST(request: NextRequest) {
               hashtagStrategy: d.hashtags || templateVariant?.hashtagStrategy || [],
               firstCommentHint: d.firstCommentHint || templateVariant?.firstCommentHint || undefined,
               status: 'publishing',
-              ...(draftPinterestOptions ? { platformMetadata: { pinterest: draftPinterestOptions } } : {}),
+              ...(Object.keys(createdMetadata).length > 0 ? { platformMetadata: createdMetadata } : {}),
             });
           }
         }
@@ -191,17 +203,24 @@ export async function POST(request: NextRequest) {
         }
       } else {
         for (const v of existingVariants) {
-          const mergedPinterestMetadata =
-            v.platform === 'pinterest' && defaultPinterestOptions
+          const variantVideoCover =
+            (v.platform === 'instagram' || v.platform === 'facebook') && defaultVideoCover
+              ? defaultVideoCover
+              : undefined;
+          const mergedMetadata =
+            (v.platform === 'pinterest' && defaultPinterestOptions) || variantVideoCover
               ? {
                   ...(v.platformMetadata || {}),
-                  pinterest: defaultPinterestOptions,
+                  ...(v.platform === 'pinterest' && defaultPinterestOptions
+                    ? { pinterest: defaultPinterestOptions }
+                    : {}),
+                  ...(variantVideoCover ? { videoCover: variantVideoCover } : {}),
                 }
               : undefined;
           await postRepository.updateVariant(v.id, {
             status: 'publishing',
             error: null,
-            ...(mergedPinterestMetadata ? { platformMetadata: mergedPinterestMetadata } : {}),
+            ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
           });
         }
       }

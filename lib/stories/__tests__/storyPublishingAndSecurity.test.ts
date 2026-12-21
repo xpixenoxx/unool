@@ -58,6 +58,35 @@ describe('Story Publishing State Transitions & Idempotency', () => {
 
     expect(k1).toBe(k2);
     expect(k1).not.toBe(kFb);
+
+    const kEdited = buildStoryJobIdempotencyKey({
+      draftId: 'd1',
+      slideId: 's1',
+      destination: 'instagram_story',
+      connectionId: 'c1',
+      mediaFingerprint: 'abc123',
+    });
+    expect(kEdited).not.toBe(k1);
+    expect(kEdited).toContain(':m:abc123');
+  });
+
+  it('uses latest job per slide/destination when computing aggregate status', () => {
+    expect(
+      computeAggregateStoryStatus([
+        {
+          storySlideId: 's1',
+          destination: 'instagram_story',
+          status: 'failed',
+          updatedAt: '2026-12-21T08:00:00Z',
+        },
+        {
+          storySlideId: 's1',
+          destination: 'instagram_story',
+          status: 'published',
+          updatedAt: '2026-12-21T09:00:00Z',
+        },
+      ])
+    ).toBe('published');
   });
 });
 

@@ -11,6 +11,7 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { config } from '@/lib/config/schema';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
+import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -32,8 +33,9 @@ export async function POST(request: NextRequest) {
       const { userId, workspaceId } = auth;
 
       const body = await request.json();
-      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions } = body;
+      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions, videoCover } = body;
       const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
+      const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
 
       if (!content || typeof content !== 'string' || !content.trim()) {
         return NextResponse.json({ error: 'Content is required' }, { status: 400 });
@@ -226,7 +228,9 @@ export async function POST(request: NextRequest) {
           error: errorObj,
           ...(platform === 'pinterest' && sanitizedPinterestOptions
             ? { platformMetadata: { pinterest: sanitizedPinterestOptions } }
-            : {}),
+            : (platform === 'instagram' || platform === 'facebook') && sanitizedVideoCover
+              ? { platformMetadata: { videoCover: sanitizedVideoCover } }
+              : {}),
         });
       }
 

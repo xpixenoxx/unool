@@ -388,7 +388,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ title, selectedDestinations, slides: updatedSlides }),
+          body: JSON.stringify({ title, selectedDestinations, engagementConfig, slides: updatedSlides }),
         });
         if (!patchRes.ok) {
           const patchData = await patchRes.json().catch(() => ({}));
@@ -466,7 +466,13 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
         setDrafts((prev) => prev.map((x) => (x.id === uData.draft.id ? uData.draft : x)));
       }
       if (data.status === 'published') {
-        toast.success('Story published successfully!');
+        const igJobs = Array.isArray(data.jobs)
+          ? data.jobs.filter((j: any) => j.status === 'published' && j.responseMetadata?.publishedUsername)
+          : [];
+        const acctSuffix = igJobs.length > 0
+          ? ` to ${igJobs.map((j: any) => `@${j.responseMetadata.publishedUsername}`).join(', ')}`
+          : '';
+        toast.success(`Story published${acctSuffix}!`);
       } else if (data.status === 'partially_published') {
         toast.warning('Published to one destination; check the other destination error details.');
       } else {
@@ -519,8 +525,33 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
   };
 
   const updateActiveSlide = (patch: Partial<StorySlide>) => {
+    const visualKeys = [
+      'sourceMediaUrl',
+      'sourceMediaAssetId',
+      'sourceMediaType',
+      'mediaTransform',
+      'backgroundColor',
+      'backgroundTreatment',
+      'durationSeconds',
+      'audioConfig',
+      'transition',
+    ];
+    const invalidatesRender =
+      !('renderedUrl' in patch) &&
+      !('renderStatus' in patch) &&
+      visualKeys.some((k) => k in patch);
     commitSlides((prev) =>
-      prev.map((s) => (s.id === activeSlide.id ? { ...s, ...patch } : s))
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? {
+              ...s,
+              ...patch,
+              ...(invalidatesRender
+                ? { renderedUrl: null, renderedMimeType: null, renderStatus: 'idle' as const }
+                : {}),
+            }
+          : s
+      )
     );
   };
 
@@ -763,6 +794,70 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
             onOpenManualKit={() => setShowManualKit(true)}
           />
 
+          {/* Per-destination / per-slide job outcome tracker (right under Destinations for visibility) */}
+          {activeDraft && activeDraft.publishJobs && activeDraft.publishJobs.length > 0 && (
+            <div className="rounded-2xl border border-[#E5DFD5] bg-[#FFFDF9] p-3.5 space-y-2">
+              <h4 className="text-xs font-bold text-[#231C16]">Publishing Status</h4>
+              {[...activeDraft.publishJobs]
+                .sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt))
+                .slice(0, 4)
+                .map((job) => {
+                  const meta = job.responseMetadata || {};
+                  const publishedUsername =
+                    typeof meta.publishedUsername === 'string' ? meta.publishedUsername : null;
+                  const verifiedOnPlatform = meta.verifiedOnPlatform === true;
+                  return (
+                    <div key={job.id} className="rounded-lg border border-[#E8E0D4] bg-white p-2.5 text-[10px] space-y-1">
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span className="truncate">
+                          {job.destination === 'instagram_story' ? 'Instagram Story' : 'Facebook Story'}
+                          {publishedUsername ? ` · @${publishedUsername}` : ''}
+                        </span>
+                        <span
+                          className={
+                            job.status === 'published'
+                              ? 'text-emerald-700 shrink-0'
+                              : job.status === 'failed'
+                                ? 'text-red-700 shrink-0'
+                                : 'text-amber-700 shrink-0'
+                          }
+                        >
+                          {job.status}
+                        </span>
+                      </div>
+                      {job.errorMessage && <p className="text-red-700 leading-snug">{job.errorMessage}</p>}
+                      {job.status === 'published' && (
+                        <div className="space-y-0.5 text-emerald-800">
+                          <p className="inline-flex items-center gap-1 font-semibold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            {verifiedOnPlatform ? 'Verified on Instagram' : 'Published'}
+                            {job.publishedAt
+                              ? ` · ${new Date(job.publishedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                              : ''}
+                          </p>
+                          {job.platformMediaId && (
+                            <p className="text-[9px] text-[#7A6B60] font-mono truncate">
+                              ID: {job.platformMediaId}
+                            </p>
+                          )}
+                          {job.platformPermalink && (
+                            <a
+                              href={job.platformPermalink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-block font-bold text-[#C8613D] hover:underline"
+                            >
+                              Open Story ↗
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+
           <StoryReactionPanel
             config={engagementConfig}
             onChange={setEngagementConfig}
@@ -770,37 +865,6 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
               (d) => d.destination === 'instagram_story'
             )}
           />
-
-          {/* Per-destination / per-slide job outcome tracker */}
-          {activeDraft && activeDraft.publishJobs && activeDraft.publishJobs.length > 0 && (
-            <div className="rounded-2xl border border-[#E5DFD5] bg-[#FFFDF9] p-3.5 space-y-2">
-              <h4 className="text-xs font-bold text-[#231C16]">Publishing Status</h4>
-              {activeDraft.publishJobs.map((job) => (
-                <div key={job.id} className="rounded-lg border border-[#E8E0D4] bg-white p-2 text-[10px] space-y-0.5">
-                  <div className="flex items-center justify-between font-bold">
-                    <span>{job.destination === 'instagram_story' ? 'Instagram Story' : 'Facebook Story'}</span>
-                    <span
-                      className={
-                        job.status === 'published'
-                          ? 'text-emerald-700'
-                          : job.status === 'failed'
-                            ? 'text-red-700'
-                            : 'text-amber-700'
-                      }
-                    >
-                      {job.status}
-                    </span>
-                  </div>
-                  {job.errorMessage && <p className="text-red-700 leading-snug">{job.errorMessage}</p>}
-                  {job.status === 'published' && (
-                    <p className="text-emerald-700 inline-flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> Published (attempts: {job.attemptCount})
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Center: 9:16 Interactive Canvas + Slide Strip */}

@@ -37,6 +37,7 @@ export interface MobilePreviewProps {
   profileHeadline?: string;
   initials: string;
   avatarUrl?: string;
+  videoCoverUrl?: string;
 }
 
 /** Check if platform uses dark background theme */

@@ -41,6 +41,7 @@ export interface IPhonePreviewProps {
   selectedPlatforms?: PlatformType[];
   drafts?: PlatformDraft[];
   effectiveScale?: number;
+  videoCoverUrl?: string;
 }
 
 function IPhoneBottomNavBar({
@@ -245,6 +246,7 @@ export function IPhonePreview({
   selectedPlatforms = [],
   drafts = [],
   effectiveScale = 0.72,
+  videoCoverUrl,
 }: IPhonePreviewProps) {
   const [islandExpanded, setIslandExpanded] = useState(false);
 
@@ -557,6 +559,7 @@ export function IPhonePreview({
                         profileHeadline={profileHeadline}
                         initials={initials}
                         avatarUrl={avatarUrl}
+                        videoCoverUrl={videoCoverUrl}
                       />
                     </motion.div>
                   </AnimatePresence>

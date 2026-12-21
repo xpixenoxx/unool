@@ -125,6 +125,8 @@ import {
   type PinterestPinOptionsState,
 } from '@/components/composer/PinterestPinOptionsCard';
 import { ComposerVideoAudioCard } from '@/components/composer/ComposerVideoAudioCard';
+import { ComposerReelCoverCard } from '@/components/composer/ComposerReelCoverCard';
+import type { VideoCoverOptions } from '@/lib/platforms/adapter';
 import type { PlatformType, ConnectedAccount, PlatformDraft, AdaptedPost, AdaptResponse, Profile, ComposerClientProps } from './types';
 import { PLATFORM_CONFIG } from '@/lib/config/platformConfig';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
@@ -175,6 +177,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const hasAppliedSeed = useRef(false);
   const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
   const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
+  const [videoCoverOptions, setVideoCoverOptions] = useState<VideoCoverOptions | undefined>(undefined);
   const [activeHookInspiration, setActiveHookInspiration] = useState<{
     hookLabel: string;
     hookColor: string;
@@ -242,6 +245,20 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     () => media.find(m => m.type === 'video')?.url || null,
     [media]
   );
+  const reelCoverTargetPlatforms = useMemo<Array<'instagram' | 'facebook'>>(() => {
+    const scope = selectedAccounts.length > 0
+      ? selectedAccounts
+      : connectedAccounts.filter(a => a.status === 'connected');
+    const targets: Array<'instagram' | 'facebook'> = [];
+    if (scope.some(a => a.platform === 'instagram')) targets.push('instagram');
+    if (scope.some(a => a.platform === 'facebook')) targets.push('facebook');
+    return targets;
+  }, [selectedAccounts, connectedAccounts]);
+  useEffect(() => {
+    if (!activeComposerVideoUrl && videoCoverOptions) {
+      setVideoCoverOptions(undefined);
+    }
+  }, [activeComposerVideoUrl, videoCoverOptions]);
   const handleReplaceComposerVideo = useCallback((nextUrl: string) => {
     setMedia(prev => {
       const idx = prev.findIndex(m => m.type === 'video');
@@ -536,6 +553,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           mediaItems: media,
           selectedPlatforms,
           selectedTargets: selectedAccounts.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
+          ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
         }),
       });
 
@@ -1117,6 +1135,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           selectedTargets: accountsToUse.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           disablePersonalization: !personalizeWithProfile,
           studioProfile: profile?.studioProfile || null,
+          ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
         }),
       });
 
@@ -1337,12 +1356,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           mediaItems: media,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
+          ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           drafts: readyDrafts.map(d => ({
             platform: d.platform,
             platformConnectionId: d.platformConnectionId ?? undefined,
             content: d.content,
             hashtags: d.hashtags,
             ...(d.platform === 'pinterest' && hasPinterestOptions ? { pinterestOptions } : {}),
+            ...((d.platform === 'instagram' || d.platform === 'facebook') && videoCoverOptions
+              ? { videoCover: videoCoverOptions }
+              : {}),
           })),
         }),
       });
@@ -1398,6 +1421,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setPostId(null);
       setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
+      setVideoCoverOptions(undefined);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Publish failed';
       studioToast.error(errorMsg);
@@ -1440,6 +1464,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               firstCommentHint: d.firstCommentHint,
               mediaUrls: media.map(m => ({ url: m.url, type: m.type })),
               ...(d.platform === 'pinterest' && hasPinterestOptions ? { pinterestOptions } : {}),
+              ...((d.platform === 'instagram' || d.platform === 'facebook') && videoCoverOptions
+                ? { videoCover: videoCoverOptions }
+                : {}),
             })),
           }],
         }),
@@ -1458,6 +1485,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setSourceContent('');
       setPostId(null);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
+      setVideoCoverOptions(undefined);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Scheduling failed';
       studioToast.error(errorMsg);
@@ -1527,6 +1555,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           postId: postId || undefined,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
+          ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
         }),
       });
 
@@ -2275,12 +2304,20 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
               {/* Option A: Upload & mix your own audio into attached video */}
               {activeComposerVideoUrl && (
-                <div className="pt-2">
+                <div className="pt-2 space-y-2.5">
                   <ComposerVideoAudioCard
                     videoUrl={activeComposerVideoUrl}
                     onMixedVideoReady={(url) => handleReplaceComposerVideo(url)}
                     onRevertVideo={(origUrl) => handleReplaceComposerVideo(origUrl)}
                   />
+                  {reelCoverTargetPlatforms.length > 0 && (
+                    <ComposerReelCoverCard
+                      videoUrl={activeComposerVideoUrl}
+                      value={videoCoverOptions}
+                      onChange={setVideoCoverOptions}
+                      targetPlatforms={reelCoverTargetPlatforms}
+                    />
+                  )}
                 </div>
               )}
 
@@ -2540,12 +2577,20 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
             {/* Option A: Upload & mix your own audio into attached video */}
             {activeComposerVideoUrl && (
-              <div className="pt-1">
+              <div className="pt-1 space-y-2.5">
                 <ComposerVideoAudioCard
                   videoUrl={activeComposerVideoUrl}
                   onMixedVideoReady={(url) => handleReplaceComposerVideo(url)}
                   onRevertVideo={(origUrl) => handleReplaceComposerVideo(origUrl)}
                 />
+                {reelCoverTargetPlatforms.length > 0 && (
+                  <ComposerReelCoverCard
+                    videoUrl={activeComposerVideoUrl}
+                    value={videoCoverOptions}
+                    onChange={setVideoCoverOptions}
+                    targetPlatforms={reelCoverTargetPlatforms}
+                  />
+                )}
               </div>
             )}
 
@@ -2970,6 +3015,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           selectedPlatforms={selectedPlatforms}
           drafts={drafts}
           effectiveScale={effectiveScale}
+          videoCoverUrl={videoCoverOptions?.coverImageUrl}
         />
       </div>
       </div>

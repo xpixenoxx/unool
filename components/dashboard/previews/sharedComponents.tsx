@@ -86,10 +86,12 @@ export function MediaArea({
   media,
   aspectRatio = '16/9',
   maxHeight = 220,
+  videoPosterUrl,
 }: {
   media: MobilePreviewProps['media'];
   aspectRatio?: string;
   maxHeight?: number;
+  videoPosterUrl?: string;
 }) {
   const images = media.filter(m => m.type === 'image');
   const videos = media.filter(m => m.type === 'video');
@@ -99,13 +101,21 @@ export function MediaArea({
   return (
     <div className="mt-2.5 rounded-xl overflow-hidden" style={{ maxHeight }}>
       {videos.length > 0 && (
-        <video
-          src={videos[0].url}
-          className="w-full object-cover bg-black"
-          style={{ maxHeight }}
-          muted
-          playsInline
-        />
+        <div className="relative">
+          <video
+            src={videos[0].url}
+            poster={videoPosterUrl}
+            className="w-full object-cover bg-black"
+            style={{ maxHeight }}
+            muted
+            playsInline
+          />
+          {videoPosterUrl && (
+            <span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-0.5 text-[9px] font-semibold text-white">
+              Cover set
+            </span>
+          )}
+        </div>
       )}
       {images.length === 1 && (
         <img

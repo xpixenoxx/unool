@@ -32,6 +32,12 @@ export interface PinterestPublishOptions {
   coverImageKeyFrameTime?: number;
 }
 
+export interface VideoCoverOptions {
+  mode?: 'custom' | 'frame';
+  coverImageUrl?: string;
+  thumbOffsetMs?: number;
+}
+
 export interface PublishInput {
   content: string;
   mediaUrls?: string[];
@@ -43,6 +49,8 @@ export interface PublishInput {
   username?: string;
   /** Optional Pinterest-specific Pin metadata (board, title, destination link, alt text, cover image) */
   pinterestOptions?: PinterestPublishOptions;
+  /** Optional Instagram Reel / Facebook Video cover page metadata (custom image or frame offset) */
+  videoCover?: VideoCoverOptions;
 }
 
 export interface PublishResult {

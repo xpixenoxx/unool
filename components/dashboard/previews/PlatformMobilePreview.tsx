@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import React, { useState } from 'react';
 import {
@@ -366,13 +366,14 @@ function ThreadsMobile({ content, isEmpty, media, profileName, initials, avatarU
 /* ─────────────────────────────────────────────────────────────
    4. Instagram
    ───────────────────────────────────────────────────────────── */
-function InstagramMobile({ content, isEmpty, media, profileName, initials, avatarUrl }: MobilePreviewProps) {
+function InstagramMobile({ content, isEmpty, media, profileName, initials, avatarUrl, videoCoverUrl }: MobilePreviewProps) {
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(142);
   const [bookmarked, setBookmarked] = useState(false);
 
   const hasImage = media.some(m => m.type === 'image');
   const imageUrl = hasImage ? media.find(m => m.type === 'image')!.url : null;
+  const videoUrl = !imageUrl ? media.find(m => m.type === 'video')?.url ?? null : null;
 
   const toggleLike = () => {
     setLiked(!liked);
@@ -411,6 +412,21 @@ function InstagramMobile({ content, isEmpty, media, profileName, initials, avata
 
       {imageUrl ? (
         <img src={imageUrl} alt="" className="w-full aspect-square object-cover" />
+      ) : videoUrl ? (
+        <div className="relative w-full aspect-square bg-black">
+          <video
+            src={videoUrl}
+            poster={videoCoverUrl}
+            className="w-full h-full object-cover"
+            muted
+            playsInline
+          />
+          {videoCoverUrl && (
+            <span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-0.5 text-[9px] font-semibold text-white">
+              Cover set
+            </span>
+          )}
+        </div>
       ) : (
         <div className="w-full aspect-square bg-gradient-to-tr from-pink-500/10 via-purple-500/10 to-amber-500/10 flex flex-col items-center justify-center text-[#999] text-xs gap-1.5">
           <Camera className="w-8 h-8 text-[#999]" />
@@ -465,7 +481,7 @@ function InstagramMobile({ content, isEmpty, media, profileName, initials, avata
 /* ─────────────────────────────────────────────────────────────
    5. Facebook
    ───────────────────────────────────────────────────────────── */
-function FacebookMobile({ content, isEmpty, media, profileName, initials, avatarUrl }: MobilePreviewProps) {
+function FacebookMobile({ content, isEmpty, media, profileName, initials, avatarUrl, videoCoverUrl }: MobilePreviewProps) {
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(38);
 
@@ -511,7 +527,7 @@ function FacebookMobile({ content, isEmpty, media, profileName, initials, avatar
           <ExpandableText content={content} maxLength={150} isEmpty={isEmpty} color="#050505" highlightColor="#050505" />
         </div>
 
-        <MediaArea media={media} />
+        <MediaArea media={media} videoPosterUrl={videoCoverUrl} />
 
         <div className="px-3 py-1.5 flex items-center justify-between text-xs text-[#65676B] border-b border-[#CED0D4]">
           <span className="flex items-center gap-1.5">

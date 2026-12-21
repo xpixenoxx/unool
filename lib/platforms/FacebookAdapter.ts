@@ -310,7 +310,13 @@ export class FacebookAdapter implements PlatformAdapter {
 
         if (isVideo) {
           // Video post
-          const result = await this.publishVideoPost(pageAccessToken, pageId, mediaUrl, input.content);
+          const result = await this.publishVideoPost(
+            pageAccessToken,
+            pageId,
+            mediaUrl,
+            input.content,
+            input.videoCover
+          );
           platformPostId = result.id;
           platformUrl = await this.resolvePostPermalink(pageAccessToken, platformPostId, pageId, true);
         } else {
@@ -458,7 +464,13 @@ export class FacebookAdapter implements PlatformAdapter {
     return postResponse.json();
   }
 
-  private async publishVideoPost(pageAccessToken: string, pageId: string, videoUrl: string, description: string): Promise<{ id: string }> {
+  private async publishVideoPost(
+    pageAccessToken: string,
+    pageId: string,
+    videoUrl: string,
+    description: string,
+    videoCover?: PublishInput['videoCover']
+  ): Promise<{ id: string }> {
     // Facebook video upload is async - upload then poll for status
     const uploadParams = new URLSearchParams({
       file_url: videoUrl,
@@ -484,7 +496,71 @@ export class FacebookAdapter implements PlatformAdapter {
     // Poll for video processing status
     await this.waitForVideoReady(pageAccessToken, videoId);
 
+    // Apply custom thumbnail/cover image if provided (non-fatal: never fail an already-published video)
+    if (videoCover?.coverImageUrl) {
+      try {
+        await this.setVideoCustomThumbnail(pageAccessToken, videoId, videoCover.coverImageUrl);
+      } catch (thumbErr) {
+        logger.warn('Facebook custom video thumbnail failed (video published successfully)', {
+          videoId,
+          error: thumbErr instanceof Error ? thumbErr.message : String(thumbErr),
+        });
+      }
+    }
+
     return { id: videoId };
+  }
+
+  /**
+   * Uploads a custom preferred cover thumbnail for a Facebook Page video using
+   * `POST /{video_id}/thumbnails` (multipart/form-data).
+   */
+  private async setVideoCustomThumbnail(
+    pageAccessToken: string,
+    videoId: string,
+    coverImageUrl: string
+  ): Promise<boolean> {
+    const imgRes = await fetch(coverImageUrl);
+    if (!imgRes.ok) {
+      logger.warn('Could not fetch Facebook cover image URL', {
+        videoId,
+        status: imgRes.status,
+      });
+      return false;
+    }
+
+    const contentType = (imgRes.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+    if (!contentType.startsWith('image/')) {
+      logger.warn('Facebook cover image URL did not return an image content-type', {
+        videoId,
+        contentType,
+      });
+      return false;
+    }
+
+    const bytes = await imgRes.arrayBuffer();
+    const ext = contentType.includes('png') ? 'png' : 'jpg';
+    const formData = new FormData();
+    formData.append('access_token', pageAccessToken);
+    formData.append('is_preferred', 'true');
+    formData.append('source', new Blob([bytes], { type: contentType }), `cover.${ext}`);
+
+    const thumbRes = await fetchWithRetry(`${FACEBOOK_API_BASE}/${videoId}/thumbnails`, {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!thumbRes.ok) {
+      const errText = await thumbRes.text().catch(() => '');
+      logger.warn('Facebook video thumbnail upload rejected', {
+        videoId,
+        status: thumbRes.status,
+        error: errText.slice(0, 200),
+      });
+      return false;
+    }
+
+    return true;
   }
 
   private async waitForVideoReady(accessToken: string, videoId: string): Promise<void> {

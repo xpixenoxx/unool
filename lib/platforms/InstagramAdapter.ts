@@ -281,6 +281,15 @@ export class InstagramAdapter implements PlatformAdapter {
         if (isVideo) {
           containerParams.append('media_type', 'REELS');
           containerParams.append('video_url', mediaUrl);
+          // Instagram overrides `thumb_offset` when `cover_url` is present, so send only the active mode.
+          if (input.videoCover?.mode === 'frame' && typeof input.videoCover.thumbOffsetMs === 'number') {
+            containerParams.append(
+              'thumb_offset',
+              String(Math.max(0, Math.round(input.videoCover.thumbOffsetMs)))
+            );
+          } else if (input.videoCover?.coverImageUrl) {
+            containerParams.append('cover_url', input.videoCover.coverImageUrl);
+          }
         } else {
           containerParams.append('image_url', mediaUrl);
         }

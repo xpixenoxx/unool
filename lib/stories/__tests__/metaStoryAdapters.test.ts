@@ -19,6 +19,14 @@ describe('Meta Story Adapters (Option A — No OAuth Changes)', () => {
       const url = String(input);
       calls.push({ url, body: init?.body ? String(init.body) : undefined });
 
+      if (url.includes('/me?fields=id,username')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: '178414001', username: 'creator_ig' }),
+          headers: new Headers(),
+        };
+      }
       if (url.includes('/media_publish')) {
         return { ok: true, status: 200, json: async () => ({ id: 'ig_story_live_99' }), headers: new Headers() };
       }
@@ -30,15 +38,24 @@ describe('Meta Story Adapters (Option A — No OAuth Changes)', () => {
       if (url.includes('ig_container_123?fields=status_code')) {
         return { ok: true, status: 200, json: async () => ({ status_code: 'FINISHED' }), headers: new Headers() };
       }
-      if (url.includes('ig_story_live_99?fields=permalink')) {
-        return { ok: true, status: 200, json: async () => ({ permalink: 'https://instagram.com/stories/u/99' }), headers: new Headers() };
+      if (url.includes('ig_story_live_99?fields=')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 'ig_story_live_99',
+            media_product_type: 'STORY',
+            permalink: 'https://instagram.com/stories/u/99',
+          }),
+          headers: new Headers(),
+        };
       }
       return { ok: true, status: 200, json: async () => ({}), headers: new Headers() };
     }) as any;
 
     const result = await instagramStoryAdapter.publishStory({
       accessToken: 'IG_TEST_TOKEN',
-      igUserId: '178414001',
+      igUserId: 'stale_cached_id',
       authMethod: 'instagram_login',
       mediaUrl: 'https://media.unool.co/stories/hello.jpg',
       mediaType: 'image',
@@ -46,7 +63,38 @@ describe('Meta Story Adapters (Option A — No OAuth Changes)', () => {
 
     expect(result.platformMediaId).toBe('ig_story_live_99');
     expect(result.permalink).toBe('https://instagram.com/stories/u/99');
+    expect(result.responseMetadata.verifiedOnPlatform).toBe(true);
+    expect(result.responseMetadata.publishedUsername).toBe('creator_ig');
+    expect(result.responseMetadata.igUserId).toBe('178414001');
     expect(calls.some((c) => c.url.includes('graph.instagram.com/v21.0/178414001/media'))).toBe(true);
+  });
+
+  it('throws when Instagram media_publish returns empty media ID instead of faking success', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/me?fields=id,username')) {
+        return { ok: true, status: 200, json: async () => ({ id: '178414001', username: 'creator_ig' }), headers: new Headers() };
+      }
+      if (url.includes('/media_publish')) {
+        return { ok: true, status: 200, json: async () => ({}), headers: new Headers() };
+      }
+      if (url.includes('/media') && init?.method === 'POST') {
+        return { ok: true, status: 200, json: async () => ({ id: 'ig_container_empty' }), headers: new Headers() };
+      }
+      if (url.includes('ig_container_empty?fields=status_code')) {
+        return { ok: true, status: 200, json: async () => ({ status_code: 'FINISHED' }), headers: new Headers() };
+      }
+      return { ok: true, status: 200, json: async () => ({}), headers: new Headers() };
+    }) as any;
+
+    await expect(
+      instagramStoryAdapter.publishStory({
+        accessToken: 'IG_TEST_TOKEN',
+        authMethod: 'instagram_login',
+        mediaUrl: 'https://media.unool.co/stories/hello.jpg',
+        mediaType: 'image',
+      })
+    ).rejects.toThrow(/did not confirm a published Story media ID/i);
   });
 
   it('publishes a Facebook Page Photo Story via unpublished photo + /photo_stories', async () => {

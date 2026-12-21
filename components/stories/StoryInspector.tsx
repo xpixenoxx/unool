@@ -458,7 +458,7 @@ export function StoryInspector({
         backgroundPadding: preset === 'cta' ? 20 : undefined,
         borderRadius: preset === 'cta' ? 48 : undefined,
       },
-      animation: { type: 'fade_in', startTimeSec: 0, durationSec: 0.6, delaySec: 0, easing: 'ease_out' },
+      animation: { type: 'none', startTimeSec: 0, durationSec: 0.6, delaySec: 0, easing: 'ease_out' },
     };
     onAddLayer(base);
     onSelectLayer(base.id);

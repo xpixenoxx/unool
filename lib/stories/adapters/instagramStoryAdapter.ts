@@ -1,4 +1,4 @@
-import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
+import { API_VERSIONS, INSTAGRAM_API_HOSTS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import { logger } from '@/lib/logger';
 import { fetchWithRetry } from '@/lib/utils/retry';
 import { isMetaFetchablePublicUrl } from '../capabilities';
@@ -52,20 +52,32 @@ export class InstagramStoryAdapter {
     const base = `${host}/${API_VERSIONS.instagram}`;
     const authHeaders = { Authorization: `Bearer ${input.accessToken}` };
 
-    // Resolve IG User ID if not cached on the connection
-    let igUserId = input.igUserId?.trim() || '';
-    if (!igUserId) {
+    // Resolve authoritative IG User ID & username.
+    // On Instagram Login (`graph.instagram.com`), `/me?fields=id,username` guarantees we
+    // publish to the exact account bound to the token (matching `InstagramAdapter.ts`).
+    let igUserId = host === INSTAGRAM_API_HOSTS.instagramLogin ? '' : input.igUserId?.trim() || '';
+    let publishedUsername: string | undefined;
+
+    if (host === INSTAGRAM_API_HOSTS.instagramLogin || !igUserId) {
       try {
-        const meRes = await fetchWithRetry(`${base}/me?fields=id`, { headers: authHeaders });
-        if (!meRes.ok) {
+        const meRes = await fetchWithRetry(`${base}/me?fields=id,username`, { headers: authHeaders });
+        if (meRes.ok) {
+          const meData = (await meRes.json()) as { id?: string; username?: string };
+          if (meData.id) igUserId = meData.id;
+          if (meData.username) publishedUsername = meData.username;
+        } else if (!input.igUserId?.trim()) {
           const errText = await meRes.text().catch(() => '');
           throw new StoryAdapterError(sanitizeMetaError(errText, { destination: 'instagram_story' }));
+        } else {
+          igUserId = input.igUserId.trim();
         }
-        const meData = (await meRes.json()) as { id?: string };
-        igUserId = meData.id || '';
       } catch (err) {
         if (err instanceof StoryAdapterError) throw err;
-        throw new StoryAdapterError(sanitizeMetaError(err, { destination: 'instagram_story' }));
+        if (input.igUserId?.trim()) {
+          igUserId = input.igUserId.trim();
+        } else {
+          throw new StoryAdapterError(sanitizeMetaError(err, { destination: 'instagram_story' }));
+        }
       }
     }
 
@@ -143,28 +155,55 @@ export class InstagramStoryAdapter {
       throw new StoryAdapterError(sanitizeMetaError(err, { destination: 'instagram_story' }));
     }
 
-    // Step 4: Fetch permalink best-effort (Stories expire in 24h)
+    if (!platformMediaId) {
+      throw new StoryAdapterError({
+        code: 'MEDIA_PROCESSING_FAILED',
+        category: 'processing_failed',
+        message: 'Meta did not confirm a published Story media ID. Please check Instagram and retry.',
+        retryable: true,
+      });
+    }
+
+    // Step 4: Post-publish verification (confirms the Story exists on Meta's Graph API)
     let permalink: string | undefined;
-    if (platformMediaId) {
-      try {
-        const permRes = await fetchWithRetry(
-          `${base}/${platformMediaId}?fields=permalink`,
-          { headers: authHeaders },
-          { maxRetries: 0 }
-        );
-        if (permRes.ok) {
-          const permData = (await permRes.json()) as { permalink?: string };
-          if (permData.permalink) permalink = permData.permalink;
+    let verifiedOnPlatform = false;
+    let mediaProductType: string | undefined;
+    let verifiedTimestamp: string | undefined;
+    try {
+      const verifyRes = await fetchWithRetry(
+        `${base}/${platformMediaId}?fields=id,media_product_type,media_type,permalink,timestamp`,
+        { headers: authHeaders },
+        { maxRetries: 0 }
+      );
+      if (verifyRes.ok) {
+        const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+          id?: string;
+          media_product_type?: string;
+          media_type?: string;
+          permalink?: string;
+          timestamp?: string;
+        };
+        if (verifyData.id || verifyData.permalink) {
+          verifiedOnPlatform = true;
         }
-      } catch {
-        // Permalink is optional for Stories
+        if (verifyData.permalink) permalink = verifyData.permalink;
+        if (verifyData.media_product_type) mediaProductType = verifyData.media_product_type;
+        if (verifyData.timestamp) verifiedTimestamp = verifyData.timestamp;
       }
+    } catch {
+      // Verification fetch is best-effort (Stories expire in 24h)
+    }
+
+    if (!permalink && publishedUsername) {
+      permalink = `https://www.instagram.com/stories/${publishedUsername}/`;
     }
 
     logger.info('Instagram Story published successfully', {
       igUserId,
+      publishedUsername,
       containerId,
       platformMediaId,
+      verifiedOnPlatform,
       mediaType: input.mediaType,
     });
 
@@ -175,8 +214,15 @@ export class InstagramStoryAdapter {
       responseMetadata: {
         apiVersion: API_VERSIONS.instagram,
         host,
+        igUserId,
+        publishedUsername: publishedUsername || null,
         containerId,
         mediaType: input.mediaType,
+        mediaUrl: input.mediaUrl,
+        verifiedOnPlatform,
+        mediaProductType: mediaProductType || null,
+        publishedAt: verifiedTimestamp || new Date().toISOString(),
+        permalink: permalink || null,
       },
     };
   }

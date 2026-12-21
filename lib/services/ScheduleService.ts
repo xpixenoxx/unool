@@ -15,7 +15,8 @@ import { optimizeMediaForPlatform } from '@/lib/media/ImageOptimizer';
 import { config } from '@/lib/config/schema';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
-import type { PinterestPublishOptions } from '@/lib/platforms/adapter';
+import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
+import type { PinterestPublishOptions, VideoCoverOptions } from '@/lib/platforms/adapter';
 
 const postRepository = new SupabasePostRepository();
 const workspaceRepository = new SupabaseWorkspaceRepository();
@@ -37,6 +38,7 @@ export interface SchedulePostInput {
     mediaUrls?: Array<{ url: string; type: 'image' | 'video' }>;
     schedulingOffsetMinutes?: number;  // For cascading: offset from base time
     pinterestOptions?: PinterestPublishOptions;
+    videoCover?: VideoCoverOptions;
   }>;
   arcId?: string;            // Link post to a content arc
   arcBeat?: string;          // Narrative beat label (e.g. "Hook", "Proof")
@@ -220,6 +222,14 @@ export class ScheduleService {
           platformInput.platform === 'pinterest'
             ? sanitizePinterestOptions(platformInput.pinterestOptions)
             : undefined;
+        const videoCover =
+          platformInput.platform === 'instagram' || platformInput.platform === 'facebook'
+            ? sanitizeVideoCoverOptions(platformInput.videoCover)
+            : undefined;
+        const platformMetadata: Record<string, unknown> = {
+          ...(pinterestOptions ? { pinterest: pinterestOptions } : {}),
+          ...(videoCover ? { videoCover } : {}),
+        };
 
         return {
           platformInput,
@@ -236,7 +246,7 @@ export class ScheduleService {
             autoFirstComment: platformInput.autoFirstComment ?? null,
             status: 'scheduled' as const,
             scheduledAt: variantScheduledAt,
-            ...(pinterestOptions ? { platformMetadata: { pinterest: pinterestOptions } } : {}),
+            ...(Object.keys(platformMetadata).length > 0 ? { platformMetadata } : {}),
           },
         };
       })

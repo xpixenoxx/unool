@@ -61,6 +61,7 @@ export interface StoryPublishJobRecord {
   attemptCount: number;
   platformMediaId: string | null;
   platformPermalink: string | null;
+  responseMetadata: Record<string, unknown>;
   errorCode: string | null;
   errorMessage: string | null;
   publishedAt: string | null;
@@ -118,6 +119,10 @@ function mapJobRow(row: Record<string, any>): StoryPublishJobRecord {
     attemptCount: Number(row.attempt_count ?? 0),
     platformMediaId: row.platform_media_id ?? null,
     platformPermalink: row.platform_permalink ?? null,
+    responseMetadata:
+      row.response_metadata && typeof row.response_metadata === 'object'
+        ? (row.response_metadata as Record<string, unknown>)
+        : {},
     errorCode: row.error_code ?? null,
     errorMessage: row.error_message ?? null,
     publishedAt: row.published_at ?? null,
@@ -177,10 +182,34 @@ function mapDraftRow(
  * Pure helper computing aggregate draft status from per-destination/per-slide job outcomes.
  */
 export function computeAggregateStoryStatus(
-  jobs: Array<{ status: StoryJobStatus; destination: StoryDestination }>
+  jobs: Array<{
+    status: StoryJobStatus;
+    destination: StoryDestination;
+    storySlideId?: string;
+    updatedAt?: string;
+    createdAt?: string;
+  }>
 ): StoryDraftStatus {
   if (jobs.length === 0) return 'draft';
-  const activeJobs = jobs.filter((j) => j.status !== 'cancelled');
+
+  // Use the latest job per (storySlideId, destination) so historical attempts
+  // from edited slides or expired stories don't corrupt current status.
+  const latestMap = new Map<string, (typeof jobs)[number]>();
+  for (const job of jobs) {
+    const key = `${job.storySlideId || 'slide'}:${job.destination}`;
+    const prev = latestMap.get(key);
+    if (!prev) {
+      latestMap.set(key, job);
+      continue;
+    }
+    const prevTs = Date.parse(prev.updatedAt || prev.createdAt || '') || 0;
+    const curTs = Date.parse(job.updatedAt || job.createdAt || '') || 0;
+    if (curTs >= prevTs) {
+      latestMap.set(key, job);
+    }
+  }
+
+  const activeJobs = [...latestMap.values()].filter((j) => j.status !== 'cancelled');
   if (activeJobs.length === 0) return 'draft';
 
   const publishedCount = activeJobs.filter((j) => j.status === 'published').length;
@@ -197,13 +226,26 @@ export function computeAggregateStoryStatus(
   return 'failed';
 }
 
+const STORY_DUPLICATE_GUARD_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+
+function shortMediaFingerprint(url: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < url.length; i++) {
+    hash ^= url.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 export function buildStoryJobIdempotencyKey(params: {
   draftId: string;
   slideId: string;
   destination: StoryDestination;
   connectionId: string | null;
+  mediaFingerprint?: string;
 }): string {
-  return `story:${params.draftId}:slide:${params.slideId}:dest:${params.destination}:${params.connectionId || 'default'}`;
+  const base = `story:${params.draftId}:slide:${params.slideId}:dest:${params.destination}:${params.connectionId || 'default'}`;
+  return params.mediaFingerprint ? `${base}:m:${params.mediaFingerprint}` : base;
 }
 
 export async function listStoryDrafts(
@@ -766,28 +808,60 @@ export async function publishStoryDraft(params: {
     }
 
     for (const slide of draft.slides) {
-      const idempotencyKey = buildStoryJobIdempotencyKey({
+      const mediaUrl = slide.renderedUrl || slide.sourceMediaUrl || '';
+      const mediaMime = slide.renderedMimeType || slide.sourceMediaMimeType || '';
+      const mediaType: 'image' | 'video' =
+        mediaMime.startsWith('video/') || /\.(mp4|mov|m4v|webm)(\?|$)/i.test(mediaUrl)
+          ? 'video'
+          : 'image';
+
+      const baseIdempotencyKey = buildStoryJobIdempotencyKey({
         draftId: draft.id,
         slideId: slide.id,
         destination: dest.destination,
         connectionId,
       });
 
-      // Check existing job to avoid duplicate publishing on retry
+      // Check existing job to avoid accidental double-click/retry duplicates,
+      // while allowing intentional re-publishes when media changed or >15m elapsed.
       const { data: existingJob } = await supabaseAdmin
         .from('story_publish_jobs')
         .select('*')
-        .eq('idempotency_key', idempotencyKey)
+        .eq('idempotency_key', baseIdempotencyKey)
         .maybeSingle();
 
-      if (existingJob?.status === 'published') {
-        logger.info('Skipping already-published Story job (idempotent)', {
+      const existingMeta =
+        existingJob?.response_metadata && typeof existingJob.response_metadata === 'object'
+          ? (existingJob.response_metadata as Record<string, unknown>)
+          : {};
+      const existingPublishedMs = existingJob?.published_at
+        ? Date.parse(String(existingJob.published_at))
+        : 0;
+      const isRecentSameMediaPublish =
+        existingJob?.status === 'published' &&
+        existingMeta.mediaUrl === mediaUrl &&
+        existingPublishedMs > 0 &&
+        Date.now() - existingPublishedMs < STORY_DUPLICATE_GUARD_WINDOW_MS;
+
+      if (isRecentSameMediaPublish) {
+        logger.info('Skipping duplicate Story publish within 15m window (idempotent)', {
           draftId: draft.id,
           slideId: slide.id,
           destination: dest.destination,
         });
         continue;
       }
+
+      const idempotencyKey =
+        existingJob?.status === 'published'
+          ? buildStoryJobIdempotencyKey({
+              draftId: draft.id,
+              slideId: slide.id,
+              destination: dest.destination,
+              connectionId,
+              mediaFingerprint: `${shortMediaFingerprint(mediaUrl)}-${Date.now().toString(36)}`,
+            })
+          : baseIdempotencyKey;
 
       const baseJobRow = {
         workspace_id: params.workspaceId,
@@ -815,13 +889,6 @@ export async function publishStoryDraft(params: {
         );
         continue;
       }
-
-      const mediaUrl = slide.renderedUrl || slide.sourceMediaUrl || '';
-      const mediaMime = slide.renderedMimeType || slide.sourceMediaMimeType || '';
-      const mediaType: 'image' | 'video' =
-        mediaMime.startsWith('video/') || /\.(mp4|mov|m4v|webm)(\?|$)/i.test(mediaUrl)
-          ? 'video'
-          : 'image';
 
       await supabaseAdmin.from('story_publish_jobs').upsert(
         {

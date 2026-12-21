@@ -15,6 +15,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { normalizePlanId, type PlanId } from '@/lib/billing/plans';
 import { getPlanContext } from '@/lib/middleware/plan-enforcement-middleware';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
+import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 
 const platformRepository = new SupabasePlatformRepository();
 const postRepository = new SupabasePostRepository();
@@ -152,6 +153,11 @@ export class PublishService {
         ? sanitizePinterestOptions((variant.platformMetadata as Record<string, unknown> | null)?.pinterest)
         : undefined;
 
+    const videoCover =
+      input.platform === 'instagram' || input.platform === 'facebook'
+        ? sanitizeVideoCoverOptions((variant.platformMetadata as Record<string, unknown> | null)?.videoCover)
+        : undefined;
+
     const publishInput: PublishInput = {
       content: variant.adaptedContent,
       mediaUrls,
@@ -161,6 +167,7 @@ export class PublishService {
       platformUserId: connection.platformUserId || undefined,
       username: connection.username || undefined,
       ...(pinterestOptions ? { pinterestOptions } : {}),
+      ...(videoCover ? { videoCover } : {}),
     };
 
     logger.info('PublishService: prepared publish input', {

@@ -8,6 +8,7 @@ import type { ScheduleStrategy } from '@/lib/repositories/interfaces/IPostReposi
 import { PlatformType, PLATFORM_SPECS } from '@/lib/ai/PostAdapter';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
+import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 
 const profileRepository = new SupabaseProfileRepository();
 
@@ -199,6 +200,10 @@ export async function POST(request: NextRequest) {
                 pf.platform === 'pinterest'
                   ? sanitizePinterestOptions(pf.pinterestOptions ?? p.pinterestOptions)
                   : undefined,
+              videoCover:
+                pf.platform === 'instagram' || pf.platform === 'facebook'
+                  ? sanitizeVideoCoverOptions(pf.videoCover ?? p.videoCover)
+                  : undefined,
             };
           }),
           arcBeat: p.arcBeat ?? '',
@@ -278,6 +283,10 @@ export async function POST(request: NextRequest) {
           pinterestOptions:
             p.platform === 'pinterest'
               ? sanitizePinterestOptions(p.pinterestOptions ?? singlePost.pinterestOptions)
+              : undefined,
+          videoCover:
+            p.platform === 'instagram' || p.platform === 'facebook'
+              ? sanitizeVideoCoverOptions(p.videoCover ?? singlePost.videoCover)
               : undefined,
         };
       }),

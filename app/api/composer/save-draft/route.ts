@@ -6,6 +6,7 @@ import { PostAdapter, PlatformType } from '@/lib/ai/PostAdapter';
 import { optimizeMediaForPlatform } from '@/lib/media/ImageOptimizer';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { logger } from '@/lib/logger';
+import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -29,7 +30,9 @@ export async function POST(request: NextRequest) {
       mediaItems = [],
       selectedPlatforms = [],
       selectedTargets = [],
+      videoCover,
     } = body;
+    const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
 
     const trimmedContent = typeof content === 'string' ? content.trim() : '';
 
@@ -74,6 +77,13 @@ export async function POST(request: NextRequest) {
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, d.platform as PlatformType);
 
           if (targetVariant) {
+            const draftVideoCover =
+              d.platform === 'instagram' || d.platform === 'facebook'
+                ? sanitizeVideoCoverOptions(d.videoCover) ?? sanitizedVideoCover
+                : undefined;
+            const mergedMetadata = draftVideoCover
+              ? { ...(targetVariant.platformMetadata || {}), videoCover: draftVideoCover }
+              : undefined;
             await postRepository.updateVariant(targetVariant.id, {
               status: 'draft',
               platformConnectionId: d.platformConnectionId ?? targetVariant.platformConnectionId ?? null,
@@ -82,8 +92,13 @@ export async function POST(request: NextRequest) {
               hashtagStrategy: d.hashtags || targetVariant.hashtagStrategy,
               firstCommentHint: d.firstCommentHint || targetVariant.firstCommentHint,
               mediaUrls: platformMedia.length > 0 ? platformMedia : targetVariant.mediaUrls,
+              ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
             });
           } else {
+            const draftVideoCover =
+              d.platform === 'instagram' || d.platform === 'facebook'
+                ? sanitizeVideoCoverOptions(d.videoCover) ?? sanitizedVideoCover
+                : undefined;
             await postRepository.createVariant({
               postId: activePostId,
               platform: d.platform,
@@ -94,6 +109,7 @@ export async function POST(request: NextRequest) {
               firstCommentHint: d.firstCommentHint || undefined,
               mediaUrls: platformMedia,
               status: 'draft',
+              ...(draftVideoCover ? { platformMetadata: { videoCover: draftVideoCover } } : {}),
             });
           }
         }
@@ -169,6 +185,10 @@ export async function POST(request: NextRequest) {
         for (const d of drafts) {
           if (!d.platform) continue;
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, d.platform as PlatformType);
+          const draftVideoCover =
+            d.platform === 'instagram' || d.platform === 'facebook'
+              ? sanitizeVideoCoverOptions(d.videoCover) ?? sanitizedVideoCover
+              : undefined;
           await postRepository.createVariant({
             postId: activePostId,
             platform: d.platform,
@@ -179,12 +199,17 @@ export async function POST(request: NextRequest) {
             firstCommentHint: d.firstCommentHint || undefined,
             mediaUrls: platformMedia,
             status: 'draft',
+            ...(draftVideoCover ? { platformMetadata: { videoCover: draftVideoCover } } : {}),
           });
         }
       } else if (Array.isArray(selectedTargets) && selectedTargets.length > 0) {
         for (const t of selectedTargets) {
           if (!t?.platform) continue;
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, t.platform as PlatformType);
+          const targetVideoCover =
+            t.platform === 'instagram' || t.platform === 'facebook'
+              ? sanitizedVideoCover
+              : undefined;
           await postRepository.createVariant({
             postId: activePostId,
             platform: t.platform,
@@ -194,11 +219,14 @@ export async function POST(request: NextRequest) {
             hashtagStrategy: [],
             mediaUrls: platformMedia,
             status: 'draft',
+            ...(targetVideoCover ? { platformMetadata: { videoCover: targetVideoCover } } : {}),
           });
         }
       } else if (Array.isArray(selectedPlatforms) && selectedPlatforms.length > 0) {
         for (const p of selectedPlatforms) {
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, p as PlatformType);
+          const platVideoCover =
+            p === 'instagram' || p === 'facebook' ? sanitizedVideoCover : undefined;
           await postRepository.createVariant({
             postId: activePostId,
             platform: p,
@@ -207,6 +235,7 @@ export async function POST(request: NextRequest) {
             hashtagStrategy: [],
             mediaUrls: platformMedia,
             status: 'draft',
+            ...(platVideoCover ? { platformMetadata: { videoCover: platVideoCover } } : {}),
           });
         }
       }
