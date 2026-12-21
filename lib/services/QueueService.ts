@@ -36,6 +36,8 @@ export interface InstagramOutboundJobParams {
   // Trigger surface, debounce & campaign metadata
   triggerSurface?: string;
   attachmentType?: string;
+  storyId?: string;
+  storyUrl?: string;
   debounced?: boolean;
   campaignId?: string;
   enrollmentId?: string;

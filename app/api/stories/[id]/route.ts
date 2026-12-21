@@ -8,6 +8,7 @@ import { queueService } from '@/lib/services/QueueService';
 import {
   SelectedDestinationSchema,
   StoryBrandStyleSchema,
+  StoryEngagementConfigSchema,
   StorySlideSchema,
   sanitizeStoryText,
 } from '@/lib/stories/schemas';
@@ -19,6 +20,7 @@ const UpdateStorySchema = z.object({
   title: z.string().min(1).max(160).optional(),
   selectedDestinations: z.array(SelectedDestinationSchema).max(10).optional(),
   brandStyle: StoryBrandStyleSchema.optional(),
+  engagementConfig: StoryEngagementConfigSchema.optional(),
   isTemplate: z.boolean().optional(),
   templateName: z.string().max(120).optional().nullable(),
   slides: z.array(StorySlideSchema).min(1).max(15).optional(),
@@ -91,6 +93,7 @@ export async function PATCH(
       title: parsed.data.title ? sanitizeStoryText(parsed.data.title, 160) : undefined,
       selectedDestinations: parsed.data.selectedDestinations,
       brandStyle: parsed.data.brandStyle,
+      engagementConfig: parsed.data.engagementConfig,
       isTemplate: parsed.data.isTemplate,
       templateName:
         parsed.data.templateName !== undefined

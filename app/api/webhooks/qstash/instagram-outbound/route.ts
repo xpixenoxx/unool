@@ -20,6 +20,10 @@ import {
 import { drainDmBurstBufferIfLatest } from '@/lib/services/automation/dmDebouncer';
 import { loadAdaptiveAiContext, recordAiReplyFeedback } from '@/lib/services/automation/voiceContextLoader';
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
+import {
+  classifyStoryEmojiReaction,
+  processStoryReplyInbound,
+} from '@/lib/stories/storyEngagement';
 
 export const maxDuration = 60;
 
@@ -655,10 +659,16 @@ async function handleJob(params: InstagramOutboundJobParams) {
         senderUsername: params.senderUsername,
         text: effectiveDmText,
         timestamp: new Date().toISOString(),
+        ...(params.storyId ? { storyId: params.storyId } : {}),
+        ...(params.storyUrl ? { storyUrl: params.storyUrl } : {}),
       };
 
+      const isStoryEmojiReaction =
+        params.triggerSurface === 'story_reply' &&
+        classifyStoryEmojiReaction(effectiveDmText).isEmojiOnly;
+
       // ── Follow-to-Unlock Gate Enforcement ──────────────────────────────────
-      if (cfg?.require_follow_for_dm) {
+      if (cfg?.require_follow_for_dm && !isStoryEmojiReaction) {
         const eligibility = await checkFollowGateDmEligibility(workspaceId, connection.user_id);
         if (!eligibility.allowed) {
           const skipReason = eligibility.reason || 'Follow gate paused by automation policy/quota';
@@ -734,7 +744,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      if (cfg?.dm_auto_reply_enabled === false) {
+      if (cfg?.dm_auto_reply_enabled === false && !isStoryEmojiReaction) {
         const pausedReason = 'DM auto-reply disabled — queued for human review';
         await flagDmForDeadLetter(workspaceId, params, pausedReason);
         await supabaseAdmin
@@ -778,6 +788,52 @@ async function handleJob(params: InstagramOutboundJobParams) {
       let adaptiveDmCtx: { combinedPromptBlock: string; allowedFactsText: string } | null = null;
       if (cfg?.adaptive_voice_enabled) {
         adaptiveDmCtx = await loadAdaptiveAiContext(workspaceId, 'dm');
+      }
+
+      // ── Story Reactions & Context-Aware Story Reply AI ─────────────────────
+      if (params.triggerSurface === 'story_reply') {
+        let adaptiveStoryCtx: string | undefined;
+        if (cfg?.adaptive_voice_enabled && !isStoryEmojiReaction) {
+          const ctx = await loadAdaptiveAiContext(workspaceId, 'dm');
+          adaptiveStoryCtx = ctx.combinedPromptBlock || undefined;
+        }
+
+        const storyRes = await processStoryReplyInbound({
+          supabaseClient: supabaseAdmin,
+          workspaceId,
+          igUserId: connection.platform_user_id,
+          accessToken,
+          automation,
+          dmEvent: dmEventObj,
+          groqApiKey: config.GROQ_API_KEY || process.env.GROQ_API_KEY || '',
+          brandUsername: connection.username || undefined,
+          brandPersona: cfg?.brand_persona || undefined,
+          customInstructions: cfg?.custom_instructions || undefined,
+          creatorVoiceContext: adaptiveStoryCtx,
+          onReplySent: async () => {
+            await velocityThrottle.recordReply(`dm:${workspaceId}`);
+          },
+        });
+
+        if (storyRes.retryable) {
+          throw new Error(storyRes.error || 'Story reply send failed — retrying via QStash');
+        }
+
+        await markJobSent(workspaceId, jobType, targetId);
+        logger.info('QStash outbound worker: Story reply processed', {
+          messageId,
+          storyId: params.storyId,
+          outcome: storyRes.outcome,
+          reactionMode: storyRes.reactionMode,
+        });
+        return NextResponse.json(
+          {
+            success: storyRes.outcome !== 'reaction_failed' && storyRes.outcome !== 'story_reply_send_failed',
+            outcome: storyRes.outcome,
+            reactionMode: storyRes.reactionMode,
+          },
+          { status: 200 }
+        );
       }
 
       const classified = await automation.classifyAndReplyDM(

@@ -18,11 +18,13 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  createDefaultStoryEngagementConfig,
   createEmptyStorySlide,
   type AiDesignVariation,
   type SelectedDestination,
   type StoryDestination,
   type StoryDraftStatus,
+  type StoryEngagementConfig,
   type StoryJobStatus,
   type StoryLayer,
   type StoryMediaAsset,
@@ -35,6 +37,7 @@ import type { StoryDraftRecord } from '@/lib/stories/storyService';
 import { StoryCanvas } from './StoryCanvas';
 import { StorySlideStrip } from './StorySlideStrip';
 import { StoryDestinationPanel, type StoryMetaAccount } from './StoryDestinationPanel';
+import { StoryReactionPanel } from './StoryReactionPanel';
 import { StoryInspector } from './StoryInspector';
 
 interface StoryStudioClientProps {
@@ -63,6 +66,9 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [title, setTitle] = useState('Untitled Story');
   const [selectedDestinations, setSelectedDestinations] = useState<SelectedDestination[]>([]);
+  const [engagementConfig, setEngagementConfig] = useState<StoryEngagementConfig>(
+    createDefaultStoryEngagementConfig
+  );
   const [accounts, setAccounts] = useState<StoryMetaAccount[]>([]);
   const [mediaLibrary, setMediaLibrary] = useState<StoryMediaAsset[]>([]);
   const [validationResults, setValidationResults] = useState<DestinationValidationResult[]>([]);
@@ -125,6 +131,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
     setActiveDraft(d);
     setTitle(d.title);
     setSelectedDestinations(d.selectedDestinations || []);
+    setEngagementConfig(d.engagementConfig || createDefaultStoryEngagementConfig());
     const nextSlides = d.slides && d.slides.length > 0 ? d.slides : [createEmptyStorySlide(0)];
     setSlides(nextSlides);
     setActiveSlideId(nextSlides[0].id);
@@ -189,7 +196,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ title, selectedDestinations, slides }),
+            body: JSON.stringify({ title, selectedDestinations, engagementConfig, slides }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data?.error || 'Could not create draft');
@@ -204,7 +211,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ title, selectedDestinations, slides }),
+            body: JSON.stringify({ title, selectedDestinations, engagementConfig, slides }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data?.error || 'Could not save draft');
@@ -220,7 +227,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
         setSaving(false);
       }
     },
-    [activeDraft, title, selectedDestinations, slides]
+    [activeDraft, title, selectedDestinations, engagementConfig, slides]
   );
 
   // Local crash recovery + debounced server autosave
@@ -242,7 +249,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
       if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, slides, selectedDestinations]);
+  }, [title, slides, selectedDestinations, engagementConfig]);
 
   const handleUploadFile = async (
     file: File,
@@ -754,6 +761,14 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
             onValidate={handleValidate}
             onPublishValidOnly={(dest) => handlePublish([dest])}
             onOpenManualKit={() => setShowManualKit(true)}
+          />
+
+          <StoryReactionPanel
+            config={engagementConfig}
+            onChange={setEngagementConfig}
+            hasInstagramDestination={selectedDestinations.some(
+              (d) => d.destination === 'instagram_story'
+            )}
           />
 
           {/* Per-destination / per-slide job outcome tracker */}

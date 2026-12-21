@@ -6,11 +6,14 @@ import { deleteFromR2 } from '@/lib/storage/r2';
 import { refreshPlatformConnectionToken } from '@/lib/services/automation/tokenRefresh';
 import {
   STORY_LAYER_SCHEMA_VERSION,
+  StoryEngagementConfigSchema,
+  createDefaultStoryEngagementConfig,
   createEmptyStorySlide,
   validateLayerDocument,
   type SelectedDestination,
   type StoryDestination,
   type StoryDraftStatus,
+  type StoryEngagementConfig,
   type StoryJobStatus,
   type StorySlide,
 } from './schemas';
@@ -33,6 +36,7 @@ export interface StoryDraftRecord {
   status: StoryDraftStatus;
   selectedDestinations: SelectedDestination[];
   brandStyle: Record<string, unknown>;
+  engagementConfig: StoryEngagementConfig;
   sourcePostId: string | null;
   scheduledAt: string | null;
   qstashMessageId: string | null;
@@ -122,11 +126,29 @@ function mapJobRow(row: Record<string, any>): StoryPublishJobRecord {
   };
 }
 
+function parseEngagementConfig(raw: unknown): StoryEngagementConfig {
+  const parsed = StoryEngagementConfigSchema.safeParse(raw);
+  return parsed.success ? parsed.data : createDefaultStoryEngagementConfig();
+}
+
+function isMissingEngagementConfigColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === '42703') return true;
+  const msg = String(error.message || '').toLowerCase();
+  return msg.includes('engagement_config') && (msg.includes('does not exist') || msg.includes('schema cache'));
+}
+
 function mapDraftRow(
   row: Record<string, any>,
   slides: StorySlide[] = [],
   publishJobs: StoryPublishJobRecord[] = []
 ): StoryDraftRecord {
+  const brandStyle = (row.brand_style as Record<string, unknown>) || {};
+  const rawEngagement =
+    row.engagement_config && typeof row.engagement_config === 'object' && Object.keys(row.engagement_config).length > 0
+      ? row.engagement_config
+      : brandStyle.engagementConfig;
+
   return {
     id: String(row.id),
     workspaceId: String(row.workspace_id),
@@ -137,7 +159,8 @@ function mapDraftRow(
     selectedDestinations: Array.isArray(row.selected_destinations)
       ? (row.selected_destinations as SelectedDestination[])
       : [],
-    brandStyle: (row.brand_style as Record<string, unknown>) || {},
+    brandStyle,
+    engagementConfig: parseEngagementConfig(rawEngagement),
     sourcePostId: row.source_post_id ?? null,
     scheduledAt: row.scheduled_at ?? null,
     qstashMessageId: row.qstash_message_id ?? null,
@@ -280,6 +303,7 @@ export async function createStoryDraft(params: {
   title?: string;
   selectedDestinations?: SelectedDestination[];
   brandStyle?: Record<string, unknown>;
+  engagementConfig?: StoryEngagementConfig;
   sourcePostId?: string | null;
   slides?: StorySlide[];
   isTemplate?: boolean;
@@ -293,22 +317,41 @@ export async function createStoryDraft(params: {
     .limit(1)
     .maybeSingle();
 
-  const { data: draft, error } = await supabaseAdmin
+  const normalizedEngagement = parseEngagementConfig(params.engagementConfig);
+  const baseInsertPayload = {
+    workspace_id: params.workspaceId,
+    profile_id: profile?.id ?? null,
+    created_by: params.userId,
+    title: (params.title || 'Untitled Story').slice(0, 160),
+    status: 'draft',
+    selected_destinations: params.selectedDestinations || [],
+    brand_style: params.brandStyle || {},
+    source_post_id: params.sourcePostId || null,
+    is_template: Boolean(params.isTemplate),
+    template_name: params.templateName || null,
+  };
+
+  let { data: draft, error } = await supabaseAdmin
     .from('story_drafts')
-    .insert({
-      workspace_id: params.workspaceId,
-      profile_id: profile?.id ?? null,
-      created_by: params.userId,
-      title: (params.title || 'Untitled Story').slice(0, 160),
-      status: 'draft',
-      selected_destinations: params.selectedDestinations || [],
-      brand_style: params.brandStyle || {},
-      source_post_id: params.sourcePostId || null,
-      is_template: Boolean(params.isTemplate),
-      template_name: params.templateName || null,
-    })
+    .insert({ ...baseInsertPayload, engagement_config: normalizedEngagement })
     .select('*')
     .single();
+
+  if (error && isMissingEngagementConfigColumnError(error)) {
+    const fallbackRes = await supabaseAdmin
+      .from('story_drafts')
+      .insert({
+        ...baseInsertPayload,
+        brand_style: {
+          ...(params.brandStyle || {}),
+          engagementConfig: normalizedEngagement,
+        },
+      })
+      .select('*')
+      .single();
+    draft = fallbackRes.data;
+    error = fallbackRes.error;
+  }
 
   if (error || !draft) {
     throw new Error(`Failed to create story draft: ${error?.message || 'unknown'}`);
@@ -364,6 +407,7 @@ export async function updateStoryDraft(params: {
   title?: string;
   selectedDestinations?: SelectedDestination[];
   brandStyle?: Record<string, unknown>;
+  engagementConfig?: StoryEngagementConfig;
   isTemplate?: boolean;
   templateName?: string | null;
   slides?: StorySlide[];
@@ -375,14 +419,33 @@ export async function updateStoryDraft(params: {
   if (typeof params.title === 'string') updates.title = params.title.slice(0, 160);
   if (Array.isArray(params.selectedDestinations)) updates.selected_destinations = params.selectedDestinations;
   if (params.brandStyle && typeof params.brandStyle === 'object') updates.brand_style = params.brandStyle;
+  if (params.engagementConfig) {
+    updates.engagement_config = parseEngagementConfig(params.engagementConfig);
+  }
   if (typeof params.isTemplate === 'boolean') updates.is_template = params.isTemplate;
   if (params.templateName !== undefined) updates.template_name = params.templateName;
 
-  const { error: updErr } = await supabaseAdmin
+  let { error: updErr } = await supabaseAdmin
     .from('story_drafts')
     .update(updates)
     .eq('id', params.draftId)
     .eq('workspace_id', params.workspaceId);
+
+  if (updErr && params.engagementConfig && isMissingEngagementConfigColumnError(updErr)) {
+    const fallbackUpdates: Record<string, unknown> = { ...updates };
+    delete fallbackUpdates.engagement_config;
+    fallbackUpdates.brand_style = {
+      ...(existing.brandStyle || {}),
+      ...(params.brandStyle && typeof params.brandStyle === 'object' ? params.brandStyle : {}),
+      engagementConfig: parseEngagementConfig(params.engagementConfig),
+    };
+    const retryRes = await supabaseAdmin
+      .from('story_drafts')
+      .update(fallbackUpdates)
+      .eq('id', params.draftId)
+      .eq('workspace_id', params.workspaceId);
+    updErr = retryRes.error;
+  }
 
   if (updErr) throw new Error(`Failed to update story draft: ${updErr.message}`);
 

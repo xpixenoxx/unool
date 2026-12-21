@@ -27,6 +27,10 @@ import { handleFollowWebhookEvent } from '@/lib/follow-gate/service';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { resolveInstagramConnection } from '@/lib/platforms/instagram/identityResolver';
 import { queueService } from '@/lib/services/QueueService';
+import {
+  classifyStoryEmojiReaction,
+  processStoryReplyInbound,
+} from '@/lib/stories/storyEngagement';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import {
   formatFollowGatePublicAsk,
@@ -1144,6 +1148,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const attachmentType = typeof firstAttachment?.type === 'string' ? firstAttachment.type : undefined;
   const attachmentUrl = typeof firstAttachment?.payload?.url === 'string' ? firstAttachment.payload.url : undefined;
   const replyToStory = (message as any)?.reply_to?.story as Record<string, unknown> | undefined;
+  const storyId = typeof replyToStory?.id === 'string' ? replyToStory.id : undefined;
+  const storyUrl = typeof replyToStory?.url === 'string' ? replyToStory.url : undefined;
   const adId = typeof referral?.ad_id === 'string' ? referral.ad_id : undefined;
 
   let triggerSurface: CampaignTriggerSurface = 'dm_keyword';
@@ -1175,7 +1181,12 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     senderUsername: (sender as any).username,
     text: resolvedText,
     timestamp: (messaging.timestamp as string) || new Date().toISOString(),
+    ...(storyId ? { storyId } : {}),
+    ...(storyUrl ? { storyUrl } : {}),
   };
+
+  const isStoryEmojiReaction =
+    triggerSurface === 'story_reply' && classifyStoryEmojiReaction(dmEvent.text).isEmojiOnly;
 
   const hasAudioAttachment = attachmentType === 'audio' && Boolean(attachmentUrl);
   const hasImageAttachment = attachmentType === 'image';
@@ -1228,7 +1239,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   // When require_follow_for_dm is enabled, every inbound DM must be intercepted
   // to check follow status — even if DM auto-reply is disabled. This ensures the
   // "please follow" prompt is always sent, independent of the AI reply setting.
-  if (automationConfig.enabled && automationConfig.requireFollowForDm) {
+  if (automationConfig.enabled && automationConfig.requireFollowForDm && !isStoryEmojiReaction) {
     const eligibility = await checkFollowGateDmEligibility(connection.workspace_id, connection.user_id);
     if (!eligibility.allowed) {
       logger.info('DM follow-gate skipped due to policy/quota', {
@@ -1355,7 +1366,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     }
   }
 
-  if (!automationConfig.enabled || !automationConfig.dmAutoReplyEnabled || !groqApiKey) {
+  const allowStoryReactionWithoutDmAutoReply =
+    triggerSurface === 'story_reply' && automationConfig.enabled && isStoryEmojiReaction;
+
+  if (
+    !allowStoryReactionWithoutDmAutoReply &&
+    (!automationConfig.enabled || !automationConfig.dmAutoReplyEnabled || !groqApiKey)
+  ) {
     // Record the DM for human review without attempting to auto-reply.
     logger.debug('DM auto-reply disabled — recording for inbox only', {
       workspaceId: connection.workspace_id,
@@ -1799,6 +1816,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         dmText: dmEvent.text,
         triggerSurface,
         attachmentType,
+        storyId: dmEvent.storyId,
+        storyUrl: dmEvent.storyUrl,
         debounced: isDebounced || undefined,
         delaySeconds: isDebounced ? debounceSec : undefined,
       });
@@ -1856,6 +1875,9 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         senderId: dmEvent.senderId,
         senderUsername: dmEvent.senderUsername,
         dmText: dmEvent.text,
+        triggerSurface,
+        storyId: dmEvent.storyId,
+        storyUrl: dmEvent.storyUrl,
         delaySeconds,
       });
     }
@@ -1877,7 +1899,41 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     return;
   }
 
-  const automation = new InstagramCommentAutomation(groqApiKey);
+  const automation = new InstagramCommentAutomation(groqApiKey || '');
+
+  // ── Story Reactions & Context-Aware Story Reply AI (distinct from generic DM funnel) ──
+  if (triggerSurface === 'story_reply') {
+    let adaptiveStoryCtx: string | undefined;
+    if (automationConfig.adaptiveVoiceEnabled && !isStoryEmojiReaction) {
+      const ctx = await loadAdaptiveAiContext(connection.workspace_id, 'dm');
+      adaptiveStoryCtx = ctx.combinedPromptBlock || undefined;
+    }
+
+    const storyRes = await processStoryReplyInbound({
+      supabaseClient: supabaseAdmin,
+      workspaceId: connection.workspace_id,
+      igUserId,
+      accessToken,
+      automation,
+      dmEvent,
+      groqApiKey: groqApiKey || '',
+      brandUsername: connection.username || undefined,
+      brandPersona: automationConfig.brandPersona,
+      customInstructions: automationConfig.customInstructions,
+      creatorVoiceContext: adaptiveStoryCtx,
+      onReplySent: async () => {
+        await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
+      },
+    });
+
+    logger.info('Instagram Story reply processed (sync path)', {
+      messageId: dmEvent.messageId,
+      storyId: dmEvent.storyId,
+      outcome: storyRes.outcome,
+      reactionMode: storyRes.reactionMode,
+    });
+    return;
+  }
 
   // ── Multi-Turn Conversation Memory Engine (10 to 15 turns) ──────────
   // Fetch chronological conversation history for this sender in this workspace

@@ -5,6 +5,7 @@ import { requireWorkspaceRole } from '@/lib/auth/workspaceAccess';
 import {
   SelectedDestinationSchema,
   StoryBrandStyleSchema,
+  StoryEngagementConfigSchema,
   StorySlideSchema,
   sanitizeStoryText,
 } from '@/lib/stories/schemas';
@@ -17,6 +18,7 @@ const CreateStoryBodySchema = z.object({
   title: z.string().max(160).optional(),
   selectedDestinations: z.array(SelectedDestinationSchema).max(10).optional(),
   brandStyle: StoryBrandStyleSchema.optional(),
+  engagementConfig: StoryEngagementConfigSchema.optional(),
   slides: z.array(StorySlideSchema).max(15).optional(),
   isTemplate: z.boolean().optional(),
   templateName: z.string().max(120).optional().nullable(),
@@ -60,6 +62,7 @@ export const POST = withAuth(async (req: NextRequest, { userId, workspaceId }) =
     title: parsed.data.title ? sanitizeStoryText(parsed.data.title, 160) : 'Untitled Story',
     selectedDestinations: parsed.data.selectedDestinations,
     brandStyle: parsed.data.brandStyle,
+    engagementConfig: parsed.data.engagementConfig,
     slides: parsed.data.slides,
     isTemplate: parsed.data.isTemplate,
     templateName: parsed.data.templateName

@@ -371,6 +371,40 @@ export const StoryBrandStyleSchema = z.object({
 
 export type StoryBrandStyle = z.infer<typeof StoryBrandStyleSchema>;
 
+export const STORY_REACTION_PRESETS = ['❤️', '🔥', '🙌', '😍', '👏', '✨', '🫶', '💯'] as const;
+
+export const StoryEngagementConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  positiveReactionEmoji: z.string().trim().min(1).max(16).default('❤️'),
+  customReactions: z.array(z.string().trim().min(1).max(16)).max(12).default([]),
+  flagNegativeReactions: z.boolean().default(true),
+  autoReplyStoryMessages: z.boolean().default(true),
+  flagNegativeMessages: z.boolean().default(true),
+  storyContextSummary: z
+    .string()
+    .max(500)
+    .transform((v) => sanitizeStoryText(v, 500))
+    .optional(),
+  replyToneNote: z
+    .string()
+    .max(240)
+    .transform((v) => sanitizeStoryText(v, 240))
+    .optional(),
+});
+
+export type StoryEngagementConfig = z.infer<typeof StoryEngagementConfigSchema>;
+
+export function createDefaultStoryEngagementConfig(): StoryEngagementConfig {
+  return {
+    enabled: true,
+    positiveReactionEmoji: '❤️',
+    customReactions: [],
+    flagNegativeReactions: true,
+    autoReplyStoryMessages: true,
+    flagNegativeMessages: true,
+  };
+}
+
 export const StorySlideSchema = z.object({
   id: z.string().min(1).max(80),
   storyDraftId: z.string().uuid().optional(),
@@ -405,6 +439,7 @@ export const StoryDraftPayloadSchema = z.object({
   title: z.string().min(1).max(160).transform((v) => sanitizeStoryText(v, 160)),
   selectedDestinations: z.array(SelectedDestinationSchema).max(10).default([]),
   brandStyle: StoryBrandStyleSchema.default({}),
+  engagementConfig: StoryEngagementConfigSchema.optional(),
   isTemplate: z.boolean().optional(),
   templateName: z.string().max(120).optional().nullable(),
   slides: z.array(StorySlideSchema).min(1).max(STORY_MAX_SLIDES_PER_DRAFT),

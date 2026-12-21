@@ -94,6 +94,8 @@ export interface DmEvent {
   text: string;
   timestamp: string;
   threadId?: string;
+  storyId?: string;
+  storyUrl?: string;
 }
 
 export interface AutomationConfig {
@@ -1624,6 +1626,121 @@ Return ONLY valid JSON:
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Sends a reaction to an inbound Instagram message (e.g. a Story reaction).
+   *
+   * Meta API gating:
+   * - Heart emojis (`❤️`, `❤`, `♥️`, `♥`, `love`) use the officially documented
+   *   native `sender_action: "react"` with `payload.reaction = "love"`.
+   * - Custom non-heart UTF-8 emojis are NOT guaranteed across all Instagram Login
+   *   API versions, so native `sender_action: "react"` is gated behind
+   *   `ENABLE_IG_CUSTOM_NATIVE_EMOJI_REACT === 'true'` (default false). When disabled
+   *   or rejected by Meta, delivers the creator's exact emoji as an emoji-only DM
+   *   reply on the thread and reports `mode: 'emoji_dm_reply'` honestly.
+   */
+  async sendMessageReaction(
+    accessToken: string,
+    igUserId: string,
+    recipientIgScopedId: string,
+    messageId: string,
+    emoji: string,
+    options?: { allowCustomNativeReaction?: boolean }
+  ): Promise<{
+    ok: boolean;
+    mode: 'native_reaction' | 'emoji_dm_reply';
+    reactionSent: string;
+    messageId?: string;
+    error?: string;
+  }> {
+    const cleaned = (emoji || '❤️').trim();
+    const isHeart = ['❤️', '❤', '♥️', '♥', 'love'].includes(cleaned.toLowerCase());
+    if (!accessToken || !recipientIgScopedId) {
+      return {
+        ok: false,
+        mode: isHeart ? 'native_reaction' : 'emoji_dm_reply',
+        reactionSent: cleaned,
+        error: 'Missing accessToken or recipientIgScopedId',
+      };
+    }
+
+    const apiHost = resolveInstagramApiHost(accessToken);
+    const apiVersion = API_VERSIONS.instagram;
+    const allowCustomNative =
+      options?.allowCustomNativeReaction ?? process.env.ENABLE_IG_CUSTOM_NATIVE_EMOJI_REACT === 'true';
+
+    if (messageId && (isHeart || allowCustomNative)) {
+      const reactionPayload = isHeart ? 'love' : cleaned;
+      try {
+        const res = await fetch(`${apiHost}/${apiVersion}/${igUserId || 'me'}/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recipient: { id: recipientIgScopedId },
+            sender_action: 'react',
+            payload: {
+              message_id: messageId,
+              reaction: reactionPayload,
+            },
+            access_token: accessToken,
+          }),
+        });
+
+        if (res.ok) {
+          return {
+            ok: true,
+            mode: 'native_reaction',
+            reactionSent: isHeart ? '❤️' : cleaned,
+          };
+        }
+
+        const errText = await res.text().catch(() => '');
+        logger.warn('Instagram native sender_action react rejected', {
+          status: res.status,
+          isHeart,
+          error: errText.slice(0, 200),
+        });
+
+        if (isHeart) {
+          return {
+            ok: false,
+            mode: 'native_reaction',
+            reactionSent: '❤️',
+            error: `Meta API rejected native love reaction (${res.status}): ${errText.slice(0, 200)}`,
+          };
+        }
+        // For non-heart custom emojis, fall through to emoji_dm_reply honestly.
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        logger.warn('Instagram native sender_action react failed', { isHeart, error: msg });
+        if (isHeart) {
+          return {
+            ok: false,
+            mode: 'native_reaction',
+            reactionSent: '❤️',
+            error: msg,
+          };
+        }
+      }
+    }
+
+    const dmSent = await this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, cleaned);
+    if (dmSent) {
+      return {
+        ok: true,
+        mode: 'emoji_dm_reply',
+        reactionSent: cleaned,
+        messageId: dmSent.messageId,
+      };
+    }
+
+    return {
+      ok: false,
+      mode: 'emoji_dm_reply',
+      reactionSent: cleaned,
+      error: 'Failed to send emoji reply via Meta Messaging API',
+    };
   }
 
   /**
