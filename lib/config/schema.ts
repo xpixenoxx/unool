@@ -69,6 +69,8 @@ const configSchema = z.object({
   INSTAGRAM_CLIENT_ID: z.string().optional(),
   INSTAGRAM_CLIENT_SECRET: z.string().optional(),
   INSTAGRAM_REDIRECT_URI: z.string().url().optional(),
+  // Optional external rendering worker URL (FFmpeg / Remotion service) for server-side Story rendering
+  STORY_RENDER_SERVICE_URL: z.union([z.string().url(), z.literal('')]).optional(),
 
   // X (Twitter) OAuth
   X_CLIENT_ID: z.string().optional(),

@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Globe, PenTool, Settings, LogOut, ChevronLeft, Menu, LayoutDashboard, LayoutGrid, Radio, Network, BarChart3, Bell, CalendarDays, Zap, CreditCard, Gift, Copy, Check, ExternalLink, UserPlus, Loader2, X } from 'lucide-react';
+import { Globe, PenTool, Clapperboard, Settings, LogOut, ChevronLeft, Menu, LayoutDashboard, LayoutGrid, Radio, Network, BarChart3, Bell, CalendarDays, Zap, CreditCard, Gift, Copy, Check, ExternalLink, UserPlus, Loader2, X } from 'lucide-react';
 import { UserProvider, useUserContext } from '@/lib/hooks/use-user-context';
 import { FeatureFlagsProvider, useFeatureFlags } from '@/lib/hooks/use-feature-flags';
 import { SignalStrip } from './signal/SignalStrip';
@@ -360,6 +360,15 @@ function DashboardSidebar({
           icon: PenTool,
           description: 'Write once. AI adapts. Publish everywhere.',
         },
+        ...(featureFlags.storiesEnabled
+          ? [{
+              id: 'stories',
+              name: 'Stories',
+              href: '/dashboard/stories',
+              icon: Clapperboard,
+              description: 'Design & publish IG/FB Stories with audio',
+            }]
+          : []),
         {
           id: 'flightplan',
           name: 'Flight plan',
@@ -424,7 +433,7 @@ function DashboardSidebar({
         },
       ],
     },
-  ], [dynamicPendingCount, featureFlags.automationEnabled]);
+  ], [dynamicPendingCount, featureFlags.automationEnabled, featureFlags.storiesEnabled]);
 
   const flatNavItems = useMemo(() => navSections.flatMap((s) => s.items), [navSections]);
 

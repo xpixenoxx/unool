@@ -113,6 +113,11 @@ export async function GET(request: NextRequest) {
       expiresAt?: string;
       streamConfigured?: boolean;
       needsReconnect?: boolean;
+      authMethod?: string;
+      accountType?: string;
+      pageId?: string;
+      pageName?: string;
+      scopes?: string[];
     }
 
     const result: Record<string, {
@@ -178,6 +183,7 @@ export async function GET(request: NextRequest) {
 
         let streamConfigured: boolean | undefined = undefined;
 
+        const rowMeta = (row.metadata as Record<string, unknown> | null) || {};
         const accountEntry: ConnectedAccountEntry = {
           id: row.id as string,
           platform: row.platform,
@@ -190,6 +196,11 @@ export async function GET(request: NextRequest) {
           expiresAt: row.expires_at || undefined,
           streamConfigured,
           needsReconnect: needsReconnect || undefined,
+          authMethod: typeof rowMeta.auth_method === 'string' ? rowMeta.auth_method : undefined,
+          accountType: typeof rowMeta.account_type === 'string' ? rowMeta.account_type : undefined,
+          pageId: typeof rowMeta.page_id === 'string' ? rowMeta.page_id : undefined,
+          pageName: typeof rowMeta.page_name === 'string' ? rowMeta.page_name : undefined,
+          scopes: Array.isArray(row.scopes) ? (row.scopes as string[]) : undefined,
         };
 
         if (needsRefresh) {

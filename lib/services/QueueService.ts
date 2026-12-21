@@ -82,6 +82,13 @@ export interface ThreadsOutboundJobParams {
   delaySeconds?: number;
 }
 
+export interface ScheduleStoryPublishParams {
+  storyDraftId: string;
+  workspaceId: string;
+  scheduledAt: Date;
+  destinationFilter?: Array<'instagram_story' | 'facebook_story'>;
+}
+
 class QueueService {
   private client: Client | null = null;
 
@@ -115,6 +122,10 @@ class QueueService {
 
   private get threadsOutboundWebhookUrl(): string {
     return `${this.baseAppUrl}/api/webhooks/qstash/threads-outbound`;
+  }
+
+  private get storyPublishWebhookUrl(): string {
+    return `${this.baseAppUrl}/api/webhooks/qstash/story-publish`;
   }
 
   /**
@@ -357,6 +368,60 @@ class QueueService {
       logger.error('Failed to enqueue Threads outbound task via QStash', {
         error: new Error(error instanceof Error ? error.message : String(error)),
         jobId: params.jobId,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Enqueues a delayed task to publish a Story draft at a future time.
+   * Mirrors enqueueScheduledPublishTask (7-day QStash window; >7d handled by cron).
+   */
+  async enqueueStoryPublishTask(params: ScheduleStoryPublishParams): Promise<string | null> {
+    if (!this.client) {
+      logger.error('Cannot schedule Story task: QStash client not initialized');
+      return null;
+    }
+
+    const nowMs = Date.now();
+    const qstashMaxDelayMs = 7 * 24 * 60 * 60 * 1000;
+    if (params.scheduledAt.getTime() - nowMs > qstashMaxDelayMs) {
+      logger.info('Story scheduled >7 days out — stored in DB for cron pickup', {
+        storyDraftId: params.storyDraftId,
+        scheduledAt: params.scheduledAt.toISOString(),
+      });
+      return null;
+    }
+
+    try {
+      const notBeforeSeconds = Math.floor(params.scheduledAt.getTime() / 1000);
+      const dedupeKey = `story-schedule-${params.storyDraftId}-${notBeforeSeconds}`;
+      const res = await this.client.publishJSON({
+        url: this.storyPublishWebhookUrl,
+        body: {
+          storyDraftId: params.storyDraftId,
+          workspaceId: params.workspaceId,
+          destinationFilter: params.destinationFilter ?? null,
+          isScheduled: true,
+        },
+        ...(notBeforeSeconds > Math.floor(nowMs / 1000) ? { notBefore: notBeforeSeconds } : {}),
+        retries: 3,
+        headers: {
+          'Upstash-Timeout': '300s',
+        },
+        deduplicationId: dedupeKey,
+      });
+
+      logger.info('Scheduled Story publish task enqueued via QStash', {
+        messageId: res.messageId,
+        storyDraftId: params.storyDraftId,
+        scheduledAt: params.scheduledAt.toISOString(),
+      });
+      return res.messageId;
+    } catch (error) {
+      logger.error('Failed to schedule Story publish task via QStash', {
+        error: new Error(error instanceof Error ? error.message : String(error)),
+        storyDraftId: params.storyDraftId,
       });
       return null;
     }
