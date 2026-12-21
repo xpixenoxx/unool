@@ -65,8 +65,9 @@ describe('StoryInspector Text Color, Highlight, Outline & Apply Changes CTA', ()
     container.remove();
   });
 
-  it('applies text color, highlight, and outline only when clicking Apply Changes, and supports re-editing and re-applying', () => {
+  it('streams pending style changes live to mobile preview without the old mini preview strip, commits only on Apply Changes, and supports Reset + re-apply', () => {
     const onUpdateLayer = vi.fn();
+    const onPreviewLayerChange = vi.fn();
     let currentSlide = makeSlideWithText();
     const root = createRoot(container);
 
@@ -86,6 +87,7 @@ describe('StoryInspector Text Color, Highlight, Outline & Apply Changes CTA', ()
             onReorderLayer={vi.fn()}
             onSelectLayer={vi.fn()}
             onApplyAiVariation={vi.fn()}
+            onPreviewLayerChange={onPreviewLayerChange}
             onUploadFile={vi.fn()}
           />
         );
@@ -103,7 +105,35 @@ describe('StoryInspector Text Color, Highlight, Outline & Apply Changes CTA', ()
       textTabBtn!.click();
     });
 
-    // Pick a vivid Text Color swatch
+    // Old dark mini preview strip must be removed
+    expect(container.querySelector('.bg-\\[\\#2A221C\\]')).toBeNull();
+
+    // Pick a vivid Text Color swatch -> immediately pushed to mobile canvas preview
+    act(() => {
+      (container.querySelector('[data-testid="text-color-swatch-EAB308"]') as HTMLButtonElement).click();
+    });
+    expect(onPreviewLayerChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        layerId: 'txt-1',
+        patch: expect.objectContaining({
+          style: expect.objectContaining({ color: '#EAB308' }),
+        }),
+      })
+    );
+    expect(onUpdateLayer).not.toHaveBeenCalled();
+
+    // Reset reverts preview back to null without mutating the layer
+    const resetBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Reset')
+    );
+    expect(resetBtn).toBeDefined();
+    act(() => {
+      resetBtn!.click();
+    });
+    expect(onPreviewLayerChange).toHaveBeenLastCalledWith(null);
+    expect(onUpdateLayer).not.toHaveBeenCalled();
+
+    // Pick a vivid Text Color swatch again
     act(() => {
       (container.querySelector('[data-testid="text-color-swatch-EAB308"]') as HTMLButtonElement).click();
     });
@@ -125,6 +155,21 @@ describe('StoryInspector Text Color, Highlight, Outline & Apply Changes CTA', ()
       (container.querySelector('[data-testid="text-outline-swatch-14110F"]') as HTMLButtonElement).click();
     });
 
+    // Latest live mobile canvas preview includes color + highlight + outline
+    expect(onPreviewLayerChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        layerId: 'txt-1',
+        patch: expect.objectContaining({
+          style: expect.objectContaining({
+            color: '#EAB308',
+            backgroundColor: '#A855F7',
+            strokeColor: '#14110F',
+            strokeWidth: 6,
+          }),
+        }),
+      })
+    );
+
     // Before clicking Apply Changes, layer is not mutated yet
     expect(onUpdateLayer).not.toHaveBeenCalled();
 
@@ -133,6 +178,7 @@ describe('StoryInspector Text Color, Highlight, Outline & Apply Changes CTA', ()
       (container.querySelector('[data-testid="apply-text-changes-btn"]') as HTMLButtonElement).click();
     });
     expect(onUpdateLayer).toHaveBeenCalledTimes(1);
+    expect(onPreviewLayerChange).toHaveBeenLastCalledWith(null);
 
     const [id1, patch1, recordHistory1] = onUpdateLayer.mock.calls[0] as [string, Partial<TextLayer>, boolean];
     expect(id1).toBe('txt-1');

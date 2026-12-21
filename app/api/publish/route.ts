@@ -10,6 +10,7 @@ import { config } from '@/lib/config/schema';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 
 export const maxDuration = 300; // 5 minutes (max allowed on Vercel Pro/Hobby for long-running publish tasks)
 
@@ -24,10 +25,12 @@ export async function POST(request: NextRequest) {
       }
 
       const body = await request.json();
-      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover, youtubeOptions } = body;
+      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover, youtubeOptions, instagramFirstComment } = body;
       const defaultPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const defaultVideoCover = sanitizeVideoCoverOptions(videoCover);
       const defaultYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
+      const hasIgFirstCommentField = instagramFirstComment !== undefined;
+      const defaultIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
 
       if (!postId) {
         return NextResponse.json(
@@ -159,6 +162,14 @@ export async function POST(request: NextRequest) {
             d.platform === 'youtube'
               ? sanitizeYouTubeOptions(d.youtubeOptions) ?? defaultYouTubeOptions
               : undefined;
+          const draftIgAutoFirstComment =
+            d.platform === 'instagram'
+              ? d.autoFirstComment !== undefined
+                ? (sanitizeInstagramFirstComment(d.autoFirstComment) ?? null)
+                : hasIgFirstCommentField
+                  ? (defaultIgFirstComment ?? null)
+                  : undefined
+              : undefined;
 
           if (targetVariant) {
             matchedVariantIds.add(targetVariant.id);
@@ -178,6 +189,7 @@ export async function POST(request: NextRequest) {
               adaptedContent: d.content,
               characterCount: d.content.length,
               hashtagStrategy: d.hashtags || targetVariant.hashtagStrategy,
+              ...(draftIgAutoFirstComment !== undefined ? { autoFirstComment: draftIgAutoFirstComment } : {}),
               ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
             });
           } else {
@@ -196,6 +208,10 @@ export async function POST(request: NextRequest) {
               characterCount: d.content.length,
               hashtagStrategy: d.hashtags || templateVariant?.hashtagStrategy || [],
               firstCommentHint: d.firstCommentHint || templateVariant?.firstCommentHint || undefined,
+              autoFirstComment:
+                d.platform === 'instagram'
+                  ? (draftIgAutoFirstComment ?? templateVariant?.autoFirstComment ?? null)
+                  : null,
               status: 'publishing',
               ...(Object.keys(createdMetadata).length > 0 ? { platformMetadata: createdMetadata } : {}),
             });
@@ -233,6 +249,9 @@ export async function POST(request: NextRequest) {
           await postRepository.updateVariant(v.id, {
             status: 'publishing',
             error: null,
+            ...(v.platform === 'instagram' && hasIgFirstCommentField
+              ? { autoFirstComment: defaultIgFirstComment ?? null }
+              : {}),
             ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
           });
         }

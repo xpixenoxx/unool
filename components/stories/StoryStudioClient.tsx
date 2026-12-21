@@ -29,6 +29,7 @@ import {
   type StoryLayer,
   type StoryMediaAsset,
   type StorySlide,
+  type TextLayer,
 } from '@/lib/stories/schemas';
 import { getRenderRequirements } from '@/lib/stories/renderer';
 import { clientStoryRenderer } from '@/lib/stories/clientRenderer';
@@ -64,6 +65,10 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
   const [slides, setSlides] = useState<StorySlide[]>([createEmptyStorySlide(0)]);
   const [activeSlideId, setActiveSlideId] = useState<string>('');
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [previewLayerPatch, setPreviewLayerPatch] = useState<{
+    layerId: string;
+    patch: Partial<StoryLayer>;
+  } | null>(null);
   const [title, setTitle] = useState('Untitled Story');
   const [selectedDestinations, setSelectedDestinations] = useState<SelectedDestination[]>([]);
   const [engagementConfig, setEngagementConfig] = useState<StoryEngagementConfig>(
@@ -95,6 +100,31 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
     () => slides.find((s) => s.id === activeSlideId) || slides[0],
     [slides, activeSlideId]
   );
+
+  // Drop any unapplied inspector preview when switching slides
+  useEffect(() => {
+    setPreviewLayerPatch(null);
+  }, [activeSlideId]);
+
+  const canvasSlide = useMemo(() => {
+    if (!activeSlide || !previewLayerPatch) return activeSlide;
+    return {
+      ...activeSlide,
+      layers: activeSlide.layers.map((layer) => {
+        if (layer.id !== previewLayerPatch.layerId) return layer;
+        if (layer.type === 'text') {
+          const textPatch = previewLayerPatch.patch as Partial<TextLayer>;
+          return {
+            ...layer,
+            ...textPatch,
+            style: { ...layer.style, ...(textPatch.style || {}) },
+            animation: { ...layer.animation, ...(textPatch.animation || {}) },
+          } as StoryLayer;
+        }
+        return { ...layer, ...previewLayerPatch.patch } as StoryLayer;
+      }),
+    };
+  }, [activeSlide, previewLayerPatch]);
 
   const pushHistory = useCallback((prevSlides: StorySlide[]) => {
     setHistoryPast((past) => [...past.slice(-49), prevSlides]);
@@ -871,7 +901,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
         <div className="lg:col-span-5 flex flex-col items-center gap-4 order-1 lg:order-2">
           {activeSlide && (
             <StoryCanvas
-              slide={activeSlide}
+              slide={canvasSlide}
               allSlides={slides}
               selectedLayerId={selectedLayerId}
               onSelectLayer={setSelectedLayerId}
@@ -954,6 +984,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
               onReorderLayer={reorderLayerOnActive}
               onSelectLayer={setSelectedLayerId}
               onApplyAiVariation={applyAiVariation}
+              onPreviewLayerChange={setPreviewLayerPatch}
               onUploadFile={handleUploadFile}
             />
           )}

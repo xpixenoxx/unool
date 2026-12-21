@@ -59,6 +59,7 @@ interface StoryInspectorProps {
   onReorderLayer: (id: string, dir: 'up' | 'down' | 'front' | 'back') => void;
   onSelectLayer: (id: string | null) => void;
   onApplyAiVariation: (variation: AiDesignVariation, applyToAll?: boolean) => void;
+  onPreviewLayerChange?: (preview: { layerId: string; patch: Partial<StoryLayer> } | null) => void;
   onUploadFile: (
     file: File,
     kind: 'source' | 'audio' | 'sticker'
@@ -119,6 +120,44 @@ function buildTextDraftFromLayer(layer: TextLayer): TextStyleDraft {
     animationEasing: layer.animation.easing,
     delaySec: layer.animation.delaySec,
     durationSec: layer.animation.durationSec,
+  };
+}
+
+function buildTextLayerPatchFromDraft(layer: TextLayer, draft: TextStyleDraft): Partial<TextLayer> {
+  const nextColor = HEX_COLOR_RE.test(draft.color) ? draft.color : layer.style.color;
+  const nextBg = draft.highlightEnabled
+    ? HEX_COLOR_RE.test(draft.backgroundColor)
+      ? draft.backgroundColor
+      : '#C8613D'
+    : undefined;
+  const nextStroke = draft.outlineEnabled
+    ? HEX_COLOR_RE.test(draft.strokeColor)
+      ? draft.strokeColor
+      : '#14110F'
+    : undefined;
+
+  return {
+    text: draft.text,
+    opacity: draft.opacity,
+    style: {
+      ...layer.style,
+      fontFamily: draft.fontFamily,
+      textAlign: draft.textAlign,
+      fontSize: draft.fontSize,
+      color: nextColor,
+      backgroundColor: nextBg,
+      backgroundPadding: nextBg ? layer.style.backgroundPadding ?? 18 : undefined,
+      borderRadius: nextBg ? layer.style.borderRadius ?? 20 : undefined,
+      strokeColor: nextStroke,
+      strokeWidth: nextStroke ? draft.strokeWidth : undefined,
+    },
+    animation: {
+      ...layer.animation,
+      type: draft.animationType,
+      easing: draft.animationEasing,
+      delaySec: draft.delaySec,
+      durationSec: draft.durationSec,
+    },
   };
 }
 
@@ -247,6 +286,7 @@ export function StoryInspector({
   onReorderLayer,
   onSelectLayer,
   onApplyAiVariation,
+  onPreviewLayerChange,
   onUploadFile,
 }: StoryInspectorProps) {
   const [tab, setTab] = useState<InspectorTab>('media');
@@ -264,6 +304,17 @@ export function StoryInspector({
     selectedTextLayer ? buildTextDraftFromLayer(selectedTextLayer) : null
   );
   const [justApplied, setJustApplied] = useState(false);
+  const onPreviewLayerChangeRef = useRef(onPreviewLayerChange);
+  useEffect(() => {
+    onPreviewLayerChangeRef.current = onPreviewLayerChange;
+  }, [onPreviewLayerChange]);
+
+  // Clear stale live preview on unmount
+  useEffect(() => {
+    return () => {
+      onPreviewLayerChangeRef.current?.(null);
+    };
+  }, []);
 
   // Sync draft when switching selected layer
   useEffect(() => {
@@ -308,47 +359,24 @@ export function StoryInspector({
     );
   }, [selectedTextLayer, textDraft]);
 
+  // Emit live pending text edits straight to the mobile canvas preview
+  useEffect(() => {
+    if (selectedTextLayer && textDraft && hasTextChanges) {
+      onPreviewLayerChangeRef.current?.({
+        layerId: selectedTextLayer.id,
+        patch: buildTextLayerPatchFromDraft(selectedTextLayer, textDraft) as Partial<StoryLayer>,
+      });
+    } else {
+      onPreviewLayerChangeRef.current?.(null);
+    }
+  }, [selectedTextLayer, textDraft, hasTextChanges]);
+
   const handleApplyTextChanges = () => {
     if (!selectedTextLayer || !textDraft) return;
-    const nextColor = HEX_COLOR_RE.test(textDraft.color) ? textDraft.color : selectedTextLayer.style.color;
-    const nextBg = textDraft.highlightEnabled
-      ? HEX_COLOR_RE.test(textDraft.backgroundColor)
-        ? textDraft.backgroundColor
-        : '#C8613D'
-      : undefined;
-    const nextStroke = textDraft.outlineEnabled
-      ? HEX_COLOR_RE.test(textDraft.strokeColor)
-        ? textDraft.strokeColor
-        : '#14110F'
-      : undefined;
+    const patch = buildTextLayerPatchFromDraft(selectedTextLayer, textDraft);
 
-    onUpdateLayer(
-      selectedTextLayer.id,
-      {
-        text: textDraft.text,
-        opacity: textDraft.opacity,
-        style: {
-          ...selectedTextLayer.style,
-          fontFamily: textDraft.fontFamily,
-          textAlign: textDraft.textAlign,
-          fontSize: textDraft.fontSize,
-          color: nextColor,
-          backgroundColor: nextBg,
-          backgroundPadding: nextBg ? selectedTextLayer.style.backgroundPadding ?? 18 : undefined,
-          borderRadius: nextBg ? selectedTextLayer.style.borderRadius ?? 20 : undefined,
-          strokeColor: nextStroke,
-          strokeWidth: nextStroke ? textDraft.strokeWidth : undefined,
-        },
-        animation: {
-          ...selectedTextLayer.animation,
-          type: textDraft.animationType,
-          easing: textDraft.animationEasing,
-          delaySec: textDraft.delaySec,
-          durationSec: textDraft.durationSec,
-        },
-      } as Partial<StoryLayer>,
-      true
-    );
+    onUpdateLayer(selectedTextLayer.id, patch as Partial<StoryLayer>, true);
+    onPreviewLayerChangeRef.current?.(null);
 
     setJustApplied(true);
     toast.success('Text style applied!');
@@ -761,29 +789,6 @@ export function StoryInspector({
 
             {selectedTextLayer && textDraft ? (
               <div className="rounded-xl border border-[#E5DFD5] bg-white p-2.5 space-y-2.5">
-                {/* Live pending preview strip */}
-                <div className="rounded-lg bg-[#2A221C] px-3 py-2.5 flex items-center justify-center min-h-[46px] overflow-hidden">
-                  <span
-                    className="inline-block max-w-full truncate"
-                    style={{
-                      fontFamily: `"${textDraft.fontFamily}", sans-serif`,
-                      fontSize: '18px',
-                      fontWeight: selectedTextLayer.style.fontWeight,
-                      color: textDraft.color,
-                      opacity: textDraft.opacity,
-                      backgroundColor: textDraft.highlightEnabled ? textDraft.backgroundColor : 'transparent',
-                      padding: textDraft.highlightEnabled ? '4px 10px' : undefined,
-                      borderRadius: textDraft.highlightEnabled ? '8px' : undefined,
-                      WebkitTextStroke: textDraft.outlineEnabled
-                        ? `${Math.max(1, textDraft.strokeWidth * 0.35)}px ${textDraft.strokeColor}`
-                        : undefined,
-                      paintOrder: 'stroke fill',
-                    }}
-                  >
-                    {textDraft.text || 'Preview text'}
-                  </span>
-                </div>
-
                 <textarea
                   value={textDraft.text}
                   onChange={(e) => {
@@ -1003,7 +1008,7 @@ export function StoryInspector({
                 </div>
                 {hasTextChanges && (
                   <p className="text-[10px] text-[#C8613D] font-medium text-center">
-                    Unsaved style edits — click Apply Changes to update the canvas.
+                    Previewing live on mobile screen — click Apply Changes to save or Reset to revert.
                   </p>
                 )}
               </div>

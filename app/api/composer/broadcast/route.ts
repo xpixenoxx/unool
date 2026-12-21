@@ -13,6 +13,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -34,10 +35,11 @@ export async function POST(request: NextRequest) {
       const { userId, workspaceId } = auth;
 
       const body = await request.json();
-      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions, videoCover, youtubeOptions } = body;
+      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions, videoCover, youtubeOptions, instagramFirstComment } = body;
       const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
       const sanitizedYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
+      const sanitizedIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
 
       if (!content || typeof content !== 'string' || !content.trim()) {
         return NextResponse.json({ error: 'Content is required' }, { status: 400 });
@@ -226,6 +228,7 @@ export async function POST(request: NextRequest) {
           characterCount: rawContent.length,
           hashtagStrategy: [],
           firstCommentHint: undefined,
+          autoFirstComment: platform === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
           status,
           error: errorObj,
           ...(platform === 'pinterest' && sanitizedPinterestOptions

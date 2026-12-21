@@ -10,6 +10,7 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 
 const profileRepository = new SupabaseProfileRepository();
 
@@ -184,7 +185,10 @@ export async function POST(request: NextRequest) {
               content: sanitized,
               hashtags: ContentGuard.filterHashtags(pf.hashtags ?? []),
               firstCommentHint: pf.firstCommentHint,
-              autoFirstComment: pf.autoFirstComment,
+              autoFirstComment:
+                pf.platform === 'instagram'
+                  ? sanitizeInstagramFirstComment(pf.autoFirstComment ?? pf.instagramFirstComment ?? p.instagramFirstComment)
+                  : pf.autoFirstComment,
               mediaUrls: (pf.mediaUrls && pf.mediaUrls.length > 0)
                 ? pf.mediaUrls.map((m: any) => typeof m === 'string' ? { url: m, type: 'image' } : { url: m.url, type: m.type || (/\.(mp4|mov|webm)$/i.test(m.url) ? 'video' : /\.(pdf|ppt|pptx)$/i.test(m.url) ? 'document' : 'image') })
                 : (p.imageUrls && p.imageUrls.length > 0
@@ -282,7 +286,10 @@ export async function POST(request: NextRequest) {
           content: sanitized,
           hashtags: ContentGuard.filterHashtags(p.hashtags ?? []),
           firstCommentHint: p.firstCommentHint,
-          autoFirstComment: p.autoFirstComment,
+          autoFirstComment:
+            p.platform === 'instagram'
+              ? sanitizeInstagramFirstComment(p.autoFirstComment ?? p.instagramFirstComment ?? singlePost.instagramFirstComment)
+              : p.autoFirstComment,
           mediaUrls: p.mediaUrls,
           schedulingOffsetMinutes: p.schedulingOffsetMinutes ?? 0,
           pinterestOptions:

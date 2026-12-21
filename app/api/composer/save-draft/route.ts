@@ -8,6 +8,7 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { logger } from '@/lib/logger';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -33,9 +34,12 @@ export async function POST(request: NextRequest) {
       selectedTargets = [],
       videoCover,
       youtubeOptions,
+      instagramFirstComment,
     } = body;
     const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
     const sanitizedYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
+    const hasIgFirstCommentField = instagramFirstComment !== undefined;
+    const sanitizedIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
 
     const trimmedContent = typeof content === 'string' ? content.trim() : '';
 
@@ -96,6 +100,14 @@ export async function POST(request: NextRequest) {
                     ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
                   }
                 : undefined;
+            const draftAutoFirstComment =
+              d.platform === 'instagram'
+                ? d.autoFirstComment !== undefined
+                  ? (sanitizeInstagramFirstComment(d.autoFirstComment) ?? null)
+                  : hasIgFirstCommentField
+                    ? (sanitizedIgFirstComment ?? null)
+                    : undefined
+                : undefined;
             await postRepository.updateVariant(targetVariant.id, {
               status: 'draft',
               platformConnectionId: d.platformConnectionId ?? targetVariant.platformConnectionId ?? null,
@@ -103,6 +115,7 @@ export async function POST(request: NextRequest) {
               characterCount: (d.content ?? targetVariant.adaptedContent).length,
               hashtagStrategy: d.hashtags || targetVariant.hashtagStrategy,
               firstCommentHint: d.firstCommentHint || targetVariant.firstCommentHint,
+              ...(draftAutoFirstComment !== undefined ? { autoFirstComment: draftAutoFirstComment } : {}),
               mediaUrls: platformMedia.length > 0 ? platformMedia : targetVariant.mediaUrls,
               ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
             });
@@ -119,6 +132,14 @@ export async function POST(request: NextRequest) {
               ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
               ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
             };
+            const draftAutoFirstComment =
+              d.platform === 'instagram'
+                ? d.autoFirstComment !== undefined
+                  ? (sanitizeInstagramFirstComment(d.autoFirstComment) ?? null)
+                  : hasIgFirstCommentField
+                    ? (sanitizedIgFirstComment ?? null)
+                    : null
+                : null;
             await postRepository.createVariant({
               postId: activePostId,
               platform: d.platform,
@@ -127,6 +148,7 @@ export async function POST(request: NextRequest) {
               characterCount: (d.content || trimmedContent).length,
               hashtagStrategy: d.hashtags || [],
               firstCommentHint: d.firstCommentHint || undefined,
+              autoFirstComment: draftAutoFirstComment,
               mediaUrls: platformMedia,
               status: 'draft',
               ...(Object.keys(createdMeta).length > 0 ? { platformMetadata: createdMeta } : {}),
@@ -148,6 +170,9 @@ export async function POST(request: NextRequest) {
               platformConnectionId: t.platformConnectionId ?? targetVariant.platformConnectionId ?? null,
               adaptedContent: trimmedContent || targetVariant.adaptedContent,
               characterCount: (trimmedContent || targetVariant.adaptedContent).length,
+              ...(t.platform === 'instagram' && hasIgFirstCommentField
+                ? { autoFirstComment: sanitizedIgFirstComment ?? null }
+                : {}),
               mediaUrls: platformMedia.length > 0 ? platformMedia : targetVariant.mediaUrls,
             });
           } else {
@@ -158,6 +183,7 @@ export async function POST(request: NextRequest) {
               adaptedContent: trimmedContent,
               characterCount: trimmedContent.length,
               hashtagStrategy: [],
+              autoFirstComment: t.platform === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
               mediaUrls: platformMedia,
               status: 'draft',
             });
@@ -173,6 +199,9 @@ export async function POST(request: NextRequest) {
               status: 'draft',
               adaptedContent: trimmedContent || targetVariant.adaptedContent,
               characterCount: (trimmedContent || targetVariant.adaptedContent).length,
+              ...(p === 'instagram' && hasIgFirstCommentField
+                ? { autoFirstComment: sanitizedIgFirstComment ?? null }
+                : {}),
               mediaUrls: platformMedia.length > 0 ? platformMedia : targetVariant.mediaUrls,
             });
           } else {
@@ -182,6 +211,7 @@ export async function POST(request: NextRequest) {
               adaptedContent: trimmedContent,
               characterCount: trimmedContent.length,
               hashtagStrategy: [],
+              autoFirstComment: p === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
               mediaUrls: platformMedia,
               status: 'draft',
             });
@@ -225,6 +255,12 @@ export async function POST(request: NextRequest) {
             characterCount: (d.content || trimmedContent).length,
             hashtagStrategy: d.hashtags || [],
             firstCommentHint: d.firstCommentHint || undefined,
+            autoFirstComment:
+              d.platform === 'instagram'
+                ? d.autoFirstComment !== undefined
+                  ? (sanitizeInstagramFirstComment(d.autoFirstComment) ?? null)
+                  : (sanitizedIgFirstComment ?? null)
+                : null,
             mediaUrls: platformMedia,
             status: 'draft',
             ...(Object.keys(newMeta).length > 0 ? { platformMetadata: newMeta } : {}),
@@ -245,6 +281,7 @@ export async function POST(request: NextRequest) {
             adaptedContent: trimmedContent,
             characterCount: trimmedContent.length,
             hashtagStrategy: [],
+            autoFirstComment: t.platform === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
             mediaUrls: platformMedia,
             status: 'draft',
             ...(targetVideoCover ? { platformMetadata: { videoCover: targetVideoCover } } : {}),
@@ -264,6 +301,7 @@ export async function POST(request: NextRequest) {
             adaptedContent: trimmedContent,
             characterCount: trimmedContent.length,
             hashtagStrategy: [],
+            autoFirstComment: p === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
             mediaUrls: platformMedia,
             status: 'draft',
             ...(platVideoCover ? { platformMetadata: { videoCover: platVideoCover } } : {}),

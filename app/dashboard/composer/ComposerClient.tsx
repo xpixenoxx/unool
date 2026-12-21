@@ -131,6 +131,8 @@ import {
   DEFAULT_YOUTUBE_PUBLISH_OPTIONS,
 } from '@/components/composer/YouTubePublishOptionsCard';
 import { YouTubePublishStatusCard } from '@/components/composer/YouTubePublishStatusCard';
+import { InstagramFirstCommentCard } from '@/components/composer/InstagramFirstCommentCard';
+import { validateInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 import {
   validateYouTubeOptions,
   type YouTubeExecutionState,
@@ -188,6 +190,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
   const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
   const [youtubeOptions, setYoutubeOptions] = useState<YouTubePublishOptions>(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+  const [instagramFirstComment, setInstagramFirstComment] = useState('');
   const [latestYouTubeStatus, setLatestYouTubeStatus] = useState<{
     postVariantId: string;
     execution: YouTubeExecutionState;
@@ -258,6 +261,14 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       selectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected') ||
       (selectedAccounts.length === 0
         ? connectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected')
+        : undefined),
+    [selectedAccounts, connectedAccounts]
+  );
+  const activeInstagramAccount = useMemo(
+    () =>
+      selectedAccounts.find(a => a.platform === 'instagram' && a.status === 'connected') ||
+      (selectedAccounts.length === 0
+        ? connectedAccounts.find(a => a.platform === 'instagram' && a.status === 'connected')
         : undefined),
     [selectedAccounts, connectedAccounts]
   );
@@ -387,6 +398,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         if (targetConnIds.length > 0) {
           setSelectedConnectionIds(targetConnIds);
         }
+
+        const igVariantWithFirstComment = variants.find(
+          (v: any) => v.platform === 'instagram' && typeof v.autoFirstComment === 'string' && v.autoFirstComment.trim()
+        );
+        setInstagramFirstComment(igVariantWithFirstComment?.autoFirstComment || '');
 
         if (isQuick) {
           setMode('quick');
@@ -548,12 +564,21 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setQuickContent('');
       setDrafts([]);
       setMedia([]);
+      setInstagramFirstComment('');
       hasLoadedTargetPost.current = null;
       if (typeof window !== 'undefined') {
         window.history.replaceState({}, '', '/dashboard/studio');
       }
       studioToast.info('Composer cleared');
       return;
+    }
+
+    if (activeInstagramAccount) {
+      const igCommentError = validateInstagramFirstComment(instagramFirstComment);
+      if (igCommentError) {
+        studioToast.error(igCommentError);
+        return;
+      }
     }
 
     setIsSavingDraft(true);
@@ -572,12 +597,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             content: d.content,
             hashtags: d.hashtags,
             firstCommentHint: d.firstCommentHint,
+            ...(d.platform === 'instagram'
+              ? { autoFirstComment: instagramFirstComment.trim() || null }
+              : {}),
           })),
           mediaItems: media,
           selectedPlatforms,
           selectedTargets: selectedAccounts.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(activeYouTubeAccount ? { youtubeOptions } : {}),
+          ...(activeInstagramAccount ? { instagramFirstComment: instagramFirstComment.trim() } : {}),
         }),
       });
 
@@ -598,6 +627,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setQuickContent('');
       setDrafts([]);
       setMedia([]);
+      setInstagramFirstComment('');
       hasLoadedTargetPost.current = null;
       if (typeof window !== 'undefined') {
         window.history.replaceState({}, '', '/dashboard/studio');
@@ -1161,6 +1191,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           studioProfile: profile?.studioProfile || null,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(activeYouTubeAccount ? { youtubeOptions } : {}),
+          ...(activeInstagramAccount && instagramFirstComment.trim()
+            ? { instagramFirstComment: instagramFirstComment.trim() }
+            : {}),
         }),
       });
 
@@ -1377,6 +1410,15 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       }
     }
 
+    const igDraft = readyDrafts.find(d => d.platform === 'instagram');
+    if (igDraft) {
+      const igCommentError = validateInstagramFirstComment(instagramFirstComment);
+      if (igCommentError) {
+        studioToast.error(igCommentError);
+        return;
+      }
+    }
+
     if (postId) {
       studioToast.info(`Publishing draft directly across ${readyDrafts.length} account${readyDrafts.length > 1 ? 's' : ''}...`);
     }
@@ -1395,6 +1437,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(ytDraft ? { youtubeOptions } : {}),
+          ...(igDraft ? { instagramFirstComment: instagramFirstComment.trim() } : {}),
           drafts: readyDrafts.map(d => ({
             platform: d.platform,
             platformConnectionId: d.platformConnectionId ?? undefined,
@@ -1405,6 +1448,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               ? { videoCover: videoCoverOptions }
               : {}),
             ...(d.platform === 'youtube' ? { youtubeOptions } : {}),
+            ...(d.platform === 'instagram'
+              ? { autoFirstComment: instagramFirstComment.trim() || null }
+              : {}),
           })),
         }),
       });
@@ -1468,6 +1514,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+      setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Publish failed';
@@ -1492,6 +1539,15 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       });
       if (!ytCheck.valid) {
         studioToast.error(Object.values(ytCheck.errors)[0] || 'Check your YouTube settings before scheduling.');
+        return;
+      }
+    }
+
+    const igScheduleDraft = readyDrafts.find(d => d.platform === 'instagram');
+    if (igScheduleDraft) {
+      const igCommentError = validateInstagramFirstComment(instagramFirstComment);
+      if (igCommentError) {
+        studioToast.error(igCommentError);
         return;
       }
     }
@@ -1527,6 +1583,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 ? { videoCover: videoCoverOptions }
                 : {}),
               ...(d.platform === 'youtube' ? { youtubeOptions } : {}),
+              ...(d.platform === 'instagram' && instagramFirstComment.trim()
+                ? { autoFirstComment: instagramFirstComment.trim() }
+                : {}),
             })),
           }],
         }),
@@ -1546,6 +1605,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setPostId(null);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+      setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Scheduling failed';
@@ -1605,6 +1665,14 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       }
     }
 
+    if (platformsToUse.includes('instagram')) {
+      const igCommentError = validateInstagramFirstComment(instagramFirstComment);
+      if (igCommentError) {
+        studioToast.error(igCommentError);
+        return;
+      }
+    }
+
     setPlanError(null);
     setBroadcastingType(useSelectedOnly ? 'selected' : 'all');
 
@@ -1629,6 +1697,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(platformsToUse.includes('youtube') ? { youtubeOptions } : {}),
+          ...(platformsToUse.includes('instagram') && instagramFirstComment.trim()
+            ? { instagramFirstComment: instagramFirstComment.trim() }
+            : {}),
         }),
       });
 
@@ -1677,6 +1748,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       });
 
       setQuickContent('');
+      setInstagramFirstComment('');
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Broadcast failed';
       studioToast.error(errorMsg);
@@ -2397,6 +2469,21 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 </div>
               )}
 
+              {/* Instagram First Comment for Quick Broadcast */}
+              {activeInstagramAccount && (
+                <div className="pt-2">
+                  <InstagramFirstCommentCard
+                    value={instagramFirstComment}
+                    onChange={setInstagramFirstComment}
+                    accountLabel={
+                      activeInstagramAccount.username
+                        ? `@${activeInstagramAccount.username.replace(/^@/, '')}`
+                        : activeInstagramAccount.displayName || undefined
+                    }
+                  />
+                </div>
+              )}
+
               {/* Option A: Upload & mix your own audio into attached video */}
               {activeComposerVideoUrl && (
                 <div className="pt-2 space-y-2.5">
@@ -2689,6 +2776,21 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                     }
                   />
                 )}
+              </div>
+            )}
+
+            {/* Instagram First Comment for AI Composer */}
+            {activeInstagramAccount && (
+              <div className="pt-1">
+                <InstagramFirstCommentCard
+                  value={instagramFirstComment}
+                  onChange={setInstagramFirstComment}
+                  accountLabel={
+                    activeInstagramAccount.username
+                      ? `@${activeInstagramAccount.username.replace(/^@/, '')}`
+                      : activeInstagramAccount.displayName || undefined
+                  }
+                />
               </div>
             )}
 
