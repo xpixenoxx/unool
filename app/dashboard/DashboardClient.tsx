@@ -121,63 +121,39 @@ interface NetworkPlatformDef {
 }
 
 const ALL_PLATFORM_DEFS: Record<string, NetworkPlatformDef> = {
+  instagram: { id: 'instagram', name: 'Instagram', mark: 'Ig' },
   linkedin: { id: 'linkedin', name: 'LinkedIn', mark: 'in' },
   threads: { id: 'threads', name: 'Threads', mark: '@' },
-  instagram: { id: 'instagram', name: 'Instagram', mark: 'Ig' },
-  bluesky: { id: 'bluesky', name: 'Bluesky', mark: 'B' },
-  mastodon: { id: 'mastodon', name: 'Mastodon', mark: 'M' },
-  slack: { id: 'slack', name: 'Slack', mark: '#' },
-  telegram: { id: 'telegram', name: 'Telegram', mark: 'T' },
-  dribbble: { id: 'dribbble', name: 'Dribbble', mark: 'Dr' },
-  x: { id: 'x', name: 'X (Twitter)', mark: 'X' },
   facebook: { id: 'facebook', name: 'Facebook', mark: 'f' },
   youtube: { id: 'youtube', name: 'YouTube', mark: 'YT' },
   pinterest: { id: 'pinterest', name: 'Pinterest', mark: 'P' },
-  reddit: { id: 'reddit', name: 'Reddit', mark: 'r/' },
-  twitch: { id: 'twitch', name: 'Twitch', mark: 'Tw' },
+  x: { id: 'x', name: 'X (Twitter)', mark: 'X' },
+  bluesky: { id: 'bluesky', name: 'Bluesky', mark: 'B' },
+  telegram: { id: 'telegram', name: 'Telegram', mark: 'T' },
   discord: { id: 'discord', name: 'Discord', mark: 'Dc' },
-  skool: { id: 'skool', name: 'Skool', mark: 'sk' },
-  whop: { id: 'whop', name: 'Whop', mark: 'W' },
-  kick: { id: 'kick', name: 'Kick', mark: 'K' },
-  warpcast: { id: 'warpcast', name: 'Farcaster', mark: 'Fc' },
-  mewe: { id: 'mewe', name: 'MeWe', mark: 'Mw' },
-  nostr: { id: 'nostr', name: 'Nostr', mark: 'N' },
-  medium: { id: 'medium', name: 'Medium', mark: 'Med' },
-  lemmy: { id: 'lemmy', name: 'Lemmy', mark: 'Lm' },
-  listmonk: { id: 'listmonk', name: 'Listmonk', mark: 'Lm' },
+  reddit: { id: 'reddit', name: 'Reddit', mark: 'r/' },
+  mastodon: { id: 'mastodon', name: 'Mastodon', mark: 'M' },
   hashnode: { id: 'hashnode', name: 'Hashnode', mark: 'Hn' },
   devto: { id: 'devto', name: 'DEV.to', mark: 'Dev' },
   manual: { id: 'manual', name: 'Manual / Other', mark: 'Ot' },
 };
 
 /**
- * All 27 existing platforms in standard system order.
+ * All 15 active supported platforms in Core-first order.
  */
 export const ALL_EXISTING_PLATFORMS: NetworkPlatformDef[] = [
+  ALL_PLATFORM_DEFS.instagram,
   ALL_PLATFORM_DEFS.linkedin,
   ALL_PLATFORM_DEFS.threads,
-  ALL_PLATFORM_DEFS.instagram,
-  ALL_PLATFORM_DEFS.bluesky,
-  ALL_PLATFORM_DEFS.mastodon,
-  ALL_PLATFORM_DEFS.slack,
-  ALL_PLATFORM_DEFS.telegram,
-  ALL_PLATFORM_DEFS.dribbble,
-  ALL_PLATFORM_DEFS.x,
   ALL_PLATFORM_DEFS.facebook,
   ALL_PLATFORM_DEFS.youtube,
   ALL_PLATFORM_DEFS.pinterest,
-  ALL_PLATFORM_DEFS.reddit,
-  ALL_PLATFORM_DEFS.twitch,
+  ALL_PLATFORM_DEFS.x,
+  ALL_PLATFORM_DEFS.bluesky,
+  ALL_PLATFORM_DEFS.telegram,
   ALL_PLATFORM_DEFS.discord,
-  ALL_PLATFORM_DEFS.skool,
-  ALL_PLATFORM_DEFS.whop,
-  ALL_PLATFORM_DEFS.kick,
-  ALL_PLATFORM_DEFS.warpcast,
-  ALL_PLATFORM_DEFS.mewe,
-  ALL_PLATFORM_DEFS.nostr,
-  ALL_PLATFORM_DEFS.medium,
-  ALL_PLATFORM_DEFS.lemmy,
-  ALL_PLATFORM_DEFS.listmonk,
+  ALL_PLATFORM_DEFS.reddit,
+  ALL_PLATFORM_DEFS.mastodon,
   ALL_PLATFORM_DEFS.hashnode,
   ALL_PLATFORM_DEFS.devto,
   ALL_PLATFORM_DEFS.manual,
@@ -187,16 +163,7 @@ const OVERVIEW_CUSTOM_CONNECT_PLATFORMS = new Set([
   'manual',
   'bluesky',
   'mastodon',
-  'slack',
-  'twitch',
   'telegram',
-  'skool',
-  'warpcast',
-  'mewe',
-  'nostr',
-  'medium',
-  'lemmy',
-  'listmonk',
   'hashnode',
   'devto',
 ]);
@@ -206,7 +173,6 @@ const OVERVIEW_PLATFORM_LABELS: Record<string, string> = {
   youtube: 'YouTube',
   linkedin: 'LinkedIn',
   devto: 'Dev.to',
-  mewe: 'MeWe',
 };
 
 function formatOverviewPlatformName(raw: string | null | undefined): string {
@@ -225,7 +191,7 @@ export function getSortedBroadcastPlatforms(
     return st === 'expired' || st === 'error';
   };
 
-  // 1. Separate all 27 platforms into connected, needs-attention, and not-connected lists
+  // 1. Separate all 15 active platforms into connected, needs-attention, and not-connected lists
   const connectedList: NetworkPlatformDef[] = [];
   const issueList: NetworkPlatformDef[] = [];
   const notConnectedList: NetworkPlatformDef[] = [];
@@ -302,18 +268,9 @@ const PLATFORM_BRAND_THEMES: Record<string, { color: string; gradient: string }>
     color: '#6364FF',
     gradient: 'linear-gradient(145deg, #6364FF, #4849D6)',
   },
-  slack: {
-    color: '#E01E5A',
-    gradient:
-      'conic-gradient(from 270deg at 100% 100%, #36C5F0 0deg, #36C5F0 18deg, #2EB67D 26deg, #2EB67D 42deg, #ECB22E 50deg, #ECB22E 66deg, #E01E5A 74deg, #E01E5A 90deg, #36C5F0 90deg)',
-  },
   telegram: {
     color: '#229ED9',
     gradient: 'linear-gradient(145deg, #2AABEE, #1E88C7)',
-  },
-  dribbble: {
-    color: '#EA4C89',
-    gradient: 'linear-gradient(145deg, #EA4C89, #C32361)',
   },
   x: {
     color: '#000000',
@@ -339,53 +296,9 @@ const PLATFORM_BRAND_THEMES: Record<string, { color: string; gradient: string }>
     color: '#FF4500',
     gradient: 'linear-gradient(145deg, #FF4500, #CC3700)',
   },
-  twitch: {
-    color: '#9146FF',
-    gradient: 'linear-gradient(145deg, #9146FF, #6427D6)',
-  },
   discord: {
     color: '#5865F2',
     gradient: 'linear-gradient(145deg, #5865F2, #3B47C9)',
-  },
-  kick: {
-    color: '#53FC18',
-    gradient: 'linear-gradient(145deg, #53FC18, #0B0E0F)',
-  },
-  warpcast: {
-    color: '#8A63D2',
-    gradient: 'linear-gradient(145deg, #8A63D2, #6038B3)',
-  },
-  farcaster: {
-    color: '#8A63D2',
-    gradient: 'linear-gradient(145deg, #8A63D2, #6038B3)',
-  },
-  skool: {
-    color: '#FFC83B',
-    gradient: 'linear-gradient(145deg, #FFC83B, #E5A817)',
-  },
-  whop: {
-    color: '#FF5A00',
-    gradient: 'linear-gradient(145deg, #FF5A00, #D94400)',
-  },
-  mewe: {
-    color: '#2F435E',
-    gradient: 'linear-gradient(145deg, #2F435E, #1D2C3F)',
-  },
-  nostr: {
-    color: '#8B3FE8',
-    gradient: 'linear-gradient(145deg, #8B3FE8, #6924C2)',
-  },
-  medium: {
-    color: '#12100E',
-    gradient: 'linear-gradient(145deg, #24211D, #000000)',
-  },
-  lemmy: {
-    color: '#00BC8C',
-    gradient: 'linear-gradient(145deg, #00BC8C, #008A66)',
-  },
-  listmonk: {
-    color: '#0045FF',
-    gradient: 'linear-gradient(145deg, #0045FF, #002DB3)',
   },
   hashnode: {
     color: '#2962FF',
@@ -398,15 +311,6 @@ const PLATFORM_BRAND_THEMES: Record<string, { color: string; gradient: string }>
   'dev.to': {
     color: '#0A0A0A',
     gradient: 'linear-gradient(145deg, #2b2b2b, #0A0A0A)',
-  },
-  whatsapp: {
-    color: '#25D366',
-    gradient: 'linear-gradient(145deg, #25D366, #128C7E)',
-  },
-  tiktok: {
-    color: '#FE2C55',
-    gradient:
-      'conic-gradient(from 270deg at 100% 100%, #25F4EE 0deg 45deg, #FE2C55 45deg 90deg)',
   },
   manual: {
     color: '#6B7280',
@@ -819,12 +723,12 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
   );
 
   // Broadcast Network platforms (Overview):
-  // Compares all 27 existing platforms, sorts so connected platforms
+  // Compares all 15 active platforms, sorts so connected platforms
   // appear first, followed by not-connected platforms, and displays exactly 8 platforms.
   const platforms = useMemo(() => getSortedBroadcastPlatforms(connections), [connections]);
 
-  // System-wide platform counts (all 27 supported platforms)
-  const totalSystemPlatforms = ALL_EXISTING_PLATFORMS.length; // 27
+  // System-wide platform counts (all 15 supported platforms)
+  const totalSystemPlatforms = ALL_EXISTING_PLATFORMS.length; // 15
   const systemConnectedCount = useMemo(() => {
     return ALL_EXISTING_PLATFORMS.filter(
       (p) => connections[p.id]?.status?.toLowerCase() === 'connected'

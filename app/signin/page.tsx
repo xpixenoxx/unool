@@ -22,7 +22,7 @@ const TILES: PlatformTileData[] = [
   { key: 'bluesky', ic: 'Bs', name: 'Bluesky', readyText: 'Ready', liveText: 'Live' },
   { key: 'facebook', ic: 'f', name: 'Facebook', readyText: 'Ready', liveText: 'Live' },
   { key: 'youtube', ic: '▶', name: 'YouTube', readyText: 'Ready', liveText: 'Live' },
-  { key: 'slack', ic: '#', name: 'Slack', readyText: 'Ready', liveText: 'Live' },
+  { key: 'pinterest', ic: 'P', name: 'Pinterest', readyText: 'Ready', liveText: 'Live' },
   { key: 'more', ic: '…', name: 'So on', readyText: 'and more', liveText: 'More every month', isMore: true },
 ];
 

@@ -128,6 +128,7 @@ export async function GET(request: NextRequest) {
     for (const platform of SUPPORTED_PLATFORMS) {
       result[platform] = { platform, status: 'not_connected', accounts: [] };
     }
+    const supportedSet = new Set<string>(SUPPORTED_PLATFORMS);
 
     const accountsByPlatform: Record<string, ConnectedAccountEntry[]> = {};
     const allAccounts: ConnectedAccountEntry[] = [];
@@ -138,9 +139,12 @@ export async function GET(request: NextRequest) {
       // NOTE: Cloudflare Workers cancel un-awaited work once the response is sent, so these
       // must be awaited (bounded by a timeout below) instead of fire-and-forget.
       const refreshPromises: Promise<{ platform: string; refreshed: boolean; entry?: ConnectedAccountEntry }>[] = [];
-      const { decryptToken } = await import('@/lib/crypto/encryption');
 
       for (const row of rows) {
+        const normalizedPlatform = String(row.platform || '').trim().toLowerCase();
+        if (!supportedSet.has(normalizedPlatform)) {
+          continue;
+        }
         const now = new Date();
         const expiresAt = row.expires_at ? new Date(row.expires_at) : null;
         const hasRefreshToken = Boolean(row.refresh_token_encrypted || row.refresh_token);
@@ -173,26 +177,6 @@ export async function GET(request: NextRequest) {
         if (dbStatus === 'error' && status === 'expired') needsReconnect = true;
 
         let streamConfigured: boolean | undefined = undefined;
-        if (row.platform === 'kick' && row.access_token_encrypted) {
-          try {
-            const decrypted = await decryptToken(row.access_token_encrypted);
-            const parsed = JSON.parse(decrypted);
-            streamConfigured = Boolean(parsed.streamKey && parsed.streamUrl);
-          } catch {
-            streamConfigured = false;
-          }
-        }
-
-        if (row.platform === 'kick' && streamConfigured) {
-          status = 'connected';
-          needsReconnect = false;
-          if (row.status !== 'connected') {
-            await supabaseAdmin
-              .from('platform_connections')
-              .update({ status: 'connected', updated_at: new Date().toISOString() })
-              .eq('id', row.id);
-          }
-        }
 
         const accountEntry: ConnectedAccountEntry = {
           id: row.id as string,

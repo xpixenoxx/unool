@@ -111,13 +111,11 @@ export default function PlatformConnectionsPage() {
       'youtube',
       'telegram',
       'discord',
-      'slack',
-      'dribbble',
-      'kick',
-      'whop',
       'mastodon',
       'twitter',
       'reddit',
+      'hashnode',
+      'devto',
     ];
     return Array.from(new Set([...fromStats, ...canonical])).sort();
   }, [platformStats]);
