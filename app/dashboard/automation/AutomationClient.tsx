@@ -630,7 +630,10 @@ export default function AutomationClient({
                   aria-selected={activeTab === tab.id}
                   tabIndex={activeTab === tab.id ? 0 : -1}
                   className={`un-tab-btn ${activeTab === tab.id ? 'active' : ''}`}
-                  onClick={() => handleTabChange(tab.id)}
+                  onClick={(e) => {
+                    handleTabChange(tab.id);
+                    e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+                  }}
                 >
                   {tab.icon}
                   <span>{tab.label}</span>

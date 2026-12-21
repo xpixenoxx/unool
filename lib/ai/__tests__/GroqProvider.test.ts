@@ -227,6 +227,74 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(sentBodies[2].reasoning_effort).toBeUndefined();
     expect(sentBodies[2].max_tokens).toBe(2400);
   });
+
+  it('falls through to openai/gpt-oss-20b when llama-3.3-70b-versatile returns 404 model not found / no access', async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentBodies.push(body);
+      if (sentBodies.length <= 2) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            choices: [{ message: { content: '' }, finish_reason: 'length' }],
+            usage: { prompt_tokens: 100, completion_tokens: 6000, total_tokens: 6100 },
+          }),
+        } as unknown as Response;
+      }
+      if (body.model === 'llama-3.3-70b-versatile') {
+        return {
+          ok: false,
+          status: 404,
+          headers: new Headers(),
+          json: async () => ({
+            error: {
+              code: 'model_not_found',
+              message: "The model 'llama-3.3-70b-versatile' does not exist or you do not have access to it.",
+            },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Story reply from gpt-oss-20b fallback',
+                  characterCount: 38,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 100, completion_tokens: 45, total_tokens: 145 },
+        }),
+      } as unknown as Response;
+    });
+    globalThis.fetch = fetchMock;
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Reply to this story', testSchema, { maxTokens: 2000 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Story reply from gpt-oss-20b fallback');
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(sentBodies[2].model).toBe('llama-3.3-70b-versatile');
+    expect(sentBodies[3].model).toBe('openai/gpt-oss-20b');
+    expect(sentBodies[3].response_format).toBeUndefined();
+    expect(sentBodies[3].max_tokens).toBe(6000);
+  });
 });
 
 describe('PostAdapter.adaptForPlatform prompt construction', () => {

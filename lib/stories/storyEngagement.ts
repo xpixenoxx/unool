@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GroqProvider } from '@/lib/ai/providers/GroqProvider';
+import { config } from '@/lib/config/schema';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { logger } from '@/lib/logger';
@@ -716,10 +717,12 @@ Return ONLY valid JSON:
   "reasoning": "1-sentence explanation referencing the Story context and intent"
 }`;
 
-  const groq = new GroqProvider(groqApiKey);
+  const groq = new GroqProvider(groqApiKey, config.AI_GROQ_MODEL || 'openai/gpt-oss-120b');
+  const isOpenAiKey = Boolean(groqApiKey && groqApiKey.startsWith('sk-') && !groqApiKey.startsWith('gsk_'));
   const aiRes = await groq.generateObject(prompt, storyReplyClassificationSchema, {
     temperature: 0.65,
-    maxTokens: 1200,
+    maxTokens: 2000,
+    ...(!isOpenAiKey && inboundText.length <= 120 ? { model: 'openai/gpt-oss-20b' } : {}),
   });
 
   if (!aiRes.ok) {
