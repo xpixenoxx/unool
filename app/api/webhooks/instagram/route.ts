@@ -1051,11 +1051,9 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const messageEdit = messaging.message_edit as Record<string, unknown> | undefined;
   const referral = (messaging.referral || (postback as any)?.referral) as Record<string, unknown> | undefined;
 
-  // Handle lightweight non-text lifecycle events (reactions, edits, unsends) without triggering AI replies
-  if (reaction) {
-    logger.debug('Instagram DM reaction received', { igUserId, reactionAction: String(reaction.action || ''), emoji: String(reaction.emoji || '') });
-    return;
-  }
+  // Handle lightweight non-text lifecycle events (edits, unsends) cleanly.
+  // For `reaction` events: ignore reactions to existing regular DM chat messages,
+  // but route Story quick-reaction events through the Story reaction pipeline.
   if (messageEdit) {
     logger.debug('Instagram DM edit received', { igUserId, mid: messageEdit.mid });
     return;
@@ -1065,10 +1063,66 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     return;
   }
 
-  if ((!message && !postback) || !sender) return;
+  let syntheticStoryReaction: {
+    messageId: string;
+    senderId: string;
+    emoji: string;
+    storyId?: string;
+    timestamp: string;
+  } | null = null;
+
+  if (reaction) {
+    const reactionAction = String(reaction.action || '').toLowerCase();
+    const reactionSenderId = typeof sender?.id === 'string' ? sender.id : '';
+    const reactionEmoji =
+      typeof reaction.emoji === 'string' && reaction.emoji.trim()
+        ? reaction.emoji.trim()
+        : reaction.reaction === 'love'
+          ? '❤️'
+          : '';
+    const reactionMid = typeof reaction.mid === 'string' ? reaction.mid : undefined;
+
+    if (reactionAction !== 'react' || !reactionSenderId || reactionSenderId === igUserId || !reactionEmoji) {
+      logger.debug('Ignoring non-actionable Instagram reaction event', {
+        igUserId,
+        reactionAction,
+        hasEmoji: Boolean(reactionEmoji),
+      });
+      return;
+    }
+
+    // If this reaction targets an existing regular DM chat message, ignore it cleanly.
+    if (reactionMid) {
+      try {
+        const { data: dmTarget } = await supabaseAdmin
+          .from('instagram_dm_logs')
+          .select('id, trigger_surface')
+          .eq('message_id', reactionMid)
+          .limit(1)
+          .maybeSingle();
+        if (dmTarget && dmTarget.trigger_surface !== 'story_reply') {
+          logger.debug('Ignored reaction on regular DM chat message', { igUserId, reactionMid });
+          return;
+        }
+      } catch {
+        // Non-blocking lookup
+      }
+    }
+
+    const ts = String(messaging.timestamp || Date.now());
+    syntheticStoryReaction = {
+      messageId: `react_${reactionMid || ts}_${reactionSenderId}`,
+      senderId: reactionSenderId,
+      emoji: reactionEmoji,
+      storyId: reactionMid,
+      timestamp: ts,
+    };
+  }
+
+  if (!syntheticStoryReaction && ((!message && !postback) || !sender)) return;
 
   // Human Takeover + Phone-Reply Voice Learning on manual outbound replies from the creator's phone
-  if ((message as any)?.is_echo === true || sender.id === igUserId) {
+  if (!syntheticStoryReaction && ((message as any)?.is_echo === true || sender?.id === igUserId)) {
     const recipientId = recipient?.id as string | undefined;
     const echoText = typeof message?.text === 'string' ? message.text.trim() : '';
     const echoMid = (message?.mid as string | undefined) || (messaging.mid as string | undefined);
@@ -1079,7 +1133,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       (await isAutomatedOutboundMid(echoMid))
     ) {
       logger.debug('Ignored API-originated outbound DM echo (no Human Takeover pause)', {
-        senderId: sender.id,
+        senderId: sender?.id,
         igUserId,
         messageId: echoMid,
         hasAppId: Boolean(echoAppId),
@@ -1133,7 +1187,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       }
     }
     logger.debug('Handled manual creator phone echo DM (Human Takeover updated)', {
-      senderId: sender.id,
+      senderId: sender?.id,
       igUserId,
       isEcho: (message as any)?.is_echo,
     });
@@ -1148,24 +1202,29 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const attachmentType = typeof firstAttachment?.type === 'string' ? firstAttachment.type : undefined;
   const attachmentUrl = typeof firstAttachment?.payload?.url === 'string' ? firstAttachment.payload.url : undefined;
   const replyToStory = (message as any)?.reply_to?.story as Record<string, unknown> | undefined;
-  const storyId = typeof replyToStory?.id === 'string' ? replyToStory.id : undefined;
+  const storyId =
+    syntheticStoryReaction?.storyId ||
+    (typeof replyToStory?.id === 'string' ? replyToStory.id : undefined);
   const storyUrl = typeof replyToStory?.url === 'string' ? replyToStory.url : undefined;
   const adId = typeof referral?.ad_id === 'string' ? referral.ad_id : undefined;
 
   let triggerSurface: CampaignTriggerSurface = 'dm_keyword';
-  if (adId) triggerSurface = 'ad_referral';
-  else if (replyToStory) triggerSurface = 'story_reply';
+  if (syntheticStoryReaction || replyToStory) triggerSurface = 'story_reply';
+  else if (adId) triggerSurface = 'ad_referral';
   else if (attachmentType === 'story_mention') triggerSurface = 'story_mention';
   else if (attachmentType === 'ig_reel' || attachmentType === 'share') triggerSurface = 'reel_share';
 
   let resolvedText =
+    syntheticStoryReaction?.emoji ||
     (message?.text as string | undefined) ||
     (quickReply?.payload as string | undefined) ||
     (postback?.payload as string | undefined) ||
     (postback?.title as string | undefined) ||
     '';
 
-  if (!resolvedText && attachmentType === 'story_mention') {
+  if (!resolvedText && replyToStory && (attachmentType === 'like_heart' || attachmentType === 'story_reaction' || attachmentType === 'fallback')) {
+    resolvedText = '❤️';
+  } else if (!resolvedText && attachmentType === 'story_mention') {
     resolvedText = '[Story Mention]';
   } else if (!resolvedText && (attachmentType === 'ig_reel' || attachmentType === 'share')) {
     resolvedText = '[Shared Reel]';
@@ -1173,14 +1232,15 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
 
   const dmEvent: DmEvent = {
     messageId:
+      syntheticStoryReaction?.messageId ||
       (messaging.mid as string) ||
       (message?.mid as string) ||
       (postback?.mid as string) ||
-      `dm_${sender.id}_${messaging.timestamp || Date.now()}`,
-    senderId: sender.id as string,
-    senderUsername: (sender as any).username,
+      `dm_${sender?.id}_${messaging.timestamp || Date.now()}`,
+    senderId: syntheticStoryReaction?.senderId || (sender?.id as string),
+    senderUsername: (sender as any)?.username,
     text: resolvedText,
-    timestamp: (messaging.timestamp as string) || new Date().toISOString(),
+    timestamp: syntheticStoryReaction?.timestamp || (messaging.timestamp as string) || new Date().toISOString(),
     ...(storyId ? { storyId } : {}),
     ...(storyUrl ? { storyUrl } : {}),
   };
@@ -1367,7 +1427,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   }
 
   const allowStoryReactionWithoutDmAutoReply =
-    triggerSurface === 'story_reply' && automationConfig.enabled && isStoryEmojiReaction;
+    triggerSurface === 'story_reply' && isStoryEmojiReaction && (await isAutomationEnabledServer());
 
   if (
     !allowStoryReactionWithoutDmAutoReply &&
@@ -1521,7 +1581,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       });
       return;
     }
-    if (contactStatus.optedOut || contactStatus.aiPaused) {
+    if (contactStatus.optedOut || (contactStatus.aiPaused && !isStoryEmojiReaction)) {
       await logDmEvent(connection.workspace_id, dmEvent, {
         classification: 'unrelated',
         confidence: 1,

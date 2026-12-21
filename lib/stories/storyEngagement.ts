@@ -136,13 +136,26 @@ function splitGraphemes(input: string): string[] {
  * Any message containing letters, digits, or prose words returns `isEmojiOnly: false`.
  */
 export function classifyStoryEmojiReaction(rawText: string): StoryEmojiClassification {
-  const text = (rawText || '').trim();
+  let text = (rawText || '').trim();
   if (!text) {
     return {
       isEmojiOnly: false,
       sentiment: null,
       emojis: [],
       reasoning: 'Empty message text',
+    };
+  }
+
+  // Handle Meta's localized Story quick-reaction wrapper strings before rejecting alphanumeric text.
+  const reactedMatch = text.match(/^(?:you\s+)?reacted\s+(.+?)\s+to\s+(?:your|their|a)\s+story[.!]?$/i);
+  if (reactedMatch?.[1]) {
+    text = reactedMatch[1].trim();
+  } else if (/^(?:you\s+)?liked\s+(?:your|their|a)\s+story[.!]?$/i.test(text)) {
+    return {
+      isEmojiOnly: true,
+      sentiment: 'positive',
+      emojis: ['❤️'],
+      reasoning: 'Positive Story like reaction detected',
     };
   }
 

@@ -126,6 +126,16 @@ import {
 } from '@/components/composer/PinterestPinOptionsCard';
 import { ComposerVideoAudioCard } from '@/components/composer/ComposerVideoAudioCard';
 import { ComposerReelCoverCard } from '@/components/composer/ComposerReelCoverCard';
+import {
+  YouTubePublishOptionsCard,
+  DEFAULT_YOUTUBE_PUBLISH_OPTIONS,
+} from '@/components/composer/YouTubePublishOptionsCard';
+import { YouTubePublishStatusCard } from '@/components/composer/YouTubePublishStatusCard';
+import {
+  validateYouTubeOptions,
+  type YouTubeExecutionState,
+  type YouTubePublishOptions,
+} from '@/lib/platforms/youtube/options';
 import type { VideoCoverOptions } from '@/lib/platforms/adapter';
 import type { PlatformType, ConnectedAccount, PlatformDraft, AdaptedPost, AdaptResponse, Profile, ComposerClientProps } from './types';
 import { PLATFORM_CONFIG } from '@/lib/config/platformConfig';
@@ -177,6 +187,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const hasAppliedSeed = useRef(false);
   const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
   const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
+  const [youtubeOptions, setYoutubeOptions] = useState<YouTubePublishOptions>(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+  const [latestYouTubeStatus, setLatestYouTubeStatus] = useState<{
+    postVariantId: string;
+    execution: YouTubeExecutionState;
+  } | null>(null);
   const [videoCoverOptions, setVideoCoverOptions] = useState<VideoCoverOptions | undefined>(undefined);
   const [activeHookInspiration, setActiveHookInspiration] = useState<{
     hookLabel: string;
@@ -235,6 +250,14 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       selectedAccounts.find(a => a.platform === 'pinterest' && a.status === 'connected') ||
       (selectedAccounts.length === 0
         ? connectedAccounts.find(a => a.platform === 'pinterest' && a.status === 'connected')
+        : undefined),
+    [selectedAccounts, connectedAccounts]
+  );
+  const activeYouTubeAccount = useMemo(
+    () =>
+      selectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected') ||
+      (selectedAccounts.length === 0
+        ? connectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected')
         : undefined),
     [selectedAccounts, connectedAccounts]
   );
@@ -554,6 +577,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           selectedPlatforms,
           selectedTargets: selectedAccounts.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
+          ...(activeYouTubeAccount ? { youtubeOptions } : {}),
         }),
       });
 
@@ -1136,6 +1160,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           disablePersonalization: !personalizeWithProfile,
           studioProfile: profile?.studioProfile || null,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
+          ...(activeYouTubeAccount ? { youtubeOptions } : {}),
         }),
       });
 
@@ -1340,6 +1365,18 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       return;
     }
 
+    const ytDraft = readyDrafts.find(d => d.platform === 'youtube');
+    if (ytDraft) {
+      const ytCheck = validateYouTubeOptions(youtubeOptions, {
+        requireExplicitAudience: true,
+        fallbackText: ytDraft.content,
+      });
+      if (!ytCheck.valid) {
+        studioToast.error(Object.values(ytCheck.errors)[0] || 'Check your YouTube settings before publishing.');
+        return;
+      }
+    }
+
     if (postId) {
       studioToast.info(`Publishing draft directly across ${readyDrafts.length} account${readyDrafts.length > 1 ? 's' : ''}...`);
     }
@@ -1357,6 +1394,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
+          ...(ytDraft ? { youtubeOptions } : {}),
           drafts: readyDrafts.map(d => ({
             platform: d.platform,
             platformConnectionId: d.platformConnectionId ?? undefined,
@@ -1366,6 +1404,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             ...((d.platform === 'instagram' || d.platform === 'facebook') && videoCoverOptions
               ? { videoCover: videoCoverOptions }
               : {}),
+            ...(d.platform === 'youtube' ? { youtubeOptions } : {}),
           })),
         }),
       });
@@ -1399,6 +1438,13 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         for (const [platform, result] of Object.entries(results)) {
           if (result.success) {
             studioToast.success(`${platform}: Published`, { description: result.platformUrl, platforms: [platform] });
+            const ytRes = result as any;
+            if (platform === 'youtube' && ytRes.postVariantId && ytRes.youtubeExecution) {
+              setLatestYouTubeStatus({
+                postVariantId: ytRes.postVariantId,
+                execution: ytRes.youtubeExecution,
+              });
+            }
           } else {
             studioToast.error(`${platform}: Failed`, { description: result.error, platforms: [platform] });
           }
@@ -1421,6 +1467,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setPostId(null);
       setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
+      setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
       setVideoCoverOptions(undefined);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Publish failed';
@@ -1435,6 +1482,18 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     if (readyDrafts.length === 0) {
       studioToast.error('No drafts ready to schedule for your connected platforms');
       return;
+    }
+
+    const ytScheduleDraft = readyDrafts.find(d => d.platform === 'youtube');
+    if (ytScheduleDraft) {
+      const ytCheck = validateYouTubeOptions(youtubeOptions, {
+        requireExplicitAudience: true,
+        fallbackText: ytScheduleDraft.content,
+      });
+      if (!ytCheck.valid) {
+        studioToast.error(Object.values(ytCheck.errors)[0] || 'Check your YouTube settings before scheduling.');
+        return;
+      }
     }
 
     setIsSchedulingPost(true);
@@ -1467,6 +1526,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               ...((d.platform === 'instagram' || d.platform === 'facebook') && videoCoverOptions
                 ? { videoCover: videoCoverOptions }
                 : {}),
+              ...(d.platform === 'youtube' ? { youtubeOptions } : {}),
             })),
           }],
         }),
@@ -1485,6 +1545,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setSourceContent('');
       setPostId(null);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
+      setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
       setVideoCoverOptions(undefined);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Scheduling failed';
@@ -1533,6 +1594,17 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       return;
     }
 
+    if (platformsToUse.includes('youtube')) {
+      const ytCheck = validateYouTubeOptions(youtubeOptions, {
+        requireExplicitAudience: true,
+        fallbackText: quickContent,
+      });
+      if (!ytCheck.valid) {
+        studioToast.error(Object.values(ytCheck.errors)[0] || 'Check your YouTube settings before publishing.');
+        return;
+      }
+    }
+
     setPlanError(null);
     setBroadcastingType(useSelectedOnly ? 'selected' : 'all');
 
@@ -1556,6 +1628,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
+          ...(platformsToUse.includes('youtube') ? { youtubeOptions } : {}),
         }),
       });
 
@@ -2302,6 +2375,28 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 </div>
               )}
 
+              {/* YouTube Video & Shorts Settings for Quick Broadcast */}
+              {activeYouTubeAccount && (
+                <div className="pt-2 space-y-2.5">
+                  <YouTubePublishOptionsCard
+                    workspaceId={workspaceId}
+                    connectionId={activeYouTubeAccount.id}
+                    value={youtubeOptions}
+                    onChange={setYoutubeOptions}
+                    fallbackText={quickContent}
+                  />
+                  {latestYouTubeStatus && (
+                    <YouTubePublishStatusCard
+                      postVariantId={latestYouTubeStatus.postVariantId}
+                      initialExecution={latestYouTubeStatus.execution}
+                      onUpdated={(execution) =>
+                        setLatestYouTubeStatus((prev) => (prev ? { ...prev, execution } : null))
+                      }
+                    />
+                  )}
+                </div>
+              )}
+
               {/* Option A: Upload & mix your own audio into attached video */}
               {activeComposerVideoUrl && (
                 <div className="pt-2 space-y-2.5">
@@ -2572,6 +2667,28 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                   value={pinterestOptions}
                   onChange={setPinterestOptions}
                 />
+              </div>
+            )}
+
+            {/* YouTube Video & Shorts Settings for AI Composer */}
+            {activeYouTubeAccount && (
+              <div className="pt-1 space-y-2.5">
+                <YouTubePublishOptionsCard
+                  workspaceId={workspaceId}
+                  connectionId={activeYouTubeAccount.id}
+                  value={youtubeOptions}
+                  onChange={setYoutubeOptions}
+                  fallbackText={sourceContent}
+                />
+                {latestYouTubeStatus && (
+                  <YouTubePublishStatusCard
+                    postVariantId={latestYouTubeStatus.postVariantId}
+                    initialExecution={latestYouTubeStatus.execution}
+                    onUpdated={(execution) =>
+                      setLatestYouTubeStatus((prev) => (prev ? { ...prev, execution } : null))
+                    }
+                  />
+                )}
               </div>
             )}
 

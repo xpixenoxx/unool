@@ -3,6 +3,7 @@ import { logger } from '@/lib/logger';
 import { API_VERSIONS } from '@/lib/platforms/apiVersions';
 import { threadsAdapter } from '@/lib/platforms/ThreadsAdapter';
 import { xAdapter } from '@/lib/platforms/XAdapter';
+import { youtubeAdapter } from '@/lib/platforms/YoutubeAdapter';
 
 export interface FirstCommentOptions {
   platformUserId?: string | null;
@@ -167,6 +168,16 @@ export async function postFirstComment(
 
   if (normalizedPlatform === 'threads') {
     const res = await threadsAdapter.postReply(accessToken, platformPostId, trimmedText);
+    logger.info('First comment posted successfully', {
+      platformPostId,
+      commentId: res.id,
+      platform: normalizedPlatform,
+    });
+    return;
+  }
+
+  if (normalizedPlatform === 'youtube') {
+    const res = await youtubeAdapter.postTopLevelComment(accessToken, platformPostId, trimmedText);
     logger.info('First comment posted successfully', {
       platformPostId,
       commentId: res.id,

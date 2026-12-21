@@ -16,6 +16,12 @@ import { normalizePlanId, type PlanId } from '@/lib/billing/plans';
 import { getPlanContext } from '@/lib/middleware/plan-enforcement-middleware';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
+import {
+  sanitizeYouTubeOptions,
+  createInitialYouTubeExecution,
+  type YouTubeExecutionState,
+} from '@/lib/platforms/youtube/options';
+import { runYouTubePostUploadTasks } from '@/lib/platforms/youtube/postUploadOrchestrator';
 
 const platformRepository = new SupabasePlatformRepository();
 const postRepository = new SupabasePostRepository();
@@ -57,6 +63,8 @@ export interface PublishJobResult {
   platformPostId?: string;
   platformUrl?: string;
   error?: string;
+  youtubeExecution?: YouTubeExecutionState;
+  postVariantId?: string;
 }
 
 export class PublishService {
@@ -158,6 +166,18 @@ export class PublishService {
         ? sanitizeVideoCoverOptions((variant.platformMetadata as Record<string, unknown> | null)?.videoCover)
         : undefined;
 
+    const youtubeOptions =
+      input.platform === 'youtube'
+        ? sanitizeYouTubeOptions((variant.platformMetadata as Record<string, unknown> | null)?.youtube)
+        : undefined;
+
+    const existingYoutubeExecution =
+      input.platform === 'youtube'
+        ? ((variant.platformMetadata as Record<string, unknown> | null)?.youtubeExecution as
+            | YouTubeExecutionState
+            | undefined)
+        : undefined;
+
     const publishInput: PublishInput = {
       content: variant.adaptedContent,
       mediaUrls,
@@ -168,6 +188,7 @@ export class PublishService {
       username: connection.username || undefined,
       ...(pinterestOptions ? { pinterestOptions } : {}),
       ...(videoCover ? { videoCover } : {}),
+      ...(youtubeOptions ? { youtubeOptions } : {}),
     };
 
     logger.info('PublishService: prepared publish input', {
@@ -296,6 +317,36 @@ export class PublishService {
     // Attempt publish with automatic token refresh on 401
     const attemptPublish = async (currentAccessToken: string, hasRetried: boolean): Promise<PublishJobResult> => {
       try {
+        // Idempotency guard for YouTube: NEVER re-upload a video that already has a video ID.
+        if (input.platform === 'youtube' && variant.platformPostId) {
+          const videoId = variant.platformPostId;
+          const videoUrl =
+            youtubeOptions?.videoType === 'shorts'
+              ? `https://www.youtube.com/shorts/${videoId}`
+              : `https://www.youtube.com/watch?v=${videoId}`;
+
+          const nextExec = await runYouTubePostUploadTasks({
+            accessToken: currentAccessToken,
+            videoId,
+            youtubeOptions,
+            existingExecution: existingYoutubeExecution,
+          });
+          await postRepository.updateVariant(input.postVariantId, {
+            status: 'published',
+            platformMetadata: {
+              ...(variant.platformMetadata || {}),
+              youtubeExecution: nextExec,
+            },
+          });
+          return {
+            success: true,
+            platformPostId: videoId,
+            platformUrl: videoUrl,
+            youtubeExecution: nextExec,
+            postVariantId: input.postVariantId,
+          };
+        }
+
         const result = await adapter.publish(currentAccessToken, publishInput);
 
         const engagementMeta: Record<string, unknown> = {};
@@ -325,11 +376,44 @@ export class PublishService {
           engagement: engagementMeta,
         });
 
-        // Update variant status
-        await postRepository.updateVariant(input.postVariantId, {
-          status: 'published',
-          platformPostId: result.platformPostId,
-        });
+        // Update variant status immediately so videoId is durable before any post-upload tasks run.
+        let youtubeExecution: YouTubeExecutionState | undefined;
+        if (input.platform === 'youtube') {
+          const initialExec: YouTubeExecutionState = {
+            ...createInitialYouTubeExecution(youtubeOptions),
+            videoId: result.platformPostId,
+            videoUrl: result.platformUrl,
+            upload: { status: 'completed', completedAt: new Date().toISOString() },
+            updatedAt: new Date().toISOString(),
+          };
+          await postRepository.updateVariant(input.postVariantId, {
+            status: 'published',
+            platformPostId: result.platformPostId,
+            platformMetadata: {
+              ...(variant.platformMetadata || {}),
+              youtubeExecution: initialExec,
+            },
+          });
+          // Execute thumbnail, playlist assignments, and first comment independently.
+          // Failures NEVER fail or re-upload the video.
+          youtubeExecution = await runYouTubePostUploadTasks({
+            accessToken: currentAccessToken,
+            videoId: result.platformPostId,
+            youtubeOptions,
+            existingExecution: initialExec,
+          });
+          await postRepository.updateVariant(input.postVariantId, {
+            platformMetadata: {
+              ...(variant.platformMetadata || {}),
+              youtubeExecution,
+            },
+          });
+        } else {
+          await postRepository.updateVariant(input.postVariantId, {
+            status: 'published',
+            platformPostId: result.platformPostId,
+          });
+        }
 
         // Non-blocking Studio Auto-Attach: if creator attached a SignalDM keyword rule to this post, bind it live now!
         if (input.platform === 'instagram' && result.platformPostId && variant.postId) {
@@ -387,6 +471,8 @@ export class PublishService {
           success: true,
           platformPostId: result.platformPostId,
           platformUrl: result.platformUrl,
+          postVariantId: input.postVariantId,
+          ...(youtubeExecution ? { youtubeExecution } : {}),
         };
       } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error));

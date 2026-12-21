@@ -9,6 +9,7 @@ import { PlatformType, PLATFORM_SPECS } from '@/lib/ai/PostAdapter';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
+import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
 
 const profileRepository = new SupabaseProfileRepository();
 
@@ -204,6 +205,10 @@ export async function POST(request: NextRequest) {
                 pf.platform === 'instagram' || pf.platform === 'facebook'
                   ? sanitizeVideoCoverOptions(pf.videoCover ?? p.videoCover)
                   : undefined,
+              youtubeOptions:
+                pf.platform === 'youtube'
+                  ? sanitizeYouTubeOptions(pf.youtubeOptions ?? p.youtubeOptions)
+                  : undefined,
             };
           }),
           arcBeat: p.arcBeat ?? '',
@@ -287,6 +292,10 @@ export async function POST(request: NextRequest) {
           videoCover:
             p.platform === 'instagram' || p.platform === 'facebook'
               ? sanitizeVideoCoverOptions(p.videoCover ?? singlePost.videoCover)
+              : undefined,
+          youtubeOptions:
+            p.platform === 'youtube'
+              ? sanitizeYouTubeOptions(p.youtubeOptions ?? singlePost.youtubeOptions)
               : undefined,
         };
       }),

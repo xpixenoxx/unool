@@ -16,7 +16,8 @@ import { config } from '@/lib/config/schema';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
-import type { PinterestPublishOptions, VideoCoverOptions } from '@/lib/platforms/adapter';
+import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import type { PinterestPublishOptions, VideoCoverOptions, YouTubePublishOptions } from '@/lib/platforms/adapter';
 
 const postRepository = new SupabasePostRepository();
 const workspaceRepository = new SupabaseWorkspaceRepository();
@@ -39,6 +40,7 @@ export interface SchedulePostInput {
     schedulingOffsetMinutes?: number;  // For cascading: offset from base time
     pinterestOptions?: PinterestPublishOptions;
     videoCover?: VideoCoverOptions;
+    youtubeOptions?: YouTubePublishOptions;
   }>;
   arcId?: string;            // Link post to a content arc
   arcBeat?: string;          // Narrative beat label (e.g. "Hook", "Proof")
@@ -226,9 +228,14 @@ export class ScheduleService {
           platformInput.platform === 'instagram' || platformInput.platform === 'facebook'
             ? sanitizeVideoCoverOptions(platformInput.videoCover)
             : undefined;
+        const youtubeOptions =
+          platformInput.platform === 'youtube'
+            ? sanitizeYouTubeOptions(platformInput.youtubeOptions)
+            : undefined;
         const platformMetadata: Record<string, unknown> = {
           ...(pinterestOptions ? { pinterest: pinterestOptions } : {}),
           ...(videoCover ? { videoCover } : {}),
+          ...(youtubeOptions ? { youtube: youtubeOptions } : {}),
         };
 
         return {

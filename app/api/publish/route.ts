@@ -9,6 +9,7 @@ import { SupabasePostRepository } from '@/lib/repositories/supabase/SupabasePost
 import { config } from '@/lib/config/schema';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
+import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
 
 export const maxDuration = 300; // 5 minutes (max allowed on Vercel Pro/Hobby for long-running publish tasks)
 
@@ -23,9 +24,10 @@ export async function POST(request: NextRequest) {
       }
 
       const body = await request.json();
-      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover } = body;
+      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover, youtubeOptions } = body;
       const defaultPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const defaultVideoCover = sanitizeVideoCoverOptions(videoCover);
+      const defaultYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
 
       if (!postId) {
         return NextResponse.json(
@@ -153,15 +155,20 @@ export async function POST(request: NextRequest) {
             d.platform === 'instagram' || d.platform === 'facebook'
               ? sanitizeVideoCoverOptions(d.videoCover) ?? defaultVideoCover
               : undefined;
+          const draftYouTubeOptions =
+            d.platform === 'youtube'
+              ? sanitizeYouTubeOptions(d.youtubeOptions) ?? defaultYouTubeOptions
+              : undefined;
 
           if (targetVariant) {
             matchedVariantIds.add(targetVariant.id);
             const mergedMetadata =
-              draftPinterestOptions || draftVideoCover
+              draftPinterestOptions || draftVideoCover || draftYouTubeOptions
                 ? {
                     ...(targetVariant.platformMetadata || {}),
                     ...(draftPinterestOptions ? { pinterest: draftPinterestOptions } : {}),
                     ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
+                    ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
                   }
                 : undefined;
             await postRepository.updateVariant(targetVariant.id, {
@@ -178,6 +185,7 @@ export async function POST(request: NextRequest) {
             const createdMetadata = {
               ...(draftPinterestOptions ? { pinterest: draftPinterestOptions } : {}),
               ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
+              ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
             };
             await postRepository.createVariant({
               postId,
@@ -207,14 +215,19 @@ export async function POST(request: NextRequest) {
             (v.platform === 'instagram' || v.platform === 'facebook') && defaultVideoCover
               ? defaultVideoCover
               : undefined;
+          const variantYouTubeOptions =
+            v.platform === 'youtube' && defaultYouTubeOptions
+              ? defaultYouTubeOptions
+              : undefined;
           const mergedMetadata =
-            (v.platform === 'pinterest' && defaultPinterestOptions) || variantVideoCover
+            (v.platform === 'pinterest' && defaultPinterestOptions) || variantVideoCover || variantYouTubeOptions
               ? {
                   ...(v.platformMetadata || {}),
                   ...(v.platform === 'pinterest' && defaultPinterestOptions
                     ? { pinterest: defaultPinterestOptions }
                     : {}),
                   ...(variantVideoCover ? { videoCover: variantVideoCover } : {}),
+                  ...(variantYouTubeOptions ? { youtube: variantYouTubeOptions } : {}),
                 }
               : undefined;
           await postRepository.updateVariant(v.id, {

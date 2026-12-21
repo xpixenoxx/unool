@@ -443,4 +443,96 @@ describe('Instagram Webhook Story Reactions & Context-Aware Replies', () => {
     expect(flagged?.data?.status).toBe('pending');
     expect(flagged?.data?.reasoning).toContain('New UI Reveal');
   });
+
+  it('handles messaging.reaction Story quick-reaction event (positive 😍)', async () => {
+    const req = new NextRequest('https://app.unool.co/api/webhooks/instagram', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-hub-signature-256': 'sha256=valid',
+      },
+      body: JSON.stringify({
+        object: 'instagram',
+        entry: [
+          {
+            id: 'ig_biz_999',
+            time: Date.now(),
+            messaging: [
+              {
+                sender: { id: 'viewer_42' },
+                recipient: { id: 'ig_biz_999' },
+                timestamp: Date.now(),
+                reaction: {
+                  mid: 'ig_story_777',
+                  action: 'react',
+                  emoji: '😍',
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(mockSendMessageReaction).toHaveBeenCalledWith(
+      'decrypted_ig_token',
+      'ig_biz_999',
+      'viewer_42',
+      'react_ig_story_777_viewer_42',
+      '❤️'
+    );
+  });
+
+  it('flags negative messaging.reaction Story emoji (😡) to Triage Queue', async () => {
+    const req = new NextRequest('https://app.unool.co/api/webhooks/instagram', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-hub-signature-256': 'sha256=valid',
+      },
+      body: JSON.stringify({
+        object: 'instagram',
+        entry: [
+          {
+            id: 'ig_biz_999',
+            time: Date.now(),
+            messaging: [
+              {
+                sender: { id: 'viewer_42' },
+                recipient: { id: 'ig_biz_999' },
+                timestamp: Date.now(),
+                reaction: {
+                  mid: 'ig_story_777',
+                  action: 'react',
+                  emoji: '😡',
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(mockSendMessageReaction).not.toHaveBeenCalled();
+    const flagged = supabaseUpserts.find((u) => u.table === 'instagram_flagged_dms');
+    expect(flagged?.data?.classification).toBe('negative');
+    expect(flagged?.data?.status).toBe('pending');
+  });
+
+  it('handles localized Story quick-reaction text ("Reacted 😍 to your story")', async () => {
+    const res = await POST(buildStoryWebhook('mid_story_loc_1', 'Reacted 😍 to your story'));
+    expect(res.status).toBe(200);
+    expect(mockSendMessageReaction).toHaveBeenCalledWith(
+      'decrypted_ig_token',
+      'ig_biz_999',
+      'viewer_42',
+      'mid_story_loc_1',
+      '❤️'
+    );
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
+  });
 });

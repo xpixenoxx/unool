@@ -1653,9 +1653,11 @@ Return ONLY valid JSON:
     reactionSent: string;
     messageId?: string;
     error?: string;
+    fallbackFromNative?: boolean;
   }> {
     const cleaned = (emoji || '❤️').trim();
     const isHeart = ['❤️', '❤', '♥️', '♥', 'love'].includes(cleaned.toLowerCase());
+    let nativeFailed = false;
     if (!accessToken || !recipientIgScopedId) {
       return {
         ok: false,
@@ -1696,50 +1698,44 @@ Return ONLY valid JSON:
         }
 
         const errText = await res.text().catch(() => '');
-        logger.warn('Instagram native sender_action react rejected', {
+        nativeFailed = true;
+        logger.warn('Instagram native sender_action react rejected — falling back to emoji DM reply', {
           status: res.status,
           isHeart,
           error: errText.slice(0, 200),
         });
-
-        if (isHeart) {
-          return {
-            ok: false,
-            mode: 'native_reaction',
-            reactionSent: '❤️',
-            error: `Meta API rejected native love reaction (${res.status}): ${errText.slice(0, 200)}`,
-          };
-        }
-        // For non-heart custom emojis, fall through to emoji_dm_reply honestly.
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
-        logger.warn('Instagram native sender_action react failed', { isHeart, error: msg });
-        if (isHeart) {
-          return {
-            ok: false,
-            mode: 'native_reaction',
-            reactionSent: '❤️',
-            error: msg,
-          };
-        }
+        nativeFailed = true;
+        logger.warn('Instagram native sender_action react failed — falling back to emoji DM reply', {
+          isHeart,
+          error: msg,
+        });
       }
     }
 
-    const dmSent = await this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, cleaned);
+    const dmSent = await this.sendPrivateMessage(
+      accessToken,
+      igUserId,
+      recipientIgScopedId,
+      isHeart ? '❤️' : cleaned
+    );
     if (dmSent) {
       return {
         ok: true,
         mode: 'emoji_dm_reply',
-        reactionSent: cleaned,
+        reactionSent: isHeart ? '❤️' : cleaned,
         messageId: dmSent.messageId,
+        ...(nativeFailed ? { fallbackFromNative: true } : {}),
       };
     }
 
     return {
       ok: false,
       mode: 'emoji_dm_reply',
-      reactionSent: cleaned,
+      reactionSent: isHeart ? '❤️' : cleaned,
       error: 'Failed to send emoji reply via Meta Messaging API',
+      ...(nativeFailed ? { fallbackFromNative: true } : {}),
     };
   }
 

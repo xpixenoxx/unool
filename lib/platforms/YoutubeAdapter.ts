@@ -11,11 +11,138 @@ import {
   NativeMediaPost,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
+import { YOUTUBE_LIMITS, validateYouTubeOptions } from './youtube/options';
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YOUTUBE_UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos';
+const YOUTUBE_THUMBNAIL_UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/thumbnails/set';
+
+export interface YouTubeCategoryOption {
+  id: string;
+  title: string;
+}
+
+export interface YouTubePlaylistOption {
+  id: string;
+  title: string;
+  itemCount: number;
+  privacyStatus?: string;
+}
+
+export interface YouTubeChannelCapabilities {
+  channelId: string;
+  title: string;
+  longUploadsStatus?: string;
+  customThumbnailsEligible: boolean | null;
+}
+
+export interface YouTubeVideoProcessingInfo {
+  processingStatus: 'unknown' | 'processing' | 'succeeded' | 'failed' | 'terminated';
+  progress?: number;
+  failureReason?: string;
+  privacyStatus?: string;
+  publishAt?: string;
+}
+
+export class YouTubeApiError extends Error {
+  readonly status: number;
+  readonly reason?: string;
+
+  constructor(message: string, status: number, reason?: string) {
+    super(message);
+    this.name = 'YouTubeApiError';
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
+function parseYouTubeApiError(status: number, bodyText: string, actionLabel: string): Error {
+  if (status === 401) {
+    return new TokenExpiredError('YouTube access token expired or invalid', 'youtube');
+  }
+  let reason = '';
+  let apiMessage = '';
+  try {
+    const parsed = JSON.parse(bodyText) as {
+      error?: { message?: string; errors?: Array<{ reason?: string; message?: string }> };
+    };
+    reason = parsed.error?.errors?.[0]?.reason || '';
+    apiMessage = parsed.error?.errors?.[0]?.message || parsed.error?.message || '';
+  } catch {
+    apiMessage = bodyText.slice(0, 200);
+  }
+
+  const combined = `${reason} ${apiMessage}`.toLowerCase();
+  if (combined.includes('quotaexceeded') || combined.includes('dailylimitexceeded')) {
+    return new YouTubeApiError(
+      `YouTube API daily quota exceeded while trying to ${actionLabel}. Please retry after quota resets.`,
+      status,
+      reason || 'quotaExceeded'
+    );
+  }
+  if (
+    combined.includes('insufficientpermissions') ||
+    combined.includes('insufficient authentication scopes') ||
+    reason === 'forbidden'
+  ) {
+    return new YouTubeApiError(
+      `Missing YouTube permission to ${actionLabel}. Reconnect your YouTube account in Channels to grant updated permissions.`,
+      status,
+      reason || 'insufficientPermissions'
+    );
+  }
+  if (combined.includes('commentsdisabled')) {
+    return new YouTubeApiError(
+      'Comments are disabled on this YouTube video, so the first comment could not be posted.',
+      status,
+      'commentsDisabled'
+    );
+  }
+  if (combined.includes('customthumbnail') || combined.includes('forbidden')) {
+    return new YouTubeApiError(
+      apiMessage || `YouTube rejected ${actionLabel} (HTTP ${status}). Verify your channel eligibility.`,
+      status,
+      reason
+    );
+  }
+  return new YouTubeApiError(
+    `YouTube ${actionLabel} failed (HTTP ${status}): ${apiMessage || bodyText.slice(0, 200)}`,
+    status,
+    reason
+  );
+}
+
+/**
+ * Executes `fetchWithRetry` and converts both non-OK responses and thrown
+ * `fetchWithRetry` errors (e.g. `Permission denied (403): {...}`) into readable
+ * `YouTubeApiError` / `TokenExpiredError` instances.
+ */
+async function ytFetch(
+  url: string,
+  init: RequestInit & { duplex?: 'half' },
+  actionLabel: string,
+  retryOpts?: Parameters<typeof fetchWithRetry>[2]
+): Promise<Response> {
+  try {
+    const res = await fetchWithRetry(url, init, retryOpts);
+    if (!res.ok) {
+      throw parseYouTubeApiError(res.status, await res.text().catch(() => ''), actionLabel);
+    }
+    return res;
+  } catch (err) {
+    if (err instanceof TokenExpiredError || err instanceof YouTubeApiError) {
+      throw err;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    const jsonStart = msg.indexOf('{');
+    const extractedBody = jsonStart >= 0 ? msg.slice(jsonStart) : msg;
+    const statusMatch = msg.match(/\((\d{3})\)/);
+    const status = statusMatch ? Number(statusMatch[1]) : msg.includes('401') ? 401 : msg.includes('403') ? 403 : 500;
+    throw parseYouTubeApiError(status, extractedBody, actionLabel);
+  }
+}
 
 export class YoutubeAdapter implements PlatformAdapter {
   readonly platform = 'youtube' as const;
@@ -31,6 +158,7 @@ export class YoutubeAdapter implements PlatformAdapter {
       scopes: [
         'https://www.googleapis.com/auth/youtube.upload',
         'https://www.googleapis.com/auth/youtube.readonly',
+        'https://www.googleapis.com/auth/youtube.force-ssl',
         'openid',
         'email',
         'profile',
@@ -48,6 +176,7 @@ export class YoutubeAdapter implements PlatformAdapter {
       scope: this.authConfig.scopes.join(' '),
       access_type: 'offline', // Need offline access to get a refresh token
       prompt: 'consent', // Force consent screen to guarantee refresh token
+      include_granted_scopes: 'true', // Incremental authorization without breaking existing grants
     });
     return `${GOOGLE_AUTH_URL}?${params.toString()}`;
   }
@@ -204,81 +333,387 @@ export class YoutubeAdapter implements PlatformAdapter {
           uploadBody = videoBuffer;
         }
 
-        // 2. Metadata (snippet, status)
-        const metadata = {
-          snippet: {
-            title: input.content.substring(0, 100) || 'Uploaded via Unool',
-            description: input.content,
-          },
-          status: {
-            privacyStatus: 'public', // Set as required. Can be unlisted, private, etc.
+        // 2. Metadata (snippet, status) — honor explicit youtubeOptions without altering defaults for legacy callers
+        const ytOpts = input.youtubeOptions;
+        if (ytOpts) {
+          const check = validateYouTubeOptions(ytOpts, { fallbackText: input.content });
+          if (!check.valid) {
+            const firstErr = Object.values(check.errors)[0] || 'Invalid YouTube video metadata.';
+            throw new Error(firstErr);
           }
+        }
+
+        const effectiveTitle = (ytOpts?.title?.trim() || input.content || 'Uploaded via Unool').slice(
+          0,
+          YOUTUBE_LIMITS.maxTitleChars
+        );
+        const effectiveDescription = (
+          ytOpts?.description !== undefined ? ytOpts.description : input.content || ''
+        ).slice(0, YOUTUBE_LIMITS.maxDescriptionChars);
+
+        const snippet: Record<string, unknown> = {
+          title: effectiveTitle,
+          description: effectiveDescription,
         };
+        if (ytOpts?.categoryId) {
+          snippet.categoryId = ytOpts.categoryId;
+        }
+        if (ytOpts?.tags && ytOpts.tags.length > 0) {
+          snippet.tags = ytOpts.tags;
+        }
+
+        // Native YouTube scheduling (`status.publishAt`) requires `privacyStatus: 'private'`.
+        const status: Record<string, unknown> = ytOpts?.publishAt
+          ? {
+              privacyStatus: 'private',
+              publishAt: ytOpts.publishAt,
+            }
+          : {
+              privacyStatus: ytOpts?.privacyStatus || 'public',
+            };
+
+        if (typeof ytOpts?.selfDeclaredMadeForKids === 'boolean') {
+          status.selfDeclaredMadeForKids = ytOpts.selfDeclaredMadeForKids;
+        }
+        if (typeof ytOpts?.containsSyntheticMedia === 'boolean') {
+          status.containsSyntheticMedia = ytOpts.containsSyntheticMedia;
+        }
+
+        const metadata = { snippet, status };
+        const notifySubscribers =
+          typeof ytOpts?.notifySubscribers === 'boolean' ? ytOpts.notifySubscribers : true;
 
         // 3. Initiate resumable upload session
-        const initRes = await fetchWithRetry(`${YOUTUBE_UPLOAD_URL}?uploadType=resumable&part=snippet,status`, {
-           method: 'POST',
-           headers: {
-             Authorization: `Bearer ${accessToken}`,
-             'Content-Type': 'application/json',
-             'X-Upload-Content-Length': uploadLength.toString(),
-             'X-Upload-Content-Type': contentType
-           },
-           body: JSON.stringify(metadata)
-        });
-
-        if (!initRes.ok) {
-           const initErr = await initRes.text();
-           if (initRes.status === 401) {
-             throw new TokenExpiredError('YouTube access token expired or invalid', 'youtube');
-           }
-           throw new Error(`Failed to initialize upload: ${initErr}`);
-        }
+        const initRes = await ytFetch(
+          `${YOUTUBE_UPLOAD_URL}?uploadType=resumable&part=snippet,status&notifySubscribers=${notifySubscribers ? 'true' : 'false'}`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+              'X-Upload-Content-Length': uploadLength.toString(),
+              'X-Upload-Content-Type': contentType,
+            },
+            body: JSON.stringify(metadata),
+          },
+          'initialize video upload'
+        );
 
         const uploadLocation = initRes.headers.get('location');
         if (!uploadLocation) {
-           throw new Error('Did not receive upload URL location from YouTube.');
+          throw new Error('Did not receive upload URL location from YouTube.');
         }
 
         const uploadInit: RequestInit & { duplex?: 'half' } = {
-           method: 'PUT',
-           headers: {
-             Authorization: `Bearer ${accessToken}`,
-             'Content-Type': contentType,
-             'Content-Length': uploadLength.toString(),
-           },
-           body: uploadBody,
-           ...(isStream ? { duplex: 'half' as const } : {}),
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': contentType,
+            'Content-Length': uploadLength.toString(),
+          },
+          body: uploadBody,
+          ...(isStream ? { duplex: 'half' as const } : {}),
         };
-        const uploadRes = await fetchWithRetry(uploadLocation, uploadInit, isStream ? { maxRetries: 0 } : undefined);
-
-        if (!uploadRes.ok) {
-          const errText = await uploadRes.text();
-          if (uploadRes.status === 401) {
-            throw new TokenExpiredError('YouTube access token expired or invalid', 'youtube');
-          }
-          throw new Error(`Failed to upload chunk: ${errText}`);
-        }
+        const uploadRes = await ytFetch(uploadLocation, uploadInit, 'upload video', isStream ? { maxRetries: 0 } : undefined);
 
         const videoData = await uploadRes.json();
-        
+        const videoId = String(videoData.id || '');
+        if (!videoId) {
+          throw new Error('YouTube did not return a video ID after upload.');
+        }
+
+        const platformUrl =
+          ytOpts?.videoType === 'shorts'
+            ? `https://www.youtube.com/shorts/${videoId}`
+            : `https://www.youtube.com/watch?v=${videoId}`;
+
         return {
-          platformPostId: videoData.id,
-          platformUrl: `https://www.youtube.com/watch?v=${videoData.id}`,
+          platformPostId: videoId,
+          platformUrl,
           publishedAt: new Date(),
         };
 
       } catch (error: any) {
         logger.error('YouTube publish failed', { error });
-        // Re-throw TokenExpiredError so PublishService can auto-refresh
-        if (error instanceof TokenExpiredError) {
+        if (error instanceof TokenExpiredError || error instanceof YouTubeApiError) {
           throw error;
         }
         if (error.message && (error.message.includes('401') || error.message.includes('Token expired'))) {
-           throw new TokenExpiredError('Token expired or invalid', 'youtube');
+          throw new TokenExpiredError('Token expired or invalid', 'youtube');
         }
         throw new Error(error.message);
       }
+    });
+  }
+
+  /** Lists assignable YouTube video categories via `videoCategories.list`. */
+  async listVideoCategories(accessToken: string, regionCode = 'US'): Promise<YouTubeCategoryOption[]> {
+    return platformFetch('youtube', async () => {
+      const safeRegion = /^[A-Z]{2}$/i.test(regionCode) ? regionCode.toUpperCase() : 'US';
+      const res = await ytFetch(
+        `${YOUTUBE_API_BASE}/videoCategories?part=snippet&regionCode=${safeRegion}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'load video categories',
+        { maxRetries: 1 }
+      );
+      const data = (await res.json()) as {
+        items?: Array<{ id?: string; snippet?: { title?: string; assignable?: boolean } }>;
+      };
+      return (data.items || [])
+        .filter((item) => item.id && item.snippet?.title && item.snippet?.assignable !== false)
+        .map((item) => ({
+          id: String(item.id),
+          title: String(item.snippet!.title),
+        }));
+    });
+  }
+
+  /** Lists playlists owned by the authenticated YouTube channel via `playlists.list`. */
+  async listPlaylists(accessToken: string): Promise<YouTubePlaylistOption[]> {
+    return platformFetch('youtube', async () => {
+      const res = await ytFetch(
+        `${YOUTUBE_API_BASE}/playlists?part=snippet,contentDetails,status&mine=true&maxResults=50`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'load playlists',
+        { maxRetries: 1 }
+      );
+      const data = (await res.json()) as {
+        items?: Array<{
+          id?: string;
+          snippet?: { title?: string };
+          contentDetails?: { itemCount?: number };
+          status?: { privacyStatus?: string };
+        }>;
+      };
+      return (data.items || [])
+        .filter((item) => item.id && item.snippet?.title)
+        .map((item) => ({
+          id: String(item.id),
+          title: String(item.snippet!.title),
+          itemCount: Number(item.contentDetails?.itemCount ?? 0),
+          privacyStatus: item.status?.privacyStatus,
+        }));
+    });
+  }
+
+  /** Reads connected channel status info including custom thumbnail / long upload hints. */
+  async getChannelCapabilities(accessToken: string): Promise<YouTubeChannelCapabilities | null> {
+    return platformFetch('youtube', async () => {
+      const res = await ytFetch(
+        `${YOUTUBE_API_BASE}/channels?part=status,snippet&mine=true`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'check channel capabilities',
+        { maxRetries: 1 }
+      );
+      const data = (await res.json()) as {
+        items?: Array<{
+          id?: string;
+          snippet?: { title?: string };
+          status?: { longUploadsStatus?: string; isLinked?: boolean };
+        }>;
+      };
+      const ch = data.items?.[0];
+      if (!ch?.id) return null;
+      const longStatus = ch.status?.longUploadsStatus;
+      return {
+        channelId: String(ch.id),
+        title: String(ch.snippet?.title || ''),
+        longUploadsStatus: longStatus,
+        // YouTube ties custom thumbnail eligibility to phone verification (same gate as long uploads `allowed`).
+        customThumbnailsEligible: longStatus ? longStatus === 'allowed' : null,
+      };
+    });
+  }
+
+  /** Fetches video processingDetails and status via `videos.list`. */
+  async getVideoProcessingStatus(
+    accessToken: string,
+    videoId: string
+  ): Promise<YouTubeVideoProcessingInfo> {
+    return platformFetch('youtube', async () => {
+      const res = await ytFetch(
+        `${YOUTUBE_API_BASE}/videos?part=processingDetails,status&id=${encodeURIComponent(videoId)}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        'check video processing status',
+        { maxRetries: 1 }
+      );
+      const data = (await res.json()) as {
+        items?: Array<{
+          processingDetails?: {
+            processingStatus?: string;
+            processingFailureReason?: string;
+            processingProgress?: { partsTotal?: number; partsProcessed?: number };
+          };
+          status?: { privacyStatus?: string; publishAt?: string };
+        }>;
+      };
+      const item = data.items?.[0];
+      if (!item) {
+        return { processingStatus: 'unknown' };
+      }
+      const rawStatus = String(item.processingDetails?.processingStatus || 'unknown').toLowerCase();
+      const normalizedStatus =
+        rawStatus === 'processing' ||
+        rawStatus === 'succeeded' ||
+        rawStatus === 'failed' ||
+        rawStatus === 'terminated'
+          ? rawStatus
+          : 'unknown';
+
+      const partsTotal = Number(item.processingDetails?.processingProgress?.partsTotal ?? 0);
+      const partsProcessed = Number(item.processingDetails?.processingProgress?.partsProcessed ?? 0);
+      const progress =
+        partsTotal > 0 ? Math.min(100, Math.round((partsProcessed / partsTotal) * 100)) : undefined;
+
+      return {
+        processingStatus: normalizedStatus,
+        progress,
+        failureReason: item.processingDetails?.processingFailureReason,
+        privacyStatus: item.status?.privacyStatus,
+        publishAt: item.status?.publishAt,
+      };
+    });
+  }
+
+  /** Polls `videos.list` processing status with bounded backoff; never throws on timeout. */
+  async waitForVideoProcessing(
+    accessToken: string,
+    videoId: string,
+    maxAttempts = 6
+  ): Promise<YouTubeVideoProcessingInfo> {
+    const delays = [2000, 3000, 4000, 5000, 6000, 6000];
+    let latest: YouTubeVideoProcessingInfo = { processingStatus: 'processing' };
+    const limit = Math.min(Math.max(1, maxAttempts), delays.length);
+
+    for (let i = 0; i < limit; i++) {
+      try {
+        latest = await this.getVideoProcessingStatus(accessToken, videoId);
+        if (
+          latest.processingStatus === 'succeeded' ||
+          latest.processingStatus === 'failed' ||
+          latest.processingStatus === 'terminated'
+        ) {
+          return latest;
+        }
+      } catch (err) {
+        if (err instanceof TokenExpiredError) throw err;
+        logger.warn('YouTube processing status poll failed', { videoId, err });
+      }
+      if (i < limit - 1) {
+        await new Promise((r) => setTimeout(r, delays[i]));
+      }
+    }
+    return latest;
+  }
+
+  /** Uploads a custom JPEG/PNG thumbnail via `thumbnails.set` as binary media upload. */
+  async setCustomThumbnail(
+    accessToken: string,
+    videoId: string,
+    thumbnailUrl: string
+  ): Promise<void> {
+    return platformFetch('youtube', async () => {
+      const imgRes = await fetch(thumbnailUrl);
+      if (!imgRes.ok) {
+        throw new Error(`Failed to fetch custom thumbnail image (${imgRes.status}).`);
+      }
+      const contentType = (imgRes.headers.get('content-type') || 'image/jpeg')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (contentType !== 'image/jpeg' && contentType !== 'image/png') {
+        throw new Error(`Unsupported thumbnail format (${contentType}). YouTube requires JPEG or PNG.`);
+      }
+      const bytes = await imgRes.arrayBuffer();
+      if (bytes.byteLength > YOUTUBE_LIMITS.maxThumbnailBytes) {
+        throw new Error('Custom thumbnail exceeds YouTube\'s 50 MB upload limit.');
+      }
+
+      await ytFetch(
+        `${YOUTUBE_THUMBNAIL_UPLOAD_URL}?videoId=${encodeURIComponent(videoId)}&uploadType=media`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': contentType,
+          },
+          body: bytes,
+        },
+        'upload custom thumbnail',
+        { maxRetries: 1 }
+      );
+    });
+  }
+
+  /** Inserts an uploaded video into an existing YouTube playlist via `playlistItems.insert`. */
+  async addVideoToPlaylist(
+    accessToken: string,
+    videoId: string,
+    playlistId: string
+  ): Promise<{ id?: string }> {
+    return platformFetch('youtube', async () => {
+      const res = await ytFetch(
+        `${YOUTUBE_API_BASE}/playlistItems?part=snippet`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            snippet: {
+              playlistId,
+              resourceId: {
+                kind: 'youtube#video',
+                videoId,
+              },
+            },
+          }),
+        },
+        'add video to playlist',
+        { maxRetries: 1 }
+      );
+      const data = (await res.json().catch(() => ({}))) as { id?: string };
+      return { id: data.id };
+    });
+  }
+
+  /**
+   * Publishes a top-level comment on a YouTube video via `commentThreads.insert`.
+   * (Do NOT use `comments.insert`, which is only for replies to existing comments.)
+   */
+  async postTopLevelComment(
+    accessToken: string,
+    videoId: string,
+    textOriginal: string
+  ): Promise<{ id?: string }> {
+    return platformFetch('youtube', async () => {
+      const trimmed = (textOriginal || '').trim().slice(0, YOUTUBE_LIMITS.maxFirstCommentChars);
+      if (!trimmed) throw new Error('Comment text cannot be empty.');
+      const res = await ytFetch(
+        `${YOUTUBE_API_BASE}/commentThreads?part=snippet`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            snippet: {
+              videoId,
+              topLevelComment: {
+                snippet: {
+                  textOriginal: trimmed,
+                },
+              },
+            },
+          }),
+        },
+        'post first comment',
+        { maxRetries: 1 }
+      );
+      const data = (await res.json().catch(() => ({}))) as { id?: string };
+      return { id: data.id };
     });
   }
 

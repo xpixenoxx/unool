@@ -62,6 +62,20 @@ describe('Story Engagement Engine', () => {
       expect(res.sentiment).toBe('negative');
     });
 
+    it('handles Meta localized Story quick-reaction wrapper strings', () => {
+      const pos = classifyStoryEmojiReaction('Reacted 😍 to your story');
+      expect(pos.isEmojiOnly).toBe(true);
+      expect(pos.sentiment).toBe('positive');
+
+      const neg = classifyStoryEmojiReaction('Reacted 😡 to your story');
+      expect(neg.isEmojiOnly).toBe(true);
+      expect(neg.sentiment).toBe('negative');
+
+      const liked = classifyStoryEmojiReaction('Liked your story');
+      expect(liked.isEmojiOnly).toBe(true);
+      expect(liked.sentiment).toBe('positive');
+    });
+
     it('returns isEmojiOnly=false for Story text messages', () => {
       expect(classifyStoryEmojiReaction('Excellent').isEmojiOnly).toBe(false);
       expect(classifyStoryEmojiReaction('Love this ❤️').isEmojiOnly).toBe(false);
@@ -238,6 +252,31 @@ describe('Story Engagement Engine', () => {
       const payload = JSON.parse(String(init?.body));
       expect(payload.sender_action).toBe('react');
       expect(payload.payload).toEqual({ message_id: 'mid_in_1', reaction: 'love' });
+      fetchSpy.mockRestore();
+    });
+
+    it('falls back to emoji_dm_reply with ❤️ when Meta rejects native love reaction (HTTP 400)', async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('Unsupported sender_action', { status: 400 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ message_id: 'mid_heart_fallback_1' }), { status: 200 })
+        );
+
+      const automation = new InstagramCommentAutomation('gsk_test');
+      const res = await automation.sendMessageReaction(
+        'IGAA_test_token',
+        'ig_biz_1',
+        'igsid_1',
+        'mid_in_heart',
+        '❤️'
+      );
+
+      expect(res.ok).toBe(true);
+      expect(res.mode).toBe('emoji_dm_reply');
+      expect(res.reactionSent).toBe('❤️');
+      expect(res.fallbackFromNative).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
       fetchSpy.mockRestore();
     });
 

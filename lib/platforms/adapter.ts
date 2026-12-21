@@ -38,6 +38,9 @@ export interface VideoCoverOptions {
   thumbOffsetMs?: number;
 }
 
+import type { YouTubePublishOptions, YouTubeExecutionState } from './youtube/options';
+export type { YouTubePublishOptions, YouTubeExecutionState };
+
 export interface PublishInput {
   content: string;
   mediaUrls?: string[];
@@ -51,12 +54,15 @@ export interface PublishInput {
   pinterestOptions?: PinterestPublishOptions;
   /** Optional Instagram Reel / Facebook Video cover page metadata (custom image or frame offset) */
   videoCover?: VideoCoverOptions;
+  /** Optional YouTube Video / Shorts publishing options */
+  youtubeOptions?: YouTubePublishOptions;
 }
 
 export interface PublishResult {
   platformPostId: string;
   platformUrl: string;
   publishedAt: Date;
+  youtubeExecution?: YouTubeExecutionState;
 }
 
 export interface AccountDemographics {
