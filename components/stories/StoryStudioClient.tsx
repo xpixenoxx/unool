@@ -321,12 +321,25 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
     }
   };
 
-  const handleRenderAllSlides = async (): Promise<boolean> => {
+  const handleRenderAllSlides = async (options?: {
+    draftId?: string;
+    onlyUnrendered?: boolean;
+    sourceSlides?: StorySlide[];
+  }): Promise<{ ok: boolean; slides: StorySlide[] }> => {
+    const baseSlides = options?.sourceSlides ?? slides;
+    const targetDraftId = options?.draftId ?? activeDraft?.id;
     setRendering(true);
     try {
-      const updatedSlides = [...slides];
+      const updatedSlides = [...baseSlides];
+      let renderedCount = 0;
+
       for (let i = 0; i < updatedSlides.length; i++) {
         const s = updatedSlides[i];
+        const isAlreadyRendered = s.renderStatus === 'ready' && Boolean(s.renderedUrl);
+        if (options?.onlyUnrendered && isAlreadyRendered) {
+          continue;
+        }
+
         const req = getRenderRequirements(s);
         setRenderProgress({ pct: 0, stage: `Slide ${i + 1}/${updatedSlides.length}: preparing (${req.outputFormat})…` });
 
@@ -355,6 +368,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
           renderStatus: 'ready',
           renderError: output.warning || null,
         };
+        renderedCount++;
 
         if (output.warning) {
           toast.warning(`Slide ${i + 1}: ${output.warning}`);
@@ -362,19 +376,30 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
       }
 
       setSlides(updatedSlides);
-      if (activeDraft) {
-        await fetch(`/api/stories/${activeDraft.id}`, {
+      if (targetDraftId && renderedCount > 0) {
+        const patchRes = await fetch(`/api/stories/${targetDraftId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({ title, selectedDestinations, slides: updatedSlides }),
         });
+        if (!patchRes.ok) {
+          const patchData = await patchRes.json().catch(() => ({}));
+          throw new Error(patchData?.error || 'Failed to save rendered slides');
+        }
+        const patchData = await patchRes.json();
+        if (patchData.draft) {
+          setActiveDraft(patchData.draft);
+          setDrafts((prev) => prev.map((x) => (x.id === patchData.draft.id ? patchData.draft : x)));
+        }
       }
-      toast.success('All slides rendered and ready to publish!');
-      return true;
+      if (renderedCount > 0) {
+        toast.success('All slides rendered and ready to publish!');
+      }
+      return { ok: true, slides: updatedSlides };
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Rendering failed');
-      return false;
+      return { ok: false, slides: baseSlides };
     } finally {
       setRendering(false);
       setRenderProgress(null);
@@ -404,6 +429,20 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
   const handlePublish = async (destinationFilter?: StoryDestination[]) => {
     const saved = await handleSaveDraft(true);
     if (!saved) return;
+
+    const needsRender = slides.some((s) => s.renderStatus !== 'ready' || !s.renderedUrl);
+    if (needsRender) {
+      toast.info('Rendering slides before publishing…');
+      const rendered = await handleRenderAllSlides({
+        draftId: saved.id,
+        onlyUnrendered: true,
+        sourceSlides: slides,
+      });
+      if (!rendered.ok) {
+        return;
+      }
+    }
+
     setPublishing(true);
     try {
       const res = await fetch(`/api/stories/${saved.id}/publish`, {
@@ -441,6 +480,20 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
     const iso = new Date(scheduleInput).toISOString();
     const saved = await handleSaveDraft(true);
     if (!saved) return;
+
+    const needsRender = slides.some((s) => s.renderStatus !== 'ready' || !s.renderedUrl);
+    if (needsRender) {
+      toast.info('Rendering slides before scheduling…');
+      const rendered = await handleRenderAllSlides({
+        draftId: saved.id,
+        onlyUnrendered: true,
+        sourceSlides: slides,
+      });
+      if (!rendered.ok) {
+        return;
+      }
+    }
+
     try {
       const res = await fetch(`/api/stories/${saved.id}/schedule`, {
         method: 'POST',
@@ -476,7 +529,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
   };
 
   const updateLayerOnActive = useCallback(
-    (id: string, patch: Partial<StoryLayer>) => {
+    (id: string, patch: Partial<StoryLayer>, recordHistory = false) => {
       commitSlides(
         (prev) =>
           prev.map((s) =>
@@ -489,7 +542,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
                 }
               : s
           ),
-        false
+        recordHistory
       );
     },
     [activeSlide?.id, commitSlides]
@@ -646,7 +699,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
 
           <button
             type="button"
-            onClick={handleRenderAllSlides}
+            onClick={() => handleRenderAllSlides()}
             disabled={rendering}
             className="inline-flex items-center gap-1 rounded-lg bg-[#3D2B1F] hover:bg-black px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
           >

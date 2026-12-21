@@ -406,7 +406,7 @@ function drawTextLayer(ctx: CanvasRenderingContext2D, layer: TextLayer, anim: An
   for (const line of lines) {
     if (s.strokeColor && (s.strokeWidth ?? 0) > 0) {
       ctx.strokeStyle = s.strokeColor;
-      ctx.lineWidth = s.strokeWidth ?? 2;
+      ctx.lineWidth = (s.strokeWidth ?? 2) * 2;
       ctx.lineJoin = 'round';
       ctx.strokeText(line, anchorX, curY);
     }

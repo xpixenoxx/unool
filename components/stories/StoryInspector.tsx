@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   Copy,
   Eye,
   EyeOff,
@@ -12,6 +13,7 @@ import {
   Loader2,
   Lock,
   Plus,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Trash2,
@@ -51,7 +53,7 @@ interface StoryInspectorProps {
   onLoadMediaLibrary: () => void;
   onUpdateSlide: (patch: Partial<StorySlide>) => void;
   onAddLayer: (layer: StoryLayer) => void;
-  onUpdateLayer: (id: string, patch: Partial<StoryLayer>) => void;
+  onUpdateLayer: (id: string, patch: Partial<StoryLayer>, recordHistory?: boolean) => void;
   onDeleteLayer: (id: string) => void;
   onDuplicateLayer: (id: string) => void;
   onReorderLayer: (id: string, dir: 'up' | 'down' | 'front' | 'back') => void;
@@ -61,6 +63,175 @@ interface StoryInspectorProps {
     file: File,
     kind: 'source' | 'audio' | 'sticker'
   ) => Promise<{ id: string; url: string; filename: string; mimeType: string; durationSeconds?: number | null }>;
+}
+
+const QUICK_COLOR_SWATCHES = [
+  '#FFFFFF',
+  '#14110F',
+  '#C8613D',
+  '#EAB308',
+  '#EF4444',
+  '#22C55E',
+  '#3B82F6',
+  '#A855F7',
+] as const;
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function normalizeHexInput(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return trimmed.startsWith('#') ? trimmed.toUpperCase() : `#${trimmed.toUpperCase()}`;
+}
+
+interface TextStyleDraft {
+  text: string;
+  fontFamily: StoryFontFamily;
+  textAlign: 'left' | 'center' | 'right';
+  fontSize: number;
+  opacity: number;
+  color: string;
+  highlightEnabled: boolean;
+  backgroundColor: string;
+  outlineEnabled: boolean;
+  strokeColor: string;
+  strokeWidth: number;
+  animationType: StoryLayer['animation']['type'];
+  animationEasing: StoryLayer['animation']['easing'];
+  delaySec: number;
+  durationSec: number;
+}
+
+function buildTextDraftFromLayer(layer: TextLayer): TextStyleDraft {
+  return {
+    text: layer.text,
+    fontFamily: layer.style.fontFamily,
+    textAlign: layer.style.textAlign,
+    fontSize: layer.style.fontSize,
+    opacity: layer.opacity,
+    color: layer.style.color || '#FFFFFF',
+    highlightEnabled: Boolean(layer.style.backgroundColor),
+    backgroundColor: layer.style.backgroundColor || '#C8613D',
+    outlineEnabled: Boolean(layer.style.strokeColor && (layer.style.strokeWidth ?? 0) > 0),
+    strokeColor: layer.style.strokeColor || '#14110F',
+    strokeWidth: layer.style.strokeWidth && layer.style.strokeWidth > 0 ? layer.style.strokeWidth : 6,
+    animationType: layer.animation.type,
+    animationEasing: layer.animation.easing,
+    delaySec: layer.animation.delaySec,
+    durationSec: layer.animation.durationSec,
+  };
+}
+
+function ColorSwatchField({
+  label,
+  value,
+  onChange,
+  disabled,
+  toggle,
+  testIdPrefix,
+}: {
+  label: string;
+  value: string;
+  onChange: (hex: string) => void;
+  disabled?: boolean;
+  toggle?: { enabled: boolean; onToggle: (next: boolean) => void };
+  testIdPrefix: string;
+}) {
+  const [hexText, setHexText] = useState(value.toUpperCase());
+
+  useEffect(() => {
+    setHexText(value.toUpperCase());
+  }, [value]);
+
+  const pickerValue = HEX_COLOR_RE.test(value) ? value : '#C8613D';
+
+  return (
+    <div className="rounded-lg border border-[#E8E0D4] bg-[#FAF7F2]/70 p-2 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-bold text-[#3D2B1F]">{label}</span>
+        {toggle && (
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-toggle`}
+            onClick={() => toggle.onToggle(!toggle.enabled)}
+            aria-pressed={toggle.enabled}
+            className={`px-2 py-0.5 rounded-full text-[9px] font-bold border transition-colors cursor-pointer ${
+              toggle.enabled
+                ? 'bg-[#C8613D] text-white border-[#C8613D]'
+                : 'bg-white text-[#6E5A48] border-[#DDD2C0] hover:bg-[#F3EAD9]'
+            }`}
+          >
+            {toggle.enabled ? 'On' : 'Off'}
+          </button>
+        )}
+      </div>
+
+      {!disabled && (
+        <>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="color"
+              aria-label={`${label} picker`}
+              data-testid={`${testIdPrefix}-picker`}
+              value={pickerValue}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                setHexText(next);
+                onChange(next);
+              }}
+              className="w-8 h-7 rounded border border-[#DDD2C0] bg-white p-0.5 cursor-pointer shrink-0"
+            />
+            <input
+              type="text"
+              aria-label={`${label} hex`}
+              data-testid={`${testIdPrefix}-hex`}
+              value={hexText}
+              maxLength={7}
+              placeholder="#C8613D"
+              onChange={(e) => {
+                const normalized = normalizeHexInput(e.target.value);
+                setHexText(normalized);
+                if (HEX_COLOR_RE.test(normalized)) {
+                  onChange(normalized);
+                }
+              }}
+              onBlur={() => {
+                if (!HEX_COLOR_RE.test(hexText)) {
+                  setHexText(pickerValue.toUpperCase());
+                }
+              }}
+              className="flex-1 min-w-0 rounded border border-[#DDD2C0] bg-white px-2 py-1 text-[11px] font-mono text-[#231C16]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {QUICK_COLOR_SWATCHES.map((swatch) => {
+              const active = pickerValue.toUpperCase() === swatch.toUpperCase();
+              return (
+                <button
+                  key={swatch}
+                  type="button"
+                  title={`Use ${swatch}`}
+                  aria-label={`${label} swatch ${swatch}`}
+                  data-testid={`${testIdPrefix}-swatch-${swatch.slice(1)}`}
+                  onClick={() => {
+                    setHexText(swatch.toUpperCase());
+                    onChange(swatch.toUpperCase());
+                  }}
+                  className={`w-5 h-5 rounded-full border transition-transform cursor-pointer ${
+                    active
+                      ? 'scale-110 ring-2 ring-[#C8613D] ring-offset-1 border-[#231C16]'
+                      : 'border-[#C8B7A6] hover:scale-105'
+                  }`}
+                  style={{ backgroundColor: swatch }}
+                />
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function StoryInspector({
@@ -87,6 +258,102 @@ export function StoryInspector({
 
   const selectedLayer = slide.layers.find((l) => l.id === selectedLayerId) || null;
   const maxZ = slide.layers.reduce((m, l) => Math.max(m, l.zIndex), 0);
+
+  const selectedTextLayer = selectedLayer && selectedLayer.type === 'text' ? selectedLayer : null;
+  const [textDraft, setTextDraft] = useState<TextStyleDraft | null>(() =>
+    selectedTextLayer ? buildTextDraftFromLayer(selectedTextLayer) : null
+  );
+  const [justApplied, setJustApplied] = useState(false);
+
+  // Sync draft when switching selected layer
+  useEffect(() => {
+    if (selectedTextLayer) {
+      setTextDraft(buildTextDraftFromLayer(selectedTextLayer));
+      setJustApplied(false);
+    } else {
+      setTextDraft(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTextLayer?.id, slide.id]);
+
+  // Keep draft text synced if the user double-click-edits inline on the canvas
+  useEffect(() => {
+    if (!selectedTextLayer) return;
+    setTextDraft((prev) =>
+      prev && prev.text !== selectedTextLayer.text ? { ...prev, text: selectedTextLayer.text } : prev
+    );
+  }, [selectedTextLayer?.text]);
+
+  const hasTextChanges = useMemo(() => {
+    if (!selectedTextLayer || !textDraft) return false;
+    const baseline = buildTextDraftFromLayer(selectedTextLayer);
+    return (
+      baseline.text !== textDraft.text ||
+      baseline.fontFamily !== textDraft.fontFamily ||
+      baseline.textAlign !== textDraft.textAlign ||
+      baseline.fontSize !== textDraft.fontSize ||
+      baseline.opacity !== textDraft.opacity ||
+      baseline.color.toUpperCase() !== textDraft.color.toUpperCase() ||
+      baseline.highlightEnabled !== textDraft.highlightEnabled ||
+      (textDraft.highlightEnabled &&
+        baseline.backgroundColor.toUpperCase() !== textDraft.backgroundColor.toUpperCase()) ||
+      baseline.outlineEnabled !== textDraft.outlineEnabled ||
+      (textDraft.outlineEnabled &&
+        (baseline.strokeColor.toUpperCase() !== textDraft.strokeColor.toUpperCase() ||
+          baseline.strokeWidth !== textDraft.strokeWidth)) ||
+      baseline.animationType !== textDraft.animationType ||
+      baseline.animationEasing !== textDraft.animationEasing ||
+      baseline.delaySec !== textDraft.delaySec ||
+      baseline.durationSec !== textDraft.durationSec
+    );
+  }, [selectedTextLayer, textDraft]);
+
+  const handleApplyTextChanges = () => {
+    if (!selectedTextLayer || !textDraft) return;
+    const nextColor = HEX_COLOR_RE.test(textDraft.color) ? textDraft.color : selectedTextLayer.style.color;
+    const nextBg = textDraft.highlightEnabled
+      ? HEX_COLOR_RE.test(textDraft.backgroundColor)
+        ? textDraft.backgroundColor
+        : '#C8613D'
+      : undefined;
+    const nextStroke = textDraft.outlineEnabled
+      ? HEX_COLOR_RE.test(textDraft.strokeColor)
+        ? textDraft.strokeColor
+        : '#14110F'
+      : undefined;
+
+    onUpdateLayer(
+      selectedTextLayer.id,
+      {
+        text: textDraft.text,
+        opacity: textDraft.opacity,
+        style: {
+          ...selectedTextLayer.style,
+          fontFamily: textDraft.fontFamily,
+          textAlign: textDraft.textAlign,
+          fontSize: textDraft.fontSize,
+          color: nextColor,
+          backgroundColor: nextBg,
+          backgroundPadding: nextBg ? selectedTextLayer.style.backgroundPadding ?? 18 : undefined,
+          borderRadius: nextBg ? selectedTextLayer.style.borderRadius ?? 20 : undefined,
+          strokeColor: nextStroke,
+          strokeWidth: nextStroke ? textDraft.strokeWidth : undefined,
+        },
+        animation: {
+          ...selectedTextLayer.animation,
+          type: textDraft.animationType,
+          easing: textDraft.animationEasing,
+          delaySec: textDraft.delaySec,
+          durationSec: textDraft.durationSec,
+        },
+      } as Partial<StoryLayer>,
+      true
+    );
+
+    setJustApplied(true);
+    toast.success('Text style applied!');
+    setTimeout(() => setJustApplied(false), 1800);
+  };
 
   const handleSourceUpload = async (file: File) => {
     setUploadingMedia(true);
@@ -492,23 +759,49 @@ export function StoryInspector({
               </button>
             </div>
 
-            {selectedLayer && selectedLayer.type === 'text' ? (
+            {selectedTextLayer && textDraft ? (
               <div className="rounded-xl border border-[#E5DFD5] bg-white p-2.5 space-y-2.5">
+                {/* Live pending preview strip */}
+                <div className="rounded-lg bg-[#2A221C] px-3 py-2.5 flex items-center justify-center min-h-[46px] overflow-hidden">
+                  <span
+                    className="inline-block max-w-full truncate"
+                    style={{
+                      fontFamily: `"${textDraft.fontFamily}", sans-serif`,
+                      fontSize: '18px',
+                      fontWeight: selectedTextLayer.style.fontWeight,
+                      color: textDraft.color,
+                      opacity: textDraft.opacity,
+                      backgroundColor: textDraft.highlightEnabled ? textDraft.backgroundColor : 'transparent',
+                      padding: textDraft.highlightEnabled ? '4px 10px' : undefined,
+                      borderRadius: textDraft.highlightEnabled ? '8px' : undefined,
+                      WebkitTextStroke: textDraft.outlineEnabled
+                        ? `${Math.max(1, textDraft.strokeWidth * 0.35)}px ${textDraft.strokeColor}`
+                        : undefined,
+                      paintOrder: 'stroke fill',
+                    }}
+                  >
+                    {textDraft.text || 'Preview text'}
+                  </span>
+                </div>
+
                 <textarea
-                  value={selectedLayer.text}
-                  onChange={(e) => onUpdateLayer(selectedLayer.id, { text: e.target.value } as Partial<StoryLayer>)}
+                  value={textDraft.text}
+                  onChange={(e) => {
+                    setJustApplied(false);
+                    setTextDraft({ ...textDraft, text: e.target.value });
+                  }}
                   rows={2}
                   maxLength={500}
+                  aria-label="Text layer content"
                   className="w-full rounded-lg border border-[#DDD2C0] px-2.5 py-1.5 text-xs text-[#231C16]"
                 />
 
                 <div className="grid grid-cols-2 gap-2">
                   <select
-                    value={selectedLayer.style.fontFamily}
+                    value={textDraft.fontFamily}
+                    aria-label="Font family"
                     onChange={(e) =>
-                      onUpdateLayer(selectedLayer.id, {
-                        style: { ...selectedLayer.style, fontFamily: e.target.value as StoryFontFamily },
-                      } as Partial<StoryLayer>)
+                      setTextDraft({ ...textDraft, fontFamily: e.target.value as StoryFontFamily })
                     }
                     className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
                   >
@@ -517,11 +810,10 @@ export function StoryInspector({
                     ))}
                   </select>
                   <select
-                    value={selectedLayer.style.textAlign}
+                    value={textDraft.textAlign}
+                    aria-label="Text alignment"
                     onChange={(e) =>
-                      onUpdateLayer(selectedLayer.id, {
-                        style: { ...selectedLayer.style, textAlign: e.target.value as 'left' | 'center' | 'right' },
-                      } as Partial<StoryLayer>)
+                      setTextDraft({ ...textDraft, textAlign: e.target.value as 'left' | 'center' | 'right' })
                     }
                     className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
                   >
@@ -533,83 +825,88 @@ export function StoryInspector({
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[10px] font-semibold text-[#6E5A48]">
-                    Size: {selectedLayer.style.fontSize}px
+                    Size: {textDraft.fontSize}px
                     <input
                       type="range"
                       min={18}
                       max={160}
-                      value={selectedLayer.style.fontSize}
+                      value={textDraft.fontSize}
                       onChange={(e) =>
-                        onUpdateLayer(selectedLayer.id, {
-                          style: { ...selectedLayer.style, fontSize: Number(e.target.value) },
-                        } as Partial<StoryLayer>)
+                        setTextDraft({ ...textDraft, fontSize: Number(e.target.value) })
                       }
                       className="w-full accent-[#C8613D]"
                     />
                   </label>
                   <label className="text-[10px] font-semibold text-[#6E5A48]">
-                    Opacity: {Math.round(selectedLayer.opacity * 100)}%
+                    Opacity: {Math.round(textDraft.opacity * 100)}%
                     <input
                       type="range"
                       min={0.1}
                       max={1}
                       step={0.05}
-                      value={selectedLayer.opacity}
-                      onChange={(e) => onUpdateLayer(selectedLayer.id, { opacity: Number(e.target.value) })}
+                      value={textDraft.opacity}
+                      onChange={(e) =>
+                        setTextDraft({ ...textDraft, opacity: Number(e.target.value) })
+                      }
                       className="w-full accent-[#C8613D]"
                     />
                   </label>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-[10px] font-semibold text-[#6E5A48]">
-                  <label className="flex flex-col gap-0.5">
-                    Text Color
-                    <input
-                      type="color"
-                      value={selectedLayer.style.color}
-                      onChange={(e) =>
-                        onUpdateLayer(selectedLayer.id, {
-                          style: { ...selectedLayer.style, color: e.target.value },
-                        } as Partial<StoryLayer>)
-                      }
-                      className="w-full h-6 rounded border border-[#DDD2C0]"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-0.5">
-                    Highlight
-                    <input
-                      type="color"
-                      value={selectedLayer.style.backgroundColor || '#14110F'}
-                      onChange={(e) =>
-                        onUpdateLayer(selectedLayer.id, {
-                          style: {
-                            ...selectedLayer.style,
-                            backgroundColor: e.target.value,
-                            backgroundPadding: selectedLayer.style.backgroundPadding ?? 18,
-                            borderRadius: selectedLayer.style.borderRadius ?? 20,
-                          },
-                        } as Partial<StoryLayer>)
-                      }
-                      className="w-full h-6 rounded border border-[#DDD2C0]"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-0.5">
-                    Outline
-                    <input
-                      type="color"
-                      value={selectedLayer.style.strokeColor || '#000000'}
-                      onChange={(e) =>
-                        onUpdateLayer(selectedLayer.id, {
-                          style: {
-                            ...selectedLayer.style,
-                            strokeColor: e.target.value,
-                            strokeWidth: selectedLayer.style.strokeWidth || 3,
-                          },
-                        } as Partial<StoryLayer>)
-                      }
-                      className="w-full h-6 rounded border border-[#DDD2C0]"
-                    />
-                  </label>
+                {/* Color controls with swatches, hex input & explicit toggles */}
+                <div className="space-y-2">
+                  <ColorSwatchField
+                    label="Text Color"
+                    value={textDraft.color}
+                    testIdPrefix="text-color"
+                    onChange={(hex) => setTextDraft({ ...textDraft, color: hex })}
+                  />
+
+                  <ColorSwatchField
+                    label="Highlight"
+                    value={textDraft.backgroundColor}
+                    disabled={!textDraft.highlightEnabled}
+                    testIdPrefix="text-highlight"
+                    toggle={{
+                      enabled: textDraft.highlightEnabled,
+                      onToggle: (next) => setTextDraft({ ...textDraft, highlightEnabled: next }),
+                    }}
+                    onChange={(hex) =>
+                      setTextDraft({ ...textDraft, highlightEnabled: true, backgroundColor: hex })
+                    }
+                  />
+
+                  <ColorSwatchField
+                    label="Outline"
+                    value={textDraft.strokeColor}
+                    disabled={!textDraft.outlineEnabled}
+                    testIdPrefix="text-outline"
+                    toggle={{
+                      enabled: textDraft.outlineEnabled,
+                      onToggle: (next) => setTextDraft({ ...textDraft, outlineEnabled: next }),
+                    }}
+                    onChange={(hex) =>
+                      setTextDraft({ ...textDraft, outlineEnabled: true, strokeColor: hex })
+                    }
+                  />
+
+                  {textDraft.outlineEnabled && (
+                    <label className="block text-[10px] font-semibold text-[#6E5A48] px-1">
+                      Outline Width: {textDraft.strokeWidth}px
+                      <input
+                        type="range"
+                        min={1}
+                        max={16}
+                        step={1}
+                        aria-label="Outline width"
+                        value={textDraft.strokeWidth}
+                        onChange={(e) =>
+                          setTextDraft({ ...textDraft, strokeWidth: Number(e.target.value) })
+                        }
+                        className="w-full accent-[#C8613D]"
+                      />
+                    </label>
+                  )}
                 </div>
 
                 {/* Animation Controls */}
@@ -617,10 +914,11 @@ export function StoryInspector({
                   <span className="text-[10px] font-bold text-[#3D2B1F]">Animation</span>
                   <div className="grid grid-cols-2 gap-2">
                     <select
-                      value={selectedLayer.animation.type}
+                      value={textDraft.animationType}
                       onChange={(e) =>
-                        onUpdateLayer(selectedLayer.id, {
-                          animation: { ...selectedLayer.animation, type: e.target.value as StoryLayer['animation']['type'] },
+                        setTextDraft({
+                          ...textDraft,
+                          animationType: e.target.value as StoryLayer['animation']['type'],
                         })
                       }
                       className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
@@ -630,10 +928,11 @@ export function StoryInspector({
                       ))}
                     </select>
                     <select
-                      value={selectedLayer.animation.easing}
+                      value={textDraft.animationEasing}
                       onChange={(e) =>
-                        onUpdateLayer(selectedLayer.id, {
-                          animation: { ...selectedLayer.animation, easing: e.target.value as StoryLayer['animation']['easing'] },
+                        setTextDraft({
+                          ...textDraft,
+                          animationEasing: e.target.value as StoryLayer['animation']['easing'],
                         })
                       }
                       className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
@@ -651,11 +950,9 @@ export function StoryInspector({
                         min={0}
                         max={30}
                         step={0.1}
-                        value={selectedLayer.animation.delaySec}
+                        value={textDraft.delaySec}
                         onChange={(e) =>
-                          onUpdateLayer(selectedLayer.id, {
-                            animation: { ...selectedLayer.animation, delaySec: Math.max(0, Number(e.target.value)) },
-                          })
+                          setTextDraft({ ...textDraft, delaySec: Math.max(0, Number(e.target.value)) })
                         }
                         className="mt-0.5 w-full rounded border border-[#DDD2C0] px-1.5 py-0.5 text-[11px]"
                       />
@@ -667,17 +964,48 @@ export function StoryInspector({
                         min={0.1}
                         max={10}
                         step={0.1}
-                        value={selectedLayer.animation.durationSec}
+                        value={textDraft.durationSec}
                         onChange={(e) =>
-                          onUpdateLayer(selectedLayer.id, {
-                            animation: { ...selectedLayer.animation, durationSec: Math.max(0.1, Number(e.target.value)) },
-                          })
+                          setTextDraft({ ...textDraft, durationSec: Math.max(0.1, Number(e.target.value)) })
                         }
                         className="mt-0.5 w-full rounded border border-[#DDD2C0] px-1.5 py-0.5 text-[11px]"
                       />
                     </label>
                   </div>
                 </div>
+
+                {/* Explicit Apply / Reset CTA */}
+                <div className="pt-2 border-t border-[#E8E0D4] flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="apply-text-changes-btn"
+                    onClick={handleApplyTextChanges}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-bold transition-colors cursor-pointer ${
+                      hasTextChanges
+                        ? 'bg-[#C8613D] hover:bg-[#B25332] text-white shadow-sm'
+                        : 'bg-[#231C16] hover:bg-black text-white'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{justApplied && !hasTextChanges ? 'Applied' : 'Apply Changes'}</span>
+                  </button>
+                  {hasTextChanges && (
+                    <button
+                      type="button"
+                      onClick={() => setTextDraft(buildTextDraftFromLayer(selectedTextLayer))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2.5 py-2 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F3EAD9] cursor-pointer"
+                      title="Revert unapplied edits"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </div>
+                {hasTextChanges && (
+                  <p className="text-[10px] text-[#C8613D] font-medium text-center">
+                    Unsaved style edits — click Apply Changes to update the canvas.
+                  </p>
+                )}
               </div>
             ) : (
               <p className="text-[11px] text-[#7A6B60] text-center py-3">

@@ -277,10 +277,12 @@ export function StoryCanvas({
         backgroundColor: s.backgroundColor || 'transparent',
         padding: s.backgroundColor ? `${(s.backgroundPadding ?? 16) * scaleFactor}px` : undefined,
         borderRadius: s.borderRadius ? `${s.borderRadius * scaleFactor}px` : undefined,
-        WebkitTextStroke: s.strokeColor && s.strokeWidth ? `${Math.max(0.5, s.strokeWidth * scaleFactor)}px ${s.strokeColor}` : undefined,
+        WebkitTextStroke: s.strokeColor && s.strokeWidth ? `${Math.max(1, s.strokeWidth * scaleFactor)}px ${s.strokeColor}` : undefined,
+        paintOrder: 'stroke fill',
         textShadow: s.shadowColor && s.shadowBlur ? `0 2px ${s.shadowBlur * scaleFactor}px ${s.shadowColor}` : undefined,
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
+        boxSizing: 'border-box',
       };
 
       if (isEditing) {
@@ -305,7 +307,7 @@ export function StoryCanvas({
               s.textAlign === 'left' ? 'flex-start' : s.textAlign === 'right' ? 'flex-end' : 'center',
           }}
         >
-          <span className="w-full" style={textStyle}>
+          <span className="inline-block max-w-full" style={textStyle}>
             {displayText || 'Double-click to edit'}
           </span>
         </div>

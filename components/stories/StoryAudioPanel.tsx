@@ -5,6 +5,7 @@ import { Info, Loader2, Music, Pause, Play, Trash2, Upload, Volume2 } from 'luci
 import { toast } from 'sonner';
 import type { StoryAudioConfig, StorySlide } from '@/lib/stories/schemas';
 import { StoryAudioPreviewPlayer } from '@/lib/stories/clientRenderer';
+import { AudioTrimControl, detectAudioFileDuration } from './AudioTrimControl';
 
 interface StoryAudioPanelProps {
   slide: StorySlide;
@@ -27,7 +28,10 @@ export function StoryAudioPanel({ slide, onUpdateAudio, onUploadFile }: StoryAud
       if (isVoiceover) setUploadingVoice(true);
       else setUploading(true);
 
-      const uploaded = await onUploadFile(file, 'audio');
+      const [uploaded, detectedDur] = await Promise.all([
+        onUploadFile(file, 'audio'),
+        isVoiceover ? Promise.resolve(null) : detectAudioFileDuration(file),
+      ]);
       if (isVoiceover && audio) {
         onUpdateAudio({
           ...audio,
@@ -42,15 +46,19 @@ export function StoryAudioPanel({ slide, onUpdateAudio, onUploadFile }: StoryAud
         });
         toast.success('Voiceover track added!');
       } else {
+        const finalDuration = detectedDur ?? uploaded.durationSeconds ?? undefined;
+        const defaultEnd = finalDuration
+          ? Math.min(finalDuration, Math.max(slide.durationSeconds || 5, 5))
+          : slide.durationSeconds || 5;
         onUpdateAudio({
           sourceType: 'user_upload',
           assetId: uploaded.id,
           url: uploaded.url,
           filename: uploaded.filename,
           mimeType: uploaded.mimeType,
-          durationSec: uploaded.durationSeconds ?? undefined,
+          durationSec: finalDuration,
           trimStartSec: 0,
-          trimEndSec: uploaded.durationSeconds ?? slide.durationSeconds,
+          trimEndSec: defaultEnd,
           startOffsetSec: 0,
           musicVolume: 0.8,
           originalVideoVolume: 1,
@@ -58,7 +66,7 @@ export function StoryAudioPanel({ slide, onUpdateAudio, onUploadFile }: StoryAud
           fadeOutSec: 0.8,
           rightsConfirmed: false,
         });
-        toast.success('Audio uploaded! Confirm usage rights before publishing.');
+        toast.success('Audio uploaded! Trim it, confirm rights, and publish.');
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Audio upload failed');
@@ -78,7 +86,11 @@ export function StoryAudioPanel({ slide, onUpdateAudio, onUploadFile }: StoryAud
     try {
       if (!playerRef.current) playerRef.current = new StoryAudioPreviewPlayer();
       setPreviewing(true);
-      await playerRef.current.play(audio, slide.durationSeconds || 5, () => setPreviewing(false));
+      const trimmedLen = Math.max(
+        0.5,
+        (audio.trimEndSec ?? audio.durationSec ?? slide.durationSeconds ?? 5) - (audio.trimStartSec || 0)
+      );
+      await playerRef.current.play(audio, trimmedLen + (audio.startOffsetSec || 0), () => setPreviewing(false));
     } catch (err) {
       setPreviewing(false);
       toast.error(err instanceof Error ? err.message : 'Could not preview audio');
@@ -151,31 +163,22 @@ export function StoryAudioPanel({ slide, onUpdateAudio, onUploadFile }: StoryAud
           </div>
 
           {/* Trim & Timing */}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="text-[10px] font-semibold text-[#6E5A48]">
-              Trim Start (s)
-              <input
-                type="number"
-                min={0}
-                step={0.5}
-                value={audio.trimStartSec}
-                onChange={(e) => onUpdateAudio({ ...audio, trimStartSec: Math.max(0, Number(e.target.value)) })}
-                className="mt-1 w-full rounded-lg border border-[#DDD2C0] px-2 py-1 text-xs text-[#231C16]"
-              />
-            </label>
-            <label className="text-[10px] font-semibold text-[#6E5A48]">
-              Start Offset (s)
-              <input
-                type="number"
-                min={0}
-                max={60}
-                step={0.5}
-                value={audio.startOffsetSec}
-                onChange={(e) => onUpdateAudio({ ...audio, startOffsetSec: Math.max(0, Number(e.target.value)) })}
-                className="mt-1 w-full rounded-lg border border-[#DDD2C0] px-2 py-1 text-xs text-[#231C16]"
-              />
-            </label>
-          </div>
+          <AudioTrimControl
+            audioUrl={audio.url}
+            durationSec={audio.durationSec}
+            trimStartSec={audio.trimStartSec}
+            trimEndSec={audio.trimEndSec}
+            startOffsetSec={audio.startOffsetSec}
+            onChange={(next) =>
+              onUpdateAudio({
+                ...audio,
+                ...(next.durationSec ? { durationSec: next.durationSec } : {}),
+                trimStartSec: next.trimStartSec,
+                trimEndSec: next.trimEndSec,
+                startOffsetSec: next.startOffsetSec,
+              })
+            }
+          />
 
           {/* Volume Mix */}
           <div className="space-y-2">
