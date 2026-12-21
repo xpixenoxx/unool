@@ -56,6 +56,7 @@ export interface PublishJobInput {
   platform: Platform;
   workspaceId: string;
   platformConnectionId?: string | null;
+  deferFirstCommentToQStash?: boolean;
 }
 
 export interface PublishJobResult {
@@ -154,7 +155,9 @@ export class PublishService {
 
     const mediaUrls: string[] = mediaItems.map(m => m.url);
 
-    const hasDelayedQStashFirstComment = Boolean(config.QSTASH_TOKEN);
+    const deferFirstCommentToQStash = Boolean(input.deferFirstCommentToQStash);
+    const adapterHandlesFirstComment =
+      input.platform === 'x' || (input.platform as string) === 'twitter' || input.platform === 'threads';
 
     const pinterestOptions =
       input.platform === 'pinterest'
@@ -182,8 +185,12 @@ export class PublishService {
       content: variant.adaptedContent,
       mediaUrls,
       mediaItems,
-      // When QStash is active, first comments are dispatched 90s later via QStash across all supported platforms
-      firstComment: !hasDelayedQStashFirstComment && variant.autoFirstComment ? variant.autoFirstComment : undefined,
+      // Only pass firstComment into adapters that handle it inline (X / Threads) when not deferred to QStash.
+      // Instagram & LinkedIn are posted via postFirstComment() below (or via QStash when deferred) to avoid double-posting.
+      firstComment:
+        !deferFirstCommentToQStash && adapterHandlesFirstComment && variant.autoFirstComment
+          ? variant.autoFirstComment
+          : undefined,
       platformUserId: connection.platformUserId || undefined,
       username: connection.username || undefined,
       ...(pinterestOptions ? { pinterestOptions } : {}),
@@ -435,29 +442,55 @@ export class PublishService {
           }
         }
 
-        // Fallback immediate first-comment for Instagram & LinkedIn when QStash is not configured
-        // (X and Threads handle direct publishInput.firstComment inside their adapters when QStash is off)
+        // Immediate first-comment for Instagram & LinkedIn whenever the caller is NOT deferring to QStash
+        // (X and Threads handle direct publishInput.firstComment inside their adapters when not deferred)
         if (
-          !hasDelayedQStashFirstComment &&
+          !deferFirstCommentToQStash &&
           variant.autoFirstComment &&
           result.platformPostId &&
           (input.platform === 'instagram' || input.platform === 'linkedin')
         ) {
           try {
             const { postFirstComment } = await import('@/lib/platforms/firstComment');
-            await postFirstComment(
+            const fcRes = await postFirstComment(
               currentAccessToken,
               result.platformPostId,
               variant.autoFirstComment,
               input.platform,
-              { platformUserId: connection.platformUserId }
+              {
+                platformUserId: connection.platformUserId,
+                authMethod:
+                  ((connection.metadata as Record<string, unknown> | null)?.auth_method as string | undefined) ??
+                  null,
+              }
             );
+            await postRepository.updateVariant(input.postVariantId, {
+              platformMetadata: {
+                ...(variant.platformMetadata || {}),
+                firstCommentExecution: {
+                  status: 'posted',
+                  commentId: fcRes?.commentId ?? null,
+                  completedAt: new Date().toISOString(),
+                },
+              },
+            }).catch(() => {});
           } catch (fcErr) {
+            const errMsg = fcErr instanceof Error ? fcErr.message : String(fcErr);
             logger.warn('Immediate fallback first-comment failed', {
               platform: input.platform,
               platformPostId: result.platformPostId,
               error: fcErr,
             });
+            await postRepository.updateVariant(input.postVariantId, {
+              platformMetadata: {
+                ...(variant.platformMetadata || {}),
+                firstCommentExecution: {
+                  status: 'failed',
+                  error: errMsg,
+                  attemptedAt: new Date().toISOString(),
+                },
+              },
+            }).catch(() => {});
           }
         }
 
@@ -518,7 +551,8 @@ export class PublishService {
 
   async publishToAllPlatforms(
     postId: string,
-    workspaceId: string
+    workspaceId: string,
+    options?: { deferFirstCommentToQStash?: boolean }
   ): Promise<Record<string, PublishJobResult>> {
     // Lookup post to ensure guaranteed workspaceId
     const post = await postRepository.findById(postId);
@@ -584,6 +618,7 @@ export class PublishService {
         platform: variant.platform,
         platformConnectionId: variant.platformConnectionId,
         workspaceId: resolvedWorkspaceId,
+        deferFirstCommentToQStash: options?.deferFirstCommentToQStash,
       });
       const jobResult = result.ok ? result.value : { success: false, error: result.error?.message };
       logger.info(`PublishService: finished publish for ${variant.platform}`, {

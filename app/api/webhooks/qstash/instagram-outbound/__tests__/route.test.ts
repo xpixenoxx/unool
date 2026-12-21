@@ -8,6 +8,7 @@ const {
   mockClassifyAndGenerateReply,
   mockClassifyAndReplyDM,
   mockProcessDmFollowGate,
+  mockProcessStoryReplyInbound,
   mockDecryptToken,
   mockCanReply,
   mockRecordReply,
@@ -21,6 +22,7 @@ const {
   const mockClassifyAndGenerateReply = vi.fn();
   const mockClassifyAndReplyDM = vi.fn();
   const mockProcessDmFollowGate = vi.fn();
+  const mockProcessStoryReplyInbound = vi.fn();
   const mockDecryptToken = vi.fn();
   const mockCanReply = vi.fn();
   const mockRecordReply = vi.fn();
@@ -50,6 +52,7 @@ const {
     mockClassifyAndGenerateReply,
     mockClassifyAndReplyDM,
     mockProcessDmFollowGate,
+    mockProcessStoryReplyInbound,
     mockDecryptToken,
     mockCanReply,
     mockRecordReply,
@@ -104,6 +107,16 @@ vi.mock('@/lib/ai/engines/ContentHumanizer', () => ({
     humanize: vi.fn().mockImplementation((t: string) => ({ humanized: t })),
   },
 }));
+
+vi.mock('@/lib/stories/storyEngagement', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/stories/storyEngagement')>(
+    '@/lib/stories/storyEngagement'
+  );
+  return {
+    ...actual,
+    processStoryReplyInbound: (...args: unknown[]) => mockProcessStoryReplyInbound(...args),
+  };
+});
 
 vi.mock('@/lib/services/InstagramCommentAutomation', () => ({
   InstagramCommentAutomation: class {
@@ -799,6 +812,119 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       lead_score: 2,
       thread_hook: 'Which part are you excited to try?',
     });
+  });
+
+  it('bypasses the 15-turn DM conversation limit for Story emoji reactions and Story text replies', async () => {
+    // Seed 20 prior regular DM turns for this sender (well past the 15-turn limit)
+    jobControlState.dmHistoryLogs = Array.from({ length: 20 }, (_, i) => ({
+      message_text: `dm ${i}`,
+      ai_reply: `reply ${i}`,
+      escalated: false,
+      reasoning: 'Regular DM reply',
+      created_at: new Date(Date.now() - (20 - i) * 60_000).toISOString(),
+    }));
+
+    // 1) Standalone Story emoji reaction (🔥)
+    mockProcessStoryReplyInbound.mockResolvedValueOnce({
+      outcome: 'reaction_sent',
+      reactionMode: 'native_reaction',
+    });
+
+    const reactionRes = await POST(makeRequest({
+      jobId: 'job_story_reaction_unlimited',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_story_react_21',
+      senderId: 'sender_story_1',
+      dmText: '🔥',
+      triggerSurface: 'story_reply',
+      storyId: 'story_123',
+    }));
+
+    expect(reactionRes.status).toBe(200);
+    const reactionJson = await reactionRes.json();
+    expect(reactionJson.reason).not.toBe('turn_limit_reached');
+    expect(reactionJson.outcome).toBe('reaction_sent');
+    expect(mockProcessStoryReplyInbound).toHaveBeenCalledTimes(1);
+    const flaggedAfterReaction = supabaseCalls.filter(
+      c => c.table === 'instagram_flagged_dms' && c.op === 'upsert'
+    );
+    expect(flaggedAfterReaction).toHaveLength(0);
+
+    // 2) Story text reply ("Love this!")
+    mockProcessStoryReplyInbound.mockResolvedValueOnce({
+      outcome: 'story_reply_sent',
+      reactionMode: 'ai_text_reply',
+    });
+
+    const replyRes = await POST(makeRequest({
+      jobId: 'job_story_reply_unlimited',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_story_reply_22',
+      senderId: 'sender_story_1',
+      dmText: 'Love this!',
+      triggerSurface: 'story_reply',
+      storyId: 'story_123',
+    }));
+
+    expect(replyRes.status).toBe(200);
+    const replyJson = await replyRes.json();
+    expect(replyJson.reason).not.toBe('turn_limit_reached');
+    expect(replyJson.outcome).toBe('story_reply_sent');
+    expect(mockProcessStoryReplyInbound).toHaveBeenCalledTimes(2);
+    expect(mockSendPrivateMessage).not.toHaveBeenCalled();
+  });
+
+  it('excludes prior Story reaction and Story reply logs from the regular DM 15-turn ceiling', async () => {
+    // 10 regular DM turns + 10 Story logs (total 20 rows, only 10 regular DM turns)
+    jobControlState.dmHistoryLogs = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        message_text: `dm ${i}`,
+        ai_reply: `reply ${i}`,
+        escalated: false,
+        reasoning: 'Regular DM reply',
+        created_at: new Date(Date.now() - (20 - i) * 60_000).toISOString(),
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        message_text: i % 2 === 0 ? '🔥' : 'Nice story',
+        ai_reply: i % 2 === 0 ? '❤️' : 'Thanks!',
+        escalated: i === 0,
+        reasoning: i % 2 === 0
+          ? '[Story Reaction] Auto-reacted'
+          : '[Story Reply — "My Story"] Sent context-aware reply',
+        created_at: new Date(Date.now() - (10 - i) * 60_000).toISOString(),
+      })),
+    ];
+
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'question',
+      confidence: 0.9,
+      suggestedReply: 'Happy to help with that!',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldEscalate: false,
+      reasoning: 'User asked a question',
+    });
+    mockSendPrivateMessage.mockResolvedValueOnce('ig_msg_regular_dm');
+
+    const res = await POST(makeRequest({
+      jobId: 'job_regular_dm_under_limit',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_regular_dm_11',
+      senderId: 'sender_story_1',
+      dmText: 'Quick question about pricing?',
+    }));
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.reason).not.toBe('turn_limit_reached');
+    expect(mockClassifyAndReplyDM).toHaveBeenCalledTimes(1);
+    expect(mockSendPrivateMessage).toHaveBeenCalledTimes(1);
   });
 });
 

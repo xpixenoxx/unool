@@ -7,6 +7,7 @@ import { config } from '@/lib/config/schema';
 import { postFirstComment } from '@/lib/platforms/firstComment';
 import { decryptToken } from '@/lib/crypto/encryption';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { TokenExpiredError } from '@/lib/utils/retry';
 
 
 
@@ -17,6 +18,13 @@ const postRepository = new SupabasePostRepository();
 function isPermanentPublishError(errorMsg?: string): boolean {
   if (!errorMsg) return false;
   return /unsupported platform|no active connection|requires an image|requires reconnecting your x account|monthly x .* cap reached|failed to decrypt|marked as failed prior to publishing/i.test(
+    errorMsg
+  );
+}
+
+function isTransientFirstCommentError(errorMsg?: string): boolean {
+  if (!errorMsg) return false;
+  return /\b(408|429|500|502|503|504)\b|timeout|timed out|network|fetch failed|econnreset|etimedout|does not exist|media not found|not ready|temporarily unavailable/i.test(
     errorMsg
   );
 }
@@ -103,6 +111,7 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
     autoFirstComment?: string | null;
     isScheduled?: boolean;
   };
+  const isFirstCommentDispatch = Boolean(variantId && variantId.startsWith('first-comment:'));
 
   if (!postId || !workspaceId) {
     logger.error('Invalid QStash payload: missing postId or workspaceId');
@@ -129,13 +138,13 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
     return NextResponse.json({ skipped: true, reason: 'queue_held', heldUntil });
   }
 
-  if (isScheduled && post.status === 'draft') {
+  if (isScheduled && !isFirstCommentDispatch && post.status === 'draft') {
     // Post was cancelled or reset to draft — skip without retrying
     logger.info('QStash scheduled publish: post reverted to draft — skipping', { postId });
     return NextResponse.json({ skipped: true, reason: 'post_cancelled' });
   }
 
-  if (isScheduled && post.status === 'published') {
+  if (isScheduled && !isFirstCommentDispatch && post.status === 'published') {
     // Self-healing or previous dispatch already published this post — skip to prevent duplicate dispatches
     logger.info('QStash scheduled publish: post already published — skipping duplicate', { postId });
     return NextResponse.json({ skipped: true, reason: 'already_published' });
@@ -143,7 +152,7 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
 
   // ── First-comment dispatch ─────────────────────────────────────────────
   // Format: "first-comment:{originalVariantId}:{platformPostId}" (note: LinkedIn URNs contain colons!)
-  if (variantId && variantId.startsWith('first-comment:')) {
+  if (isFirstCommentDispatch && variantId) {
     const [, originalVariantId, ...rest] = variantId.split(':');
     const platformPostId = rest.join(':');
 
@@ -156,6 +165,15 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
     if (!variant) {
       logger.warn('QStash first-comment: variant not found', { originalVariantId });
       return NextResponse.json({ skipped: true, reason: 'variant_not_found' });
+    }
+
+    const existingExec = (variant.platformMetadata as Record<string, any> | null)?.firstCommentExecution;
+    if (existingExec?.status === 'posted') {
+      logger.info('QStash first-comment: already posted — skipping duplicate', {
+        originalVariantId,
+        platformPostId,
+      });
+      return NextResponse.json({ skipped: true, reason: 'already_posted' });
     }
 
     // Find the exact platform connection for this variant (strict if platformConnectionId is set)
@@ -189,19 +207,87 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
       return NextResponse.json({ skipped: true, reason: 'no_connection' });
     }
 
-    try {
-      const accessToken = await decryptToken(connectionRow.access_token_encrypted);
-      await postFirstComment(accessToken, platformPostId, autoFirstComment, variant.platform, {
+    const authMethod =
+      ((connectionRow.metadata as Record<string, unknown> | null)?.auth_method as string | undefined) ??
+      null;
+
+    const executeFirstComment = async (token: string) =>
+      postFirstComment(token, platformPostId, autoFirstComment, variant.platform, {
         platformUserId: connectionRow.platform_user_id ?? null,
+        authMethod,
       });
-      logger.info('QStash first-comment: posted successfully', { platformPostId, platform: variant.platform });
+
+    try {
+      let accessToken = await decryptToken(connectionRow.access_token_encrypted);
+      let commentRes: { commentId?: string };
+      try {
+        commentRes = await executeFirstComment(accessToken);
+      } catch (innerErr) {
+        if (innerErr instanceof TokenExpiredError && typeof publishService.refreshPlatformToken === 'function') {
+          const refreshResult = await publishService.refreshPlatformToken(connectionRow.id);
+          if (!refreshResult.ok) {
+            throw innerErr;
+          }
+          accessToken = await decryptToken(refreshResult.value);
+          commentRes = await executeFirstComment(accessToken);
+        } else {
+          throw innerErr;
+        }
+      }
+
+      if (typeof postRepository.updateVariant === 'function') {
+        await postRepository.updateVariant(originalVariantId, {
+          platformMetadata: {
+            ...(variant.platformMetadata || {}),
+            firstCommentExecution: {
+              status: 'posted',
+              commentId: commentRes?.commentId ?? null,
+              completedAt: new Date().toISOString(),
+            },
+          },
+        }).catch(() => {});
+      }
+
+      logger.info('QStash first-comment: posted successfully', {
+        platformPostId,
+        commentId: commentRes?.commentId ?? null,
+        platform: variant.platform,
+      });
+      return NextResponse.json({
+        success: true,
+        firstComment: true,
+        commentId: commentRes?.commentId ?? null,
+      });
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
-      logger.error('QStash first-comment: failed to post', { error, platformPostId });
-      // Don't throw — return success so QStash doesn't retry and double-post
-    }
+      logger.error('QStash first-comment: failed to post', {
+        error,
+        platformPostId,
+        platform: variant.platform,
+      });
 
-    return NextResponse.json({ success: true, firstComment: true });
+      if (typeof postRepository.updateVariant === 'function') {
+        await postRepository.updateVariant(originalVariantId, {
+          platformMetadata: {
+            ...(variant.platformMetadata || {}),
+            firstCommentExecution: {
+              status: 'failed',
+              error: error.message,
+              attemptedAt: new Date().toISOString(),
+            },
+          },
+        }).catch(() => {});
+      }
+
+      if (isTransientFirstCommentError(error.message)) {
+        return NextResponse.json(
+          { success: false, firstComment: true, retryable: true, error: error.message },
+          { status: 502 }
+        );
+      }
+
+      return NextResponse.json({ success: false, firstComment: true, error: error.message });
+    }
   }
 
   // ── Cascading single-variant mode ──────────────────────────────────────
@@ -242,11 +328,13 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
       }
     }
 
+    const deferFirstCommentToQStash = Boolean(config.QSTASH_TOKEN);
     const result = await publishService.publishPost({
       postVariantId: variantId,
       platform: variant.platform,
       platformConnectionId: variant.platformConnectionId,
       workspaceId,
+      ...(deferFirstCommentToQStash ? { deferFirstCommentToQStash: true } : {}),
     });
 
     const succeeded = result.ok && result.value.success;
@@ -254,14 +342,48 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
     // ── Auto first-comment dispatch (only when explicitly enabled) ─────────
     const approvedComment = variant.autoFirstComment || autoFirstComment;
     if (succeeded && approvedComment && result.value.platformPostId) {
+      const delayMs = variant.platform === 'instagram' ? 15_000 : 90_000;
       const { queueService } = await import('@/lib/services/QueueService');
-      await queueService.enqueueScheduledPublishTask({
+      const enqueuedMsgId = await queueService.enqueueScheduledPublishTask({
         postId,
         workspaceId,
         variantId: `first-comment:${variantId}:${result.value.platformPostId}`,
-        scheduledAt: new Date(Date.now() + 90_000),
+        scheduledAt: new Date(Date.now() + delayMs),
         autoFirstComment: approvedComment,
       });
+      if (!enqueuedMsgId && variant.platform === 'instagram' && deferFirstCommentToQStash) {
+        logger.warn('QStash first-comment enqueue returned null — posting Instagram first comment directly', {
+          postId,
+          variantId,
+        });
+        try {
+          const { data: connRow } = await supabaseAdmin
+            .from('platform_connections')
+            .select('*')
+            .eq('workspace_id', workspaceId)
+            .eq('platform', 'instagram')
+            .eq('status', 'connected')
+            .limit(variant.platformConnectionId ? 20 : 1);
+          const matchedConn = variant.platformConnectionId
+            ? connRow?.find((c: Record<string, any>) => c.id === variant.platformConnectionId)
+            : connRow?.[0];
+          if (matchedConn?.access_token_encrypted) {
+            const accessToken = await decryptToken(matchedConn.access_token_encrypted);
+            await postFirstComment(accessToken, result.value.platformPostId, approvedComment, 'instagram', {
+              platformUserId: matchedConn.platform_user_id ?? null,
+              authMethod:
+                ((matchedConn.metadata as Record<string, unknown> | null)?.auth_method as string | undefined) ??
+                null,
+            });
+          }
+        } catch (fallbackErr) {
+          logger.error('Direct fallback Instagram first comment failed', {
+            postId,
+            variantId,
+            error: fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr)),
+          });
+        }
+      }
     }
 
     // Reconcile parent post status when cascading variants finish
@@ -319,7 +441,10 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
   }
 
   logger.info('QStash background publish executing', { postId, workspaceId, isScheduled });
-  const publishResults = await publishService.publishToAllPlatforms(postId, workspaceId);
+  const deferFirstCommentToQStash = Boolean(config.QSTASH_TOKEN);
+  const publishResults = deferFirstCommentToQStash
+    ? await publishService.publishToAllPlatforms(postId, workspaceId, { deferFirstCommentToQStash: true })
+    : await publishService.publishToAllPlatforms(postId, workspaceId);
 
   // ── Auto first-comment dispatch for Flight Plan / simultaneous variants ──
   // Only dispatch when `v.autoFirstComment` was explicitly persisted (never `firstCommentHint`).
@@ -329,18 +454,53 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
     for (const v of postVariants) {
       const comment = v.autoFirstComment;
       if (v.status === 'published' && comment && v.platformPostId) {
-        await queueService.enqueueScheduledPublishTask({
+        const delayMs = v.platform === 'instagram' ? 15_000 : 90_000;
+        const enqueuedId = await queueService.enqueueScheduledPublishTask({
           postId,
           workspaceId,
           variantId: `first-comment:${v.id}:${v.platformPostId}`,
-          scheduledAt: new Date(Date.now() + 90_000),
+          scheduledAt: new Date(Date.now() + delayMs),
           autoFirstComment: comment,
         });
-        logger.info('Dispatched first-comment task for variant', {
-          postId,
-          variantId: v.id,
-          platform: v.platform,
-        });
+        if (!enqueuedId && v.platform === 'instagram' && deferFirstCommentToQStash) {
+          logger.warn('QStash first-comment enqueue returned null after batch publish — posting Instagram first comment directly', {
+            postId,
+            variantId: v.id,
+          });
+          try {
+            const { data: connRows } = await supabaseAdmin
+              .from('platform_connections')
+              .select('*')
+              .eq('workspace_id', workspaceId)
+              .eq('platform', 'instagram')
+              .eq('status', 'connected')
+              .limit(v.platformConnectionId ? 20 : 1);
+            const matchedConn = v.platformConnectionId
+              ? connRows?.find((c: Record<string, any>) => c.id === v.platformConnectionId)
+              : connRows?.[0];
+            if (matchedConn?.access_token_encrypted) {
+              const accessToken = await decryptToken(matchedConn.access_token_encrypted);
+              await postFirstComment(accessToken, v.platformPostId, comment, 'instagram', {
+                platformUserId: matchedConn.platform_user_id ?? null,
+                authMethod:
+                  ((matchedConn.metadata as Record<string, unknown> | null)?.auth_method as string | undefined) ??
+                  null,
+              });
+            }
+          } catch (fallbackErr) {
+            logger.error('Direct fallback Instagram first comment failed after batch publish', {
+              postId,
+              variantId: v.id,
+              error: fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr)),
+            });
+          }
+        } else {
+          logger.info('Dispatched first-comment task for variant', {
+            postId,
+            variantId: v.id,
+            platform: v.platform,
+          });
+        }
       }
     }
   } catch (err) {

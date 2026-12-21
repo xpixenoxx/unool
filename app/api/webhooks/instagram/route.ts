@@ -2060,6 +2060,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
 
   if (previousLogs && previousLogs.length > 0) {
     for (const log of previousLogs) {
+      const reasoningStr = String((log as any).reasoning || '');
+      const isStoryLog =
+        reasoningStr.startsWith('[Story Reaction]') ||
+        reasoningStr.startsWith('[Story Reply');
+      if (isStoryLog) {
+        continue;
+      }
       if ((log as any).escalated === true) {
         alreadyEscalated = true;
       }

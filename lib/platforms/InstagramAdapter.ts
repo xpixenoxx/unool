@@ -424,8 +424,9 @@ export class InstagramAdapter implements PlatformAdapter {
             message: input.firstComment.trim(),
             access_token: accessToken,
           });
+          const apiHost = resolveInstagramApiHost(accessToken);
           const commentRes = await fetchWithRetry(
-            `https://graph.instagram.com/${API_VERSIONS.instagram}/${platformPostId}/comments`,
+            `${apiHost}/${API_VERSIONS.instagram}/${platformPostId}/comments`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

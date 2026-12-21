@@ -1,12 +1,17 @@
-import { fetchWithRetry } from '@/lib/utils/retry';
+import { fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
 import { logger } from '@/lib/logger';
-import { API_VERSIONS } from '@/lib/platforms/apiVersions';
+import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import { threadsAdapter } from '@/lib/platforms/ThreadsAdapter';
 import { xAdapter } from '@/lib/platforms/XAdapter';
 import { youtubeAdapter } from '@/lib/platforms/YoutubeAdapter';
 
 export interface FirstCommentOptions {
   platformUserId?: string | null;
+  authMethod?: string | null;
+}
+
+export interface FirstCommentResult {
+  commentId?: string;
 }
 
 async function resolveLinkedInActorUrn(
@@ -98,47 +103,65 @@ export async function postFirstComment(
   commentText: string,
   platform: string,
   options?: FirstCommentOptions
-): Promise<void> {
+): Promise<FirstCommentResult> {
   const normalizedPlatform = (platform || '').trim().toLowerCase();
   const trimmedText = (commentText || '').trim();
 
   if (!trimmedText) {
     logger.debug('Empty first comment text — skipping');
-    return;
+    return {};
   }
 
   if (!platformPostId) {
     logger.warn('Missing platformPostId for first comment', { platform: normalizedPlatform });
-    return;
+    return {};
   }
 
   if (normalizedPlatform === 'instagram') {
+    const apiHost = resolveInstagramApiHost(accessToken, options?.authMethod || undefined);
     const params = new URLSearchParams({
       message: trimmedText,
       access_token: accessToken,
     });
+    const url = new URL(`${apiHost}/${API_VERSIONS.instagram}/${platformPostId}/comments`);
+    url.searchParams.set('access_token', accessToken);
+    url.searchParams.set('message', trimmedText);
 
-    const response = await fetchWithRetry(
-      `https://graph.instagram.com/${API_VERSIONS.instagram}/${platformPostId}/comments`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString(),
-      }
-    );
+    const response = await fetchWithRetry(url.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
 
     if (!response.ok) {
-      const error = await response.text();
-      throw new Error(`First comment failed (${response.status}): ${error}`);
+      const errorText = await response.text().catch(() => '');
+      let metaCode: number | undefined;
+      try {
+        const parsed = JSON.parse(errorText);
+        if (typeof parsed?.error?.code === 'number') {
+          metaCode = parsed.error.code;
+        }
+      } catch {
+        // non-JSON response body
+      }
+      if (response.status === 401 || metaCode === 190) {
+        throw new TokenExpiredError(
+          `Instagram token expired while posting first comment (${response.status}): ${errorText}`,
+          'instagram'
+        );
+      }
+      throw new Error(`First comment failed (${response.status}): ${errorText}`);
     }
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({} as Record<string, any>));
+    const commentId = data?.id ? String(data.id) : undefined;
     logger.info('First comment posted successfully', {
       platformPostId,
-      commentId: data.id,
+      commentId,
       platform: normalizedPlatform,
+      apiHost,
     });
-    return;
+    return { commentId };
   }
 
   if (normalizedPlatform === 'x' || normalizedPlatform === 'twitter') {
@@ -148,7 +171,7 @@ export async function postFirstComment(
       commentId: res.id,
       platform: normalizedPlatform,
     });
-    return;
+    return { commentId: res.id ? String(res.id) : undefined };
   }
 
   if (normalizedPlatform === 'linkedin') {
@@ -163,7 +186,7 @@ export async function postFirstComment(
       commentId,
       platform: normalizedPlatform,
     });
-    return;
+    return { commentId };
   }
 
   if (normalizedPlatform === 'threads') {
@@ -173,7 +196,7 @@ export async function postFirstComment(
       commentId: res.id,
       platform: normalizedPlatform,
     });
-    return;
+    return { commentId: res.id ? String(res.id) : undefined };
   }
 
   if (normalizedPlatform === 'youtube') {
@@ -183,8 +206,9 @@ export async function postFirstComment(
       commentId: res.id,
       platform: normalizedPlatform,
     });
-    return;
+    return { commentId: res.id ? String(res.id) : undefined };
   }
 
   logger.debug('First comment not supported for platform', { platform: normalizedPlatform });
+  return {};
 }

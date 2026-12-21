@@ -5,24 +5,30 @@ const {
   mockFindById,
   mockFindVariantsByPostId,
   mockFindVariantById,
+  mockUpdateVariant,
   mockClaimForPublishing,
   mockClaimVariantForPublishing,
   mockUpdateStatus,
   mockPublishToAllPlatforms,
   mockPublishPost,
   mockEnqueueScheduledPublishTask,
+  mockPostFirstComment,
+  mockDecryptToken,
   mockFrom,
   mockReceiverVerify,
 } = vi.hoisted(() => ({
   mockFindById: vi.fn(),
   mockFindVariantsByPostId: vi.fn(),
   mockFindVariantById: vi.fn(),
+  mockUpdateVariant: vi.fn(),
   mockClaimForPublishing: vi.fn(),
   mockClaimVariantForPublishing: vi.fn(),
   mockUpdateStatus: vi.fn(),
   mockPublishToAllPlatforms: vi.fn(),
   mockPublishPost: vi.fn(),
   mockEnqueueScheduledPublishTask: vi.fn(),
+  mockPostFirstComment: vi.fn(),
+  mockDecryptToken: vi.fn(),
   mockFrom: vi.fn(),
   mockReceiverVerify: vi.fn(),
 }));
@@ -32,10 +38,19 @@ vi.mock('@/lib/repositories/supabase/SupabasePostRepository', () => ({
     findById: mockFindById,
     findVariantsByPostId: mockFindVariantsByPostId,
     findVariantById: mockFindVariantById,
+    updateVariant: mockUpdateVariant,
     claimForPublishing: mockClaimForPublishing,
     claimVariantForPublishing: mockClaimVariantForPublishing,
     updateStatus: mockUpdateStatus,
   })),
+}));
+
+vi.mock('@/lib/platforms/firstComment', () => ({
+  postFirstComment: (...args: unknown[]) => mockPostFirstComment(...args),
+}));
+
+vi.mock('@/lib/crypto/encryption', () => ({
+  decryptToken: (...args: unknown[]) => mockDecryptToken(...args),
 }));
 
 vi.mock('@/lib/services/PublishService', () => ({
@@ -332,5 +347,209 @@ describe('/api/webhooks/qstash/publish route', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.success).toBe(false);
+  });
+
+  it('executes delayed first-comment even when isScheduled=true and post.status is already published', async () => {
+    mockFindById.mockResolvedValue({
+      id: 'post-fc-1',
+      workspaceId: 'ws-1',
+      status: 'published',
+    });
+    mockFindVariantById.mockResolvedValue({
+      id: 'var-ig-1',
+      postId: 'post-fc-1',
+      platform: 'instagram',
+      platformConnectionId: 'conn-ig-1',
+      platformMetadata: {},
+    });
+    mockUpdateVariant.mockResolvedValue({});
+    mockDecryptToken.mockResolvedValue('IGAA_VALID_TOKEN');
+    mockPostFirstComment.mockResolvedValue({ commentId: 'ig_comment_999' });
+
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'platform_connections') {
+        const chain: any = {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockResolvedValue({
+            data: [
+              {
+                id: 'conn-ig-1',
+                platform_user_id: 'ig_user_1',
+                access_token_encrypted: 'enc_ig_tok',
+                metadata: { auth_method: 'instagram_login' },
+              },
+            ],
+          }),
+        };
+        return chain;
+      }
+      return {
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValue({ data: { settings: {} } }),
+          }),
+        }),
+      };
+    });
+
+    const req = new NextRequest('https://app.unool.co/api/webhooks/qstash/publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        postId: 'post-fc-1',
+        workspaceId: 'ws-1',
+        variantId: 'first-comment:var-ig-1:1800123456789',
+        autoFirstComment: 'Link in bio!',
+        isScheduled: true,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.firstComment).toBe(true);
+    expect(body.commentId).toBe('ig_comment_999');
+    expect(mockPostFirstComment).toHaveBeenCalledWith(
+      'IGAA_VALID_TOKEN',
+      '1800123456789',
+      'Link in bio!',
+      'instagram',
+      { platformUserId: 'ig_user_1', authMethod: 'instagram_login' }
+    );
+    expect(mockUpdateVariant).toHaveBeenCalledWith(
+      'var-ig-1',
+      expect.objectContaining({
+        platformMetadata: expect.objectContaining({
+          firstCommentExecution: expect.objectContaining({
+            status: 'posted',
+            commentId: 'ig_comment_999',
+          }),
+        }),
+      })
+    );
+  });
+
+  it('skips duplicate QStash first-comment retry when already posted', async () => {
+    mockFindById.mockResolvedValue({
+      id: 'post-fc-dup',
+      workspaceId: 'ws-1',
+      status: 'published',
+    });
+    mockFindVariantById.mockResolvedValue({
+      id: 'var-ig-dup',
+      postId: 'post-fc-dup',
+      platform: 'instagram',
+      platformMetadata: {
+        firstCommentExecution: { status: 'posted', commentId: 'ig_cmt_done' },
+      },
+    });
+
+    const req = new NextRequest('https://app.unool.co/api/webhooks/qstash/publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        postId: 'post-fc-dup',
+        workspaceId: 'ws-1',
+        variantId: 'first-comment:var-ig-dup:1800123456789',
+        autoFirstComment: 'Link in bio!',
+        isScheduled: true,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.skipped).toBe(true);
+    expect(body.reason).toBe('already_posted');
+    expect(mockPostFirstComment).not.toHaveBeenCalled();
+  });
+
+  it('returns HTTP 502 on transient Meta propagation error and 200 on permanent error', async () => {
+    mockFindById.mockResolvedValue({
+      id: 'post-fc-err',
+      workspaceId: 'ws-1',
+      status: 'published',
+    });
+    mockFindVariantById.mockResolvedValue({
+      id: 'var-ig-err',
+      postId: 'post-fc-err',
+      platform: 'instagram',
+      platformConnectionId: 'conn-ig-1',
+      platformMetadata: {},
+    });
+    mockUpdateVariant.mockResolvedValue({});
+    mockDecryptToken.mockResolvedValue('IGAA_VALID_TOKEN');
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'platform_connections') {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockResolvedValue({
+            data: [
+              {
+                id: 'conn-ig-1',
+                platform_user_id: 'ig_user_1',
+                access_token_encrypted: 'enc_ig_tok',
+                metadata: { auth_method: 'instagram_login' },
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValue({ data: { settings: {} } }),
+          }),
+        }),
+      };
+    });
+
+    // Transient error -> 502 so QStash retries
+    mockPostFirstComment.mockRejectedValueOnce(new Error('Media not found or does not exist yet'));
+    const transientRes = await POST(
+      new NextRequest('https://app.unool.co/api/webhooks/qstash/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          postId: 'post-fc-err',
+          workspaceId: 'ws-1',
+          variantId: 'first-comment:var-ig-err:1800123456789',
+          autoFirstComment: 'Check link!',
+          isScheduled: true,
+        }),
+      })
+    );
+    expect(transientRes.status).toBe(502);
+    const transientBody = await transientRes.json();
+    expect(transientBody.retryable).toBe(true);
+
+    // Permanent permission error -> 200 (no retry) and records failed state
+    mockPostFirstComment.mockRejectedValueOnce(new Error('First comment failed (403): Insufficient permissions'));
+    const permRes = await POST(
+      new NextRequest('https://app.unool.co/api/webhooks/qstash/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          postId: 'post-fc-err',
+          workspaceId: 'ws-1',
+          variantId: 'first-comment:var-ig-err:1800123456789',
+          autoFirstComment: 'Check link!',
+          isScheduled: true,
+        }),
+      })
+    );
+    expect(permRes.status).toBe(200);
+    const permBody = await permRes.json();
+    expect(permBody.success).toBe(false);
+    expect(mockUpdateVariant).toHaveBeenLastCalledWith(
+      'var-ig-err',
+      expect.objectContaining({
+        platformMetadata: expect.objectContaining({
+          firstCommentExecution: expect.objectContaining({
+            status: 'failed',
+            error: expect.stringContaining('Insufficient permissions'),
+          }),
+        }),
+      })
+    );
   });
 });

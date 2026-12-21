@@ -661,7 +661,10 @@ export class ScheduleService {
         });
 
         try {
-          const publishResult = await publishService.publishToAllPlatforms(post.id, post.workspaceId);
+          const deferFirstCommentToQStash = Boolean(config.QSTASH_TOKEN);
+          const publishResult = deferFirstCommentToQStash
+            ? await publishService.publishToAllPlatforms(post.id, post.workspaceId, { deferFirstCommentToQStash: true })
+            : await publishService.publishToAllPlatforms(post.id, post.workspaceId);
           const anySuccess = Object.values(publishResult).some((r: any) => r.success);
           if (anySuccess) {
             results.succeeded++;
@@ -674,11 +677,12 @@ export class ScheduleService {
                 await Promise.all(variants.map(async (v) => {
                   const comment = v.autoFirstComment;
                   if (v.status === 'published' && comment && v.platformPostId) {
+                    const delayMs = v.platform === 'instagram' ? 15_000 : 90_000;
                     await queueService.enqueueScheduledPublishTask({
                       postId: post.id,
                       workspaceId: post.workspaceId,
                       variantId: `first-comment:${v.id}:${v.platformPostId}`,
-                      scheduledAt: new Date(Date.now() + 90_000),
+                      scheduledAt: new Date(Date.now() + delayMs),
                       autoFirstComment: comment,
                     });
                   }
@@ -770,21 +774,24 @@ export class ScheduleService {
             }
 
             results.processed++;
+            const deferFirstCommentToQStash = Boolean(config.QSTASH_TOKEN);
             const variantRes = await publishService.publishPost({
               postVariantId: variant.id,
               platform: variant.platform,
               platformConnectionId: variant.platformConnectionId,
               workspaceId: parentPost.workspaceId,
+              ...(deferFirstCommentToQStash ? { deferFirstCommentToQStash: true } : {}),
             });
             if (variantRes.ok && variantRes.value.success) {
               results.succeeded++;
               if (config.QSTASH_TOKEN && variant.autoFirstComment && variantRes.value.platformPostId) {
                 try {
+                  const delayMs = variant.platform === 'instagram' ? 15_000 : 90_000;
                   await queueService.enqueueScheduledPublishTask({
                     postId: parentPost.id,
                     workspaceId: parentPost.workspaceId,
                     variantId: `first-comment:${variant.id}:${variantRes.value.platformPostId}`,
-                    scheduledAt: new Date(Date.now() + 90_000),
+                    scheduledAt: new Date(Date.now() + delayMs),
                     autoFirstComment: variant.autoFirstComment,
                   });
                 } catch (fcErr) {
