@@ -51,6 +51,62 @@ export interface PublishResult {
   publishedAt: Date;
 }
 
+export interface AccountDemographics {
+  age?: Record<string, number>;
+  gender?: Record<string, number>;
+  topCities?: Array<{ name: string; value: number }>;
+  topCountries?: Array<{ name: string; value: number }>;
+  thresholdLimited?: boolean;
+  thresholdReason?: string;
+}
+
+export interface DailyAccountInsightPoint {
+  date: string; // YYYY-MM-DD
+  followersCount?: number;
+  followersGained: number;
+  followersLost: number;
+  netFollowers: number;
+  reach: number;
+  views: number;
+  profileViews: number;
+  accountsEngaged: number;
+  websiteClicks: number;
+  totalInteractions: number;
+}
+
+export interface AccountInsightsResult {
+  platform: string;
+  followersCount: number;
+  followsCount?: number;
+  mediaCount?: number;
+  followersGained: number;
+  followersLost: number;
+  netFollowers: number;
+  reach: number;
+  views: number;
+  profileViews: number;
+  accountsEngaged: number;
+  websiteClicks: number;
+  totalInteractions: number;
+  gainLossSource: 'native_api' | 'snapshot_delta' | 'unavailable';
+  thresholdLimited?: boolean;
+  permissionLimited?: boolean;
+  limitationNote?: string;
+  demographics?: AccountDemographics;
+  dailySeries?: DailyAccountInsightPoint[];
+  rawMetrics?: Record<string, unknown>;
+}
+
+export interface NativeMediaPost {
+  platformPostId: string;
+  mediaType: string;
+  caption: string;
+  permalink: string | null;
+  thumbnailUrl: string | null;
+  publishedAt: string;
+  engagement: Record<string, unknown>;
+}
+
 export interface PlatformAdapter {
   readonly platform: 'linkedin' | 'x' | 'threads' | 'manual' | 'facebook' | 'instagram' | 'youtube' | 'pinterest' | 'bluesky' | 'reddit' | 'mastodon' | 'slack' | 'twitch' | 'telegram' | 'discord' | 'dribbble' | 'skool' | 'whop' | 'kick' | 'warpcast' | 'mewe' | 'nostr' | 'medium' | 'lemmy' | 'listmonk' | 'hashnode' | 'devto';
   readonly authConfig: PlatformAuthConfig;
@@ -62,6 +118,16 @@ export interface PlatformAdapter {
   publish(accessToken: string, input: PublishInput): Promise<PublishResult>;
   deletePost(accessToken: string, platformPostId: string): Promise<void>;
   getEngagement(accessToken: string, platformPostId: string): Promise<Record<string, unknown>>;
+  getAccountInsights?(
+    accessToken: string,
+    platformUserId: string,
+    options?: { since?: Date; until?: Date }
+  ): Promise<AccountInsightsResult | null>;
+  getRecentMedia?(
+    accessToken: string,
+    platformUserId: string,
+    limit?: number
+  ): Promise<NativeMediaPost[]>;
 }
 
 export const platformAdapters: Record<string, PlatformAdapter> = {};

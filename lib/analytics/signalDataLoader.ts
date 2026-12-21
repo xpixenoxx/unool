@@ -12,15 +12,18 @@ import { logger } from '@/lib/logger';
 import { getWorkspacePlanInfo } from '@/lib/plan-enforcement';
 import {
   computeSignalAnalytics,
+  type SignalAccountSnapshotInput,
   type SignalAnalyticsPayload,
   type SignalAutomationSummaryInput,
   type SignalBioAnalyticsInput,
   type SignalConnectedAccountInput,
   type SignalFilterOptions,
+  type SignalPostAttributionInput,
   type SignalPostInput,
   type SignalRange,
 } from '@/lib/analytics/signalEngine';
 import { extractPostTelemetry } from '@/lib/analytics/postTelemetry';
+import { canonicalPlatformId } from '@/lib/analytics/platformCapabilities';
 
 export interface LoadedSignalWorkspace {
   analytics: SignalAnalyticsPayload;
@@ -30,7 +33,7 @@ export interface LoadedSignalWorkspace {
 
 const VALID_RANGES = new Set<string>(['7d', '14d', '30d', '90d', '365d', 'all']);
 const VALID_SORTS = new Set<string>(['newest', 'top_engagement', 'top_views', 'top_eng_rate', 'most_discussed']);
-const VALID_ORIGINS = new Set<string>(['all', 'flightplan', 'studio']);
+const VALID_ORIGINS = new Set<string>(['all', 'flightplan', 'studio', 'native']);
 
 export function parseSignalFilterSearchParams(searchParams: URLSearchParams): SignalFilterOptions {
   const rawRange = searchParams.get('range') || '30d';
@@ -93,9 +96,36 @@ export async function loadWorkspaceSignalAnalytics(
 
   const lookbackDays = retentionDays > 0 ? Math.min(365, retentionDays) : 90;
   const sinceIso = new Date(Date.now() - lookbackDays * 24 * 60 * 60 * 1000).toISOString();
+  const sinceDateStr = sinceIso.slice(0, 10);
 
-  // Fetch variants + analytics_events + automation logs + tracked clicks + contacts in parallel
-  const [variantsRes, eventsRes, commentLogsRes, dmLogsRes, flaggedRes, trackedClicksRes, vaultLeadsRes] = await Promise.all([
+  const safeTable = <T,>(fn: () => PromiseLike<{ data: T[] | null; error: any }>): Promise<T[]> => {
+    try {
+      return Promise.resolve(fn()).then(
+        (r) => (r && !r.error && Array.isArray(r.data) ? r.data : ([] as T[])),
+        () => [] as T[]
+      );
+    } catch {
+      return Promise.resolve([] as T[]);
+    }
+  };
+
+  // Fetch variants + analytics_events + automation logs + tracked clicks + contacts + Signal 2.0 snapshots/native media in parallel
+  const [
+    variantsRes,
+    eventsRes,
+    commentLogsRes,
+    dmLogsRes,
+    flaggedRes,
+    trackedClicksRes,
+    vaultLeadsRes,
+    accountSnapshotsRows,
+    externalMediaRows,
+    fbCommentRows,
+    fbDmRows,
+    threadsReplyRows,
+    campaignRows,
+    enrollmentRows,
+  ] = await Promise.all([
     postIds.length > 0
       ? queryInChunks(
           postIds,
@@ -145,6 +175,63 @@ export async function loadWorkspaceSignalAnalytics(
       .eq('workspace_id', workspaceId)
       .limit(2000)
       .then((r) => r, () => ({ data: [], error: null })),
+    safeTable<any>(() =>
+      supabaseAdmin
+        .from('account_metrics_snapshots')
+        .select('*')
+        .eq('workspace_id', workspaceId)
+        .gte('snapshot_date', sinceDateStr)
+        .order('snapshot_date', { ascending: true })
+        .limit(1000)
+    ),
+    safeTable<any>(() =>
+      supabaseAdmin
+        .from('external_media_posts')
+        .select('*')
+        .eq('workspace_id', workspaceId)
+        .gte('published_at', sinceIso)
+        .order('published_at', { ascending: false })
+        .limit(150)
+    ),
+    safeTable<any>(() =>
+      supabaseAdmin
+        .from('facebook_comment_logs')
+        .select('id, post_id, dm_sent, auto_replied')
+        .eq('workspace_id', workspaceId)
+        .gte('created_at', sinceIso)
+        .limit(1000)
+    ),
+    safeTable<any>(() =>
+      supabaseAdmin
+        .from('facebook_dm_logs')
+        .select('id, auto_replied, lead_score')
+        .eq('workspace_id', workspaceId)
+        .gte('created_at', sinceIso)
+        .limit(1000)
+    ),
+    safeTable<any>(() =>
+      supabaseAdmin
+        .from('threads_reply_logs')
+        .select('id')
+        .eq('workspace_id', workspaceId)
+        .gte('created_at', sinceIso)
+        .limit(1000)
+    ),
+    safeTable<any>(() =>
+      supabaseAdmin
+        .from('instagram_campaigns')
+        .select('id, media_id, post_id, is_active, total_sends')
+        .eq('workspace_id', workspaceId)
+        .limit(200)
+    ),
+    safeTable<any>(() =>
+      supabaseAdmin
+        .from('campaign_enrollments')
+        .select('id, campaign_id, media_id, stage, follow_verified, lead_captured, link_clicked_at')
+        .eq('workspace_id', workspaceId)
+        .gte('created_at', sinceIso)
+        .limit(2000)
+    ),
   ]);
 
   if (variantsRes.error) {
@@ -285,6 +372,115 @@ export async function loadWorkspaceSignalAnalytics(
     };
   });
 
+  // Dedupe external native media posts against Unool-published platform_posts
+  const knownPlatformPostKeys = new Set<string>();
+  for (const post of postInputs) {
+    for (const v of post.variants) {
+      if (v.platformPostId) {
+        knownPlatformPostKeys.add(`${canonicalPlatformId(v.platform)}::${v.platformPostId}`);
+      }
+    }
+  }
+
+  for (const row of externalMediaRows) {
+    const plat = canonicalPlatformId(String(row.platform || 'instagram'));
+    const ppId = String(row.platform_post_id || '');
+    if (!ppId || knownPlatformPostKeys.has(`${plat}::${ppId}`)) {
+      continue;
+    }
+    knownPlatformPostKeys.add(`${plat}::${ppId}`);
+    const connMeta = row.platform_connection_id ? connectionById[row.platform_connection_id] : undefined;
+    const rawEng = (row.engagement && typeof row.engagement === 'object' ? row.engagement : {}) as Record<string, unknown>;
+    const telemetry = extractPostTelemetry({
+      content: row.caption || '',
+      mediaUrls: row.thumbnail_url ? [row.thumbnail_url] : [],
+      platforms: [plat],
+      existingHookType: row.hook_type,
+      existingHookScore: row.hook_score,
+      existingWordCount: row.word_count,
+      existingFormat: row.content_format,
+    });
+    postInputs.push({
+      id: `native:${row.id}`,
+      content: row.caption || `${plat.toUpperCase()} native post`,
+      status: 'published',
+      publishedAt: row.published_at || row.created_at,
+      createdAt: row.published_at || row.created_at,
+      updatedAt: row.updated_at || row.last_synced_at || row.published_at,
+      aiOrigin: 'native',
+      source: 'native',
+      thumbnailUrl: row.thumbnail_url || null,
+      hookType: telemetry.hookType,
+      hookFormulaId: telemetry.hookFormulaId,
+      hookScore: telemetry.hookScore,
+      wordCount: telemetry.wordCount,
+      hasMedia: Boolean(row.thumbnail_url) || row.media_type !== 'TEXT_POST',
+      mediaCount: row.thumbnail_url ? 1 : 0,
+      contentFormat: telemetry.contentFormat,
+      mediaUrls: row.thumbnail_url ? [row.thumbnail_url] : [],
+      variants: [
+        {
+          id: `native-var:${row.id}`,
+          platform: plat,
+          platformConnectionId: row.platform_connection_id || null,
+          platformAccountId: connMeta?.platform_user_id ?? null,
+          accountUsername: connMeta?.username ?? null,
+          accountDisplayName: connMeta?.display_name ?? null,
+          accountLabel: connMeta?.display_name || connMeta?.username || null,
+          status: 'published',
+          adaptedContent: row.caption || '',
+          publishedAt: row.published_at || row.created_at,
+          platformPostId: ppId,
+          platformUrl: row.permalink || null,
+          syncStatus: 'synced',
+          lastSyncedAt: row.last_synced_at || null,
+          rawEngagement: rawEng,
+        },
+      ],
+    });
+  }
+
+  // Map account snapshots cleanly for audienceGrowth
+  const accountSnapshots: SignalAccountSnapshotInput[] = accountSnapshotsRows.map((row: any) => {
+    const connMeta = row.platform_connection_id ? connectionById[row.platform_connection_id] : undefined;
+    return {
+      platformConnectionId: String(row.platform_connection_id),
+      platform: canonicalPlatformId(String(row.platform || 'instagram')),
+      accountLabel: connMeta?.display_name || connMeta?.username || null,
+      snapshotDate: String(row.snapshot_date || '').slice(0, 10),
+      followersCount: Number(row.followers_count ?? 0) || 0,
+      followsCount: row.follows_count !== null && row.follows_count !== undefined ? Number(row.follows_count) : null,
+      mediaCount: row.media_count !== null && row.media_count !== undefined ? Number(row.media_count) : null,
+      followersGained: Number(row.followers_gained ?? 0) || 0,
+      followersLost: Number(row.followers_lost ?? 0) || 0,
+      netFollowers: Number(row.net_followers ?? 0) || 0,
+      reach: Number(row.reach ?? 0) || 0,
+      views: Number(row.views ?? 0) || 0,
+      profileViews: Number(row.profile_views ?? 0) || 0,
+      accountsEngaged: Number(row.accounts_engaged ?? 0) || 0,
+      websiteClicks: Number(row.website_clicks ?? 0) || 0,
+      totalInteractions: Number(row.total_interactions ?? 0) || 0,
+      demographics: row.demographics || null,
+      rawMetrics: row.raw_metrics || null,
+    };
+  });
+
+  // Build per-post cross-feature attribution map (IG comments, DMs, campaigns, tracked clicks, leads)
+  const postAttribution: Record<string, SignalPostAttributionInput> = {};
+  const addAttr = (key: string, patch: Partial<SignalPostAttributionInput>) => {
+    const cur = postAttribution[key] || { dmsTriggered: 0, commentReplies: 0, trackedClicks: 0, leadsCaptured: 0 };
+    cur.dmsTriggered = (cur.dmsTriggered || 0) + (patch.dmsTriggered || 0);
+    cur.commentReplies = (cur.commentReplies || 0) + (patch.commentReplies || 0);
+    cur.trackedClicks = (cur.trackedClicks || 0) + (patch.trackedClicks || 0);
+    cur.leadsCaptured = (cur.leadsCaptured || 0) + (patch.leadsCaptured || 0);
+    postAttribution[key] = cur;
+  };
+  const campaignTargetById = new Map<string, string>();
+  for (const camp of campaignRows) {
+    if (camp.media_id) campaignTargetById.set(String(camp.id), `instagram::${camp.media_id}`);
+    else if (camp.post_id) campaignTargetById.set(String(camp.id), String(camp.post_id));
+  }
+
   const connectedAccountInputs: SignalConnectedAccountInput[] = rawConnections.map((c: any) => ({
     id: c.id,
     platform: c.platform,
@@ -355,12 +551,42 @@ export async function loadWorkspaceSignalAnalytics(
   const hookConversionMap = new Map<string, { hookType: string; dmsSent: number; clicks: number; highIntentLeads: number }>();
   for (const c of commentLogs as any[]) {
     if (!c.media_id) continue;
+    addAttr(`instagram::${c.media_id}`, {
+      commentReplies: 1,
+      dmsTriggered: c.dm_sent ? 1 : 0,
+    });
     const hType = hookByMediaId.get(String(c.media_id));
     if (!hType) continue;
     const bucket = hookConversionMap.get(hType) || { hookType: hType, dmsSent: 0, clicks: 0, highIntentLeads: 0 };
     if (c.dm_sent) bucket.dmsSent += 1;
     if (Number(c.lead_score || 0) >= 2) bucket.highIntentLeads += 1;
     hookConversionMap.set(hType, bucket);
+  }
+  for (const en of enrollmentRows as any[]) {
+    const target = en.media_id
+      ? `instagram::${en.media_id}`
+      : en.campaign_id
+      ? campaignTargetById.get(String(en.campaign_id))
+      : undefined;
+    if (!target) continue;
+    addAttr(target, {
+      trackedClicks: en.link_clicked_at ? 1 : 0,
+      leadsCaptured: en.lead_captured ? 1 : 0,
+    });
+  }
+  for (const tc of trackedClicks as any[]) {
+    const target = tc.campaign_id ? campaignTargetById.get(String(tc.campaign_id)) : undefined;
+    if (target) {
+      addAttr(target, { trackedClicks: 1 });
+    }
+  }
+  for (const fbc of fbCommentRows as any[]) {
+    if (fbc.post_id) {
+      addAttr(`facebook::${fbc.post_id}`, {
+        commentReplies: 1,
+        dmsTriggered: fbc.dm_sent ? 1 : 0,
+      });
+    }
   }
   const topConvertingHooks = Array.from(hookConversionMap.values())
     .sort((a, b) => b.highIntentLeads + b.dmsSent - (a.highIntentLeads + a.dmsSent))
@@ -384,6 +610,15 @@ export async function loadWorkspaceSignalAnalytics(
     connectedAccounts: connectedAccountInputs,
     bioAnalytics,
     automationSummary,
+    accountSnapshots,
+    postAttribution,
+    fullLoopExtra: {
+      fbCommentReplies: fbCommentRows.length,
+      fbDmSent: fbDmRows.filter((d: any) => d.auto_replied).length,
+      threadsReplies: threadsReplyRows.length,
+      activeCampaigns: campaignRows.filter((c: any) => c.is_active).length,
+      campaignEnrollments: enrollmentRows.length,
+    },
     planInfo: {
       planId: planInfoRaw?.planId || 'spark',
       planName: planInfoRaw?.planName || 'Spark',

@@ -216,7 +216,7 @@ export function PostInspectorDrawer({
       aria-label="Post Detail Inspector"
     >
       <div
-        className="w-full max-w-2xl bg-[#FAF9F6] h-full overflow-y-auto shadow-2xl border-l border-[#E8E0D4] p-5 sm:p-6 flex flex-col gap-5"
+        className="w-full max-w-2xl bg-[#FAF9F6] h-full overflow-y-auto overscroll-contain shadow-2xl border-l border-[#E8E0D4] p-5 sm:p-6 flex flex-col gap-5"
         onClick={e => e.stopPropagation()}
       >
         {/* Top bar */}
@@ -235,6 +235,11 @@ export function PostInspectorDrawer({
               {activePost.hookScore > 0 && (
                 <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
                   Hook Score: {activePost.hookScore}/100
+                </span>
+              )}
+              {(activePost.source === 'native' || activePost.id.startsWith('native:')) && (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800">
+                  Imported Native Post
                 </span>
               )}
               {activePost.isGoldenHour && (
@@ -292,13 +297,79 @@ export function PostInspectorDrawer({
           ];
 
           return (
-            <div className={`grid grid-cols-3 ${showPostReactions ? 'sm:grid-cols-6' : 'sm:grid-cols-5'} gap-2`}>
-              {summaryMetrics.map(m => (
-                <div key={m.label} className="bg-white border border-[#E8E0D4] rounded-xl p-2.5 text-center">
-                  <div className="text-[10px] font-medium text-[#78716C] uppercase">{m.label}</div>
-                  <div className="text-sm font-bold text-[#1A1612] mt-0.5 tabular-nums">{m.val}</div>
+            <div className="space-y-3">
+              <div className={`grid grid-cols-3 ${showPostReactions ? 'sm:grid-cols-6' : 'sm:grid-cols-5'} gap-2`}>
+                {summaryMetrics.map(m => (
+                  <div key={m.label} className="bg-white border border-[#E8E0D4] rounded-xl p-2.5 text-center">
+                    <div className="text-[10px] font-medium text-[#78716C] uppercase">{m.label}</div>
+                    <div className="text-sm font-bold text-[#1A1612] mt-0.5 tabular-nums">{m.val}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Signal 2.0: Virality, Reels Watch Time & Full-Loop Attribution */}
+              {(activePost.virality || activePost.attribution) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {activePost.virality && (
+                    <div className="bg-white border border-[#E8E0D4] rounded-xl p-3 space-y-1.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">
+                        Virality &amp; Retention
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-center text-xs tabular-nums">
+                        <div>
+                          <div className="text-[10px] text-[#78716C]">Save Rate</div>
+                          <div className="font-bold text-[#1A1612]">
+                            {activePost.virality.saveRatePct !== null ? `${activePost.virality.saveRatePct}%` : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[#78716C]">Share Rate</div>
+                          <div className="font-bold text-[#1A1612]">
+                            {activePost.virality.shareRatePct !== null ? `${activePost.virality.shareRatePct}%` : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[#78716C]">Avg Watch</div>
+                          <div className="font-bold text-[#1A1612]">
+                            {activePost.virality.avgWatchTimeMs !== null
+                              ? `${(activePost.virality.avgWatchTimeMs / 1000).toFixed(1)}s`
+                              : '—'}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {activePost.attribution && (
+                    <div className="bg-white border border-[#E8E0D4] rounded-xl p-3 space-y-1.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">
+                        Full-Loop Attribution
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5 text-center text-xs tabular-nums">
+                        <div>
+                          <div className="text-[10px] text-[#78716C]">±24h</div>
+                          <div className={`font-bold ${(activePost.attribution.followerDelta24h ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                            {activePost.attribution.followerDelta24h !== null
+                              ? `${activePost.attribution.followerDelta24h >= 0 ? '+' : ''}${activePost.attribution.followerDelta24h}`
+                              : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[#78716C]">DMs</div>
+                          <div className="font-bold text-[#1A1612]">{activePost.attribution.dmsTriggered}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[#78716C]">Clicks</div>
+                          <div className="font-bold text-[#C8613D]">{activePost.attribution.trackedClicks}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-[#78716C]">Leads</div>
+                          <div className="font-bold text-emerald-700">{activePost.attribution.leadsCaptured}</div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
+              )}
             </div>
           );
         })()}
@@ -526,9 +597,19 @@ export function PostInspectorDrawer({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#C8613D] text-white text-xs font-semibold hover:bg-[#B25332]"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Write follow-up using this winning hook</span>
+                <span>Remix Winning Hook</span>
               </Link>
             )}
+            {activePost.variants[0]?.platformPostId &&
+              activePost.variants[0].canonicalPlatform === 'instagram' && (
+                <Link
+                  href={`/dashboard/automation?mediaId=${encodeURIComponent(activePost.variants[0].platformPostId)}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E8E0D4] text-[#1A1612] text-xs font-semibold hover:border-[#C8613D]"
+                >
+                  <span>Attach DM Campaign</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
             <Link
               href={`/dashboard/composer?repurposePostId=${activePost.id}`}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-medium hover:bg-[#332C25]"
@@ -557,7 +638,11 @@ export function PostInspectorDrawer({
               </button>
             )}
           </div>
-          {confirmPostDelete ? (
+          {activePost.source === 'native' || activePost.id.startsWith('native:') ? (
+            <span className="text-[11px] text-[#78716C]">
+              Synced from platform history (read-only in Unool)
+            </span>
+          ) : confirmPostDelete ? (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"

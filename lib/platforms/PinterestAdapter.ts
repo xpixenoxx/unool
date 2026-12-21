@@ -7,6 +7,8 @@ import {
   UserProfile,
   PublishInput,
   PublishResult,
+  AccountInsightsResult,
+  NativeMediaPost,
 } from './adapter';
 import { isValidHttpUrl } from './pinterest/options';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
@@ -798,6 +800,104 @@ export class PinterestAdapter implements PlatformAdapter {
         clicks,
         outboundClicks,
       };
+    });
+  }
+
+  async getAccountInsights(
+    accessToken: string,
+    _platformUserId: string,
+    options: { since?: Date; until?: Date } = {}
+  ): Promise<AccountInsightsResult | null> {
+    return platformFetch('pinterest', async () => {
+      const headers = { Authorization: `Bearer ${accessToken}` };
+      const acctRes = await fetchWithRetry(`${this.apiBase}/user_account`, { headers }, { maxRetries: 1 });
+      if (acctRes.status === 401) {
+        throw new TokenExpiredError('Pinterest access token expired or invalid', 'pinterest');
+      }
+      if (!acctRes.ok) return null;
+      const acct = (await acctRes.json().catch(() => ({}))) as {
+        follower_count?: number;
+        following_count?: number;
+        pin_count?: number;
+        monthly_views?: number;
+      };
+
+      const end = options.until ?? new Date();
+      const start = options.since ?? new Date(end.getTime() - 29 * 24 * 60 * 60 * 1000);
+      const startDate = start.toISOString().split('T')[0];
+      const endDate = end.toISOString().split('T')[0];
+
+      let impressions = Number(acct.monthly_views ?? 0) || 0;
+      let saves = 0;
+      let clicks = 0;
+      let engagement = 0;
+
+      const analyticsRes = await fetchWithRetry(
+        `${this.apiBase}/user_account/analytics?start_date=${startDate}&end_date=${endDate}&metric_types=IMPRESSION,SAVE,PIN_CLICK,OUTBOUND_CLICK,ENGAGEMENT`,
+        { headers },
+        { maxRetries: 0 }
+      ).catch(() => null);
+
+      if (analyticsRes && analyticsRes.ok) {
+        const json = (await analyticsRes.json().catch(() => ({}))) as {
+          all?: { summary_metrics?: Record<string, number> };
+          summary_metrics?: Record<string, number>;
+        };
+        const metrics = json.all?.summary_metrics || json.summary_metrics || {};
+        impressions = Math.max(impressions, Number(metrics.IMPRESSION ?? 0) || 0);
+        saves = Math.max(0, Number(metrics.SAVE ?? 0) || 0);
+        clicks = Math.max(0, (Number(metrics.PIN_CLICK ?? 0) || 0) + (Number(metrics.OUTBOUND_CLICK ?? 0) || 0));
+        engagement = Math.max(0, Number(metrics.ENGAGEMENT ?? 0) || 0);
+      }
+
+      return {
+        platform: 'pinterest',
+        followersCount: Math.max(0, Number(acct.follower_count ?? 0) || 0),
+        followsCount: acct.following_count !== undefined ? Math.max(0, Number(acct.following_count) || 0) : undefined,
+        mediaCount: acct.pin_count !== undefined ? Math.max(0, Number(acct.pin_count) || 0) : undefined,
+        followersGained: 0,
+        followersLost: 0,
+        netFollowers: 0,
+        reach: impressions,
+        views: impressions,
+        profileViews: 0,
+        accountsEngaged: engagement,
+        websiteClicks: clicks,
+        totalInteractions: saves + clicks + engagement,
+        gainLossSource: 'snapshot_delta',
+        limitationNote: 'Pinterest API v5 reports total followers; daily net follower change is calculated via Unool snapshots.',
+        rawMetrics: { saves, clicks, engagement, monthlyViews: acct.monthly_views ?? 0 },
+      };
+    });
+  }
+
+  async getRecentMedia(
+    accessToken: string,
+    _platformUserId: string,
+    limit = 20
+  ): Promise<NativeMediaPost[]> {
+    return platformFetch('pinterest', async () => {
+      const safeLimit = Math.max(1, Math.min(25, limit));
+      const res = await fetchWithRetry(
+        `${this.apiBase}/pins?page_size=${safeLimit}`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        { maxRetries: 1 }
+      );
+      if (res.status === 401) {
+        throw new TokenExpiredError('Pinterest access token expired or invalid', 'pinterest');
+      }
+      if (!res.ok) return [];
+      const json = (await res.json().catch(() => ({}))) as { items?: Array<Record<string, any>> };
+      const items = Array.isArray(json.items) ? json.items : [];
+      return items.map((raw) => ({
+        platformPostId: String(raw.id),
+        mediaType: raw.media?.media_type ? String(raw.media.media_type).toUpperCase() : 'PIN',
+        caption: [raw.title, raw.description].filter(Boolean).join(' — '),
+        permalink: `https://www.pinterest.com/pin/${raw.id}/`,
+        thumbnailUrl: extractPinMediaUrl(raw) || null,
+        publishedAt: typeof raw.created_at === 'string' ? raw.created_at : new Date().toISOString(),
+        engagement: { likes: 0, saves: 0, views: 0, clicks: 0, hasRealData: false },
+      }));
     });
   }
 }

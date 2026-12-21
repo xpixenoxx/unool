@@ -7,6 +7,9 @@ import {
   UserProfile,
   PublishInput,
   PublishResult,
+  AccountInsightsResult,
+  AccountDemographics,
+  NativeMediaPost,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError, AuthenticationError, ValidationError } from '@/lib/utils/retry';
 
@@ -728,6 +731,218 @@ export class ThreadsAdapter implements PlatformAdapter {
       engagement.hasRealData = totalInteractions > 0 || Number(engagement.views || 0) > 0;
 
       return engagement;
+    });
+  }
+
+  async getAccountInsights(
+    accessToken: string,
+    platformUserId: string,
+    options: { since?: Date; until?: Date } = {}
+  ): Promise<AccountInsightsResult | null> {
+    return platformFetch('threads', async () => {
+      const cleanId = encodeURIComponent(platformUserId.trim());
+      if (!cleanId) return null;
+      const baseHeaders = { Authorization: `Bearer ${accessToken}` };
+      const untilDate = options.until ?? new Date();
+      const sinceDate = options.since ?? new Date(untilDate.getTime() - 28 * 24 * 60 * 60 * 1000);
+      const sinceUnix = Math.floor(sinceDate.getTime() / 1000);
+      const untilUnix = Math.floor(untilDate.getTime() / 1000);
+
+      let followersCount = 0;
+      let views = 0;
+      let totalInteractions = 0;
+      let demographics: AccountDemographics | undefined;
+
+      // IMPORTANT: Threads `followers_count` does NOT accept since/until
+      const followersRes = await fetchWithRetry(
+        `${THREADS_API_BASE}/${cleanId}/threads_insights?metric=followers_count&access_token=${encodeURIComponent(accessToken)}`,
+        { method: 'GET', headers: baseHeaders },
+        { maxRetries: 1 }
+      );
+      if (followersRes.status === 401 || followersRes.status === 403) {
+        throw new TokenExpiredError('Threads token expired or invalid', 'threads');
+      }
+      if (followersRes.ok) {
+        const fJson = (await followersRes.json().catch(() => ({}))) as {
+          data?: Array<{ total_value?: { value?: number }; values?: Array<{ value?: number }> }>;
+        };
+        const entry = fJson.data?.[0];
+        followersCount = Math.max(0, Number(entry?.total_value?.value ?? entry?.values?.[0]?.value ?? 0) || 0);
+      }
+
+      // Period metrics (accept since/until)
+      const metricsRes = await fetchWithRetry(
+        `${THREADS_API_BASE}/${cleanId}/threads_insights?metric=views,likes,replies,reposts,quotes&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+        { method: 'GET', headers: baseHeaders },
+        { maxRetries: 0 }
+      ).catch(() => null);
+
+      const rawMetrics: Record<string, number> = { followersCount };
+      if (metricsRes && metricsRes.ok) {
+        const mJson = (await metricsRes.json().catch(() => ({}))) as {
+          data?: Array<{ name?: string; total_value?: { value?: number }; values?: Array<{ value?: number }> }>;
+        };
+        for (const m of mJson.data || []) {
+          const val =
+            m.total_value?.value !== undefined
+              ? Math.max(0, Number(m.total_value.value) || 0)
+              : (m.values || []).reduce((s, v) => s + Math.max(0, Number(v.value ?? 0) || 0), 0);
+          if (m.name === 'views') views = val;
+          if (m.name === 'likes' || m.name === 'replies' || m.name === 'reposts' || m.name === 'quotes') {
+            totalInteractions += val;
+          }
+          if (m.name) rawMetrics[m.name] = val;
+        }
+      }
+
+      // Demographics (Threads returns 422 when < 100 followers)
+      if (followersCount < 100) {
+        demographics = {
+          thresholdLimited: true,
+          thresholdReason: 'Threads requires 100+ followers to unlock audience demographics.',
+        };
+      } else {
+        const parseThreadsBreakdown = async (
+          breakdown: 'age' | 'gender' | 'country' | 'city'
+        ): Promise<{ map: Record<string, number>; limited: boolean }> => {
+          const res = await fetchWithRetry(
+            `${THREADS_API_BASE}/${cleanId}/threads_insights?metric=follower_demographics&breakdown=${breakdown}&access_token=${encodeURIComponent(accessToken)}`,
+            { method: 'GET', headers: baseHeaders },
+            { maxRetries: 0 }
+          );
+          if (res.status === 422) return { map: {}, limited: true };
+          if (!res.ok) return { map: {}, limited: false };
+          const json = (await res.json().catch(() => ({}))) as {
+            data?: Array<{
+              total_value?: {
+                breakdowns?: Array<{ results?: Array<{ dimension_values?: string[]; value?: number }> }>;
+              };
+            }>;
+          };
+          const out: Record<string, number> = {};
+          const results = json.data?.[0]?.total_value?.breakdowns?.[0]?.results || [];
+          for (const r of results) {
+            const k = String(r.dimension_values?.[0] || '').trim();
+            const v = Math.max(0, Number(r.value ?? 0) || 0);
+            if (k && v > 0) out[k] = (out[k] || 0) + v;
+          }
+          return { map: out, limited: false };
+        };
+
+        const [ageR, genderR, countryR, cityR] = await Promise.allSettled([
+          parseThreadsBreakdown('age'),
+          parseThreadsBreakdown('gender'),
+          parseThreadsBreakdown('country'),
+          parseThreadsBreakdown('city'),
+        ]);
+        const ageMap = ageR.status === 'fulfilled' ? ageR.value.map : {};
+        const genderMap = genderR.status === 'fulfilled' ? genderR.value.map : {};
+        const countryMap = countryR.status === 'fulfilled' ? countryR.value.map : {};
+        const cityMap = cityR.status === 'fulfilled' ? cityR.value.map : {};
+        const limited =
+          (ageR.status === 'fulfilled' && ageR.value.limited) ||
+          (countryR.status === 'fulfilled' && countryR.value.limited);
+        const toList = (m: Record<string, number>) =>
+          Object.entries(m)
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value)
+            .slice(0, 8);
+        const hasAny =
+          Object.keys(ageMap).length > 0 ||
+          Object.keys(genderMap).length > 0 ||
+          Object.keys(countryMap).length > 0 ||
+          Object.keys(cityMap).length > 0;
+        demographics = hasAny
+          ? {
+              age: ageMap,
+              gender: genderMap,
+              topCountries: toList(countryMap),
+              topCities: toList(cityMap),
+              thresholdLimited: false,
+            }
+          : {
+              thresholdLimited: true,
+              thresholdReason: limited
+                ? 'Threads requires 100+ followers to unlock audience demographics.'
+                : 'Threads demographic data is not available for this account yet.',
+            };
+      }
+
+      return {
+        platform: 'threads',
+        followersCount,
+        followersGained: 0,
+        followersLost: 0,
+        netFollowers: 0,
+        reach: views,
+        views,
+        profileViews: 0,
+        accountsEngaged: 0,
+        websiteClicks: 0,
+        totalInteractions,
+        gainLossSource: 'snapshot_delta',
+        thresholdLimited: followersCount < 100,
+        limitationNote:
+          'Threads exposes lifetime follower counts; daily gained/lost growth is calculated from Unool snapshots.',
+        demographics,
+        rawMetrics,
+      };
+    });
+  }
+
+  async getRecentMedia(
+    accessToken: string,
+    platformUserId: string,
+    limit = 20
+  ): Promise<NativeMediaPost[]> {
+    return platformFetch('threads', async () => {
+      const cleanId = encodeURIComponent(platformUserId.trim());
+      if (!cleanId) return [];
+      const safeLimit = Math.max(1, Math.min(25, limit));
+      const res = await fetchWithRetry(
+        `${THREADS_API_BASE}/${cleanId}/threads?fields=id,text,media_type,permalink,thumbnail_url,timestamp&limit=${safeLimit}&access_token=${encodeURIComponent(accessToken)}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        { maxRetries: 1 }
+      );
+      if (res.status === 401 || res.status === 403) {
+        throw new TokenExpiredError('Threads token expired or invalid', 'threads');
+      }
+      if (!res.ok) return [];
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: Array<{
+          id: string;
+          text?: string;
+          media_type?: string;
+          permalink?: string;
+          thumbnail_url?: string;
+          timestamp?: string;
+        }>;
+      };
+      const items = Array.isArray(json.data) ? json.data : [];
+      const mapped: NativeMediaPost[] = items.map((item) => ({
+        platformPostId: String(item.id),
+        mediaType: String(item.media_type || 'TEXT_POST').toUpperCase(),
+        caption: String(item.text || ''),
+        permalink: item.permalink || null,
+        thumbnailUrl: item.thumbnail_url || null,
+        publishedAt: item.timestamp || new Date().toISOString(),
+        engagement: { likes: 0, comments: 0, shares: 0, views: 0, hasRealData: false },
+      }));
+
+      await Promise.allSettled(
+        mapped.slice(0, 5).map(async (post) => {
+          try {
+            const enriched = await this.getEngagement(accessToken, post.platformPostId);
+            if (enriched && Object.keys(enriched).length > 0) {
+              post.engagement = enriched;
+            }
+          } catch {
+            // Leave empty engagement on rate limit or deleted media
+          }
+        })
+      );
+
+      return mapped;
     });
   }
 }

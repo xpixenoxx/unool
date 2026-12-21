@@ -36,6 +36,7 @@ import {
   Table2,
   TrendingDown,
   TrendingUp,
+  Users,
   X,
 } from 'lucide-react';
 
@@ -60,11 +61,14 @@ import {
   WordCountEffortPanel,
 } from '@/components/analytics/SignalCharts';
 import { PostInspectorDrawer } from '@/components/analytics/PostInspectorDrawer';
+import { ExploreInsightsPanel } from '@/components/analytics/ExploreInsightsPanel';
+import { FollowerGrowthChart } from '@/components/analytics/FollowerGrowthChart';
+import { AudienceDemographicsPanel } from '@/components/analytics/AudienceDemographicsPanel';
 
 import { getDraftOrigin, getDraftRedirect, type SignalPost } from './types';
 export { getDraftOrigin, getDraftRedirect, type SignalPost };
 
-type SignalView = 'overview' | 'content' | 'timing' | 'channels';
+type SignalView = 'overview' | 'explore' | 'audience' | 'content' | 'timing' | 'channels';
 
 const COMMON_TIMEZONES = [
   'UTC',
@@ -164,7 +168,7 @@ export function SignalClient() {
   // Persistent filter & view state initialized from URL searchParams
   const [view, setView] = useState<SignalView>(() => {
     const v = urlParams?.get('view');
-    if (v === 'content' || v === 'timing' || v === 'channels') return v;
+    if (v === 'explore' || v === 'audience' || v === 'content' || v === 'timing' || v === 'channels') return v;
     // Map legacy ?tab=analytics|dna|feed gracefully
     const legacy = urlParams?.get('tab');
     if (legacy === 'analytics') return 'overview';
@@ -183,7 +187,7 @@ export function SignalClient() {
   const [formatFilter, setFormatFilter] = useState<string>(() => urlParams?.get('format') || 'all');
   const [originFilter, setOriginFilter] = useState<SignalOriginFilter>(() => {
     const o = urlParams?.get('origin');
-    return o === 'flightplan' || o === 'studio' ? o : 'all';
+    return o === 'flightplan' || o === 'studio' || o === 'native' ? o : 'all';
   });
   const [sortMode, setSortMode] = useState<SignalSort>(() => {
     const s = urlParams?.get('sort');
@@ -200,7 +204,13 @@ export function SignalClient() {
   const [loading, setLoading] = useState<boolean>(() => !memorySignalAnalytics);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [liveAutoRefresh, setLiveAutoRefresh] = useState<boolean>(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [lastLiveSyncMeta, setLastLiveSyncMeta] = useState<{
+    accountsSynced: number;
+    nativeMediaSynced: number;
+    postsSynced: number;
+  } | null>(null);
   const [inspectorPost, setInspectorPost] = useState<EnrichedSignalPost | null>(null);
   const [sharePost, setSharePost] = useState<EnrichedSignalPost | null>(null);
   const [profileSubdomain, setProfileSubdomain] = useState<string | null>(null);
@@ -351,11 +361,22 @@ export function SignalClient() {
           );
         }
 
-        if (sync && data.syncSummary) {
+        if (sync && (data.syncSummary || data.accountSyncSummary)) {
           const s = data.syncSummary;
-          if (s.expiredTokenCount > 0 || s.rateLimitedCount > 0 || s.failedCount > 0) {
+          const acct = data.accountSyncSummary;
+          setLastLiveSyncMeta({
+            accountsSynced: acct?.accountsSynced ?? 0,
+            nativeMediaSynced: acct?.nativeMediaSynced ?? 0,
+            postsSynced: s?.syncedCount ?? 0,
+          });
+          if (
+            s &&
+            (s.expiredTokenCount > 0 || s.rateLimitedCount > 0 || s.failedCount > 0)
+          ) {
             const parts: string[] = [];
-            if (s.syncedCount > 0) parts.push(`${s.syncedCount} updated`);
+            if (s.syncedCount > 0) parts.push(`${s.syncedCount} post(s) updated`);
+            if (acct?.accountsSynced) parts.push(`${acct.accountsSynced} account(s)`);
+            if (acct?.nativeMediaSynced) parts.push(`${acct.nativeMediaSynced} native post(s)`);
             if (s.expiredTokenCount > 0) parts.push(`${s.expiredTokenCount} expired token(s)`);
             if (s.rateLimitedCount > 0) parts.push(`${s.rateLimitedCount} rate limited`);
             if (s.failedCount - s.expiredTokenCount - s.rateLimitedCount > 0) {
@@ -364,10 +385,16 @@ export function SignalClient() {
             const summaryText = `Partial sync: ${parts.join(', ')}. Cached metrics preserved.`;
             setSyncNotice(summaryText);
             toast.warning(summaryText);
-          } else if (s.syncedCount > 0) {
-            toast.success(`Synced live metrics across ${s.syncedCount} post(s).`);
           } else {
-            toast.info('Metrics checked — up to date.');
+            const bits: string[] = [];
+            if ((s?.syncedCount ?? 0) > 0) bits.push(`${s.syncedCount} post(s)`);
+            if ((acct?.accountsSynced ?? 0) > 0) bits.push(`${acct.accountsSynced} account snapshot(s)`);
+            if ((acct?.nativeMediaSynced ?? 0) > 0) bits.push(`${acct.nativeMediaSynced} native post(s)`);
+            if (bits.length > 0) {
+              toast.success(`Live synced ${bits.join(' · ')}.`);
+            } else {
+              toast.info('Live metrics checked — already up to date.');
+            }
           }
         }
       } catch (err) {
@@ -401,10 +428,10 @@ export function SignalClient() {
     window.addEventListener('signal-strip-publish', handleSignalEvent);
 
     const hasPublishing = (analytics?.operational?.publishingPosts ?? 0) > 0;
-    const intervalMs = hasPublishing ? 5_000 : 300_000;
+    const intervalMs = hasPublishing ? 5_000 : liveAutoRefresh ? 60_000 : 300_000;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible' && !loadError) {
-        fetchAnalytics({ silent: true });
+        fetchAnalytics({ silent: true, ...(liveAutoRefresh ? { autoSync: true } : {}) });
       }
     }, intervalMs);
 
@@ -413,7 +440,7 @@ export function SignalClient() {
       window.removeEventListener('signal-strip-publish', handleSignalEvent);
       clearInterval(timer);
     };
-  }, [fetchAnalytics, analytics?.operational?.publishingPosts, loadError]);
+  }, [fetchAnalytics, analytics?.operational?.publishingPosts, loadError, liveAutoRefresh]);
 
   const handleDeletePost = useCallback(
     async (
@@ -625,12 +652,31 @@ export function SignalClient() {
         <div className="flex flex-wrap items-center gap-2 print:hidden">
           <button
             type="button"
+            onClick={() => setLiveAutoRefresh(v => !v)}
+            aria-pressed={liveAutoRefresh}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+              liveAutoRefresh
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                : 'bg-white border-[#E8E0D4] text-[#57534E] hover:border-[#C8613D]'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                liveAutoRefresh ? 'bg-emerald-500 animate-pulse' : 'bg-stone-300'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{liveAutoRefresh ? 'Live 60s ON' : 'Live Watch'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => fetchAnalytics({ sync: true })}
             disabled={isSyncing}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E8E0D4] text-xs font-semibold text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#C8613D] ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'Syncing…' : 'Sync Live Metrics'}</span>
+            <span>{isSyncing ? 'Syncing Live…' : 'Sync Live Metrics'}</span>
           </button>
 
           <button
@@ -703,22 +749,58 @@ export function SignalClient() {
         </div>
       )}
 
-      {/* ── Navigation View Tabs (1-Level Coherent IA) ───────────────────────── */}
+      {/* ── Live Sync Progress / Summary Bar ─────────────────────────────────── */}
+      {lastLiveSyncMeta && (
+        <div className="px-3.5 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900 print:hidden">
+          <span className="flex items-center gap-2 font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+            <span>
+              Live refresh complete: <strong>{lastLiveSyncMeta.accountsSynced}</strong> account snapshot(s) ·{' '}
+              <strong>{lastLiveSyncMeta.postsSynced}</strong> post(s) ·{' '}
+              <strong>{lastLiveSyncMeta.nativeMediaSynced}</strong> native post(s) imported
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setLastLiveSyncMeta(null)}
+            className="text-emerald-800 hover:underline font-semibold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* ── Navigation View Tabs (Single-Row Scrollable Accessible Tablist) ──── */}
       <nav
-        className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8E0D4] pb-2 print:hidden"
+        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[#E8E0D4] print:hidden"
         aria-label="Signal analytics views"
       >
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+        <div
+          className="flex items-center gap-1 overflow-x-auto flex-nowrap pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          role="tablist"
+          aria-label="Signal dashboard sections"
+        >
           {(
             [
-              { id: 'overview', label: 'Overview', icon: Activity },
+              { id: 'overview', label: 'Overview', icon: Activity, badge: null },
+              { id: 'explore', label: 'Explore Insights', icon: Sparkles, badge: 'AI' },
+              {
+                id: 'audience',
+                label: 'Audience & Growth',
+                icon: Users,
+                badge:
+                  analytics?.audienceGrowth?.hasSnapshotHistory
+                    ? `${analytics.audienceGrowth.netFollowers >= 0 ? '+' : ''}${analytics.audienceGrowth.netFollowers}`
+                    : null,
+              },
               {
                 id: 'content',
-                label: `Content & Hooks (${analytics?.operational.totalPosts ?? 0})`,
+                label: `Content (${analytics?.operational.totalPosts ?? 0})`,
                 icon: Layers,
+                badge: null,
               },
-              { id: 'timing', label: 'Timing & Cadence', icon: Clock },
-              { id: 'channels', label: 'Channels & Funnel', icon: BarChart3 },
+              { id: 'timing', label: 'Timing', icon: Clock, badge: null },
+              { id: 'channels', label: 'Channels & Funnel', icon: BarChart3, badge: null },
             ] as const
           ).map(t => {
             const Icon = t.icon;
@@ -729,15 +811,37 @@ export function SignalClient() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setView(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C8613D] ${
+                onClick={e => {
+                  setView(t.id);
+                  e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }}
+                className={`relative shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C8613D] rounded-t-lg ${
                   active
-                    ? 'bg-[#1A1612] text-white'
-                    : 'bg-white border border-[#E8E0D4] text-[#57534E] hover:text-[#1A1612]'
+                    ? 'text-[#1A1612]'
+                    : 'text-[#78716C] hover:text-[#1A1612]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#C8613D]' : ''}`} />
                 <span>{t.label}</span>
+                {t.badge && (
+                  <span
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
+                      t.id === 'explore'
+                        ? 'bg-[#C8613D]/15 text-[#C8613D]'
+                        : (analytics?.audienceGrowth?.netFollowers ?? 0) >= 0
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-rose-50 text-rose-700'
+                    }`}
+                  >
+                    {t.badge}
+                  </span>
+                )}
+                {active && (
+                  <span
+                    className="absolute inset-x-0 bottom-0 border-b-[3px] border-[#C8613D]"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             );
           })}
@@ -845,6 +949,7 @@ export function SignalClient() {
             <option value="all">All Sources</option>
             <option value="studio">Studio / Composer</option>
             <option value="flightplan">Flight Plan Arcs</option>
+            <option value="native">Native Imported Posts</option>
           </select>
 
           {/* Hook Filter */}
@@ -1001,8 +1106,71 @@ export function SignalClient() {
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {analytics && view === 'overview' && !isBrandNewWorkspace && (
         <div className="space-y-5">
-          {/* 6-Card Executive KPI Strip */}
-          <section aria-label="Key performance indicators" className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+          {/* Pinned Explore Insights AI Spotlight */}
+          <section className="bg-[#1A1612] text-[#FAF9F6] rounded-2xl p-4 sm:p-5 border border-[#2F2821] flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="space-y-1.5 max-w-3xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#C8613D]/25 text-[#F7B69B] border border-[#C8613D]/40">
+                  <Sparkles className="w-3 h-3" /> Explore Insights · AI
+                </span>
+                {analytics.audienceGrowth?.hasSnapshotHistory && (
+                  <span className="text-[11px] text-emerald-300 font-semibold tabular-nums">
+                    +{analytics.audienceGrowth.followersGained} gained · -{analytics.audienceGrowth.followersLost} lost
+                  </span>
+                )}
+              </div>
+              <p className="text-sm font-semibold text-white">
+                {analytics.kpis.publishedCount.value > 0
+                  ? `${analytics.kpis.totalEngagements.value} total engagements (${analytics.kpis.totalEngagements.deltaPct >= 0 ? '+' : ''}${analytics.kpis.totalEngagements.deltaPct}% vs prior)${analytics.recurringPatterns?.[0] ? ` · Top pattern: ${analytics.recurringPatterns[0].patternLabel}` : ''}`
+                  : 'Sync your Instagram, Threads, Facebook, Pinterest, or YouTube accounts to import native post history and unlock AI Explore Insights.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setView('audience')}
+                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/15"
+              >
+                Audience Growth
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('explore')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C8613D] hover:bg-[#B25332] text-xs font-semibold text-white"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Open AI Analyst →</span>
+              </button>
+            </div>
+          </section>
+
+          {/* 7-Card Executive KPI Strip (incl. Net Followers Gained/Lost) */}
+          <section aria-label="Key performance indicators" className="grid grid-cols-2 lg:grid-cols-7 gap-3">
+            {/* KPI 0: Net Followers Gained / Lost */}
+            <button
+              type="button"
+              onClick={() => setView('audience')}
+              className="bg-white border border-[#E8E0D4] hover:border-[#C8613D] rounded-2xl p-3.5 text-left transition-colors"
+            >
+              <div className="flex items-center justify-between text-[11px] text-[#78716C]">
+                <span>Net Followers</span>
+                <Users className="w-3.5 h-3.5 text-[#C8613D]" />
+              </div>
+              <div
+                className={`text-xl font-bold mt-1 tabular-nums ${
+                  (analytics.audienceGrowth?.netFollowers ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                }`}
+              >
+                {analytics.audienceGrowth?.hasSnapshotHistory
+                  ? `${analytics.audienceGrowth.netFollowers >= 0 ? '+' : ''}${analytics.audienceGrowth.netFollowers}`
+                  : '—'}
+              </div>
+              <div className="mt-1.5 text-[10px] text-[#78716C] tabular-nums">
+                {analytics.audienceGrowth?.hasSnapshotHistory
+                  ? `+${analytics.audienceGrowth.followersGained} / -${analytics.audienceGrowth.followersLost}`
+                  : 'Click Sync to start'}
+              </div>
+            </button>
             {/* KPI 1: Views */}
             <button
               type="button"
@@ -1209,7 +1377,35 @@ export function SignalClient() {
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════════ */}
-      {/* VIEW 2: CONTENT & HOOKS (Unified Feed + Hook DNA + Effort Attribution) */}
+      {/* VIEW 2: EXPLORE INSIGHTS (AI ANALYST & ASK SIGNAL)                     */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {analytics && view === 'explore' && (
+        <ExploreInsightsPanel
+          analytics={analytics}
+          queryString={queryString}
+          onOpenPost={setInspectorPost}
+        />
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* VIEW 3: AUDIENCE & GROWTH (GAINED / LOST + DEMOGRAPHICS)               */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {analytics && view === 'audience' && analytics.audienceGrowth && (
+        <div className="space-y-5">
+          <FollowerGrowthChart
+            growth={analytics.audienceGrowth}
+            posts={analytics.posts}
+            onOpenPost={setInspectorPost}
+          />
+          <AudienceDemographicsPanel
+            demographics={analytics.audienceGrowth.demographics}
+            totalFollowers={analytics.audienceGrowth.totalFollowers}
+          />
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* VIEW 4: CONTENT & HOOKS (Unified Feed + Hook DNA + Effort Attribution) */}
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {analytics && view === 'content' && (
         <div className="space-y-5">
@@ -1447,6 +1643,11 @@ export function SignalClient() {
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-white border border-[#E8E0D4] text-[#57534E]">
                               {post.wordCount}w · {post.contentFormat}
                             </span>
+                            {(post.source === 'native' || post.id.startsWith('native:')) && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800">
+                                Native
+                              </span>
+                            )}
                             {post.isGoldenHour && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
                                 <Flame className="w-3 h-3" /> {post.goldenHourRemainingMin}m
@@ -1667,6 +1868,47 @@ export function SignalClient() {
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {analytics && view === 'channels' && (
         <div className="space-y-5">
+          {/* Unified Multi-Platform Full-Loop Revenue & Conversion Funnel */}
+          {analytics.fullLoopFunnel && (
+            <section className="bg-white border border-[#E8E0D4] rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#1A1612] flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#C8613D]" />
+                    <span>Full-Loop Conversion Funnel (Content → DMs → Leads)</span>
+                  </h2>
+                  <p className="text-xs text-[#78716C] mt-0.5">
+                    Links {analytics.fullLoopFunnel.platformsIncluded.join(' + ')} end-to-end — something single-purpose analytics tools cannot show
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 tabular-nums">
+                  {analytics.fullLoopFunnel.totalAttributedLeads} leads · {analytics.fullLoopFunnel.totalAttributedClicks} clicks
+                </span>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                {analytics.fullLoopFunnel.stages.map((stage) => (
+                  <div
+                    key={stage.id}
+                    className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E8E0D4] flex flex-col justify-between gap-1"
+                  >
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-[#78716C]">
+                      {stage.label}
+                    </div>
+                    <div className="text-xl font-bold text-[#1A1612] tabular-nums">
+                      {formatCompact(stage.value)}
+                    </div>
+                    <div className="text-[10px] text-[#57534E] leading-snug">{stage.sublabel}</div>
+                    {stage.conversionFromPrevPct !== null && (
+                      <span className="inline-block w-fit mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-[#E8E0D4] text-[#C8613D] tabular-nums">
+                        {stage.conversionFromPrevPct}% step conv
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Full Channel & Account Table */}
           <div className="bg-white border border-[#E8E0D4] rounded-2xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1963,10 +2205,10 @@ export function SignalClient() {
             aria-label="Share post story"
             onClick={() => setSharePost(null)}
           >
-            <div
-              className="w-full max-w-md bg-white border border-[#E8E0D4] rounded-2xl p-5 space-y-4 shadow-2xl"
-              onClick={e => e.stopPropagation()}
-            >
+              <div
+                className="w-full max-w-md bg-white border border-[#E8E0D4] rounded-2xl p-5 space-y-4 shadow-2xl overscroll-contain"
+                onClick={e => e.stopPropagation()}
+              >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-[#1A1612] flex items-center gap-2">
                   <Share2 className="w-4 h-4 text-[#C8613D]" />

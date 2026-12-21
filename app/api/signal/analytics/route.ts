@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentAuth } from '@/lib/auth/server';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { syncWorkspaceEngagement } from '@/lib/services/analytics/syncEngagement';
+import { syncWorkspaceAccountInsights, type AccountSyncSummary } from '@/lib/services/analytics/syncAccountInsights';
 import { scheduleService } from '@/lib/services/ScheduleService';
 import {
   loadWorkspaceSignalAnalytics,
@@ -38,6 +39,7 @@ export async function GET(request: NextRequest) {
   const shouldAutoSync = syncParam === 'auto';
   const isBackgroundPoll = request.nextUrl.searchParams.get('poll') === '1';
   let syncSummary = null;
+  let accountSyncSummary: AccountSyncSummary | null = null;
 
   // Non-blocking background self-heal & passive sync on standard view load.
   // Skip on silent polls and inside Cloudflare Workers (where `after()` shares the 10ms CPU limit;
@@ -53,7 +55,15 @@ export async function GET(request: NextRequest) {
           after(async () => {
             try {
               await scheduleService.processDueScheduledPosts(workspaceId);
-              await syncWorkspaceEngagement(workspaceId, { maxPosts: 35, forceRefresh: false });
+              await Promise.allSettled([
+                syncWorkspaceEngagement(workspaceId, { maxPosts: 35, forceRefresh: false }),
+                syncWorkspaceAccountInsights(workspaceId, {
+                  maxAccounts: 6,
+                  forceRefresh: false,
+                  includeRecentMedia: false,
+                  staleMs: 10 * 60 * 1000,
+                }),
+              ]);
             } catch {
               // Non-blocking background refresh
             }
@@ -64,29 +74,60 @@ export async function GET(request: NextRequest) {
       }
     }
   } else if (shouldSync) {
-    try {
-      syncSummary = await syncWorkspaceEngagement(workspaceId, {
-        maxPosts: isEdgeWorkerRuntime() ? 8 : 30,
+    const isEdge = isEdgeWorkerRuntime();
+    const [engRes, acctRes] = await Promise.allSettled([
+      syncWorkspaceEngagement(workspaceId, {
+        maxPosts: isEdge ? 8 : 30,
         forceRefresh: true,
-      });
-    } catch (err) {
-      logger.warn('Signal manual sync failed cleanly', {
+      }),
+      syncWorkspaceAccountInsights(workspaceId, {
+        maxAccounts: isEdge ? 3 : 8,
+        forceRefresh: true,
+        includeRecentMedia: true,
+        lookbackDays: 28,
+      }),
+    ]);
+    if (engRes.status === 'fulfilled') {
+      syncSummary = engRes.value;
+    } else {
+      logger.warn('Signal manual post sync failed cleanly', {
         workspaceId,
-        error: err instanceof Error ? err.message : String(err),
+        error: engRes.reason instanceof Error ? engRes.reason.message : String(engRes.reason),
+      });
+    }
+    if (acctRes.status === 'fulfilled') {
+      accountSyncSummary = acctRes.value;
+    } else {
+      logger.warn('Signal manual account sync failed cleanly', {
+        workspaceId,
+        error: acctRes.reason instanceof Error ? acctRes.reason.message : String(acctRes.reason),
       });
     }
   } else if (shouldAutoSync) {
-    try {
-      syncSummary = await syncWorkspaceEngagement(workspaceId, {
-        maxPosts: isEdgeWorkerRuntime() ? 6 : 16,
+    const isEdge = isEdgeWorkerRuntime();
+    const [engRes, acctRes] = await Promise.allSettled([
+      syncWorkspaceEngagement(workspaceId, {
+        maxPosts: isEdge ? 6 : 16,
         forceRefresh: false,
         staleMs: 5 * 60 * 1000,
-      });
-    } catch (err) {
+      }),
+      syncWorkspaceAccountInsights(workspaceId, {
+        maxAccounts: isEdge ? 2 : 5,
+        forceRefresh: false,
+        includeRecentMedia: false,
+        staleMs: 5 * 60 * 1000,
+      }),
+    ]);
+    if (engRes.status === 'fulfilled') {
+      syncSummary = engRes.value;
+    } else {
       logger.warn('Signal auto sync failed cleanly', {
         workspaceId,
-        error: err instanceof Error ? err.message : String(err),
+        error: engRes.reason instanceof Error ? engRes.reason.message : String(engRes.reason),
       });
+    }
+    if (acctRes.status === 'fulfilled') {
+      accountSyncSummary = acctRes.value;
     }
   }
 
@@ -108,6 +149,7 @@ export async function GET(request: NextRequest) {
               errors: syncSummary.errors.slice(0, 10),
             }
           : null,
+        accountSyncSummary,
       },
       shouldSync || shouldAutoSync
         ? {

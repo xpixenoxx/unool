@@ -31,7 +31,9 @@ export async function GET(
     const disableAutoSync = syncParam === 'false';
     let syncSummary = null;
 
-    if (explicitSync) {
+    const isNativePost = postId.startsWith('native:');
+
+    if (explicitSync && !isNativePost) {
       try {
         syncSummary = await syncWorkspaceEngagement(auth.workspaceId, {
           postIds: [postId],
@@ -54,6 +56,11 @@ export async function GET(
     let post = analytics.posts.find(p => p.id === postId);
     if (!post) {
       return NextResponse.json({ error: 'Post not found' }, { status: 404 });
+    }
+
+    // Native imported posts live in external_media_posts (not posts/post_variants)
+    if (isNativePost) {
+      return NextResponse.json({ post, snapshots: [], syncSummary: null });
     }
 
     // Automatically refresh live platform metrics when inspecting an unsynced or stale (>5m) published post

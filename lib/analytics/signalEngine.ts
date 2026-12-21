@@ -23,8 +23,146 @@ import {
 
 export type SignalRange = '7d' | '14d' | '30d' | '90d' | '365d' | 'all';
 export type SignalSort = 'newest' | 'top_engagement' | 'top_views' | 'top_eng_rate' | 'most_discussed';
-export type SignalOriginFilter = 'all' | 'flightplan' | 'studio';
+export type SignalOriginFilter = 'all' | 'flightplan' | 'studio' | 'native';
 export type SampleConfidence = 'low' | 'directional' | 'established';
+
+export interface SignalAccountSnapshotInput {
+  platformConnectionId: string;
+  platform: string;
+  accountLabel?: string | null;
+  snapshotDate: string; // YYYY-MM-DD
+  followersCount: number;
+  followsCount?: number | null;
+  mediaCount?: number | null;
+  followersGained: number;
+  followersLost: number;
+  netFollowers: number;
+  reach: number;
+  views: number;
+  profileViews: number;
+  accountsEngaged: number;
+  websiteClicks: number;
+  totalInteractions: number;
+  demographics?: {
+    age?: Record<string, number>;
+    gender?: Record<string, number>;
+    topCities?: Array<{ name: string; value: number }>;
+    topCountries?: Array<{ name: string; value: number }>;
+    thresholdLimited?: boolean;
+    thresholdReason?: string;
+  } | null;
+  rawMetrics?: Record<string, unknown> | null;
+}
+
+export interface SignalPostAttributionInput {
+  dmsTriggered?: number;
+  commentReplies?: number;
+  trackedClicks?: number;
+  leadsCaptured?: number;
+}
+
+export interface SignalFullLoopExtraInput {
+  fbCommentReplies?: number;
+  fbDmSent?: number;
+  threadsReplies?: number;
+  activeCampaigns?: number;
+  campaignEnrollments?: number;
+}
+
+export interface SignalAudienceGrowthPayload {
+  totalFollowers: number;
+  followersGained: number;
+  followersLost: number;
+  netFollowers: number;
+  priorNetFollowers: number;
+  netDeltaPct: number;
+  reach: number;
+  profileViews: number;
+  websiteClicks: number;
+  accountsEngaged: number;
+  hasSnapshotHistory: boolean;
+  thresholdLimitedAccounts: Array<{
+    platform: string;
+    accountLabel: string | null;
+    followersCount: number;
+    reason: string;
+  }>;
+  permissionLimitedAccounts: Array<{
+    platform: string;
+    accountLabel: string | null;
+    reason: string;
+  }>;
+  perPlatform: Array<{
+    platform: string;
+    label: string;
+    accountLabel: string | null;
+    followersCount: number;
+    gained: number;
+    lost: number;
+    net: number;
+    reach: number;
+    profileViews: number;
+    gainLossSource: string;
+  }>;
+  dailySeries: Array<{
+    date: string;
+    label: string;
+    followersCount: number;
+    gained: number;
+    lost: number;
+    net: number;
+    reach: number;
+    profileViews: number;
+    postIds: string[];
+    topPostSnippet: string | null;
+  }>;
+  demographics: {
+    hasData: boolean;
+    thresholdLimited: boolean;
+    thresholdReason: string | null;
+    age: Array<{ bucket: string; pct: number; count: number }>;
+    gender: Array<{ label: string; pct: number; count: number }>;
+    topCities: Array<{ name: string; pct: number; count: number }>;
+    topCountries: Array<{ name: string; pct: number; count: number }>;
+  };
+  postFollowerSpikes: Array<{
+    postId: string;
+    snippet: string;
+    platform: string;
+    publishedAt: string;
+    netFollowers24h: number;
+    gained24h: number;
+    lost24h: number;
+  }>;
+}
+
+export interface SignalRecurringPattern {
+  id: string;
+  patternLabel: string;
+  hookType: string;
+  format: string;
+  platform: string;
+  bestDay: string;
+  bestHourLabel: string;
+  sampleSize: number;
+  avgEngagements: number;
+  liftVsBaselinePct: number;
+  confidence: SampleConfidence;
+  bestPostId: string | null;
+}
+
+export interface SignalFullLoopFunnel {
+  stages: Array<{
+    id: string;
+    label: string;
+    value: number;
+    sublabel: string;
+    conversionFromPrevPct: number | null;
+  }>;
+  platformsIncluded: string[];
+  totalAttributedLeads: number;
+  totalAttributedClicks: number;
+}
 
 export interface SignalVariantInput {
   id: string;
@@ -69,6 +207,8 @@ export interface SignalPostInput {
   contentFormat?: string | null;
   campaignTag?: string | null;
   mediaUrls?: unknown[];
+  source?: 'unool' | 'native';
+  thumbnailUrl?: string | null;
   variants: SignalVariantInput[];
 }
 
@@ -172,7 +312,9 @@ export interface EnrichedSignalPost {
   arcId: string | null;
   arcBeat: string | null;
   campaignTag: string | null;
-  originKind: 'flightplan' | 'studio';
+  originKind: 'flightplan' | 'studio' | 'native';
+  source?: 'unool' | 'native';
+  thumbnailUrl?: string | null;
   hookType: HookType;
   hookLabel: string;
   hookColor: string;
@@ -199,6 +341,19 @@ export interface EnrichedSignalPost {
     hasRealData: boolean;
     hasViewCapableVariant: boolean;
     lastSyncedAt: string | null;
+  };
+  attribution?: {
+    dmsTriggered: number;
+    commentReplies: number;
+    trackedClicks: number;
+    leadsCaptured: number;
+    followerDelta24h: number | null;
+  };
+  virality?: {
+    saveRatePct: number | null;
+    shareRatePct: number | null;
+    avgWatchTimeMs: number | null;
+    viralityIndex: number;
   };
 }
 
@@ -369,6 +524,15 @@ export interface SignalAnalyticsPayload {
     bioProfile: SignalBioAnalyticsInput;
     automation: SignalAutomationSummaryInput;
   };
+  audienceGrowth?: SignalAudienceGrowthPayload;
+  viralitySummary?: {
+    avgSaveRatePct: number | null;
+    avgShareRatePct: number | null;
+    avgWatchTimeMs: number | null;
+    topViralPostId: string | null;
+  };
+  fullLoopFunnel?: SignalFullLoopFunnel;
+  recurringPatterns?: SignalRecurringPattern[];
   recommendations: DeterministicRecommendation[];
   posts: EnrichedSignalPost[];
 }
@@ -555,6 +719,10 @@ function extractRawExtras(raw: Record<string, unknown>): Record<string, number |
     'retweets',
     'quotes',
     'replies',
+    'avgWatchTimeMs',
+    'totalWatchTimeMs',
+    'ig_reels_avg_watch_time',
+    'ig_reels_video_view_total_time',
   ];
   for (const key of candidateKeys) {
     const val = raw[key];
@@ -668,6 +836,9 @@ export function computeSignalAnalytics(input: {
   connectedAccounts: SignalConnectedAccountInput[];
   bioAnalytics?: SignalBioAnalyticsInput;
   automationSummary?: SignalAutomationSummaryInput;
+  accountSnapshots?: SignalAccountSnapshotInput[];
+  postAttribution?: Record<string, SignalPostAttributionInput>;
+  fullLoopExtra?: SignalFullLoopExtraInput;
   planInfo?: SignalPlanContextInput;
   options?: SignalFilterOptions;
 }): SignalAnalyticsPayload {
@@ -786,8 +957,47 @@ export function computeSignalAnalytics(input: {
         .sort()
         .pop() ?? null;
 
-    const originKind: 'flightplan' | 'studio' =
-      post.arcId || post.aiOrigin === 'flightplan' ? 'flightplan' : 'studio';
+    const originKind: 'flightplan' | 'studio' | 'native' =
+      post.source === 'native' || post.aiOrigin === 'native'
+        ? 'native'
+        : post.arcId || post.aiOrigin === 'flightplan'
+        ? 'flightplan'
+        : 'studio';
+
+    // Virality & retention metrics (save rate, share rate, Reels avg watch time)
+    const viewsForRate = hasViewCapableVariant && viewsSum > 0 ? viewsSum : 0;
+    const saveRatePct = viewsForRate > 0 ? Math.round((saves / viewsForRate) * 10000) / 100 : null;
+    const shareRatePct = viewsForRate > 0 ? Math.round((shares / viewsForRate) * 10000) / 100 : null;
+    let watchTimeSum = 0;
+    let watchTimeCount = 0;
+    for (const v of scopedVariants) {
+      const wt = Number(v.rawExtras.avgWatchTimeMs ?? v.rawExtras.ig_reels_avg_watch_time ?? 0);
+      if (Number.isFinite(wt) && wt > 0) {
+        watchTimeSum += wt;
+        watchTimeCount++;
+      }
+    }
+    const avgWatchTimeMs = watchTimeCount > 0 ? Math.round(watchTimeSum / watchTimeCount) : null;
+    const viralityIndex = Math.round(saves * 3 + shares * 4 + comments * 2 + likes * 1);
+
+    // Per-post cross-feature attribution lookup
+    const attrMap = input.postAttribution || {};
+    let dmsTriggered = attrMap[post.id]?.dmsTriggered ?? 0;
+    let commentRepliesAttr = attrMap[post.id]?.commentReplies ?? 0;
+    let trackedClicksAttr = attrMap[post.id]?.trackedClicks ?? 0;
+    let leadsCapturedAttr = attrMap[post.id]?.leadsCaptured ?? 0;
+    for (const v of scopedVariants) {
+      if (v.platformPostId) {
+        const key = `${v.canonicalPlatform}::${v.platformPostId}`;
+        const vAttr = attrMap[key];
+        if (vAttr) {
+          dmsTriggered += vAttr.dmsTriggered ?? 0;
+          commentRepliesAttr += vAttr.commentReplies ?? 0;
+          trackedClicksAttr += vAttr.trackedClicks ?? 0;
+          leadsCapturedAttr += vAttr.leadsCaptured ?? 0;
+        }
+      }
+    }
 
     return {
       id: post.id,
@@ -802,6 +1012,8 @@ export function computeSignalAnalytics(input: {
       arcBeat: post.arcBeat ?? null,
       campaignTag: post.campaignTag ?? null,
       originKind,
+      source: post.source ?? (originKind === 'native' ? 'native' : 'unool'),
+      thumbnailUrl: post.thumbnailUrl ?? null,
       hookType: telemetry.hookType,
       hookLabel: hookMeta.label,
       hookColor: hookMeta.color,
@@ -828,6 +1040,19 @@ export function computeSignalAnalytics(input: {
         hasRealData: scopedVariants.some(v => v.hasRealData),
         hasViewCapableVariant,
         lastSyncedAt,
+      },
+      attribution: {
+        dmsTriggered,
+        commentReplies: commentRepliesAttr,
+        trackedClicks: trackedClicksAttr,
+        leadsCaptured: leadsCapturedAttr,
+        followerDelta24h: null,
+      },
+      virality: {
+        saveRatePct,
+        shareRatePct,
+        avgWatchTimeMs,
+        viralityIndex,
       },
     };
   });
@@ -1591,9 +1816,514 @@ export function computeSignalAnalytics(input: {
       bioProfile: bio,
       automation: auto,
     },
+    audienceGrowth: computeAudienceGrowth(
+      input.accountSnapshots || [],
+      currentPublishedPosts,
+      {
+        filterPlatform,
+        windowStartMs,
+        prevWindowStartMs,
+        seriesDays,
+        nowMs,
+        timezone,
+      }
+    ),
+    viralitySummary: computeViralitySummary(currentPublishedPosts),
+    fullLoopFunnel: computeFullLoopFunnel(
+      currTotals.views,
+      bio,
+      auto,
+      input.fullLoopExtra
+    ),
+    recurringPatterns: computeRecurringPatterns(currentPublishedPosts, timezone, currTotals.avgPerPost),
     recommendations,
     posts: sortedPosts,
   };
+}
+
+function computeAudienceGrowth(
+  rawSnapshots: SignalAccountSnapshotInput[],
+  publishedPosts: EnrichedSignalPost[],
+  ctx: {
+    filterPlatform: string | null;
+    windowStartMs: number;
+    prevWindowStartMs: number;
+    seriesDays: number;
+    nowMs: number;
+    timezone: string;
+  }
+): SignalAudienceGrowthPayload {
+  const scoped = rawSnapshots.filter((s) =>
+    ctx.filterPlatform ? canonicalPlatformId(s.platform) === ctx.filterPlatform : true
+  );
+  const byConn = new Map<string, SignalAccountSnapshotInput[]>();
+  for (const row of scoped) {
+    const list = byConn.get(row.platformConnectionId) || [];
+    list.push(row);
+    byConn.set(row.platformConnectionId, list);
+  }
+  for (const list of byConn.values()) {
+    list.sort((a, b) => a.snapshotDate.localeCompare(b.snapshotDate));
+  }
+
+  let totalFollowers = 0;
+  let followersGained = 0;
+  let followersLost = 0;
+  let netFollowers = 0;
+  let priorNetFollowers = 0;
+  let reach = 0;
+  let profileViews = 0;
+  let websiteClicks = 0;
+  let accountsEngaged = 0;
+  const thresholdLimitedAccounts: SignalAudienceGrowthPayload['thresholdLimitedAccounts'] = [];
+  const permissionLimitedAccounts: SignalAudienceGrowthPayload['permissionLimitedAccounts'] = [];
+  const perPlatform: SignalAudienceGrowthPayload['perPlatform'] = [];
+
+  const aggAge = new Map<string, number>();
+  const aggGender = new Map<string, number>();
+  const aggCities = new Map<string, number>();
+  const aggCountries = new Map<string, number>();
+  let demoThresholdReason: string | null = null;
+  let anyDemoThresholdLimited = false;
+
+  const dailyRollup = new Map<
+    string,
+    {
+      followersCount: number;
+      gained: number;
+      lost: number;
+      net: number;
+      reach: number;
+      profileViews: number;
+      postIds: string[];
+      topPostSnippet: string | null;
+      topPostEng: number;
+    }
+  >();
+
+  for (let i = ctx.seriesDays - 1; i >= 0; i--) {
+    const d = new Date(ctx.nowMs - i * 24 * 60 * 60 * 1000);
+    const { dateKey } = getZonedParts(d, ctx.timezone);
+    if (!dailyRollup.has(dateKey)) {
+      dailyRollup.set(dateKey, {
+        followersCount: 0,
+        gained: 0,
+        lost: 0,
+        net: 0,
+        reach: 0,
+        profileViews: 0,
+        postIds: [],
+        topPostSnippet: null,
+        topPostEng: -1,
+      });
+    }
+  }
+
+  for (const post of publishedPosts) {
+    const ts = resolvePostEffectiveTimestamp(post);
+    const { dateKey } = getZonedParts(new Date(ts), ctx.timezone);
+    const bucket = dailyRollup.get(dateKey);
+    if (bucket) {
+      bucket.postIds.push(post.id);
+      if (post.scopedEngagement.totalEngagements > bucket.topPostEng) {
+        bucket.topPostEng = post.scopedEngagement.totalEngagements;
+        bucket.topPostSnippet = post.content.replace(/\s+/g, ' ').trim().slice(0, 80);
+      }
+    }
+  }
+
+  for (const [, snaps] of byConn.entries()) {
+    const latest = snaps[snaps.length - 1];
+    if (!latest) continue;
+    const platCanon = canonicalPlatformId(latest.platform);
+    const cap = getPlatformCapability(platCanon);
+    const rawMeta = (latest.rawMetrics || {}) as Record<string, unknown>;
+
+    totalFollowers += latest.followersCount || 0;
+    let pGained = 0;
+    let pLost = 0;
+    let pNet = 0;
+    let pReach = 0;
+    let pProfileViews = 0;
+    let pWebsiteClicks = 0;
+    let pEngaged = 0;
+
+    for (const s of snaps) {
+      const ms = Date.parse(`${s.snapshotDate}T12:00:00Z`);
+      if (Number.isFinite(ms) && ctx.windowStartMs > 0 && ms < ctx.windowStartMs) {
+        if (ms >= ctx.prevWindowStartMs) {
+          priorNetFollowers += s.netFollowers || 0;
+        }
+        continue;
+      }
+      pGained += s.followersGained || 0;
+      pLost += s.followersLost || 0;
+      pNet += s.netFollowers || 0;
+      pReach = Math.max(pReach, s.reach || 0);
+      pProfileViews = Math.max(pProfileViews, s.profileViews || 0);
+      pWebsiteClicks = Math.max(pWebsiteClicks, s.websiteClicks || 0);
+      pEngaged = Math.max(pEngaged, s.accountsEngaged || 0);
+
+      const dBucket = dailyRollup.get(s.snapshotDate);
+      if (dBucket) {
+        dBucket.followersCount += s.followersCount || 0;
+        dBucket.gained += s.followersGained || 0;
+        dBucket.lost += s.followersLost || 0;
+        dBucket.net += s.netFollowers || 0;
+        dBucket.reach += s.reach || 0;
+        dBucket.profileViews += s.profileViews || 0;
+      }
+    }
+
+    followersGained += pGained;
+    followersLost += pLost;
+    netFollowers += pNet;
+    reach += pReach;
+    profileViews += pProfileViews;
+    websiteClicks += pWebsiteClicks;
+    accountsEngaged += pEngaged;
+
+    if (rawMeta.thresholdLimited === true) {
+      thresholdLimitedAccounts.push({
+        platform: platCanon,
+        accountLabel: latest.accountLabel || null,
+        followersCount: latest.followersCount || 0,
+        reason:
+          typeof rawMeta.limitationNote === 'string' && rawMeta.limitationNote
+            ? rawMeta.limitationNote
+            : `${cap.label} limits granular follow/unfollow & demographics below 100 followers. Daily net change is tracked via snapshots.`,
+      });
+    }
+    if (rawMeta.permissionLimited === true) {
+      permissionLimitedAccounts.push({
+        platform: platCanon,
+        accountLabel: latest.accountLabel || null,
+        reason:
+          typeof rawMeta.limitationNote === 'string' && rawMeta.limitationNote
+            ? rawMeta.limitationNote
+            : `${cap.label} requires additional Meta insights approval for daily unfollows/reach.`,
+      });
+    }
+
+    perPlatform.push({
+      platform: platCanon,
+      label: cap.label,
+      accountLabel: latest.accountLabel || null,
+      followersCount: latest.followersCount || 0,
+      gained: pGained,
+      lost: pLost,
+      net: pNet,
+      reach: pReach,
+      profileViews: pProfileViews,
+      gainLossSource: String(rawMeta.gainLossSource || 'snapshot_delta'),
+    });
+
+    const demo = latest.demographics;
+    if (demo) {
+      if (demo.thresholdLimited) {
+        anyDemoThresholdLimited = true;
+        if (!demoThresholdReason && demo.thresholdReason) {
+          demoThresholdReason = demo.thresholdReason;
+        }
+      }
+      if (demo.age) {
+        for (const [k, v] of Object.entries(demo.age)) {
+          if (v > 0) aggAge.set(k, (aggAge.get(k) || 0) + v);
+        }
+      }
+      if (demo.gender) {
+        for (const [k, v] of Object.entries(demo.gender)) {
+          if (v > 0) aggGender.set(k, (aggGender.get(k) || 0) + v);
+        }
+      }
+      for (const c of demo.topCities || []) {
+        if (c.value > 0) aggCities.set(c.name, (aggCities.get(c.name) || 0) + c.value);
+      }
+      for (const c of demo.topCountries || []) {
+        if (c.value > 0) aggCountries.set(c.name, (aggCountries.get(c.name) || 0) + c.value);
+      }
+    }
+  }
+
+  // Correlate ±24h follower delta to published posts and stamp attribution.followerDelta24h
+  const postFollowerSpikes: SignalAudienceGrowthPayload['postFollowerSpikes'] = [];
+  for (const post of publishedPosts) {
+    const ts = resolvePostEffectiveTimestamp(post);
+    const { dateKey } = getZonedParts(new Date(ts), ctx.timezone);
+    const nextDateKey = getZonedParts(new Date(ts + 24 * 60 * 60 * 1000), ctx.timezone).dateKey;
+    const d0 = dailyRollup.get(dateKey);
+    const d1 = nextDateKey !== dateKey ? dailyRollup.get(nextDateKey) : undefined;
+    const gained24 = (d0?.gained ?? 0) + (d1?.gained ?? 0);
+    const lost24 = (d0?.lost ?? 0) + (d1?.lost ?? 0);
+    const net24 = (d0?.net ?? 0) + (d1?.net ?? 0);
+    if (scoped.length > 0 && post.attribution) {
+      post.attribution.followerDelta24h = net24;
+    }
+    if (net24 !== 0 || gained24 > 0) {
+      postFollowerSpikes.push({
+        postId: post.id,
+        snippet: post.content.replace(/\s+/g, ' ').trim().slice(0, 72),
+        platform: post.variants[0]?.canonicalPlatform || 'instagram',
+        publishedAt: post.publishedAt || post.createdAt,
+        netFollowers24h: net24,
+        gained24h: gained24,
+        lost24h: lost24,
+      });
+    }
+  }
+  postFollowerSpikes.sort((a, b) => Math.abs(b.netFollowers24h) - Math.abs(a.netFollowers24h));
+
+  const toPctRows = <K extends string>(entries: Array<[K, number]>, max = 8) => {
+    const sorted = [...entries].sort((a, b) => b[1] - a[1]).slice(0, max);
+    const total = sorted.reduce((s, [, v]) => s + v, 0) || 1;
+    return sorted.map(([key, count]) => ({
+      key,
+      count,
+      pct: Math.round((count / total) * 1000) / 10,
+    }));
+  };
+
+  const ageRows = toPctRows(Array.from(aggAge.entries()), 8).map((r) => ({
+    bucket: r.key,
+    pct: r.pct,
+    count: r.count,
+  }));
+  const genderRows = toPctRows(Array.from(aggGender.entries()), 5).map((r) => ({
+    label: r.key,
+    pct: r.pct,
+    count: r.count,
+  }));
+  const cityRows = toPctRows(Array.from(aggCities.entries()), 8).map((r) => ({
+    name: r.key,
+    pct: r.pct,
+    count: r.count,
+  }));
+  const countryRows = toPctRows(Array.from(aggCountries.entries()), 8).map((r) => ({
+    name: r.key,
+    pct: r.pct,
+    count: r.count,
+  }));
+  const hasDemoData =
+    ageRows.length > 0 || genderRows.length > 0 || cityRows.length > 0 || countryRows.length > 0;
+
+  return {
+    totalFollowers,
+    followersGained,
+    followersLost,
+    netFollowers,
+    priorNetFollowers,
+    netDeltaPct: calcDeltaPct(netFollowers, priorNetFollowers),
+    reach,
+    profileViews,
+    websiteClicks,
+    accountsEngaged,
+    hasSnapshotHistory: scoped.length > 0,
+    thresholdLimitedAccounts,
+    permissionLimitedAccounts,
+    perPlatform: perPlatform.sort((a, b) => b.followersCount - a.followersCount),
+    dailySeries: Array.from(dailyRollup.entries()).map(([date, d]) => {
+      const parts = date.split('-');
+      return {
+        date,
+        label: `${parts[1]}/${parts[2]}`,
+        followersCount: d.followersCount,
+        gained: d.gained,
+        lost: d.lost,
+        net: d.net,
+        reach: d.reach,
+        profileViews: d.profileViews,
+        postIds: d.postIds,
+        topPostSnippet: d.topPostSnippet,
+      };
+    }),
+    demographics: {
+      hasData: hasDemoData,
+      thresholdLimited: !hasDemoData && anyDemoThresholdLimited,
+      thresholdReason: !hasDemoData ? demoThresholdReason : null,
+      age: ageRows,
+      gender: genderRows,
+      topCities: cityRows,
+      topCountries: countryRows,
+    },
+    postFollowerSpikes: postFollowerSpikes.slice(0, 6),
+  };
+}
+
+function computeViralitySummary(publishedPosts: EnrichedSignalPost[]) {
+  const saveRates: number[] = [];
+  const shareRates: number[] = [];
+  const watchTimes: number[] = [];
+  let topViralPostId: string | null = null;
+  let topScore = -1;
+
+  for (const p of publishedPosts) {
+    if (p.virality) {
+      if (p.virality.saveRatePct !== null) saveRates.push(p.virality.saveRatePct);
+      if (p.virality.shareRatePct !== null) shareRates.push(p.virality.shareRatePct);
+      if (p.virality.avgWatchTimeMs !== null) watchTimes.push(p.virality.avgWatchTimeMs);
+      if (p.virality.viralityIndex > topScore) {
+        topScore = p.virality.viralityIndex;
+        topViralPostId = p.id;
+      }
+    }
+  }
+
+  const avg = (arr: number[]) =>
+    arr.length > 0 ? Math.round((arr.reduce((s, n) => s + n, 0) / arr.length) * 100) / 100 : null;
+
+  return {
+    avgSaveRatePct: avg(saveRates),
+    avgShareRatePct: avg(shareRates),
+    avgWatchTimeMs: watchTimes.length > 0 ? Math.round(watchTimes.reduce((s, n) => s + n, 0) / watchTimes.length) : null,
+    topViralPostId,
+  };
+}
+
+function computeFullLoopFunnel(
+  views: number,
+  bio: SignalBioAnalyticsInput,
+  auto: SignalAutomationSummaryInput,
+  extra?: SignalFullLoopExtraInput
+): SignalFullLoopFunnel {
+  const fbComments = extra?.fbCommentReplies ?? 0;
+  const fbDms = extra?.fbDmSent ?? 0;
+  const threadsReplies = extra?.threadsReplies ?? 0;
+  const totalComments = auto.commentReplies + fbComments + threadsReplies;
+  const totalDms = auto.dmSent + fbDms;
+  const totalClicks = (auto.trackedClicks ?? 0) + bio.profileLinkClicks + bio.profileCtaClicks;
+  const totalLeads = auto.leadsCaptured ?? auto.highIntentLeads;
+
+  const pct = (num: number, den: number) =>
+    den > 0 ? Math.round((num / den) * 1000) / 10 : null;
+
+  const platformsIncluded = ['Instagram'];
+  if (fbComments > 0 || fbDms > 0) platformsIncluded.push('Facebook');
+  if (threadsReplies > 0) platformsIncluded.push('Threads');
+  if (bio.profileViews > 0 || bio.profileLinkClicks > 0) platformsIncluded.push('Unool Bio');
+
+  return {
+    stages: [
+      {
+        id: 'reach',
+        label: 'Reach & Views',
+        value: views + bio.profileViews,
+        sublabel: `${views} post views · ${bio.profileViews} bio views`,
+        conversionFromPrevPct: null,
+      },
+      {
+        id: 'comments',
+        label: 'Conversations',
+        value: totalComments,
+        sublabel: `IG ${auto.commentReplies} · FB ${fbComments} · Threads ${threadsReplies}`,
+        conversionFromPrevPct: pct(totalComments, views + bio.profileViews),
+      },
+      {
+        id: 'dms',
+        label: 'Human DMs Sent',
+        value: totalDms,
+        sublabel: `IG ${auto.dmSent} · FB ${fbDms}`,
+        conversionFromPrevPct: pct(totalDms, totalComments),
+      },
+      {
+        id: 'follow_gate',
+        label: 'Follow Unlocks',
+        value: auto.followGateUnlocked,
+        sublabel: 'Verified followers via DM gate',
+        conversionFromPrevPct: pct(auto.followGateUnlocked, totalDms),
+      },
+      {
+        id: 'clicks',
+        label: '/go/ & Bio Clicks',
+        value: totalClicks,
+        sublabel: `${auto.trackedClicks ?? 0} tracked DM · ${bio.profileLinkClicks + bio.profileCtaClicks} bio`,
+        conversionFromPrevPct: pct(totalClicks, Math.max(totalDms, bio.profileViews)),
+      },
+      {
+        id: 'leads',
+        label: 'Leads Captured',
+        value: totalLeads,
+        sublabel: `${auto.highIntentLeads} high-intent · ${auto.leadsCaptured ?? 0} contactable`,
+        conversionFromPrevPct: pct(totalLeads, Math.max(totalClicks, totalDms)),
+      },
+    ],
+    platformsIncluded,
+    totalAttributedLeads: totalLeads,
+    totalAttributedClicks: totalClicks,
+  };
+}
+
+function computeRecurringPatterns(
+  publishedPosts: EnrichedSignalPost[],
+  timezone: string,
+  baselineAvg: number
+): SignalRecurringPattern[] {
+  if (publishedPosts.length < 2) return [];
+  const buckets = new Map<
+    string,
+    {
+      hookType: string;
+      hookLabel: string;
+      format: string;
+      platform: string;
+      dayIndex: number;
+      hour: number;
+      count: number;
+      totalEng: number;
+      bestPostId: string | null;
+      bestEng: number;
+    }
+  >();
+
+  for (const post of publishedPosts) {
+    const plat = post.variants[0]?.canonicalPlatform || 'instagram';
+    const ts = resolvePostEffectiveTimestamp(post);
+    const { dayIndex, hour } = getZonedParts(new Date(ts), timezone);
+    const key = `${post.hookType}::${post.contentFormat}::${plat}`;
+    const existing = buckets.get(key) || {
+      hookType: post.hookType,
+      hookLabel: post.hookLabel,
+      format: post.contentFormat,
+      platform: plat,
+      dayIndex,
+      hour,
+      count: 0,
+      totalEng: 0,
+      bestPostId: null,
+      bestEng: -1,
+    };
+    existing.count++;
+    existing.totalEng += post.scopedEngagement.totalEngagements;
+    if (post.scopedEngagement.totalEngagements > existing.bestEng) {
+      existing.bestEng = post.scopedEngagement.totalEngagements;
+      existing.bestPostId = post.id;
+      existing.dayIndex = dayIndex;
+      existing.hour = hour;
+    }
+    buckets.set(key, existing);
+  }
+
+  return Array.from(buckets.entries())
+    .map(([id, b]) => {
+      const avgEng = Math.round((b.totalEng / b.count) * 10) / 10;
+      const lift = baselineAvg > 0 ? Math.round(((avgEng - baselineAvg) / baselineAvg) * 100) : 0;
+      const capLabel = getPlatformCapability(b.platform).label;
+      return {
+        id,
+        patternLabel: `${b.hookLabel} · ${b.format} on ${capLabel}`,
+        hookType: b.hookType,
+        format: b.format,
+        platform: b.platform,
+        bestDay: DAY_NAMES[b.dayIndex] || 'Mon',
+        bestHourLabel: `${String(b.hour).padStart(2, '0')}:00`,
+        sampleSize: b.count,
+        avgEngagements: avgEng,
+        liftVsBaselinePct: lift,
+        confidence: confidenceForSample(b.count),
+        bestPostId: b.bestPostId,
+      };
+    })
+    .sort((a, b) => b.avgEngagements - a.avgEngagements)
+    .slice(0, 6);
 }
 
 /**

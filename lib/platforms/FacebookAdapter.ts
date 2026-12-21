@@ -8,6 +8,8 @@ import {
   UserProfile,
   PublishInput,
   PublishResult,
+  AccountInsightsResult,
+  NativeMediaPost,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError, ValidationError } from '@/lib/utils/retry';
 import { formatFacebookPostUrl, normalizeFacebookUrl } from './facebookUrl';
@@ -1045,6 +1047,177 @@ export class FacebookAdapter implements PlatformAdapter {
     }
 
     return null;
+  }
+
+  async getAccountInsights(
+    accessToken: string,
+    platformUserId: string,
+    options: { since?: Date; until?: Date } = {}
+  ): Promise<AccountInsightsResult | null> {
+    return platformFetch('facebook', async () => {
+      const cleanPageId = encodeURIComponent(platformUserId.trim());
+      if (!cleanPageId) return null;
+
+      let pageToken = accessToken;
+      try {
+        const resolved = await this.getPageAccessToken(accessToken, platformUserId.trim());
+        if (resolved) pageToken = resolved;
+      } catch {
+        // Token may already be a Page access token
+      }
+
+      const profileRes = await fetchWithRetry(
+        `${FACEBOOK_API_BASE}/${cleanPageId}?fields=followers_count,fan_count&access_token=${encodeURIComponent(pageToken)}`,
+        { method: 'GET' },
+        { maxRetries: 1 }
+      );
+      if (profileRes.status === 401) {
+        throw new TokenExpiredError('Facebook token expired or invalid', 'facebook');
+      }
+      if (!profileRes.ok) {
+        const errText = await profileRes.text().catch(() => '');
+        logger.warn('Facebook page profile metrics fetch failed', {
+          platformUserId,
+          status: profileRes.status,
+          body: errText.slice(0, 200),
+        });
+        return null;
+      }
+
+      const profileJson = (await profileRes.json().catch(() => ({}))) as {
+        followers_count?: number;
+        fan_count?: number;
+      };
+      const followersCount = Math.max(
+        0,
+        Number(profileJson.followers_count ?? profileJson.fan_count ?? 0) || 0
+      );
+
+      const untilDate = options.until ?? new Date();
+      const sinceDate = options.since ?? new Date(untilDate.getTime() - 28 * 24 * 60 * 60 * 1000);
+      const sinceUnix = Math.floor(sinceDate.getTime() / 1000);
+      const untilUnix = Math.floor(untilDate.getTime() / 1000);
+
+      let followersGained = 0;
+      let followersLost = 0;
+      let reach = 0;
+      let profileViews = 0;
+      let hasNativeFollowData = false;
+      let permissionLimited = false;
+
+      try {
+        const insightsRes = await fetchWithRetry(
+          `${FACEBOOK_API_BASE}/${cleanPageId}/insights?metric=page_daily_follows_unique,page_daily_unfollows_unique,page_views_total,page_impressions_unique&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(pageToken)}`,
+          { method: 'GET' },
+          { maxRetries: 0 }
+        );
+        if (insightsRes.status === 400 || insightsRes.status === 403) {
+          permissionLimited = true;
+        } else if (insightsRes.ok) {
+          const json = (await insightsRes.json().catch(() => ({}))) as {
+            data?: Array<{ name?: string; values?: Array<{ value?: unknown }> }>;
+          };
+          for (const metric of json.data || []) {
+            const sum = (metric.values || []).reduce((s, v) => s + this.parseInsightValue(v.value), 0);
+            if (metric.name === 'page_daily_follows_unique') {
+              followersGained = sum;
+              hasNativeFollowData = true;
+            } else if (metric.name === 'page_daily_unfollows_unique') {
+              followersLost = sum;
+              hasNativeFollowData = true;
+            } else if (metric.name === 'page_views_total') {
+              profileViews = sum;
+            } else if (metric.name === 'page_impressions_unique') {
+              reach = sum;
+            }
+          }
+        }
+      } catch {
+        permissionLimited = true;
+      }
+
+      return {
+        platform: 'facebook',
+        followersCount,
+        followersGained,
+        followersLost,
+        netFollowers: followersGained - followersLost,
+        reach,
+        views: reach,
+        profileViews,
+        accountsEngaged: 0,
+        websiteClicks: 0,
+        totalInteractions: 0,
+        gainLossSource: hasNativeFollowData ? 'native_api' : 'snapshot_delta',
+        permissionLimited,
+        limitationNote: permissionLimited
+          ? 'Detailed daily Page reach/unfollows unlock once Meta approves read_insights. Follower totals are tracked via daily snapshots.'
+          : undefined,
+        rawMetrics: {
+          followersCount,
+          fanCount: Number(profileJson.fan_count ?? 0) || 0,
+          hasNativeFollowData,
+        },
+      };
+    });
+  }
+
+  async getRecentMedia(
+    accessToken: string,
+    platformUserId: string,
+    limit = 20
+  ): Promise<NativeMediaPost[]> {
+    return platformFetch('facebook', async () => {
+      const cleanPageId = encodeURIComponent(platformUserId.trim());
+      if (!cleanPageId) return [];
+      let pageToken = accessToken;
+      try {
+        const resolved = await this.getPageAccessToken(accessToken, platformUserId.trim());
+        if (resolved) pageToken = resolved;
+      } catch {
+        // Ignore — token may already be a Page token
+      }
+      const safeLimit = Math.max(1, Math.min(25, limit));
+      const res = await fetchWithRetry(
+        `${FACEBOOK_API_BASE}/${cleanPageId}/published_posts?fields=id,message,created_time,permalink_url,full_picture,shares,reactions.summary(total_count),comments.summary(total_count)&limit=${safeLimit}&access_token=${encodeURIComponent(pageToken)}`,
+        { method: 'GET' },
+        { maxRetries: 1 }
+      );
+      if (!res.ok) return [];
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: Array<{
+          id: string;
+          message?: string;
+          created_time?: string;
+          permalink_url?: string;
+          full_picture?: string;
+          shares?: { count?: number };
+          reactions?: { summary?: { total_count?: number } };
+          comments?: { summary?: { total_count?: number } };
+        }>;
+      };
+      const items = Array.isArray(json.data) ? json.data : [];
+      return items.map((item) => {
+        const likes = Math.max(0, Number(item.reactions?.summary?.total_count ?? 0) || 0);
+        const comments = Math.max(0, Number(item.comments?.summary?.total_count ?? 0) || 0);
+        const shares = Math.max(0, Number(item.shares?.count ?? 0) || 0);
+        return {
+          platformPostId: String(item.id),
+          mediaType: item.full_picture ? 'IMAGE' : 'POST',
+          caption: String(item.message || ''),
+          permalink: item.permalink_url || null,
+          thumbnailUrl: item.full_picture || null,
+          publishedAt: item.created_time || new Date().toISOString(),
+          engagement: {
+            likes,
+            comments,
+            shares,
+            views: 0,
+            hasRealData: likes + comments + shares > 0,
+          },
+        };
+      });
+    });
   }
 }
 

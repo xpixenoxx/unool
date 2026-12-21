@@ -8,6 +8,10 @@ import {
   UserProfile,
   PublishInput,
   PublishResult,
+  AccountInsightsResult,
+  AccountDemographics,
+  DailyAccountInsightPoint,
+  NativeMediaPost,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
 
@@ -522,7 +526,7 @@ export class InstagramAdapter implements PlatformAdapter {
       // never fails `views`, `reach`, or `saved`.
       const metricValues = new Map<string, number>();
       const candidateMetrics = isVideo
-        ? ['views', 'reach', 'saved', 'shares', 'plays']
+        ? ['views', 'reach', 'saved', 'shares', 'plays', 'ig_reels_avg_watch_time', 'ig_reels_video_view_total_time']
         : ['views', 'reach', 'saved', 'shares'];
 
       await Promise.allSettled(
@@ -557,6 +561,8 @@ export class InstagramAdapter implements PlatformAdapter {
       const playsVal = metricValues.get('plays') ?? 0;
       const savedVal = metricValues.get('saved') ?? 0;
       const sharesVal = metricValues.get('shares') ?? 0;
+      const avgWatchTimeMs = metricValues.get('ig_reels_avg_watch_time') ?? 0;
+      const totalWatchTimeMs = metricValues.get('ig_reels_video_view_total_time') ?? 0;
       const resolvedViews = viewsVal > 0 ? viewsVal : reachVal > 0 ? reachVal : playsVal;
 
       return {
@@ -567,8 +573,381 @@ export class InstagramAdapter implements PlatformAdapter {
         saved: savedVal,
         views: resolvedViews,
         reach: reachVal,
+        ...(avgWatchTimeMs > 0 ? { avgWatchTimeMs } : {}),
+        ...(totalWatchTimeMs > 0 ? { totalWatchTimeMs } : {}),
         hasRealData: likes + comments + sharesVal + savedVal + resolvedViews > 0,
       };
+    });
+  }
+
+  async getAccountInsights(
+    accessToken: string,
+    platformUserId: string,
+    options: { since?: Date; until?: Date } = {}
+  ): Promise<AccountInsightsResult | null> {
+    return platformFetch('instagram', async () => {
+      const apiHost = resolveInstagramApiHost(accessToken);
+      const authHeaders = { Authorization: `Bearer ${accessToken}` };
+      const cleanId = encodeURIComponent(platformUserId.trim());
+      if (!cleanId) return null;
+
+      const untilDate = options.until ?? new Date();
+      const maxWindowMs = 29 * 24 * 60 * 60 * 1000;
+      const requestedSince = options.since ?? new Date(untilDate.getTime() - 28 * 24 * 60 * 60 * 1000);
+      const clampedSince =
+        untilDate.getTime() - requestedSince.getTime() > maxWindowMs
+          ? new Date(untilDate.getTime() - maxWindowMs)
+          : requestedSince;
+      const sinceUnix = Math.floor(clampedSince.getTime() / 1000);
+      const untilUnix = Math.floor(untilDate.getTime() / 1000);
+
+      // Step A: Lifetime follower/following/media counts
+      const profileRes = await fetchWithRetry(
+        `${apiHost}/${API_VERSIONS.instagram}/${cleanId}?fields=followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
+        { headers: authHeaders },
+        { maxRetries: 1 }
+      );
+      if (profileRes.status === 401) {
+        throw new TokenExpiredError('Instagram token expired or invalid', 'instagram');
+      }
+      if (!profileRes.ok) {
+        const errText = await profileRes.text().catch(() => '');
+        logger.warn('Instagram account profile metrics fetch failed', {
+          platformUserId,
+          status: profileRes.status,
+          body: errText.slice(0, 200),
+        });
+        return null;
+      }
+
+      const profileJson = (await profileRes.json().catch(() => ({}))) as Record<string, unknown>;
+      const followersCount = Math.max(0, Number(profileJson.followers_count ?? 0) || 0);
+      const followsCount =
+        profileJson.follows_count !== undefined ? Math.max(0, Number(profileJson.follows_count) || 0) : undefined;
+      const mediaCount =
+        profileJson.media_count !== undefined ? Math.max(0, Number(profileJson.media_count) || 0) : undefined;
+
+      // Step B: Account insights (reach, profile_views, accounts_engaged, profile_links_taps, views, total_interactions)
+      let reach = 0;
+      let views = 0;
+      let profileViews = 0;
+      let accountsEngaged = 0;
+      let websiteClicks = 0;
+      let totalInteractions = 0;
+      let followersGained = 0;
+      let followersLost = 0;
+      let hasNativeFollowBreakdown = false;
+      let thresholdLimited = followersCount < 100;
+      const dailyMap = new Map<string, DailyAccountInsightPoint>();
+
+      const getDailyPoint = (dateStr: string): DailyAccountInsightPoint => {
+        const existing = dailyMap.get(dateStr);
+        if (existing) return existing;
+        const created: DailyAccountInsightPoint = {
+          date: dateStr,
+          followersGained: 0,
+          followersLost: 0,
+          netFollowers: 0,
+          reach: 0,
+          views: 0,
+          profileViews: 0,
+          accountsEngaged: 0,
+          websiteClicks: 0,
+          totalInteractions: 0,
+        };
+        dailyMap.set(dateStr, created);
+        return created;
+      };
+
+      const fetchTotalInsight = async (metricName: string): Promise<number> => {
+        const res = await fetchWithRetry(
+          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=${metricName}&metric_type=total_value&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          { headers: authHeaders },
+          { maxRetries: 0 }
+        );
+        if (!res.ok) return 0;
+        const json = (await res.json().catch(() => ({}))) as {
+          data?: Array<{ total_value?: { value?: unknown }; values?: Array<{ value?: unknown; end_time?: string }> }>;
+        };
+        const entry = json.data?.[0];
+        if (!entry) return 0;
+        if (entry.total_value?.value !== undefined) {
+          return this.parseInsightValue(entry.total_value.value);
+        }
+        return (entry.values || []).reduce((sum, v) => sum + this.parseInsightValue(v.value), 0);
+      };
+
+      const fetchFollowsAndUnfollows = async (): Promise<void> => {
+        const res = await fetchWithRetry(
+          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follows_and_unfollows&metric_type=total_value&breakdown=follow_type&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          { headers: authHeaders },
+          { maxRetries: 0 }
+        );
+        if (!res.ok) return;
+        const json = (await res.json().catch(() => ({}))) as {
+          data?: Array<{
+            total_value?: {
+              breakdowns?: Array<{
+                results?: Array<{ dimension_values?: string[]; value?: unknown }>;
+              }>;
+            };
+          }>;
+        };
+        const entry = json.data?.[0];
+        const results = entry?.total_value?.breakdowns?.[0]?.results || [];
+        if (results.length === 0) {
+          return;
+        }
+        for (const r of results) {
+          const key = String(r.dimension_values?.[0] || '').toUpperCase();
+          const val = this.parseInsightValue(r.value);
+          if (key === 'FOLLOWER' || key === 'FOLLOW') {
+            followersGained += val;
+            hasNativeFollowBreakdown = true;
+          } else if (key === 'NON_FOLLOWER' || key === 'UNFOLLOW') {
+            followersLost += val;
+            hasNativeFollowBreakdown = true;
+          }
+        }
+      };
+
+      const fetchDailyFollowerCount = async (): Promise<void> => {
+        const res = await fetchWithRetry(
+          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follower_count&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          { headers: authHeaders },
+          { maxRetries: 0 }
+        );
+        if (!res.ok) return;
+        const json = (await res.json().catch(() => ({}))) as {
+          data?: Array<{ values?: Array<{ value?: unknown; end_time?: string }> }>;
+        };
+        const values = json.data?.[0]?.values || [];
+        for (const v of values) {
+          if (!v.end_time) continue;
+          const dateKey = String(v.end_time).slice(0, 10);
+          const pt = getDailyPoint(dateKey);
+          const delta = Number(v.value ?? 0) || 0;
+          pt.netFollowers = delta;
+          if (delta > 0) pt.followersGained = delta;
+          if (delta < 0) pt.followersLost = Math.abs(delta);
+        }
+      };
+
+      const [reachRes, viewsRes, profViewsRes, engagedRes, linkTapsRes, interRes] =
+        await Promise.allSettled([
+          fetchTotalInsight('reach'),
+          fetchTotalInsight('views'),
+          fetchTotalInsight('profile_views'),
+          fetchTotalInsight('accounts_engaged'),
+          fetchTotalInsight('profile_links_taps'),
+          fetchTotalInsight('total_interactions'),
+          fetchFollowsAndUnfollows(),
+          fetchDailyFollowerCount(),
+        ]);
+
+      if (reachRes.status === 'fulfilled') reach = reachRes.value;
+      if (viewsRes.status === 'fulfilled') views = viewsRes.value;
+      if (profViewsRes.status === 'fulfilled') profileViews = profViewsRes.value;
+      if (engagedRes.status === 'fulfilled') accountsEngaged = engagedRes.value;
+      if (linkTapsRes.status === 'fulfilled') websiteClicks = linkTapsRes.value;
+      if (interRes.status === 'fulfilled') totalInteractions = interRes.value;
+
+      // Step C: Demographics (strictly >= 100 followers on Meta Graph API)
+      let demographics: AccountDemographics | undefined;
+      if (followersCount < 100) {
+        thresholdLimited = true;
+        demographics = {
+          thresholdLimited: true,
+          thresholdReason:
+            'Instagram requires 100+ followers to unlock Meta age, gender, and location demographics.',
+        };
+      } else {
+        const parseBreakdown = async (
+          breakdown: 'age' | 'gender' | 'country' | 'city'
+        ): Promise<Record<string, number>> => {
+          const res = await fetchWithRetry(
+            `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follower_demographics&timeframe=last_30_days&metric_type=total_value&breakdown=${breakdown}&access_token=${encodeURIComponent(accessToken)}`,
+            { headers: authHeaders },
+            { maxRetries: 0 }
+          );
+          if (!res.ok) return {};
+          const json = (await res.json().catch(() => ({}))) as {
+            data?: Array<{
+              total_value?: {
+                breakdowns?: Array<{
+                  results?: Array<{ dimension_values?: string[]; value?: unknown }>;
+                }>;
+              };
+            }>;
+          };
+          const results = json.data?.[0]?.total_value?.breakdowns?.[0]?.results || [];
+          const out: Record<string, number> = {};
+          for (const r of results) {
+            const label = String(r.dimension_values?.[0] || '').trim();
+            const val = this.parseInsightValue(r.value);
+            if (label && val > 0) out[label] = (out[label] || 0) + val;
+          }
+          return out;
+        };
+
+        const [ageRes, genderRes, countryRes, cityRes] = await Promise.allSettled([
+          parseBreakdown('age'),
+          parseBreakdown('gender'),
+          parseBreakdown('country'),
+          parseBreakdown('city'),
+        ]);
+
+        const ageMap = ageRes.status === 'fulfilled' ? ageRes.value : {};
+        const genderMap = genderRes.status === 'fulfilled' ? genderRes.value : {};
+        const countryMap = countryRes.status === 'fulfilled' ? countryRes.value : {};
+        const cityMap = cityRes.status === 'fulfilled' ? cityRes.value : {};
+
+        const toSortedList = (map: Record<string, number>, max = 10) =>
+          Object.entries(map)
+            .map(([name, value]) => ({ name, value }))
+            .sort((a, b) => b.value - a.value)
+            .slice(0, max);
+
+        const hasAny =
+          Object.keys(ageMap).length > 0 ||
+          Object.keys(genderMap).length > 0 ||
+          Object.keys(countryMap).length > 0 ||
+          Object.keys(cityMap).length > 0;
+
+        demographics = hasAny
+          ? {
+              age: ageMap,
+              gender: genderMap,
+              topCountries: toSortedList(countryMap, 8),
+              topCities: toSortedList(cityMap, 8),
+              thresholdLimited: false,
+            }
+          : {
+              thresholdLimited: true,
+              thresholdReason:
+                'Meta did not return demographic breakdowns yet (typically requires 100+ active followers).',
+            };
+      }
+
+      const netFollowers = followersGained - followersLost;
+      const gainLossSource: AccountInsightsResult['gainLossSource'] = hasNativeFollowBreakdown
+        ? 'native_api'
+        : 'snapshot_delta';
+      if (!hasNativeFollowBreakdown) {
+        thresholdLimited = true;
+      }
+
+      return {
+        platform: 'instagram',
+        followersCount,
+        followsCount,
+        mediaCount,
+        followersGained,
+        followersLost,
+        netFollowers,
+        reach,
+        views,
+        profileViews,
+        accountsEngaged,
+        websiteClicks,
+        totalInteractions,
+        gainLossSource,
+        thresholdLimited,
+        limitationNote: thresholdLimited
+          ? followersCount < 100
+            ? 'Instagram hides granular follows/unfollows & demographics below 100 followers. Daily net growth is tracked via Unool snapshots.'
+            : 'Meta returned partial follows/unfollows data. Unool supplements missing days via daily snapshots.'
+          : undefined,
+        demographics,
+        dailySeries: Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+        rawMetrics: { hasNativeFollowBreakdown, followersCount, followsCount, mediaCount },
+      };
+    });
+  }
+
+  async getRecentMedia(
+    accessToken: string,
+    platformUserId: string,
+    limit = 25
+  ): Promise<NativeMediaPost[]> {
+    return platformFetch('instagram', async () => {
+      const apiHost = resolveInstagramApiHost(accessToken);
+      const authHeaders = { Authorization: `Bearer ${accessToken}` };
+      const cleanId = encodeURIComponent(platformUserId.trim());
+      if (!cleanId) return [];
+
+      const safeLimit = Math.max(1, Math.min(30, limit));
+      const res = await fetchWithRetry(
+        `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/media?fields=id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,timestamp,like_count,comments_count&limit=${safeLimit}&access_token=${encodeURIComponent(accessToken)}`,
+        { headers: authHeaders },
+        { maxRetries: 1 }
+      );
+      if (res.status === 401) {
+        throw new TokenExpiredError('Instagram token expired or invalid', 'instagram');
+      }
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        logger.warn('Instagram getRecentMedia failed', {
+          platformUserId,
+          status: res.status,
+          body: errText.slice(0, 200),
+        });
+        return [];
+      }
+
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: Array<{
+          id: string;
+          caption?: string;
+          media_type?: string;
+          media_product_type?: string;
+          permalink?: string;
+          thumbnail_url?: string;
+          media_url?: string;
+          timestamp?: string;
+          like_count?: number;
+          comments_count?: number;
+        }>;
+      };
+      const items = Array.isArray(json.data) ? json.data : [];
+
+      const mapped: NativeMediaPost[] = items.map((item) => {
+        const mediaType = String(item.media_product_type || item.media_type || 'IMAGE').toUpperCase();
+        const likes = Math.max(0, Number(item.like_count ?? 0) || 0);
+        const comments = Math.max(0, Number(item.comments_count ?? 0) || 0);
+        return {
+          platformPostId: String(item.id),
+          mediaType,
+          caption: String(item.caption || ''),
+          permalink: item.permalink || null,
+          thumbnailUrl: item.thumbnail_url || item.media_url || null,
+          publishedAt: item.timestamp || new Date().toISOString(),
+          engagement: {
+            likes,
+            comments,
+            shares: 0,
+            saves: 0,
+            views: 0,
+            hasRealData: likes + comments > 0,
+          },
+        };
+      });
+
+      // Bounded enrichment of the 6 newest native posts for views/reach/saves/shares (Workers subrequest safe)
+      await Promise.allSettled(
+        mapped.slice(0, 6).map(async (post) => {
+          try {
+            const enriched = await this.getEngagement(accessToken, post.platformPostId);
+            if (enriched && Object.keys(enriched).length > 0) {
+              post.engagement = { ...post.engagement, ...enriched };
+            }
+          } catch {
+            // Keep basic like_count/comments_count if insights call fails
+          }
+        })
+      );
+
+      return mapped;
     });
   }
 }

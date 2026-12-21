@@ -19,6 +19,9 @@ export interface ExtendedEngagement extends UniversalEngagement {
   saves: number;
   clicks: number;
   total: number;
+  reach?: number;
+  avgWatchTimeMs?: number;
+  totalWatchTimeMs?: number;
 }
 
 /**
@@ -62,12 +65,19 @@ export function extractExtendedEngagement(raw: any): ExtendedEngagement {
   const effectiveShares = !hadExplicitShares && base.shares === saves ? 0 : base.shares;
   const total = base.likes + base.comments + effectiveShares + saves + clicks;
 
+  const reachRaw = Number(raw.reach ?? 0);
+  const avgWatchRaw = Number(raw.avgWatchTimeMs ?? raw.ig_reels_avg_watch_time ?? 0);
+  const totalWatchRaw = Number(raw.totalWatchTimeMs ?? raw.ig_reels_video_view_total_time ?? 0);
+
   return {
     ...base,
     shares: effectiveShares,
     saves: Math.max(saves, distinctSaves),
     clicks,
     total,
+    ...(Number.isFinite(reachRaw) && reachRaw > 0 ? { reach: reachRaw } : {}),
+    ...(Number.isFinite(avgWatchRaw) && avgWatchRaw > 0 ? { avgWatchTimeMs: avgWatchRaw } : {}),
+    ...(Number.isFinite(totalWatchRaw) && totalWatchRaw > 0 ? { totalWatchTimeMs: totalWatchRaw } : {}),
     hasRealData: base.hasRealData || saves > 0 || clicks > 0,
   };
 }

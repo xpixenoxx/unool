@@ -7,6 +7,8 @@ import {
   UserProfile,
   PublishInput,
   PublishResult,
+  AccountInsightsResult,
+  NativeMediaPost,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
 
@@ -323,6 +325,147 @@ export class YoutubeAdapter implements PlatformAdapter {
         views: parseInt(stats.viewCount || '0', 10),
         comments: parseInt(stats.commentCount || '0', 10),
       };
+    });
+  }
+
+  async getAccountInsights(
+    accessToken: string,
+    _platformUserId: string
+  ): Promise<AccountInsightsResult | null> {
+    return platformFetch('youtube', async () => {
+      const res = await fetchWithRetry(
+        `${YOUTUBE_API_BASE}/channels?part=statistics&mine=true`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+        { maxRetries: 1 }
+      );
+      if (res.status === 401) {
+        throw new TokenExpiredError('YouTube access token expired or invalid', 'youtube');
+      }
+      if (!res.ok) return null;
+      const json = (await res.json().catch(() => ({}))) as {
+        items?: Array<{
+          statistics?: {
+            subscriberCount?: string;
+            viewCount?: string;
+            videoCount?: string;
+          };
+        }>;
+      };
+      const stats = json.items?.[0]?.statistics;
+      if (!stats) return null;
+      const followersCount = Math.max(0, parseInt(stats.subscriberCount || '0', 10) || 0);
+      const views = Math.max(0, parseInt(stats.viewCount || '0', 10) || 0);
+      const mediaCount = Math.max(0, parseInt(stats.videoCount || '0', 10) || 0);
+      return {
+        platform: 'youtube',
+        followersCount,
+        mediaCount,
+        followersGained: 0,
+        followersLost: 0,
+        netFollowers: 0,
+        reach: views,
+        views,
+        profileViews: 0,
+        accountsEngaged: 0,
+        websiteClicks: 0,
+        totalInteractions: 0,
+        gainLossSource: 'snapshot_delta',
+        limitationNote: 'YouTube Data API reports cumulative subscribers & views; daily delta is tracked via Unool snapshots.',
+        rawMetrics: { subscriberCount: followersCount, viewCount: views, videoCount: mediaCount },
+      };
+    });
+  }
+
+  async getRecentMedia(
+    accessToken: string,
+    _platformUserId: string,
+    limit = 15
+  ): Promise<NativeMediaPost[]> {
+    return platformFetch('youtube', async () => {
+      const headers = { Authorization: `Bearer ${accessToken}` };
+      const chRes = await fetchWithRetry(
+        `${YOUTUBE_API_BASE}/channels?part=contentDetails&mine=true`,
+        { headers },
+        { maxRetries: 1 }
+      );
+      if (chRes.status === 401) {
+        throw new TokenExpiredError('YouTube access token expired or invalid', 'youtube');
+      }
+      if (!chRes.ok) return [];
+      const chJson = (await chRes.json().catch(() => ({}))) as {
+        items?: Array<{ contentDetails?: { relatedPlaylists?: { uploads?: string } } }>;
+      };
+      const uploadsId = chJson.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+      if (!uploadsId) return [];
+
+      const safeLimit = Math.max(1, Math.min(20, limit));
+      const plRes = await fetchWithRetry(
+        `${YOUTUBE_API_BASE}/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(uploadsId)}&maxResults=${safeLimit}`,
+        { headers },
+        { maxRetries: 1 }
+      );
+      if (!plRes.ok) return [];
+      const plJson = (await plRes.json().catch(() => ({}))) as {
+        items?: Array<{
+          contentDetails?: { videoId?: string; videoPublishedAt?: string };
+          snippet?: {
+            title?: string;
+            description?: string;
+            publishedAt?: string;
+            thumbnails?: { high?: { url?: string }; medium?: { url?: string }; default?: { url?: string } };
+          };
+        }>;
+      };
+      const plItems = Array.isArray(plJson.items) ? plJson.items : [];
+      const videoIds = plItems
+        .map((i) => i.contentDetails?.videoId)
+        .filter((id): id is string => Boolean(id));
+      if (videoIds.length === 0) return [];
+
+      const statsMap = new Map<string, { likes: number; views: number; comments: number }>();
+      const vRes = await fetchWithRetry(
+        `${YOUTUBE_API_BASE}/videos?part=statistics&id=${encodeURIComponent(videoIds.join(','))}`,
+        { headers },
+        { maxRetries: 0 }
+      ).catch(() => null);
+      if (vRes && vRes.ok) {
+        const vJson = (await vRes.json().catch(() => ({}))) as {
+          items?: Array<{ id: string; statistics?: { likeCount?: string; viewCount?: string; commentCount?: string } }>;
+        };
+        for (const v of vJson.items || []) {
+          statsMap.set(v.id, {
+            likes: Math.max(0, parseInt(v.statistics?.likeCount || '0', 10) || 0),
+            views: Math.max(0, parseInt(v.statistics?.viewCount || '0', 10) || 0),
+            comments: Math.max(0, parseInt(v.statistics?.commentCount || '0', 10) || 0),
+          });
+        }
+      }
+
+      return plItems
+        .filter((item) => Boolean(item.contentDetails?.videoId))
+        .map((item) => {
+          const vid = String(item.contentDetails!.videoId);
+          const stats = statsMap.get(vid) || { likes: 0, views: 0, comments: 0 };
+          return {
+            platformPostId: vid,
+            mediaType: 'VIDEO',
+            caption: String(item.snippet?.title || item.snippet?.description || ''),
+            permalink: `https://www.youtube.com/watch?v=${vid}`,
+            thumbnailUrl:
+              item.snippet?.thumbnails?.high?.url ||
+              item.snippet?.thumbnails?.medium?.url ||
+              item.snippet?.thumbnails?.default?.url ||
+              null,
+            publishedAt: item.contentDetails?.videoPublishedAt || item.snippet?.publishedAt || new Date().toISOString(),
+            engagement: {
+              likes: stats.likes,
+              comments: stats.comments,
+              shares: 0,
+              views: stats.views,
+              hasRealData: stats.likes + stats.comments + stats.views > 0,
+            },
+          };
+        });
     });
   }
 }
