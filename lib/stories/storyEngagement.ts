@@ -58,7 +58,26 @@ export interface StoryReplyClassification {
 }
 
 const storyReplyClassificationSchema = z.object({
-  sentiment: z.enum(['positive', 'question', 'neutral', 'negative', 'spam', 'harmful']),
+  sentiment: z.preprocess((raw) => {
+    if (typeof raw !== 'string') return raw;
+    const norm = raw.trim().toLowerCase();
+    if (['positive', 'question', 'neutral', 'negative', 'spam', 'harmful'].includes(norm)) {
+      return norm;
+    }
+    if (['compliment', 'praise', 'appreciation', 'happy', 'excited', 'love', 'greeting'].includes(norm)) {
+      return 'positive';
+    }
+    if (['inquiry', 'ask', 'curious', 'query'].includes(norm)) {
+      return 'question';
+    }
+    if (['complaint', 'critical', 'criticism', 'angry', 'upset', 'dissatisfied'].includes(norm)) {
+      return 'negative';
+    }
+    if (['abuse', 'abusive', 'harassment', 'toxic', 'threat'].includes(norm)) {
+      return 'harmful';
+    }
+    return norm;
+  }, z.enum(['positive', 'question', 'neutral', 'negative', 'spam', 'harmful'])),
   intent: z.string().min(1).max(200).default('story_response'),
   confidence: z.number().min(0).max(1).default(0.8),
   suggestedReply: z.string().max(600).default(''),
@@ -705,7 +724,7 @@ STRICT TONE & INTENT RULES
    - Abuse/harassment/threat → sentiment="harmful", shouldAutoReply=false, shouldFlagForTriage=true, suggestedReply="".
 7. If they ask a genuine question about the Story → answer naturally using ONLY the Story content and guidelines provided (never invent facts). If you lack the detail to answer honestly, set shouldAutoReply=false, shouldFlagForTriage=true so the creator answers personally.
 
-Return ONLY valid JSON:
+OUTPUT FORMAT — Return ONLY valid JSON:
 {
   "sentiment": "positive|question|neutral|negative|spam|harmful",
   "intent": "short snake_case or phrase describing viewer intent",

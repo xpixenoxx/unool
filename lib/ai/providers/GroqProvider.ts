@@ -238,9 +238,12 @@ export class GroqProvider implements AIProvider {
     const hasExplicitSchema =
       prompt.includes('"content"') ||
       prompt.includes('"classification"') ||
+      prompt.includes('"sentiment"') ||
+      prompt.includes('"suggestedReply"') ||
       prompt.includes('"posts"') ||
       prompt.includes('"ideas"') ||
-      prompt.includes('OUTPUT FORMAT');
+      prompt.includes('OUTPUT FORMAT') ||
+      /Return ONLY valid JSON\s*:/i.test(prompt);
 
     const enhancedPrompt = hasExplicitSchema
       ? prompt

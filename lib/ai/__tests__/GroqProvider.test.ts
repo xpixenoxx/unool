@@ -295,6 +295,56 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(sentBodies[3].response_format).toBeUndefined();
     expect(sentBodies[3].max_tokens).toBe(6000);
   });
+
+  it('does NOT append social-post content schema when prompt defines Story reply sentiment/suggestedReply schema', async () => {
+    let sentBody: Record<string, unknown> | null = null;
+    const storySchema = z.object({
+      sentiment: z.enum(['positive', 'question', 'neutral', 'negative', 'spam', 'harmful']),
+      intent: z.string(),
+      suggestedReply: z.string(),
+    });
+
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body || '{}'));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  sentiment: 'positive',
+                  intent: 'compliment_story_car',
+                  suggestedReply: 'Thanks! Glad you liked the car shot 😊',
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-20b');
+    const res = await provider.generateObject(
+      'Classify Story reply.\nOUTPUT FORMAT — Return ONLY valid JSON:\n{\n  "sentiment": "positive|question",\n  "intent": "string",\n  "suggestedReply": "string"\n}',
+      storySchema,
+      { maxTokens: 2000 }
+    );
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.sentiment).toBe('positive');
+      expect(res.value.suggestedReply).toContain('car shot');
+    }
+    const messages = sentBody!.messages as Array<{ role: string; content: string }>;
+    const userMessage = messages.find((m) => m.role === 'user')?.content || '';
+    expect(userMessage).not.toContain('"content": string');
+    expect(userMessage).not.toContain('"hashtags": string[]');
+  });
 });
 
 describe('PostAdapter.adaptForPlatform prompt construction', () => {
