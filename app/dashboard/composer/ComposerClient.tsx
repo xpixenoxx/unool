@@ -124,6 +124,7 @@ import {
   DEFAULT_PINTEREST_PIN_OPTIONS,
   type PinterestPinOptionsState,
 } from '@/components/composer/PinterestPinOptionsCard';
+import { ComposerVideoAudioCard } from '@/components/composer/ComposerVideoAudioCard';
 import type { PlatformType, ConnectedAccount, PlatformDraft, AdaptedPost, AdaptResponse, Profile, ComposerClientProps } from './types';
 import { PLATFORM_CONFIG } from '@/lib/config/platformConfig';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
@@ -237,6 +238,19 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const hasPinterestOptions = Boolean(
     pinterestOptions.boardId || pinterestOptions.title.trim() || pinterestOptions.link.trim() || pinterestOptions.altText.trim()
   );
+  const activeComposerVideoUrl = useMemo(
+    () => media.find(m => m.type === 'video')?.url || null,
+    [media]
+  );
+  const handleReplaceComposerVideo = useCallback((nextUrl: string) => {
+    setMedia(prev => {
+      const idx = prev.findIndex(m => m.type === 'video');
+      if (idx === -1) return prev;
+      const updated = [...prev];
+      updated[idx] = { ...updated[idx], url: nextUrl, type: 'video' };
+      return updated;
+    });
+  }, []);
   const [previewPlatform, setPreviewPlatform] = useState<PlatformType>('linkedin');
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
   const [scheduleDate, setScheduleDate] = useState(() => {
@@ -2259,6 +2273,17 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 </div>
               )}
 
+              {/* Option A: Upload & mix your own audio into attached video */}
+              {activeComposerVideoUrl && (
+                <div className="pt-2">
+                  <ComposerVideoAudioCard
+                    videoUrl={activeComposerVideoUrl}
+                    onMixedVideoReady={(url) => handleReplaceComposerVideo(url)}
+                    onRevertVideo={(origUrl) => handleReplaceComposerVideo(origUrl)}
+                  />
+                </div>
+              )}
+
               {/* Brand Materials Page Card for Quick Broadcast (Image 2) */}
               {featureFlags.automationEnabled && (
                 <div className="pt-2 space-y-2.5">
@@ -2509,6 +2534,17 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                   connectionId={activePinterestAccount.id}
                   value={pinterestOptions}
                   onChange={setPinterestOptions}
+                />
+              </div>
+            )}
+
+            {/* Option A: Upload & mix your own audio into attached video */}
+            {activeComposerVideoUrl && (
+              <div className="pt-1">
+                <ComposerVideoAudioCard
+                  videoUrl={activeComposerVideoUrl}
+                  onMixedVideoReady={(url) => handleReplaceComposerVideo(url)}
+                  onRevertVideo={(origUrl) => handleReplaceComposerVideo(origUrl)}
                 />
               </div>
             )}

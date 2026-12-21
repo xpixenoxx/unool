@@ -1,0 +1,896 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  Clapperboard,
+  Copy,
+  Download,
+  FilePlus2,
+  Loader2,
+  Redo2,
+  Save,
+  Send,
+  Sparkles,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  createEmptyStorySlide,
+  type AiDesignVariation,
+  type SelectedDestination,
+  type StoryDestination,
+  type StoryDraftStatus,
+  type StoryJobStatus,
+  type StoryLayer,
+  type StoryMediaAsset,
+  type StorySlide,
+} from '@/lib/stories/schemas';
+import { getRenderRequirements } from '@/lib/stories/renderer';
+import { clientStoryRenderer } from '@/lib/stories/clientRenderer';
+import type { DestinationValidationResult } from '@/lib/stories/capabilities';
+import type { StoryDraftRecord } from '@/lib/stories/storyService';
+import { StoryCanvas } from './StoryCanvas';
+import { StorySlideStrip } from './StorySlideStrip';
+import { StoryDestinationPanel, type StoryMetaAccount } from './StoryDestinationPanel';
+import { StoryInspector } from './StoryInspector';
+
+interface StoryStudioClientProps {
+  workspaceId: string;
+}
+
+const STATUS_BADGE_MAP: Record<StoryDraftStatus, { label: string; cls: string }> = {
+  draft: { label: 'Draft saved', cls: 'bg-[#F5EFE2] text-[#3D2B1F]' },
+  rendering: { label: 'Rendering…', cls: 'bg-amber-100 text-amber-900' },
+  ready: { label: 'Ready to publish', cls: 'bg-emerald-50 text-emerald-800' },
+  scheduled: { label: 'Scheduled', cls: 'bg-blue-50 text-blue-800' },
+  publishing: { label: 'Publishing…', cls: 'bg-amber-100 text-amber-900' },
+  published: { label: 'Published', cls: 'bg-emerald-100 text-emerald-900' },
+  partially_published: { label: 'Partially published', cls: 'bg-amber-100 text-amber-900' },
+  failed: { label: 'Failed', cls: 'bg-red-100 text-red-900' },
+  manual_required: { label: 'Manual action required', cls: 'bg-purple-100 text-purple-900' },
+};
+
+const AUTOSAVE_RECOVERY_KEY = 'unool_story_recovery_v1';
+
+export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
+  const [drafts, setDrafts] = useState<StoryDraftRecord[]>([]);
+  const [activeDraft, setActiveDraft] = useState<StoryDraftRecord | null>(null);
+  const [slides, setSlides] = useState<StorySlide[]>([createEmptyStorySlide(0)]);
+  const [activeSlideId, setActiveSlideId] = useState<string>('');
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [title, setTitle] = useState('Untitled Story');
+  const [selectedDestinations, setSelectedDestinations] = useState<SelectedDestination[]>([]);
+  const [accounts, setAccounts] = useState<StoryMetaAccount[]>([]);
+  const [mediaLibrary, setMediaLibrary] = useState<StoryMediaAsset[]>([]);
+  const [validationResults, setValidationResults] = useState<DestinationValidationResult[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const [rendering, setRendering] = useState(false);
+  const [renderProgress, setRenderProgress] = useState<{ pct: number; stage: string } | null>(null);
+  const [publishing, setPublishing] = useState(false);
+
+  const [showSafeZones, setShowSafeZones] = useState(true);
+  const [safeZoneDest, setSafeZoneDest] = useState<StoryDestination>('instagram_story');
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [scheduleInput, setScheduleInput] = useState('');
+  const [showManualKit, setShowManualKit] = useState(false);
+
+  // Undo / Redo history stack for slides
+  const [historyPast, setHistoryPast] = useState<StorySlide[][]>([]);
+  const [historyFuture, setHistoryFuture] = useState<StorySlide[][]>([]);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeSlide = useMemo(
+    () => slides.find((s) => s.id === activeSlideId) || slides[0],
+    [slides, activeSlideId]
+  );
+
+  const pushHistory = useCallback((prevSlides: StorySlide[]) => {
+    setHistoryPast((past) => [...past.slice(-49), prevSlides]);
+    setHistoryFuture([]);
+  }, []);
+
+  const commitSlides = useCallback(
+    (updater: (prev: StorySlide[]) => StorySlide[], recordHistory = true) => {
+      setSlides((prev) => {
+        if (recordHistory) pushHistory(prev);
+        return updater(prev);
+      });
+    },
+    [pushHistory]
+  );
+
+  const handleUndo = () => {
+    if (historyPast.length === 0) return;
+    const previous = historyPast[historyPast.length - 1];
+    setHistoryPast((p) => p.slice(0, -1));
+    setHistoryFuture((f) => [slides, ...f.slice(0, 49)]);
+    setSlides(previous);
+  };
+
+  const handleRedo = () => {
+    if (historyFuture.length === 0) return;
+    const next = historyFuture[0];
+    setHistoryFuture((f) => f.slice(1));
+    setHistoryPast((p) => [...p.slice(-49), slides]);
+    setSlides(next);
+  };
+
+  const loadDraftIntoEditor = useCallback((d: StoryDraftRecord) => {
+    setActiveDraft(d);
+    setTitle(d.title);
+    setSelectedDestinations(d.selectedDestinations || []);
+    const nextSlides = d.slides && d.slides.length > 0 ? d.slides : [createEmptyStorySlide(0)];
+    setSlides(nextSlides);
+    setActiveSlideId(nextSlides[0].id);
+    setSelectedLayerId(null);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setValidationResults([]);
+  }, []);
+
+  const loadInitialData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [draftsRes, connRes] = await Promise.all([
+        fetch('/api/stories', { credentials: 'include' }),
+        fetch('/api/platform/connections', { credentials: 'include' }),
+      ]);
+      if (connRes.ok) {
+        const cData = await connRes.json();
+        setAccounts(Array.isArray(cData.accounts) ? cData.accounts : []);
+      }
+      if (draftsRes.ok) {
+        const dData = await draftsRes.json();
+        const list: StoryDraftRecord[] = Array.isArray(dData.drafts) ? dData.drafts : [];
+        setDrafts(list);
+        if (list.length > 0) {
+          loadDraftIntoEditor(list[0]);
+        } else {
+          const fresh = createEmptyStorySlide(0);
+          setSlides([fresh]);
+          setActiveSlideId(fresh.id);
+        }
+      }
+    } catch {
+      toast.error('Failed to load Story Studio');
+    } finally {
+      setLoading(false);
+    }
+  }, [loadDraftIntoEditor]);
+
+  useEffect(() => {
+    loadInitialData();
+  }, [loadInitialData]);
+
+  const loadMediaLibrary = useCallback(async () => {
+    try {
+      const res = await fetch('/api/stories/upload', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setMediaLibrary(Array.isArray(data.assets) ? data.assets : []);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  const handleSaveDraft = useCallback(
+    async (silent = false): Promise<StoryDraftRecord | null> => {
+      setSaving(true);
+      try {
+        if (!activeDraft) {
+          const res = await fetch('/api/stories', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ title, selectedDestinations, slides }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error || 'Could not create draft');
+          setActiveDraft(data.draft);
+          setSlides(data.draft.slides);
+          if (data.draft.slides[0]) setActiveSlideId(data.draft.slides[0].id);
+          setDrafts((prev) => [data.draft, ...prev.filter((x) => x.id !== data.draft.id)]);
+          if (!silent) toast.success('Draft saved');
+          return data.draft;
+        } else {
+          const res = await fetch(`/api/stories/${activeDraft.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ title, selectedDestinations, slides }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data?.error || 'Could not save draft');
+          setActiveDraft(data.draft);
+          setDrafts((prev) => prev.map((x) => (x.id === data.draft.id ? data.draft : x)));
+          if (!silent) toast.success('Draft saved');
+          return data.draft;
+        }
+      } catch (err) {
+        if (!silent) toast.error(err instanceof Error ? err.message : 'Save failed');
+        return null;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [activeDraft, title, selectedDestinations, slides]
+  );
+
+  // Local crash recovery + debounced server autosave
+  useEffect(() => {
+    if (loading || !activeDraft) return;
+    try {
+      localStorage.setItem(
+        `${AUTOSAVE_RECOVERY_KEY}_${workspaceId}_${activeDraft.id}`,
+        JSON.stringify({ title, slides, updatedAt: Date.now() })
+      );
+    } catch {
+      // ignore quota
+    }
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = setTimeout(() => {
+      handleSaveDraft(true);
+    }, 3500);
+    return () => {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title, slides, selectedDestinations]);
+
+  const handleUploadFile = async (
+    file: File,
+    kind: 'source' | 'audio' | 'sticker' | 'rendered'
+  ) => {
+    const res = await fetch('/api/stories/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        kind,
+        filename: file.name,
+        contentType: file.type || 'application/octet-stream',
+        fileSizeBytes: file.size,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.signedUrl) {
+      throw new Error(data?.error || 'Failed to prepare upload');
+    }
+
+    const putRes = await fetch(data.signedUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error('Failed to upload file to storage. Check R2 CORS settings.');
+    }
+
+    setMediaLibrary((prev) => [data.asset, ...prev]);
+    return data.asset as {
+      id: string;
+      url: string;
+      filename: string;
+      mimeType: string;
+      durationSeconds?: number | null;
+    };
+  };
+
+  const handleCreateNewDraft = async () => {
+    try {
+      const res = await fetch('/api/stories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ title: 'Untitled Story', slides: [createEmptyStorySlide(0)] }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to create draft');
+      setDrafts((prev) => [data.draft, ...prev]);
+      loadDraftIntoEditor(data.draft);
+      toast.success('New Story draft created');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to create draft');
+    }
+  };
+
+  const handleDuplicateOrTemplate = async (asTemplate: boolean) => {
+    const saved = await handleSaveDraft(true);
+    if (!saved) return;
+    try {
+      const res = await fetch(`/api/stories/${saved.id}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ asTemplate, templateName: asTemplate ? title : undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Operation failed');
+      setDrafts((prev) => [data.draft, ...prev]);
+      toast.success(asTemplate ? 'Saved as reusable template!' : 'Story duplicated!');
+      if (!asTemplate) loadDraftIntoEditor(data.draft);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed');
+    }
+  };
+
+  const handleRenderAllSlides = async (): Promise<boolean> => {
+    setRendering(true);
+    try {
+      const updatedSlides = [...slides];
+      for (let i = 0; i < updatedSlides.length; i++) {
+        const s = updatedSlides[i];
+        const req = getRenderRequirements(s);
+        setRenderProgress({ pct: 0, stage: `Slide ${i + 1}/${updatedSlides.length}: preparing (${req.outputFormat})…` });
+
+        const output = await clientStoryRenderer.renderSlide(s, {
+          onProgress: (pct, stage) =>
+            setRenderProgress({ pct, stage: `Slide ${i + 1}/${updatedSlides.length}: ${stage}` }),
+        });
+
+        if (!output.blob) throw new Error(`Slide ${i + 1} did not return media data.`);
+
+        const ext = output.mimeType.includes('mp4')
+          ? 'mp4'
+          : output.mimeType.includes('webm')
+            ? 'webm'
+            : 'jpg';
+        const file = new File([output.blob], `story-slide-${i + 1}-${Date.now()}.${ext}`, {
+          type: output.mimeType,
+        });
+        const uploaded = await handleUploadFile(file, 'rendered');
+
+        updatedSlides[i] = {
+          ...s,
+          renderedAssetId: uploaded.id,
+          renderedUrl: uploaded.url,
+          renderedMimeType: output.mimeType,
+          renderStatus: 'ready',
+          renderError: output.warning || null,
+        };
+
+        if (output.warning) {
+          toast.warning(`Slide ${i + 1}: ${output.warning}`);
+        }
+      }
+
+      setSlides(updatedSlides);
+      if (activeDraft) {
+        await fetch(`/api/stories/${activeDraft.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ title, selectedDestinations, slides: updatedSlides }),
+        });
+      }
+      toast.success('All slides rendered and ready to publish!');
+      return true;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Rendering failed');
+      return false;
+    } finally {
+      setRendering(false);
+      setRenderProgress(null);
+    }
+  };
+
+  const handleValidate = async () => {
+    const saved = await handleSaveDraft(true);
+    if (!saved) return;
+    setValidating(true);
+    try {
+      const res = await fetch(`/api/stories/${saved.id}/validate`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Validation failed');
+      setValidationResults(data.results || []);
+      toast.success('Validation complete');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Validation failed');
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  const handlePublish = async (destinationFilter?: StoryDestination[]) => {
+    const saved = await handleSaveDraft(true);
+    if (!saved) return;
+    setPublishing(true);
+    try {
+      const res = await fetch(`/api/stories/${saved.id}/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ destinationFilter }),
+      });
+      const data = await res.json();
+      const updatedRes = await fetch(`/api/stories/${saved.id}`, { credentials: 'include' });
+      if (updatedRes.ok) {
+        const uData = await updatedRes.json();
+        setActiveDraft(uData.draft);
+        setDrafts((prev) => prev.map((x) => (x.id === uData.draft.id ? uData.draft : x)));
+      }
+      if (data.status === 'published') {
+        toast.success('Story published successfully!');
+      } else if (data.status === 'partially_published') {
+        toast.warning('Published to one destination; check the other destination error details.');
+      } else {
+        toast.error(data.error || 'Story publishing failed. Check destination validation & errors.');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Publishing failed');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleSchedule = async () => {
+    if (!scheduleInput) {
+      toast.error('Pick a future date and time');
+      return;
+    }
+    const iso = new Date(scheduleInput).toISOString();
+    const saved = await handleSaveDraft(true);
+    if (!saved) return;
+    try {
+      const res = await fetch(`/api/stories/${saved.id}/schedule`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ scheduledAt: iso }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Could not schedule Story');
+      setActiveDraft(data.draft);
+      setShowScheduleModal(false);
+      toast.success('Story scheduled!');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Scheduling failed');
+    }
+  };
+
+  const updateActiveSlide = (patch: Partial<StorySlide>) => {
+    commitSlides((prev) =>
+      prev.map((s) => (s.id === activeSlide.id ? { ...s, ...patch } : s))
+    );
+  };
+
+  const addLayerToActive = (layer: StoryLayer) => {
+    commitSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? { ...s, layers: [...s.layers, layer], renderedUrl: null, renderStatus: 'idle' }
+          : s
+      )
+    );
+    setSelectedLayerId(layer.id);
+  };
+
+  const updateLayerOnActive = useCallback(
+    (id: string, patch: Partial<StoryLayer>) => {
+      commitSlides(
+        (prev) =>
+          prev.map((s) =>
+            s.id === activeSlide?.id
+              ? {
+                  ...s,
+                  layers: s.layers.map((l) => (l.id === id ? ({ ...l, ...patch } as StoryLayer) : l)),
+                  renderedUrl: null,
+                  renderStatus: 'idle',
+                }
+              : s
+          ),
+        false
+      );
+    },
+    [activeSlide?.id, commitSlides]
+  );
+
+  const deleteLayerOnActive = (id: string) => {
+    commitSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? { ...s, layers: s.layers.filter((l) => l.id !== id), renderedUrl: null, renderStatus: 'idle' }
+          : s
+      )
+    );
+    if (selectedLayerId === id) setSelectedLayerId(null);
+  };
+
+  const duplicateLayerOnActive = (id: string) => {
+    const target = activeSlide.layers.find((l) => l.id === id);
+    if (!target) return;
+    const copy: StoryLayer = {
+      ...target,
+      id: `${target.type}-${Date.now()}`,
+      x: target.x + 28,
+      y: target.y + 28,
+      zIndex: target.zIndex + 1,
+    };
+    addLayerToActive(copy);
+  };
+
+  const reorderLayerOnActive = (id: string, dir: 'up' | 'down' | 'front' | 'back') => {
+    commitSlides((prev) =>
+      prev.map((s) => {
+        if (s.id !== activeSlide.id) return s;
+        const maxZ = s.layers.reduce((m, l) => Math.max(m, l.zIndex), 1);
+        const minZ = s.layers.reduce((m, l) => Math.min(m, l.zIndex), 1);
+        return {
+          ...s,
+          layers: s.layers.map((l) => {
+            if (l.id !== id) return l;
+            if (dir === 'up') return { ...l, zIndex: l.zIndex + 1 };
+            if (dir === 'down') return { ...l, zIndex: Math.max(0, l.zIndex - 1) };
+            if (dir === 'front') return { ...l, zIndex: maxZ + 1 };
+            return { ...l, zIndex: Math.max(0, minZ - 1) };
+          }),
+        };
+      })
+    );
+  };
+
+  const applyAiVariation = (variation: AiDesignVariation, applyToAll = false) => {
+    commitSlides((prev) =>
+      prev.map((s) => {
+        if (!applyToAll && s.id !== activeSlide.id) return s;
+        return {
+          ...s,
+          backgroundColor: variation.backgroundColor,
+          backgroundTreatment: variation.backgroundTreatment || { mode: 'solid' },
+          mediaTransform: { ...s.mediaTransform, fit: variation.mediaFit },
+          layers: variation.layers.map((l, idx) => ({
+            ...l,
+            id: `${l.id}-${Date.now()}-${idx}`,
+          })),
+          renderedUrl: null,
+          renderStatus: 'idle',
+        };
+      })
+    );
+    toast.success(applyToAll ? `Applied "${variation.name}" to all slides` : `Applied "${variation.name}" — edit any layer freely!`);
+  };
+
+  const jobStatusesBySlideId = useMemo(() => {
+    const map: Record<string, StoryJobStatus[]> = {};
+    for (const j of activeDraft?.publishJobs || []) {
+      map[j.storySlideId] = [...(map[j.storySlideId] || []), j.status];
+    }
+    return map;
+  }, [activeDraft?.publishJobs]);
+
+  if (loading) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-[#C8613D]" />
+      </div>
+    );
+  }
+
+  const statusMeta = STATUS_BADGE_MAP[activeDraft?.status || 'draft'];
+
+  return (
+    <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 space-y-4">
+      {/* Top Studio Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5DFD5] bg-[#FFFDF9] px-4 py-3">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="w-9 h-9 rounded-xl bg-[#C8613D] text-white flex items-center justify-center shrink-0">
+            <Clapperboard className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={160}
+              className="text-base font-bold text-[#231C16] bg-transparent outline-none focus:underline truncate w-full max-w-sm"
+              aria-label="Story title"
+            />
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusMeta.cls}`}>
+                {statusMeta.label}
+              </span>
+              {saving && <span className="text-[10px] text-[#7A6B60]">Autosaving…</span>}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Draft switcher */}
+          <select
+            value={activeDraft?.id || ''}
+            onChange={(e) => {
+              const found = drafts.find((d) => d.id === e.target.value);
+              if (found) loadDraftIntoEditor(found);
+            }}
+            className="rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2 py-1.5 text-xs font-semibold text-[#3D2B1F] max-w-[160px]"
+            aria-label="Switch Story draft"
+          >
+            {drafts.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.isTemplate ? '★ ' : ''}
+                {d.title}
+              </option>
+            ))}
+          </select>
+
+          <button type="button" onClick={handleCreateNewDraft} className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F3EAD9] cursor-pointer">
+            <FilePlus2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">New</span>
+          </button>
+
+          <button type="button" onClick={handleUndo} disabled={historyPast.length === 0} title="Undo" className="p-1.5 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] text-[#3D2B1F] disabled:opacity-40 cursor-pointer">
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" onClick={handleRedo} disabled={historyFuture.length === 0} title="Redo" className="p-1.5 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] text-[#3D2B1F] disabled:opacity-40 cursor-pointer">
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+
+          <button type="button" onClick={() => handleDuplicateOrTemplate(true)} title="Save as template" className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F3EAD9] cursor-pointer">
+            <Copy className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Template</span>
+          </button>
+
+          <button type="button" onClick={() => handleSaveDraft(false)} disabled={saving} className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F3EAD9] cursor-pointer">
+            <Save className="w-3.5 h-3.5" />
+            <span>Save</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRenderAllSlides}
+            disabled={rendering}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#3D2B1F] hover:bg-black px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+          >
+            {rendering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            <span>{rendering ? 'Rendering…' : 'Render Slides'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowScheduleModal(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#C8613D] text-[#C8613D] hover:bg-[#FAF7F2] px-3 py-1.5 text-xs font-bold cursor-pointer"
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Schedule</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handlePublish()}
+            disabled={publishing || selectedDestinations.length === 0}
+            className="inline-flex items-center gap-1 rounded-lg bg-[#C8613D] hover:bg-[#B25332] px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+          >
+            {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+            <span>Publish</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Render Progress Banner */}
+      {renderProgress && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 space-y-1">
+          <div className="flex justify-between text-xs font-semibold text-amber-900">
+            <span>{renderProgress.stage}</span>
+            <span>{renderProgress.pct}%</span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-amber-200 overflow-hidden">
+            <div className="h-full bg-[#C8613D] transition-all" style={{ width: `${renderProgress.pct}%` }} />
+          </div>
+        </div>
+      )}
+
+      {/* Main 3-Pane Studio Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left: Destinations & Publish Job Results */}
+        <div className="lg:col-span-3 space-y-3 order-2 lg:order-1">
+          <StoryDestinationPanel
+            accounts={accounts}
+            selectedDestinations={selectedDestinations}
+            onChangeDestinations={setSelectedDestinations}
+            validationResults={validationResults}
+            validating={validating}
+            onValidate={handleValidate}
+            onPublishValidOnly={(dest) => handlePublish([dest])}
+            onOpenManualKit={() => setShowManualKit(true)}
+          />
+
+          {/* Per-destination / per-slide job outcome tracker */}
+          {activeDraft && activeDraft.publishJobs && activeDraft.publishJobs.length > 0 && (
+            <div className="rounded-2xl border border-[#E5DFD5] bg-[#FFFDF9] p-3.5 space-y-2">
+              <h4 className="text-xs font-bold text-[#231C16]">Publishing Status</h4>
+              {activeDraft.publishJobs.map((job) => (
+                <div key={job.id} className="rounded-lg border border-[#E8E0D4] bg-white p-2 text-[10px] space-y-0.5">
+                  <div className="flex items-center justify-between font-bold">
+                    <span>{job.destination === 'instagram_story' ? 'Instagram Story' : 'Facebook Story'}</span>
+                    <span
+                      className={
+                        job.status === 'published'
+                          ? 'text-emerald-700'
+                          : job.status === 'failed'
+                            ? 'text-red-700'
+                            : 'text-amber-700'
+                      }
+                    >
+                      {job.status}
+                    </span>
+                  </div>
+                  {job.errorMessage && <p className="text-red-700 leading-snug">{job.errorMessage}</p>}
+                  {job.status === 'published' && (
+                    <p className="text-emerald-700 inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> Published (attempts: {job.attemptCount})
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Center: 9:16 Interactive Canvas + Slide Strip */}
+        <div className="lg:col-span-5 flex flex-col items-center gap-4 order-1 lg:order-2">
+          {activeSlide && (
+            <StoryCanvas
+              slide={activeSlide}
+              allSlides={slides}
+              selectedLayerId={selectedLayerId}
+              onSelectLayer={setSelectedLayerId}
+              onUpdateLayer={updateLayerOnActive}
+              showSafeZones={showSafeZones}
+              safeZoneDestination={safeZoneDest}
+              onToggleSafeZones={() => setShowSafeZones((v) => !v)}
+              onChangeSafeZoneDest={setSafeZoneDest}
+            />
+          )}
+          <div className="w-full">
+            <StorySlideStrip
+              slides={slides}
+              activeSlideId={activeSlide?.id || ''}
+              jobStatusesBySlideId={jobStatusesBySlideId}
+              onSelectSlide={(id) => {
+                setActiveSlideId(id);
+                setSelectedLayerId(null);
+              }}
+              onAddSlide={() => {
+                const next = createEmptyStorySlide(slides.length);
+                commitSlides((prev) => [...prev, next]);
+                setActiveSlideId(next.id);
+              }}
+              onDuplicateSlide={(id) => {
+                const src = slides.find((s) => s.id === id);
+                if (!src) return;
+                const copy: StorySlide = {
+                  ...src,
+                  id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  orderIndex: slides.length,
+                  renderedUrl: null,
+                  renderStatus: 'idle',
+                };
+                commitSlides((prev) => [...prev, copy]);
+                setActiveSlideId(copy.id);
+              }}
+              onRemoveSlide={(id) => {
+                if (slides.length <= 1) return;
+                const remaining = slides.filter((s) => s.id !== id).map((s, i) => ({ ...s, orderIndex: i }));
+                commitSlides(() => remaining);
+                if (activeSlideId === id) setActiveSlideId(remaining[0].id);
+              }}
+              onReorderSlides={(fromIdx, toIdx) => {
+                commitSlides((prev) => {
+                  const arr = [...prev];
+                  const [moved] = arr.splice(fromIdx, 1);
+                  arr.splice(toIdx, 0, moved);
+                  return arr.map((s, i) => ({ ...s, orderIndex: i }));
+                });
+              }}
+              onApplyStyleToAll={() => {
+                if (!activeSlide) return;
+                commitSlides((prev) =>
+                  prev.map((s) => ({
+                    ...s,
+                    backgroundColor: activeSlide.backgroundColor,
+                    backgroundTreatment: activeSlide.backgroundTreatment,
+                  }))
+                );
+                toast.success('Copied background style to all slides');
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Right: Tabbed Inspector */}
+        <div className="lg:col-span-4 order-3">
+          {activeSlide && (
+            <StoryInspector
+              slide={activeSlide}
+              selectedLayerId={selectedLayerId}
+              mediaLibrary={mediaLibrary}
+              onLoadMediaLibrary={loadMediaLibrary}
+              onUpdateSlide={updateActiveSlide}
+              onAddLayer={addLayerToActive}
+              onUpdateLayer={updateLayerOnActive}
+              onDeleteLayer={deleteLayerOnActive}
+              onDuplicateLayer={duplicateLayerOnActive}
+              onReorderLayer={reorderLayerOnActive}
+              onSelectLayer={setSelectedLayerId}
+              onApplyAiVariation={applyAiVariation}
+              onUploadFile={handleUploadFile}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Schedule Modal */}
+      {showScheduleModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border border-[#E5DFD5] p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#231C16]">Schedule Story</h3>
+              <button type="button" onClick={() => setShowScheduleModal(false)} className="p-1 text-[#7A6B60] cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+            <label className="block text-xs font-semibold text-[#3D2B1F]">
+              Publish date &amp; time
+              <input
+                type="datetime-local"
+                value={scheduleInput}
+                onChange={(e) => setScheduleInput(e.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-[#DDD2C0] bg-white px-3 py-2 text-xs"
+              />
+            </label>
+            <p className="text-[11px] text-[#7A6B60]">
+              Uses Unool&apos;s QStash scheduler with destination re-validation and idempotent retries.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowScheduleModal(false)} className="rounded-lg border border-[#DDD2C0] px-3 py-1.5 text-xs font-semibold cursor-pointer">Cancel</button>
+              <button type="button" onClick={handleSchedule} className="rounded-lg bg-[#C8613D] text-white px-4 py-1.5 text-xs font-bold hover:bg-[#B25332] cursor-pointer">Confirm Schedule</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Publishing Kit Modal */}
+      {showManualKit && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E5DFD5] p-5 space-y-3 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[#231C16]">Manual Publishing Kit</h3>
+              <button type="button" onClick={() => setShowManualKit(false)} className="p-1 text-[#7A6B60] cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-xs text-[#6E5A48]">
+              Use this when adding native Instagram/Facebook interactive stickers (polls, quizzes, link stickers, music stickers, or AR effects) that Meta does not expose through the publishing API.
+            </p>
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {slides.map((s, idx) => (
+                <div key={s.id} className="flex items-center justify-between rounded-lg border border-[#E8E0D4] bg-white px-3 py-2 text-xs">
+                  <span>Slide {idx + 1} ({s.renderStatus === 'ready' ? 'Rendered' : 'Not rendered'})</span>
+                  {s.renderedUrl ? (
+                    <a
+                      href={s.renderedUrl}
+                      download={`unool-story-slide-${idx + 1}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-bold text-[#C8613D] hover:underline"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download
+                    </a>
+                  ) : (
+                    <span className="text-[10px] text-[#7A6B60]">Click Render Slides first</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

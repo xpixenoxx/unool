@@ -4,10 +4,12 @@ import { useState, useEffect, createContext, useContext, useCallback, ReactNode 
 
 interface FeatureFlags {
   automationEnabled: boolean;
+  storiesEnabled: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
   automationEnabled: true,
+  storiesEnabled: true,
 };
 
 let memCache: FeatureFlags | null = null;
@@ -30,8 +32,8 @@ export function FeatureFlagsProvider({ children }: { children: ReactNode }) {
   const [flags, setFlags] = useState<FeatureFlags>(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('unool_automation_enabled');
-      if (stored === 'false') return { automationEnabled: false };
-      if (stored === 'true') return { automationEnabled: true };
+      if (stored === 'false') return { ...DEFAULT_FLAGS, automationEnabled: false };
+      if (stored === 'true') return { ...DEFAULT_FLAGS, automationEnabled: true };
     }
     return memCache ?? DEFAULT_FLAGS;
   });
@@ -54,6 +56,7 @@ export function FeatureFlagsProvider({ children }: { children: ReactNode }) {
         const raw = await res.json();
         const parsed: FeatureFlags = {
           automationEnabled: raw['automation_enabled'] !== false,
+          storiesEnabled: raw['stories_enabled'] !== false,
         };
         memCache = parsed;
         memCacheTime = now;
@@ -74,7 +77,11 @@ export function FeatureFlagsProvider({ children }: { children: ReactNode }) {
 
     const handleUpdate = (e?: Event) => {
       if (e instanceof CustomEvent && e.detail && typeof e.detail.automation_enabled === 'boolean') {
-        const directFlag: FeatureFlags = { automationEnabled: e.detail.automation_enabled };
+        const directFlag: FeatureFlags = {
+          ...(memCache ?? DEFAULT_FLAGS),
+          automationEnabled: e.detail.automation_enabled,
+          ...(typeof e.detail.stories_enabled === 'boolean' ? { storiesEnabled: e.detail.stories_enabled } : {}),
+        };
         memCache = directFlag;
         memCacheTime = Date.now();
         setFlags(directFlag);
@@ -122,6 +129,7 @@ export async function fetchFeatureFlags(): Promise<FeatureFlags> {
       const raw = await res.json();
       const parsed: FeatureFlags = {
         automationEnabled: raw['automation_enabled'] !== false,
+        storiesEnabled: raw['stories_enabled'] !== false,
       };
       memCache = parsed;
       memCacheTime = now;

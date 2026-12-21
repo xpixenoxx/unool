@@ -26,6 +26,7 @@ export async function getFeatureFlagsServer(): Promise<Record<string, boolean>> 
   inFlightFlags = (async () => {
     const flags: Record<string, boolean> = {
       automation_enabled: true, // Default safe state
+      stories_enabled: true,
     };
 
     // 1. Try reading from admin_feature_flags table
