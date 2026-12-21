@@ -10,6 +10,7 @@ import BrandMaterialsSection from './BrandMaterialsSection';
 import CampaignsPanel from './CampaignsPanel';
 import LeadsVaultPanel from './LeadsVaultPanel';
 import './automation.css';
+import { StoryReactionsPanel } from './StoryReactionsPanel';
 import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
 
 // ─── Semantic Style Tokens (Light Premium Biscuit & Champagne) ───────────────
@@ -92,7 +93,7 @@ export default function AutomationClient({
         setPlatform(p);
       }
       const t = params.get('tab');
-      if (t && ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'dms'].includes(t)) {
+      if (t && ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'dms', 'stories'].includes(t)) {
         setActiveTab(t as any);
       }
     }
@@ -107,7 +108,7 @@ export default function AutomationClient({
     }
   };
 
-  type AutomationTabId = 'control' | 'campaigns' | 'leads' | 'materials' | 'simulator' | 'feed' | 'inbox' | 'dms';
+  type AutomationTabId = 'control' | 'campaigns' | 'leads' | 'materials' | 'simulator' | 'feed' | 'inbox' | 'dms' | 'stories';
   const handleTabChange = (tabId: AutomationTabId) => {
     setActiveTab(tabId);
     if (typeof window !== 'undefined') {
@@ -132,6 +133,7 @@ export default function AutomationClient({
   const [dms, setDms] = useState<DmLog[]>([]);
   const [dmStats, setDmStats] = useState<any>(null);
   const [dmsLoading, setDmsLoading] = useState(false);
+  const [storyEventCount, setStoryEventCount] = useState<number>(0);
   const [flagged, setFlagged] = useState<FlaggedComment[]>([]);
   const [statusFilter, setStatusFilter] = useState('pending');
   const [inboxLoading, setInboxLoading] = useState(false);
@@ -592,7 +594,7 @@ export default function AutomationClient({
               role="tablist"
               aria-label="SignalDM Workspace Sections"
               onKeyDown={(e) => {
-                const order: AutomationTabId[] = ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'dms'];
+                const order: AutomationTabId[] = ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'dms', 'stories'];
                 const idx = order.indexOf(activeTab);
                 if (e.key === 'ArrowRight') {
                   e.preventDefault();
@@ -618,6 +620,7 @@ export default function AutomationClient({
                 { id: 'feed' as const,      label: 'Dispatch Ledger',      icon: <SvgMessage />, badge: commentStats?.total },
                 { id: 'inbox' as const,     label: 'Triage Queue',        icon: <SvgStar />,    badge: pendingCount || undefined },
                 { id: 'dms' as const,       label: 'DM Concierge',        icon: <SvgMail />,    badge: dmStats?.total },
+                { id: 'stories' as const,   label: 'Story Reactions',     icon: <SvgSparkle />, badge: storyEventCount || undefined },
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -2029,6 +2032,22 @@ export default function AutomationClient({
                               <span style={{ fontWeight: 700, color: '#3D2B1F', fontSize: 12.5 }}>
                                 @{dm.sender_username || dm.sender_id}
                               </span>
+                              {dm.trigger_surface === 'story_reply' && (
+                                <span
+                                  style={{
+                                    marginLeft: 6,
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    background: '#FDF1EC',
+                                    color: '#C8613D',
+                                    border: '1px solid #F3C9B8',
+                                    padding: '1px 6px',
+                                    borderRadius: 6,
+                                  }}
+                                >
+                                  Story
+                                </span>
+                              )}
                             </td>
                             <td style={{ maxWidth: 220, color: '#5D4330', lineHeight: 1.5 }}>
                               {dm.message_text}
@@ -2072,6 +2091,17 @@ export default function AutomationClient({
                 </div>
               )}
             </div>
+          )}
+
+          {/* ════ TAB 6: STORY REACTIONS & REPLIES ════ */}
+          {activeTab === 'stories' && (
+            <StoryReactionsPanel
+              workspaceId={workspaceId}
+              onToast={showToast}
+              onSyncWebhooks={syncWebhook}
+              syncingWebhook={syncingWebhook}
+              onStatsLoaded={setStoryEventCount}
+            />
           )}
 
         </div>

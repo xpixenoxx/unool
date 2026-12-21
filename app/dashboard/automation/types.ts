@@ -75,6 +75,9 @@ export interface DmLog {
   auto_replied: boolean;
   escalated: boolean;
   lead_score: number;
+  trigger_surface?: string | null;
+  reasoning?: string | null;
+  delivery_status?: string | null;
   created_at: string;
 }
 

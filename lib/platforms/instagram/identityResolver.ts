@@ -22,6 +22,8 @@ export interface ResolveInstagramConnectionOptions {
   mediaId?: string;
   commentId?: string;
   senderId?: string;
+  storyMediaId?: string;
+  recipientId?: string;
 }
 
 // In-memory negative cache to prevent introspection storms on unknown IDs (TTL: 5 minutes)
@@ -107,14 +109,15 @@ export async function resolveInstagramConnection(
     logger.debug('Metadata filter query not supported or failed', { error: err });
   }
 
-  // 4. Context-assisted resolution: Check if mediaId belongs to a known post published by UNOOL
+  // 4. Context-assisted resolution: Check if mediaId/storyMediaId belongs to a known post or Story published by UNOOL
   // NOTE: Historical comment logs are INTENTIONALLY NOT queried here, to prevent inheriting past misrouted events.
-  if (options.mediaId) {
+  const candidateMediaId = options.mediaId || options.storyMediaId;
+  if (candidateMediaId) {
     try {
       const { data: postData } = await supabaseAdmin
         .from('platform_posts')
         .select('platform_connection_id')
-        .eq('platform_post_id', options.mediaId);
+        .eq('platform_post_id', candidateMediaId);
 
       // Only proceed if exactly one post record matches to prevent ambiguous cross-workspace collisions
       if (postData && postData.length === 1 && postData[0].platform_connection_id) {
@@ -129,7 +132,7 @@ export async function resolveInstagramConnection(
         if (conn) {
           logger.info('Resolved Instagram connection via platform_posts context', {
             igUserId,
-            mediaId: options.mediaId,
+            mediaId: candidateMediaId,
             connectionId: conn.id,
             username: conn.username,
           });
@@ -140,6 +143,62 @@ export async function resolveInstagramConnection(
       }
     } catch (ctxErr) {
       logger.debug('Context-assisted lookup encountered error', { error: ctxErr });
+    }
+  }
+
+  // 4b. Story context-assisted resolution via story_publish_jobs.platform_media_id
+  if (options.storyMediaId || options.mediaId) {
+    const storyLookupId = options.storyMediaId || options.mediaId;
+    try {
+      const { data: storyJobs } = await supabaseAdmin
+        .from('story_publish_jobs')
+        .select('platform_connection_id')
+        .eq('destination', 'instagram_story')
+        .eq('platform_media_id', storyLookupId);
+
+      const uniqueConnIds = Array.from(
+        new Set(
+          (storyJobs || [])
+            .map((j: any) => j.platform_connection_id)
+            .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+        )
+      );
+      if (uniqueConnIds.length === 1) {
+        const { data: conn } = await supabaseAdmin
+          .from('platform_connections')
+          .select('*')
+          .eq('id', uniqueConnIds[0])
+          .eq('platform', 'instagram')
+          .eq('status', 'connected')
+          .maybeSingle();
+        if (conn) {
+          logger.info('Resolved Instagram connection via story_publish_jobs context', {
+            igUserId,
+            storyMediaId: storyLookupId,
+            connectionId: conn.id,
+            username: conn.username,
+          });
+          await linkInstagramBusinessAccount(conn.id, igUserId);
+          return conn;
+        }
+      }
+    } catch (storyCtxErr) {
+      logger.debug('Story context-assisted lookup encountered error', { error: storyCtxErr });
+    }
+  }
+
+  // 4c. Recipient ID fallback when messaging.recipient.id differs from webhook entry.id
+  if (options.recipientId && options.recipientId !== igUserId) {
+    const { data: recipientMatch } = await supabaseAdmin
+      .from('platform_connections')
+      .select('*')
+      .eq('platform', 'instagram')
+      .eq('platform_user_id', options.recipientId)
+      .eq('status', 'connected')
+      .limit(1);
+    if (recipientMatch && recipientMatch.length > 0) {
+      await linkInstagramBusinessAccount(recipientMatch[0].id, igUserId);
+      return recipientMatch[0];
     }
   }
 

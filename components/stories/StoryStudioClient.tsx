@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
+  BarChart3,
   Calendar,
   CheckCircle2,
   Clapperboard,
@@ -9,6 +11,7 @@ import {
   Download,
   FilePlus2,
   Loader2,
+  Pencil,
   Redo2,
   Save,
   Send,
@@ -43,6 +46,7 @@ import { StoryInspector } from './StoryInspector';
 
 interface StoryStudioClientProps {
   workspaceId: string;
+  initialStoryId?: string;
 }
 
 const STATUS_BADGE_MAP: Record<StoryDraftStatus, { label: string; cls: string }> = {
@@ -59,7 +63,7 @@ const STATUS_BADGE_MAP: Record<StoryDraftStatus, { label: string; cls: string }>
 
 const AUTOSAVE_RECOVERY_KEY = 'unool_story_recovery_v1';
 
-export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
+export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioClientProps) {
   const [drafts, setDrafts] = useState<StoryDraftRecord[]>([]);
   const [activeDraft, setActiveDraft] = useState<StoryDraftRecord | null>(null);
   const [slides, setSlides] = useState<StorySlide[]>([createEmptyStorySlide(0)]);
@@ -95,6 +99,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
   const [historyPast, setHistoryPast] = useState<StorySlide[][]>([]);
   const [historyFuture, setHistoryFuture] = useState<StorySlide[][]>([]);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeSlide = useMemo(
     () => slides.find((s) => s.id === activeSlideId) || slides[0],
@@ -159,7 +164,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
 
   const loadDraftIntoEditor = useCallback((d: StoryDraftRecord) => {
     setActiveDraft(d);
-    setTitle(d.title);
+    setTitle(d.title || 'Untitled Story');
     setSelectedDestinations(d.selectedDestinations || []);
     setEngagementConfig(d.engagementConfig || createDefaultStoryEngagementConfig());
     const nextSlides = d.slides && d.slides.length > 0 ? d.slides : [createEmptyStorySlide(0)];
@@ -169,6 +174,9 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
     setHistoryPast([]);
     setHistoryFuture([]);
     setValidationResults([]);
+    if (typeof window !== 'undefined' && d.id) {
+      window.history.replaceState(null, '', `/dashboard/stories?storyId=${encodeURIComponent(d.id)}`);
+    }
   }, []);
 
   const loadInitialData = useCallback(async () => {
@@ -185,9 +193,37 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
       if (draftsRes.ok) {
         const dData = await draftsRes.json();
         const list: StoryDraftRecord[] = Array.isArray(dData.drafts) ? dData.drafts : [];
-        setDrafts(list);
-        if (list.length > 0) {
-          loadDraftIntoEditor(list[0]);
+        let targetDraft: StoryDraftRecord | undefined;
+
+        if (initialStoryId) {
+          targetDraft = list.find((d) => d.id === initialStoryId);
+          if (!targetDraft) {
+            try {
+              const singleRes = await fetch(`/api/stories/${encodeURIComponent(initialStoryId)}`, {
+                credentials: 'include',
+              });
+              if (singleRes.ok) {
+                const singleData = await singleRes.json();
+                if (singleData?.draft) {
+                  targetDraft = singleData.draft as StoryDraftRecord;
+                }
+              }
+            } catch {
+              // Fall back cleanly to first draft
+            }
+          }
+        }
+
+        const mergedList =
+          targetDraft && !list.some((d) => d.id === targetDraft!.id)
+            ? [targetDraft, ...list]
+            : list;
+        setDrafts(mergedList);
+
+        if (targetDraft) {
+          loadDraftIntoEditor(targetDraft);
+        } else if (mergedList.length > 0) {
+          loadDraftIntoEditor(mergedList[0]);
         } else {
           const fresh = createEmptyStorySlide(0);
           setSlides([fresh]);
@@ -199,7 +235,7 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
     } finally {
       setLoading(false);
     }
-  }, [loadDraftIntoEditor]);
+  }, [loadDraftIntoEditor, initialStoryId]);
 
   useEffect(() => {
     loadInitialData();
@@ -218,7 +254,8 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
   }, []);
 
   const handleSaveDraft = useCallback(
-    async (silent = false): Promise<StoryDraftRecord | null> => {
+    async (silent = false, overrideTitle?: string): Promise<StoryDraftRecord | null> => {
+      const normalizedTitle = (overrideTitle ?? title).trim() || 'Untitled Story';
       setSaving(true);
       try {
         if (!activeDraft) {
@@ -226,7 +263,12 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ title, selectedDestinations, engagementConfig, slides }),
+            body: JSON.stringify({
+              title: normalizedTitle,
+              selectedDestinations,
+              engagementConfig,
+              slides,
+            }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data?.error || 'Could not create draft');
@@ -234,6 +276,13 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
           setSlides(data.draft.slides);
           if (data.draft.slides[0]) setActiveSlideId(data.draft.slides[0].id);
           setDrafts((prev) => [data.draft, ...prev.filter((x) => x.id !== data.draft.id)]);
+          if (typeof window !== 'undefined' && data.draft.id) {
+            window.history.replaceState(
+              null,
+              '',
+              `/dashboard/stories?storyId=${encodeURIComponent(data.draft.id)}`
+            );
+          }
           if (!silent) toast.success('Draft saved');
           return data.draft;
         } else {
@@ -241,7 +290,12 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ title, selectedDestinations, engagementConfig, slides }),
+            body: JSON.stringify({
+              title: normalizedTitle,
+              selectedDestinations,
+              engagementConfig,
+              slides,
+            }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data?.error || 'Could not save draft');
@@ -332,7 +386,11 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
       if (!res.ok) throw new Error(data?.error || 'Failed to create draft');
       setDrafts((prev) => [data.draft, ...prev]);
       loadDraftIntoEditor(data.draft);
-      toast.success('New Story draft created');
+      toast.success('New Story draft created — enter a title!');
+      setTimeout(() => {
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+      }, 50);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to create draft');
     }
@@ -418,7 +476,12 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ title, selectedDestinations, engagementConfig, slides: updatedSlides }),
+          body: JSON.stringify({
+            title: title.trim() || 'Untitled Story',
+            selectedDestinations,
+            engagementConfig,
+            slides: updatedSlides,
+          }),
         });
         if (!patchRes.ok) {
           const patchData = await patchRes.json().catch(() => ({}));
@@ -707,18 +770,67 @@ export function StoryStudioClient({ workspaceId }: StoryStudioClientProps) {
           <div className="w-9 h-9 rounded-xl bg-[#C8613D] text-white flex items-center justify-center shrink-0">
             <Clapperboard className="w-4 h-4" />
           </div>
-          <div className="min-w-0 flex-1">
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={160}
-              className="text-base font-bold text-[#231C16] bg-transparent outline-none focus:underline truncate w-full max-w-sm"
-              aria-label="Story title"
-            />
-            <div className="flex items-center gap-2 mt-0.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5DFD5] bg-[#FAF7F2]/80 hover:border-[#C8613D]/60 focus-within:border-[#C8613D] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#C8613D]/15 px-2.5 py-1 transition-colors w-full max-w-sm">
+              <input
+                ref={titleInputRef}
+                value={title}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setTitle(next);
+                  if (activeDraft) {
+                    setDrafts((prev) =>
+                      prev.map((d) =>
+                        d.id === activeDraft.id
+                          ? { ...d, title: next.trim() || 'Untitled Story' }
+                          : d
+                      )
+                    );
+                  }
+                }}
+                onBlur={() => {
+                  const trimmed = title.trim() || 'Untitled Story';
+                  if (trimmed !== title) setTitle(trimmed);
+                  if (activeDraft && trimmed !== activeDraft.title) {
+                    void handleSaveDraft(true, trimmed);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
+                maxLength={160}
+                placeholder="Add a story title..."
+                data-testid="story-title-input"
+                className="text-sm sm:text-base font-bold text-[#231C16] placeholder:text-[#9A8C7E] placeholder:font-medium bg-transparent outline-none truncate flex-1 min-w-0"
+                aria-label="Story title"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  titleInputRef.current?.focus();
+                  titleInputRef.current?.select();
+                }}
+                title="Edit story title"
+                aria-label="Edit story title"
+                className="p-0.5 rounded text-[#7A6B60] hover:text-[#C8613D] cursor-pointer shrink-0"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusMeta.cls}`}>
                 {statusMeta.label}
               </span>
+              <Link
+                href="/dashboard/signal?view=stories"
+                data-testid="story-history-signal-link"
+                className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#C8613D] hover:underline"
+              >
+                <BarChart3 className="w-3 h-3" />
+                <span>History in Signal</span>
+              </Link>
               {saving && <span className="text-[10px] text-[#7A6B60]">Autosaving…</span>}
             </div>
           </div>

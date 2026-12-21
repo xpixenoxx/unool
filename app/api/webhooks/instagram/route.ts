@@ -1074,18 +1074,29 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   if (reaction) {
     const reactionAction = String(reaction.action || '').toLowerCase();
     const reactionSenderId = typeof sender?.id === 'string' ? sender.id : '';
+    const reactionNameMap: Record<string, string> = {
+      love: '❤️',
+      like: '👍',
+      laugh: '😂',
+      haha: '😂',
+      smile: '😊',
+      wow: '😮',
+      sad: '😢',
+      angry: '😡',
+      other: '❤️',
+    };
+    const reactionName = String(reaction.reaction || '').toLowerCase();
     const reactionEmoji =
       typeof reaction.emoji === 'string' && reaction.emoji.trim()
         ? reaction.emoji.trim()
-        : reaction.reaction === 'love'
-          ? '❤️'
-          : '';
+        : reactionNameMap[reactionName] || '';
     const reactionMid = typeof reaction.mid === 'string' ? reaction.mid : undefined;
 
     if (reactionAction !== 'react' || !reactionSenderId || reactionSenderId === igUserId || !reactionEmoji) {
       logger.debug('Ignoring non-actionable Instagram reaction event', {
         igUserId,
         reactionAction,
+        reactionName,
         hasEmoji: Boolean(reactionEmoji),
       });
       return;
@@ -1202,15 +1213,26 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const attachmentType = typeof firstAttachment?.type === 'string' ? firstAttachment.type : undefined;
   const attachmentUrl = typeof firstAttachment?.payload?.url === 'string' ? firstAttachment.payload.url : undefined;
   const replyToStory = (message as any)?.reply_to?.story as Record<string, unknown> | undefined;
+  const attachmentStoryId =
+    typeof firstAttachment?.payload?.story_id === 'string'
+      ? firstAttachment.payload.story_id
+      : undefined;
   const storyId =
     syntheticStoryReaction?.storyId ||
-    (typeof replyToStory?.id === 'string' ? replyToStory.id : undefined);
+    (typeof replyToStory?.id === 'string' ? replyToStory.id : undefined) ||
+    attachmentStoryId;
   const storyUrl = typeof replyToStory?.url === 'string' ? replyToStory.url : undefined;
   const adId = typeof referral?.ad_id === 'string' ? referral.ad_id : undefined;
 
   let triggerSurface: CampaignTriggerSurface = 'dm_keyword';
-  if (syntheticStoryReaction || replyToStory) triggerSurface = 'story_reply';
-  else if (adId) triggerSurface = 'ad_referral';
+  if (
+    syntheticStoryReaction ||
+    replyToStory ||
+    attachmentType === 'story_reaction' ||
+    Boolean(attachmentStoryId)
+  ) {
+    triggerSurface = 'story_reply';
+  } else if (adId) triggerSurface = 'ad_referral';
   else if (attachmentType === 'story_mention') triggerSurface = 'story_mention';
   else if (attachmentType === 'ig_reel' || attachmentType === 'share') triggerSurface = 'reel_share';
 
@@ -1222,8 +1244,16 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     (postback?.title as string | undefined) ||
     '';
 
-  if (!resolvedText && replyToStory && (attachmentType === 'like_heart' || attachmentType === 'story_reaction' || attachmentType === 'fallback')) {
-    resolvedText = '❤️';
+  if (!resolvedText && triggerSurface === 'story_reply') {
+    const attachmentTitle =
+      (typeof firstAttachment?.payload?.title === 'string' && firstAttachment.payload.title.trim()) ||
+      (typeof firstAttachment?.title === 'string' && firstAttachment.title.trim()) ||
+      '';
+    if (attachmentTitle) {
+      resolvedText = attachmentTitle;
+    } else {
+      resolvedText = '❤️';
+    }
   } else if (!resolvedText && attachmentType === 'story_mention') {
     resolvedText = '[Story Mention]';
   } else if (!resolvedText && (attachmentType === 'ig_reel' || attachmentType === 'share')) {
@@ -1279,6 +1309,9 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   // Find the platform connection with multi-tenant isolation
   const connection = await resolveInstagramConnection(igUserId, {
     senderId: dmEvent.senderId,
+    mediaId: dmEvent.storyId,
+    storyMediaId: dmEvent.storyId,
+    recipientId: typeof recipient?.id === 'string' ? recipient.id : undefined,
   });
 
   if (!connection) {
@@ -1426,11 +1459,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     }
   }
 
-  const allowStoryReactionWithoutDmAutoReply =
-    triggerSurface === 'story_reply' && isStoryEmojiReaction && (await isAutomationEnabledServer());
+  const allowStoryEngagementWithoutDmAutoReply =
+    triggerSurface === 'story_reply' &&
+    (await isAutomationEnabledServer()) &&
+    (isStoryEmojiReaction || Boolean(groqApiKey));
 
   if (
-    !allowStoryReactionWithoutDmAutoReply &&
+    !allowStoryEngagementWithoutDmAutoReply &&
     (!automationConfig.enabled || !automationConfig.dmAutoReplyEnabled || !groqApiKey)
   ) {
     // Record the DM for human review without attempting to auto-reply.
@@ -1439,6 +1474,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       enabled: automationConfig.enabled,
       dmAutoReplyEnabled: automationConfig.dmAutoReplyEnabled,
       hasGroqKey: !!groqApiKey,
+      triggerSurface,
     });
 
     await logDmEvent(connection.workspace_id, dmEvent, {
@@ -1453,7 +1489,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         : !automationConfig.enabled
           ? 'Automation disabled in settings'
           : 'DM auto-reply disabled — recorded for human review',
-    });
+    }, triggerSurface);
 
     // Insert into flagged DMs for human inbox review when auto-reply is off
     if (automationConfig.enabled && !automationConfig.dmAutoReplyEnabled) {
@@ -1825,7 +1861,10 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   // ── Phase 4: Durable Outbound Queue Dispatch via QStash (with optional Burst Debounce) ──
   if (queueService.isAvailable()) {
     try {
-      const debounceSec = Math.max(0, Math.min(15, automationConfig.dmDebounceSeconds || 0));
+      const debounceSec =
+        triggerSurface === 'story_reply'
+          ? 0
+          : Math.max(0, Math.min(15, automationConfig.dmDebounceSeconds || 0));
       let isDebounced = false;
       if (debounceSec > 0) {
         const buf = await appendDmToBurstBuffer(
@@ -1849,7 +1888,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         max_retries: 3,
       }, { onConflict: 'workspace_id,job_type,target_id', ignoreDuplicates: true });
 
-      // Persist DM in logs before dispatch
+      // Persist DM in logs before dispatch (preserving trigger_surface for Story feed visibility)
       await supabaseAdmin.from('instagram_dm_logs').upsert({
         workspace_id: connection.workspace_id,
         message_id: dmEvent.messageId,
@@ -1862,7 +1901,12 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         auto_replied: false,
         delivery_status: 'queued',
         escalated: false,
-        reasoning: isDebounced ? `Buffered for ${debounceSec}s burst coalescing` : 'Enqueued for durable background dispatch',
+        trigger_surface: triggerSurface,
+        reasoning: isDebounced
+          ? `Buffered for ${debounceSec}s burst coalescing`
+          : triggerSurface === 'story_reply'
+            ? 'Story interaction enqueued for durable background dispatch'
+            : 'Enqueued for durable background dispatch',
       }, { onConflict: 'message_id', ignoreDuplicates: true });
 
       const msgId = await queueService.enqueueInstagramOutboundTask({
@@ -1972,7 +2016,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     const storyRes = await processStoryReplyInbound({
       supabaseClient: supabaseAdmin,
       workspaceId: connection.workspace_id,
-      igUserId,
+      igUserId: connection.platform_user_id || igUserId,
       accessToken,
       automation,
       dmEvent,
@@ -2429,7 +2473,8 @@ async function logCommentEvent(
 async function logDmEvent(
   workspaceId: string,
   dm: DmEvent,
-  classification: { classification: string; confidence: number; suggestedReply: string; leadScore: number; shouldAutoReply: boolean; shouldEscalate: boolean; reasoning: string }
+  classification: { classification: string; confidence: number; suggestedReply: string; leadScore: number; shouldAutoReply: boolean; shouldEscalate: boolean; reasoning: string },
+  triggerSurface?: string
 ): Promise<void> {
   try {
     // Use upsert with ignoreDuplicates to prevent duplicate rows from webhook re-delivery.
@@ -2449,6 +2494,7 @@ async function logDmEvent(
         escalated: classification.shouldEscalate,
         lead_score: classification.leadScore,
         reasoning: classification.reasoning,
+        ...(triggerSurface ? { trigger_surface: triggerSurface } : {}),
       },
       { onConflict: 'message_id', ignoreDuplicates: true }
     );

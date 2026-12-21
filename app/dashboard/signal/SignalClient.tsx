@@ -14,6 +14,7 @@ import {
   Bot,
   Calendar,
   Check,
+  Clapperboard,
   Clock,
   Download,
   ExternalLink,
@@ -64,11 +65,16 @@ import { PostInspectorDrawer } from '@/components/analytics/PostInspectorDrawer'
 import { ExploreInsightsPanel } from '@/components/analytics/ExploreInsightsPanel';
 import { FollowerGrowthChart } from '@/components/analytics/FollowerGrowthChart';
 import { AudienceDemographicsPanel } from '@/components/analytics/AudienceDemographicsPanel';
+import {
+  SignalStoriesPanel,
+  type SignalStoriesFilterState,
+} from '@/components/analytics/SignalStoriesPanel';
+import type { SignalStoriesPayload } from '@/lib/stories/storyAnalytics';
 
 import { getDraftOrigin, getDraftRedirect, type SignalPost } from './types';
 export { getDraftOrigin, getDraftRedirect, type SignalPost };
 
-type SignalView = 'overview' | 'explore' | 'audience' | 'content' | 'timing' | 'channels';
+type SignalView = 'overview' | 'explore' | 'audience' | 'content' | 'stories' | 'timing' | 'channels';
 
 const COMMON_TIMEZONES = [
   'UTC',
@@ -168,7 +174,7 @@ export function SignalClient() {
   // Persistent filter & view state initialized from URL searchParams
   const [view, setView] = useState<SignalView>(() => {
     const v = urlParams?.get('view');
-    if (v === 'explore' || v === 'audience' || v === 'content' || v === 'timing' || v === 'channels') return v;
+    if (v === 'explore' || v === 'audience' || v === 'content' || v === 'stories' || v === 'timing' || v === 'channels') return v;
     // Map legacy ?tab=analytics|dna|feed gracefully
     const legacy = urlParams?.get('tab');
     if (legacy === 'analytics') return 'overview';
@@ -213,6 +219,16 @@ export function SignalClient() {
   } | null>(null);
   const [inspectorPost, setInspectorPost] = useState<EnrichedSignalPost | null>(null);
   const [sharePost, setSharePost] = useState<EnrichedSignalPost | null>(null);
+  const [storiesData, setStoriesData] = useState<SignalStoriesPayload | null>(null);
+  const [storiesLoading, setStoriesLoading] = useState<boolean>(false);
+  const [storiesError, setStoriesError] = useState<string | null>(null);
+  const [isSyncingStories, setIsSyncingStories] = useState<boolean>(false);
+  const [storyFilters, setStoryFilters] = useState<SignalStoriesFilterState>({
+    status: 'all',
+    destination: 'all',
+    sort: 'newest',
+    search: '',
+  });
   const [profileSubdomain, setProfileSubdomain] = useState<string | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
 
@@ -416,6 +432,54 @@ export function SignalClient() {
   useEffect(() => {
     fetchAnalytics();
   }, [fetchAnalytics]);
+
+  const fetchStories = useCallback(
+    async (options: { sync?: boolean } = {}) => {
+      const { sync = false } = options;
+      if (sync) {
+        setIsSyncingStories(true);
+      } else {
+        setStoriesLoading(true);
+      }
+      setStoriesError(null);
+      try {
+        const sp = new URLSearchParams();
+        sp.set('range', range);
+        if (storyFilters.status !== 'all') sp.set('status', storyFilters.status);
+        if (storyFilters.destination !== 'all') sp.set('destination', storyFilters.destination);
+        if (storyFilters.sort !== 'newest') sp.set('sort', storyFilters.sort);
+        if (storyFilters.search.trim()) sp.set('search', storyFilters.search.trim());
+        if (activeWorkspaceId) sp.set('workspaceId', activeWorkspaceId);
+        if (sync) sp.set('sync', 'true');
+
+        const res = await fetch(`/api/signal/stories?${sp.toString()}`, {
+          credentials: 'include',
+          ...(sync ? { cache: 'no-store' as const } : {}),
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          setStoriesError(errBody.error || `Request failed (${res.status})`);
+          return;
+        }
+        const payload = await res.json().catch(() => null);
+        if (payload && Array.isArray(payload.stories) && payload.operational) {
+          setStoriesData(payload as SignalStoriesPayload);
+          if (sync) toast.success('Story metrics synced!');
+        }
+      } catch (err) {
+        // Degrade gracefully without impacting main analytics view or mocked tests
+        setStoriesError(err instanceof Error ? err.message : 'Network error');
+      } finally {
+        setStoriesLoading(false);
+        setIsSyncingStories(false);
+      }
+    },
+    [range, storyFilters, activeWorkspaceId]
+  );
+
+  useEffect(() => {
+    void fetchStories();
+  }, [fetchStories]);
 
   // Listen to Studio / SignalStrip broadcast events + gently poll while publishing is active.
   // When idle (no posts publishing), poll every 5 minutes instead of every 30s and pause
@@ -671,7 +735,10 @@ export function SignalClient() {
 
           <button
             type="button"
-            onClick={() => fetchAnalytics({ sync: true })}
+            onClick={() => {
+              fetchAnalytics({ sync: true });
+              void fetchStories({ sync: true });
+            }}
             disabled={isSyncing}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E8E0D4] text-xs font-semibold text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
           >
@@ -798,6 +865,15 @@ export function SignalClient() {
                 label: `Content (${analytics?.operational.totalPosts ?? 0})`,
                 icon: Layers,
                 badge: null,
+              },
+              {
+                id: 'stories',
+                label: `Stories (${storiesData?.operational.total ?? 0})`,
+                icon: Clapperboard,
+                badge:
+                  storiesData?.operational.draft && storiesData.operational.draft > 0
+                    ? `${storiesData.operational.draft} draft`
+                    : null,
               },
               { id: 'timing', label: 'Timing', icon: Clock, badge: null },
               { id: 'channels', label: 'Channels & Funnel', icon: BarChart3, badge: null },
@@ -994,7 +1070,7 @@ export function SignalClient() {
       </section>
 
       {/* ── Brand-New Onboarding Empty State ─────────────────────────────────── */}
-      {isBrandNewWorkspace && analytics && (
+      {isBrandNewWorkspace && analytics && view !== 'stories' && (storiesData?.operational.total ?? 0) === 0 && (
         <section className="bg-white border border-[#E8E0D4] rounded-2xl p-6 sm:p-8 text-center space-y-4">
           <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-[#E8E0D4] flex items-center justify-center mx-auto">
             <Radio className="w-6 h-6 text-[#C8613D]" />
@@ -1789,6 +1865,22 @@ export function SignalClient() {
             )}
           </div>
         </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* VIEW 5: STORIES HISTORY, RESUMABLE DRAFTS & ANALYTICS                  */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {view === 'stories' && (
+        <SignalStoriesPanel
+          data={storiesData}
+          loading={storiesLoading}
+          error={storiesError}
+          isSyncing={isSyncingStories}
+          filters={storyFilters}
+          onSync={() => void fetchStories({ sync: true })}
+          onRefresh={() => void fetchStories()}
+          onFilterChange={setStoryFilters}
+        />
       )}
 
       {/* ═══════════════════════════════════════════════════════════════════════ */}

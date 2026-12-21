@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { config } from '@/lib/config/schema';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { decryptToken } from '@/lib/crypto/encryption';
@@ -26,65 +26,106 @@ export async function POST(request: NextRequest) {
     const hasAccess = await verifyWorkspaceAccess(user.id, workspaceId);
     if (!hasAccess) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    // Fetch active Instagram connection
+    // Fetch ALL active Instagram connections for this workspace (multi-account safe)
     const { data: connections } = await supabaseAdmin
       .from('platform_connections')
       .select('*')
       .eq('workspace_id', workspaceId)
       .eq('platform', 'instagram')
-      .eq('status', 'connected')
-      .limit(1);
+      .eq('status', 'connected');
 
     if (!connections || connections.length === 0) {
       return NextResponse.json({ error: 'No active Instagram connection found for this workspace' }, { status: 400 });
     }
 
-    const connection = connections[0];
-    let accessToken: string;
-    try {
-      accessToken = await decryptToken(connection.access_token_encrypted);
-    } catch {
-      return NextResponse.json({ error: 'Failed to decrypt access token' }, { status: 500 });
-    }
+    const accounts: Array<{
+      connectionId: string;
+      username: string | null;
+      platformUserId: string;
+      subscribed: boolean;
+      subscribedFields: string[];
+      hasMessages: boolean;
+      hasReactions: boolean;
+      error?: string;
+    }> = [];
 
-    // 1. Subscribe account to webhooks
-    const subscribed = await InstagramCommentAutomation.subscribeAccountToWebhook(
-      accessToken,
-      connection.platform_user_id
-    );
+    for (const connection of connections) {
+      let accessToken: string;
+      try {
+        accessToken = await decryptToken(connection.access_token_encrypted);
+      } catch {
+        accounts.push({
+          connectionId: connection.id,
+          username: connection.username || null,
+          platformUserId: connection.platform_user_id,
+          subscribed: false,
+          subscribedFields: [],
+          hasMessages: false,
+          hasReactions: false,
+          error: 'Failed to decrypt access token',
+        });
+        continue;
+      }
 
-    // 2. Query subscribed_apps from Meta to verify current status
-    let subscribedFields: string[] = [];
-    try {
-      let verifyRes = await fetch(
-        `https://graph.instagram.com/${API_VERSIONS.instagram}/me/subscribed_apps?access_token=${accessToken}`
+      // 1. Subscribe account to webhooks
+      const subscribed = await InstagramCommentAutomation.subscribeAccountToWebhook(
+        accessToken,
+        connection.platform_user_id
       );
-      if (!verifyRes.ok) {
-        verifyRes = await fetch(
-          `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/subscribed_apps?access_token=${accessToken}`
+
+      // 2. Query subscribed_apps from Meta to verify current status
+      let subscribedFields: string[] = [];
+      try {
+        let verifyRes = await fetch(
+          `https://graph.instagram.com/${API_VERSIONS.instagram}/me/subscribed_apps?access_token=${accessToken}`
         );
+        if (!verifyRes.ok) {
+          verifyRes = await fetch(
+            `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/subscribed_apps?access_token=${accessToken}`
+          );
+        }
+        if (verifyRes.ok) {
+          const verifyData = await verifyRes.json();
+          subscribedFields = verifyData.data?.[0]?.subscribed_fields || [];
+        }
+      } catch (e) {
+        logger.warn('Failed to query subscribed_apps after subscribe', {
+          connectionId: connection.id,
+          error: e,
+        });
       }
-      if (verifyRes.ok) {
-        const verifyData = await verifyRes.json();
-        subscribedFields = verifyData.data?.[0]?.subscribed_fields || [];
-      }
-    } catch (e) {
-      logger.warn('Failed to query subscribed_apps after subscribe', { error: e });
+
+      const normalizedFields = Array.isArray(subscribedFields) ? subscribedFields : [];
+      accounts.push({
+        connectionId: connection.id,
+        username: connection.username || null,
+        platformUserId: connection.platform_user_id,
+        subscribed,
+        subscribedFields: normalizedFields,
+        hasMessages: normalizedFields.includes('messages'),
+        hasReactions: normalizedFields.includes('messaging_reactions'),
+      });
     }
 
-    logger.info('Instagram webhook subscription synced', {
+    const primary = accounts[0];
+    const anySubscribed = accounts.some((a) => a.subscribed);
+
+    logger.info('Instagram webhook subscriptions synced for workspace', {
       workspaceId,
-      platformUserId: connection.platform_user_id,
-      subscribed,
-      subscribedFields,
+      accountCount: accounts.length,
+      subscribedCount: accounts.filter((a) => a.subscribed).length,
     });
 
     return NextResponse.json({
-      success: true,
-      subscribed,
-      username: connection.username,
-      platformUserId: connection.platform_user_id,
-      subscribedFields: subscribedFields.length > 0 ? subscribedFields : ['comments', 'messages'],
+      success: anySubscribed,
+      subscribed: anySubscribed,
+      username: primary?.username,
+      platformUserId: primary?.platformUserId,
+      subscribedFields:
+        primary?.subscribedFields && primary.subscribedFields.length > 0
+          ? primary.subscribedFields
+          : ['comments', 'messages'],
+      accounts,
     });
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));

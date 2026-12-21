@@ -24,6 +24,7 @@ export interface StoryEmojiClassification {
 
 export interface ResolvedStoryContext {
   foundInUnool: boolean;
+  storyPublishJobId?: string;
   storyDraftId?: string;
   storySlideId?: string;
   storyMediaId?: string;
@@ -232,6 +233,161 @@ export function classifyStoryEmojiReaction(rawText: string): StoryEmojiClassific
   };
 }
 
+const LIKE_EMOJI_KEYS = new Set(
+  ['❤️', '❤', '♥️', '♥', '💕', '💖', '💗', '💓', '💞', '💘', '❤️‍🔥', '🫶', '👍'].map(
+    normalizeEmojiToken
+  )
+);
+
+/**
+ * Identifies heart / like reactions on a Story (including localized Instagram "Liked your story" labels).
+ */
+export function isStoryLikeReaction(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (/\bliked\s+your\s+story\b/i.test(raw)) return true;
+  const tokens = raw.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  return tokens.some((tok) => LIKE_EMOJI_KEYS.has(normalizeEmojiToken(tok)));
+}
+
+export interface StoredStoryWebhookEvent {
+  id: string;
+  type: 'like' | 'reaction' | 'reply';
+  senderUsername: string | null;
+  text: string;
+  sentiment: string | null;
+  outcome: string | null;
+  aiReply: string | null;
+  timestamp: string;
+}
+
+export interface StoredStoryWebhookEngagement {
+  likes: number;
+  reactions: number;
+  positiveReactions: number;
+  negativeReactions: number;
+  replies: number;
+  aiRepliesSent: number;
+  flaggedCount: number;
+  lastEventAt: string | null;
+  seenMessageIds: string[];
+  recentEvents: StoredStoryWebhookEvent[];
+}
+
+/**
+ * Persists per-Story webhook engagement metrics (likes, reactions, replies, AI replies, flags)
+ * directly on `story_publish_jobs.response_metadata.webhookEngagement` with messageId deduplication.
+ * Non-blocking: never breaks live DM/reaction automation if analytics persistence fails.
+ */
+export async function recordStoryWebhookEngagement(params: {
+  supabaseClient: any;
+  storyPublishJobId?: string;
+  messageId: string;
+  eventType: 'reaction' | 'reply';
+  senderUsername: string | null;
+  text: string;
+  sentiment: string | null;
+  outcome: string;
+  aiReply?: string | null;
+  aiReplied?: boolean;
+  flagged?: boolean;
+}): Promise<void> {
+  const {
+    supabaseClient,
+    storyPublishJobId,
+    messageId,
+    eventType,
+    senderUsername,
+    text,
+    sentiment,
+    outcome,
+    aiReply = null,
+    aiReplied = false,
+    flagged = false,
+  } = params;
+  if (!supabaseClient || !storyPublishJobId || !messageId) return;
+
+  try {
+    const { data: jobRow, error: readErr } = await supabaseClient
+      .from('story_publish_jobs')
+      .select('response_metadata')
+      .eq('id', storyPublishJobId)
+      .maybeSingle();
+
+    if (readErr || !jobRow) return;
+
+    const existingMeta =
+      jobRow.response_metadata && typeof jobRow.response_metadata === 'object'
+        ? (jobRow.response_metadata as Record<string, unknown>)
+        : {};
+    const prevRaw =
+      existingMeta.webhookEngagement && typeof existingMeta.webhookEngagement === 'object'
+        ? (existingMeta.webhookEngagement as Partial<StoredStoryWebhookEngagement>)
+        : {};
+
+    const seenIds = Array.isArray(prevRaw.seenMessageIds)
+      ? prevRaw.seenMessageIds.filter((x): x is string => typeof x === 'string')
+      : [];
+    const recentEvents = Array.isArray(prevRaw.recentEvents)
+      ? (prevRaw.recentEvents as StoredStoryWebhookEvent[])
+      : [];
+
+    if (seenIds.includes(messageId) || recentEvents.some((e) => e.id === messageId)) {
+      return;
+    }
+
+    const isLike = eventType === 'reaction' && isStoryLikeReaction(text);
+    const resolvedEventType: StoredStoryWebhookEvent['type'] = isLike ? 'like' : eventType;
+    const nowIso = new Date().toISOString();
+
+    const nextEngagement: StoredStoryWebhookEngagement = {
+      likes: Number(prevRaw.likes ?? 0) + (isLike ? 1 : 0),
+      reactions: Number(prevRaw.reactions ?? 0) + (eventType === 'reaction' ? 1 : 0),
+      positiveReactions:
+        Number(prevRaw.positiveReactions ?? 0) +
+        (eventType === 'reaction' && sentiment === 'positive' ? 1 : 0),
+      negativeReactions:
+        Number(prevRaw.negativeReactions ?? 0) +
+        (eventType === 'reaction' && sentiment === 'negative' ? 1 : 0),
+      replies: Number(prevRaw.replies ?? 0) + (eventType === 'reply' ? 1 : 0),
+      aiRepliesSent: Number(prevRaw.aiRepliesSent ?? 0) + (aiReplied ? 1 : 0),
+      flaggedCount: Number(prevRaw.flaggedCount ?? 0) + (flagged ? 1 : 0),
+      lastEventAt: nowIso,
+      seenMessageIds: [messageId, ...seenIds].slice(0, 200),
+      recentEvents: [
+        {
+          id: messageId,
+          type: resolvedEventType,
+          senderUsername: senderUsername || null,
+          text: (text || '').slice(0, 240),
+          sentiment,
+          outcome,
+          aiReply: aiReply ? aiReply.slice(0, 240) : null,
+          timestamp: nowIso,
+        },
+        ...recentEvents,
+      ].slice(0, 25),
+    };
+
+    await supabaseClient
+      .from('story_publish_jobs')
+      .update({
+        response_metadata: {
+          ...existingMeta,
+          webhookEngagement: nextEngagement,
+        },
+      })
+      .eq('id', storyPublishJobId);
+  } catch (err) {
+    logger.warn('Failed to record Story webhook engagement (non-blocking)', {
+      storyPublishJobId,
+      messageId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 /**
  * Extracts readable context from a Story draft's title, slide text layers, media types,
  * and optional creator-provided Story context note.
@@ -352,6 +508,7 @@ export async function resolveStoryContextForReply(params: {
 
           return {
             foundInUnool: true,
+            storyPublishJobId: String(job.id),
             storyDraftId: String(draft.id),
             storySlideId: job.story_slide_id ? String(job.story_slide_id) : undefined,
             storyMediaId,
@@ -750,6 +907,18 @@ export async function processStoryReplyInbound(params: {
         );
       }
 
+      await recordStoryWebhookEngagement({
+        supabaseClient,
+        storyPublishJobId: storyContext.storyPublishJobId,
+        messageId: dmEvent.messageId,
+        eventType: 'reaction',
+        senderUsername: dmEvent.senderUsername || null,
+        text: dmEvent.text,
+        sentiment: 'negative',
+        outcome: 'negative_reaction_flagged',
+        flagged: true,
+      });
+
       return { handled: true, outcome: 'negative_reaction_flagged', storyContext };
     }
 
@@ -773,6 +942,16 @@ export async function processStoryReplyInbound(params: {
           },
           { onConflict: 'message_id', ignoreDuplicates: false }
         );
+        await recordStoryWebhookEngagement({
+          supabaseClient,
+          storyPublishJobId: storyContext.storyPublishJobId,
+          messageId: dmEvent.messageId,
+          eventType: 'reaction',
+          senderUsername: dmEvent.senderUsername || null,
+          text: dmEvent.text,
+          sentiment: 'positive',
+          outcome: 'reaction_disabled',
+        });
         return { handled: true, outcome: 'reaction_disabled', storyContext };
       }
 
@@ -811,6 +990,19 @@ export async function processStoryReplyInbound(params: {
           },
           { onConflict: 'message_id', ignoreDuplicates: false }
         );
+
+        await recordStoryWebhookEngagement({
+          supabaseClient,
+          storyPublishJobId: storyContext.storyPublishJobId,
+          messageId: dmEvent.messageId,
+          eventType: 'reaction',
+          senderUsername: dmEvent.senderUsername || null,
+          text: dmEvent.text,
+          sentiment: 'positive',
+          outcome: 'positive_reaction_sent',
+          aiReply: reactRes.reactionSent,
+          aiReplied: true,
+        });
 
         if (onReplySent) await onReplySent();
         return {
@@ -858,6 +1050,18 @@ export async function processStoryReplyInbound(params: {
         { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
       );
 
+      await recordStoryWebhookEngagement({
+        supabaseClient,
+        storyPublishJobId: storyContext.storyPublishJobId,
+        messageId: dmEvent.messageId,
+        eventType: 'reaction',
+        senderUsername: dmEvent.senderUsername || null,
+        text: dmEvent.text,
+        sentiment: 'positive',
+        outcome: 'reaction_failed',
+        flagged: true,
+      });
+
       return {
         handled: true,
         outcome: 'reaction_failed',
@@ -887,6 +1091,16 @@ export async function processStoryReplyInbound(params: {
       },
       { onConflict: 'message_id', ignoreDuplicates: false }
     );
+    await recordStoryWebhookEngagement({
+      supabaseClient,
+      storyPublishJobId: storyContext.storyPublishJobId,
+      messageId: dmEvent.messageId,
+      eventType: 'reaction',
+      senderUsername: dmEvent.senderUsername || null,
+      text: dmEvent.text,
+      sentiment: 'ambiguous',
+      outcome: 'ambiguous_reaction_skipped',
+    });
     return { handled: true, outcome: 'ambiguous_reaction_skipped', storyContext };
   }
 
@@ -927,6 +1141,17 @@ export async function processStoryReplyInbound(params: {
       },
       { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
     );
+    await recordStoryWebhookEngagement({
+      supabaseClient,
+      storyPublishJobId: storyContext.storyPublishJobId,
+      messageId: dmEvent.messageId,
+      eventType: 'reply',
+      senderUsername: dmEvent.senderUsername || null,
+      text: dmEvent.text,
+      sentiment: 'neutral',
+      outcome: 'story_reply_disabled',
+      flagged: true,
+    });
     return { handled: true, outcome: 'story_reply_disabled', storyContext };
   }
 
@@ -1015,6 +1240,18 @@ export async function processStoryReplyInbound(params: {
       );
     }
 
+    await recordStoryWebhookEngagement({
+      supabaseClient,
+      storyPublishJobId: storyContext.storyPublishJobId,
+      messageId: dmEvent.messageId,
+      eventType: 'reply',
+      senderUsername: dmEvent.senderUsername || null,
+      text: dmEvent.text,
+      sentiment: classified.sentiment,
+      outcome: isNegativeOrHarmful ? 'negative_message_flagged' : 'story_reply_flagged',
+      flagged: true,
+    });
+
     return {
       handled: true,
       outcome: isNegativeOrHarmful ? 'negative_message_flagged' : 'story_reply_flagged',
@@ -1065,6 +1302,18 @@ export async function processStoryReplyInbound(params: {
       },
       { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
     );
+    await recordStoryWebhookEngagement({
+      supabaseClient,
+      storyPublishJobId: storyContext.storyPublishJobId,
+      messageId: dmEvent.messageId,
+      eventType: 'reply',
+      senderUsername: dmEvent.senderUsername || null,
+      text: dmEvent.text,
+      sentiment: classified.sentiment,
+      outcome: 'story_reply_send_failed',
+      aiReply: classified.suggestedReply,
+      flagged: true,
+    });
     return {
       handled: true,
       outcome: 'story_reply_send_failed',
@@ -1095,6 +1344,19 @@ export async function processStoryReplyInbound(params: {
     },
     { onConflict: 'message_id', ignoreDuplicates: false }
   );
+
+  await recordStoryWebhookEngagement({
+    supabaseClient,
+    storyPublishJobId: storyContext.storyPublishJobId,
+    messageId: dmEvent.messageId,
+    eventType: 'reply',
+    senderUsername: dmEvent.senderUsername || null,
+    text: dmEvent.text,
+    sentiment: classified.sentiment,
+    outcome: 'story_reply_sent',
+    aiReply: classified.suggestedReply,
+    aiReplied: true,
+  });
 
   if (onReplySent) await onReplySent();
   return {

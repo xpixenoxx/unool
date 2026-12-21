@@ -1067,11 +1067,12 @@ Return ONLY valid JSON:
   ): Promise<{ messageId: string } | null> {
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
+    const targetAccount = apiHost.includes('graph.instagram.com') ? 'me' : igUserId || 'me';
 
     try {
       // access_token must be in the JSON body for the Messaging API (not Authorization header).
       const data = await (await fetchWithRetry(
-        `${apiHost}/${apiVersion}/${igUserId}/messages`,
+        `${apiHost}/${apiVersion}/${targetAccount}/messages`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1669,13 +1670,19 @@ Return ONLY valid JSON:
 
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
+    const targetAccount = apiHost.includes('graph.instagram.com') ? 'me' : igUserId || 'me';
     const allowCustomNative =
       options?.allowCustomNativeReaction ?? process.env.ENABLE_IG_CUSTOM_NATIVE_EMOJI_REACT === 'true';
+    const isSyntheticMid =
+      !messageId ||
+      messageId.startsWith('react_') ||
+      messageId.startsWith('sync_') ||
+      messageId.startsWith('dm_');
 
-    if (messageId && (isHeart || allowCustomNative)) {
+    if (!isSyntheticMid && (isHeart || allowCustomNative)) {
       const reactionPayload = isHeart ? 'love' : cleaned;
       try {
-        const res = await fetch(`${apiHost}/${apiVersion}/${igUserId || 'me'}/messages`, {
+        const res = await fetch(`${apiHost}/${apiVersion}/${targetAccount}/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2010,6 +2017,8 @@ Return ONLY valid JSON:
       const apiVersion = API_VERSIONS.instagram;
       const fieldSets = [
         'comments,messages,live_comments,messaging_postbacks,messaging_referral,messaging_reactions,message_edit',
+        'comments,messages,messaging_reactions,messaging_postbacks',
+        'comments,messages,messaging_reactions',
         'comments,messages',
         'comments,live_comments',
         'comments',
