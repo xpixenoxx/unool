@@ -6,6 +6,7 @@ import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersio
 import { config } from '@/lib/config/schema';
 import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
 import {
+  detectReplyNaturalnessIssues,
   evaluateAiReplyQuality,
 } from '@/lib/services/automation/aiReplyQuality';
 import {
@@ -372,12 +373,12 @@ export function sanitizeOutboundLinks(
 // ─── Conversational Variety Angles ───────────────────────────────────────────
 
 const REPLY_ANGLES = [
-  'Quick warm phone reply — brief, genuine, zero fluff, no forced emoji.',
-  'Playful agreement — react like a friend who shares the exact same excitement.',
-  'Behind-the-scenes / post-detail vibe — respond by touching on a real detail from the caption or look (only if supported by context).',
-  'Chill understated appreciation — calm, confident, relaxed tone without exclamation overload.',
-  'Upbeat expressive reaction — energetic and warm, concise 1-liner with at most 1 fitting emoji.',
-  'Light conversational spark — natural reaction that keeps things easygoing (only add a short question if it truly fits).',
+  'Warm gratitude — thank them naturally in your own words without echoing their phrasing.',
+  'Genuine personal reaction — express real happiness that it connected with them, like texting back a friend.',
+  'Post-detail connection — appreciate their comment and naturally touch on a real detail from the caption if available (never invent details).',
+  'Chill & humble — relaxed, friendly appreciation with zero hype overload and 0–1 emoji.',
+  'Upbeat & appreciative — energetic, warm thanks with fresh everyday spoken wording.',
+  'Easygoing conversational warmth — friendly appreciation, adding a short relevant follow-up ONLY if it genuinely fits (skip the question for simple praise).',
 ];
 
 function pickReplyAngle(commentId: string, recentCount: number): string {
@@ -582,34 +583,51 @@ Return ONLY valid JSON (no markdown, no explanation):
 
     let result = await this.groq.generateObject(prompt, classificationSchema, {
       systemPrompt,
-      temperature: 0.85,
+      temperature: 0.72,
       maxTokens: 2000,
       skipCache: true,
     });
 
-    // Single variation retry if draft overlaps with recent replies on this thread/workspace
+    // Single targeted rewrite retry if draft overlaps recent replies, parrots the commenter,
+    // or opens with an awkward dismissive regional/English filler ("Sare", "Sari", "Theek hai", "Okay").
     if (
       result.ok &&
-      newestRecentReplies.length > 0 &&
       result.value.suggestedReply &&
-      result.value.suggestedReply !== 'SKIP' &&
-      lexicalEntropyGuard.isTooSimilar(result.value.suggestedReply, newestRecentReplies)
+      result.value.suggestedReply !== 'SKIP'
     ) {
-      const retryPrompt = `${prompt}
+      const isDuplicate =
+        newestRecentReplies.length > 0 &&
+        lexicalEntropyGuard.isTooSimilar(result.value.suggestedReply, newestRecentReplies);
+      const naturalnessIssues = detectReplyNaturalnessIssues(
+        result.value.suggestedReply,
+        comment.text,
+        result.value.classification
+      );
+
+      if (isDuplicate || naturalnessIssues.length > 0) {
+        const defectReasons = [
+          ...(isDuplicate ? ['too close in wording, opening, or phrasing to a recent reply'] : []),
+          ...naturalnessIssues,
+        ].join('; ');
+        const retryPrompt = `${prompt}
 
 ═══════════════════════════════════════════════════════════
-ANTI-DUPLICATION RETRY (REQUIRED)
+NATURALNESS & ANTI-DUPLICATION RETRY (REQUIRED)
 ═══════════════════════════════════════════════════════════
-Your previous draft "${result.value.suggestedReply}" was too close in wording, opening, or phrasing to one of the recent replies listed above.
-Write a COMPLETELY FRESH, natural reply in the same target language and script. Use a different opening word, a different sentence structure, a different angle, and avoid reusing any 3-word phrase from the previous draft or recent replies.`;
-      const retryResult = await this.groq.generateObject(retryPrompt, classificationSchema, {
-        systemPrompt,
-        temperature: 0.95,
-        maxTokens: 2000,
-        skipCache: true,
-      });
-      if (retryResult.ok && retryResult.value.suggestedReply?.trim()) {
-        result = retryResult;
+Your previous draft "${result.value.suggestedReply}" was rejected because: ${defectReasons}.
+Write a COMPLETELY FRESH, genuine creator-perspective reply in the same target language and script.
+- Speak as the creator/brand warmly appreciating the commenter — do NOT echo/parrot "${comment.text}".
+- Do NOT start with "Sare", "Sari", "Theek hai", "Okay", or stiff textbook phrases.
+- Use a different opening word, sentence structure, and avoid reusing any 3-word phrase from the previous draft or recent replies.`;
+        const retryResult = await this.groq.generateObject(retryPrompt, classificationSchema, {
+          systemPrompt,
+          temperature: 0.85,
+          maxTokens: 2000,
+          skipCache: true,
+        });
+        if (retryResult.ok && retryResult.value.suggestedReply?.trim()) {
+          result = retryResult;
+        }
       }
     }
 

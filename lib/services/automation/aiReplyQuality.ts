@@ -301,6 +301,62 @@ function hasSharedWordPhrase(a: string, b: string, ngramSize = 3): boolean {
   return false;
 }
 
+function normalizeForNaturalness(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/@[\w.]+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const AWKWARD_COMPLIMENT_OPENER_REGEX =
+  /^(?:sare|sari|theek\s+hai|thik\s+hai|ok|okay|alright|fine)\b/i;
+
+/**
+ * Detects unnatural comment replies that either parrot the commenter's exact words
+ * back to them (e.g. "Super ga undi" -> "Sare, super ga undi!") or open with a
+ * dismissive regional/English filler word ("Sare", "Sari", "Theek hai", "Okay").
+ */
+export function detectReplyNaturalnessIssues(
+  replyText: string,
+  inboundText: string,
+  classification?: string
+): string[] {
+  const issues: string[] = [];
+  const normReply = normalizeForNaturalness(replyText);
+  const normInbound = normalizeForNaturalness(inboundText);
+  if (!normReply) return issues;
+
+  const replyWords = normReply.split(' ').filter(Boolean);
+  const inboundWords = normInbound.split(' ').filter(Boolean);
+
+  // 1. Parroting / echoing commenter's phrase verbatim without a real creator reaction
+  if (inboundWords.length >= 2) {
+    const containsExactInbound = ` ${normReply} `.includes(` ${normInbound} `);
+    if (containsExactInbound && replyWords.length <= inboundWords.length + 3) {
+      issues.push('parrots commenter words verbatim');
+    } else if (replyWords.length > 0 && replyWords.length <= 6) {
+      const inboundSet = new Set(inboundWords);
+      const overlapCount = replyWords.filter((w) => inboundSet.has(w)).length;
+      if (overlapCount / replyWords.length >= 0.65) {
+        issues.push('echoes commenter words without adding a human reaction');
+      }
+    }
+  }
+
+  // 2. Dismissive / unnatural regional or English opener on positive compliments
+  if (
+    (!classification || classification === 'positive') &&
+    AWKWARD_COMPLIMENT_OPENER_REGEX.test(normReply)
+  ) {
+    issues.push('awkward dismissive opener on compliment ("Sare/Theek hai/Okay")');
+  }
+
+  return issues;
+}
+
 /**
  * Evaluates a candidate AI reply for human naturalness, factual grounding, novelty,
  * and confidence. Returns `shouldStop=true` when sending the reply would hurt the
@@ -360,6 +416,15 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   if (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || (replyWordCount <= 2 && !isShortRegionalOk)) {
     score -= 35;
     issues.push('reply is too generic/short without specific context');
+  }
+
+  // 2b. Comment parroting & awkward dismissive regional opener check
+  if (channel === 'comment') {
+    const naturalnessIssues = detectReplyNaturalnessIssues(cleanedReply, inboundText);
+    for (const ni of naturalnessIssues) {
+      score -= 30;
+      issues.push(ni);
+    }
   }
 
   // 3. Hallucinated price or promo code check

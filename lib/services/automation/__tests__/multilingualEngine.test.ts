@@ -23,7 +23,7 @@ import {
   deriveConversationLanguageContext,
   normalizeMultilingualPreferences,
 } from '../multilingualEngine';
-import { evaluateAiReplyQuality } from '../aiReplyQuality';
+import { detectReplyNaturalnessIssues, evaluateAiReplyQuality } from '../aiReplyQuality';
 import { lexicalEntropyGuard } from '../lexical';
 import { InstagramCommentAutomation } from '../../InstagramCommentAutomation';
 
@@ -254,8 +254,9 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       const [promptArg, , optsArg] = mockGenerateObject.mock.calls[0];
       expect(optsArg?.model).toBeUndefined(); // flagship model, NOT gpt-oss-20b fast path
       expect(optsArg?.skipCache).toBe(true);
-      expect(optsArg?.temperature).toBe(0.85);
+      expect(optsArg?.temperature).toBe(0.72);
       expect(optsArg?.systemPrompt).toContain('human-like social media community manager');
+      expect(optsArg?.systemPrompt).toContain('Creator Perspective & Regional Word Traps');
       expect(optsArg?.systemPrompt).toContain('Anti-Repetition & Freshness');
       expect(optsArg?.systemPrompt).toContain('NEVER copy or reuse wording from the examples');
       expect(optsArg?.systemPrompt).toContain('Do not force a question into every reply');
@@ -343,15 +344,15 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       const [firstPrompt, , firstOpts] = mockGenerateObject.mock.calls[0];
       expect(firstOpts?.model).toBeUndefined();
       expect(firstOpts?.skipCache).toBe(true);
-      expect(firstOpts?.temperature).toBe(0.85);
+      expect(firstOpts?.temperature).toBe(0.72);
       expect(firstOpts?.systemPrompt).toContain('Anti-Repetition & Freshness');
       // Uses newest-first slice(0, 10)
       expect(firstPrompt).toContain('Avunu, chala stylish ga undi!');
       expect(firstPrompt).not.toContain('Dropped oldest reply 11');
 
       const [retryPrompt, , retryOpts] = mockGenerateObject.mock.calls[1];
-      expect(retryPrompt).toContain('ANTI-DUPLICATION RETRY');
-      expect(retryOpts?.temperature).toBe(0.95);
+      expect(retryPrompt).toContain('NATURALNESS & ANTI-DUPLICATION RETRY');
+      expect(retryOpts?.temperature).toBe(0.85);
       expect(retryOpts?.skipCache).toBe(true);
 
       expect(res.detectedLanguage).toBe('te');
@@ -373,6 +374,93 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(roboticEval.shouldStop).toBe(true);
       expect(roboticEval.issues).toContain('literal translated Telugu filler');
       expect(roboticEval.issues).toContain('forced generic Telugu question');
+    });
+
+    it('detects and retries awkward "Sare, super ga undi! 😎" parroting even with empty recentReplies', async () => {
+      const issues = detectReplyNaturalnessIssues(
+        'Sare, super ga undi! 😎',
+        'Super ga undi',
+        'positive'
+      );
+      expect(issues).toContain('parrots commenter words verbatim');
+      expect(issues).toContain('awkward dismissive opener on compliment ("Sare/Theek hai/Okay")');
+
+      const quality = evaluateAiReplyQuality({
+        replyText: 'Sare, super ga undi! 😎',
+        inboundText: 'Super ga undi',
+        channel: 'comment',
+        modelConfidence: 0.92,
+        enforceStopOnLowQuality: true,
+      });
+      expect(quality.shouldStop).toBe(true);
+
+      // Clean natural creator reply passes with 0 naturalness issues
+      expect(
+        detectReplyNaturalnessIssues(
+          'Thanks a lot! Meeku nachinanduku chala happy ga undi 😊',
+          'Super ga undi',
+          'positive'
+        )
+      ).toEqual([]);
+
+      mockGenerateObject
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            classification: 'positive',
+            confidence: 0.94,
+            suggestedReply: 'Sare, super ga undi! 😎',
+            suggestedDM: null,
+            threadHook: null,
+            leadScore: 0,
+            shouldAutoReply: true,
+            shouldSendDM: false,
+            shouldFlagForReview: false,
+            reasoning: 'Awkward echoing draft',
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            classification: 'positive',
+            confidence: 0.96,
+            suggestedReply: 'Thanks a lot! Meeku nachinanduku chala happy ga undi 😊',
+            suggestedDM: null,
+            threadHook: null,
+            leadScore: 0,
+            shouldAutoReply: true,
+            shouldSendDM: false,
+            shouldFlagForReview: false,
+            reasoning: 'Natural creator gratitude reply',
+          },
+        });
+
+      const engine = new InstagramCommentAutomation('gsk_test_key');
+      const res = await engine.classifyAndGenerateReply(
+        {
+          commentId: 'cmt_super_1',
+          mediaId: 'media_1',
+          text: 'Super ga undi',
+          username: 'swiha_sri',
+          timestamp: '2026-12-22T09:29:00Z',
+        },
+        '',
+        {
+          enabled: true,
+          autoReplyPositive: true,
+          autoReplyQuestions: true,
+          autoReplyLinkRequests: true,
+          flagNegative: true,
+          flagSpam: true,
+        },
+        []
+      );
+
+      expect(mockGenerateObject).toHaveBeenCalledTimes(2);
+      const [retryPrompt] = mockGenerateObject.mock.calls[1];
+      expect(retryPrompt).toContain('parrots commenter words verbatim');
+      expect(retryPrompt).toContain('Sare');
+      expect(res.suggestedReply).toBe('Thanks a lot! Meeku nachinanduku chala happy ga undi 😊');
     });
 
     it('Test H: passes business context into DM prompt and catches hallucinated prices in quality gate', async () => {
