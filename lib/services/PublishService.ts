@@ -135,7 +135,7 @@ export class PublishService {
 
     // Prepare publish input
     // Normalize mediaUrls & mediaItems — DB may contain either PostMedia objects {url,type,alt} or legacy plain strings
-    const mediaItems: Array<{ url: string; type: 'image' | 'video'; alt?: string }> = (variant.mediaUrls || [])
+    const rawMediaItems: Array<{ url: string; type: 'image' | 'video'; alt?: string }> = (variant.mediaUrls || [])
       .map((m: any) => {
         if (typeof m === 'string' && m.trim().length > 0) {
           const url = m.trim();
@@ -152,6 +152,24 @@ export class PublishService {
         return null;
       })
       .filter((m): m is { url: string; type: 'image' | 'video'; alt?: string } => Boolean(m));
+
+    let mediaItems = rawMediaItems;
+    if (input.platform === 'instagram' && mediaItems.some(m => m.type === 'image')) {
+      try {
+        const { optimizeMediaForPlatform } = await import('@/lib/media/ImageOptimizer');
+        const optimized = await optimizeMediaForPlatform(mediaItems, 'instagram');
+        mediaItems = optimized.map((m, idx) => ({
+          url: m.url,
+          type: m.type === 'video' ? 'video' : 'image',
+          ...(rawMediaItems[idx]?.alt ? { alt: rawMediaItems[idx].alt } : {}),
+        }));
+      } catch (optErr) {
+        logger.warn('PublishService: Instagram image optimization check failed (using original media)', {
+          postVariantId: input.postVariantId,
+          error: optErr,
+        });
+      }
+    }
 
     const mediaUrls: string[] = mediaItems.map(m => m.url);
 
@@ -531,17 +549,24 @@ export class PublishService {
           }
         }
 
+        // Provide a clearer actionable message for Meta aspect ratio / format rejection (36003 / 2207009)
+        const friendlyErrorMessage =
+          input.platform === 'instagram' &&
+          (err.message.includes('36003') || err.message.includes('2207009') || /aspect ratio is not supported/i.test(err.message))
+            ? `Instagram rejected the image format or aspect ratio (must be JPEG between 4:5 and 1.91:1). Re-upload or republish from Studio to auto-convert it to an Instagram-ready JPEG. Details: ${err.message}`
+            : err.message;
+
         // Update variant with error
         await postRepository.updateVariant(input.postVariantId, {
           status: 'failed',
-          error: { code: 'PUBLISH_FAILED', message: err.message },
+          error: { code: 'PUBLISH_FAILED', message: friendlyErrorMessage },
         });
 
         logger.error('Publish failed', { error: err, platform: input.platform });
 
         return {
           success: false,
-          error: err.message,
+          error: friendlyErrorMessage,
         };
       }
     };

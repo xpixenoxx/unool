@@ -88,7 +88,16 @@ export async function POST(request: NextRequest) {
         }).filter((m: any) => Boolean(m.url));
 
         for (const variant of existingVariants) {
-          if (!variant.mediaUrls || variant.mediaUrls.length === 0) {
+          const existingMediaArr = Array.isArray(variant.mediaUrls) ? variant.mediaUrls : [];
+          const incomingUrls = normalizedMedia.map((m: any) => m.url).join('|');
+          const existingUrls = existingMediaArr
+            .map((m: any) => (typeof m === 'string' ? m : m?.url || ''))
+            .join('|');
+          const mediaChanged =
+            existingMediaArr.length === 0 ||
+            (variant.status !== 'published' && incomingUrls !== existingUrls);
+
+          if (mediaChanged) {
             try {
               const optimized = await optimizeMediaForPlatform(normalizedMedia, variant.platform);
               await postRepository.updateVariant(variant.id, {

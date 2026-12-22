@@ -133,6 +133,7 @@ import {
 import { YouTubePublishStatusCard } from '@/components/composer/YouTubePublishStatusCard';
 import { InstagramFirstCommentCard } from '@/components/composer/InstagramFirstCommentCard';
 import { validateInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
+import { optimizeImageForInstagramInBrowser } from '@/lib/media/clientImageOptimizer';
 import {
   validateYouTubeOptions,
   type YouTubeExecutionState,
@@ -187,6 +188,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const demandKeywordParam = searchParams?.get('keyword') || null;
   const hasLoadedTargetPost = useRef<string | null>(null);
   const hasAppliedSeed = useRef(false);
+  const igOptimizedUrlCacheRef = useRef<Map<string, string>>(new Map());
   const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
   const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
   const [youtubeOptions, setYoutubeOptions] = useState<YouTubePublishOptions>(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
@@ -583,6 +585,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
     setIsSavingDraft(true);
     try {
+      const effectiveMedia = activeInstagramAccount
+        ? await ensureInstagramMediaReady(media)
+        : media;
       const res = await fetch('/api/composer/save-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -601,7 +606,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               ? { autoFirstComment: instagramFirstComment.trim() || null }
               : {}),
           })),
-          mediaItems: media,
+          mediaItems: effectiveMedia,
           selectedPlatforms,
           selectedTargets: selectedAccounts.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
@@ -883,31 +888,59 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
     setIsUploading(true);
     try {
-      const newMediaItems: { url: string; type: 'image' | 'video' | 'document'; sizeInBytes?: number }[] = [];
-      
-      for (const file of validFilesToUpload) {
-        // Step 1: Ask server to generate a presigned R2 PUT URL
+      const uploadFileToR2 = async (fileToUpload: File): Promise<{ url: string; type: 'image' | 'video' | 'document' }> => {
         const res = await fetch('/api/composer/upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ filename: file.name, contentType: file.type }),
+          body: JSON.stringify({ filename: fileToUpload.name, contentType: fileToUpload.type }),
         });
-        
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Upload failed');
-        
-        // Step 2: PUT the file directly to Cloudflare R2 using the presigned URL
+
         const uploadRes = await fetch(data.signedUrl, {
           method: 'PUT',
-          headers: { 'Content-Type': file.type },
-          body: file,
+          headers: { 'Content-Type': fileToUpload.type },
+          body: fileToUpload,
         });
-
         if (!uploadRes.ok) {
-          throw new Error(`Upload failed for ${file.name}: ${uploadRes.statusText}`);
+          throw new Error(`Upload failed for ${fileToUpload.name}: ${uploadRes.statusText}`);
         }
-        
-        newMediaItems.push({ url: data.url, type: data.type, sizeInBytes: file.size });
+        return { url: data.url, type: data.type };
+      };
+
+      const newMediaItems: { url: string; type: 'image' | 'video' | 'document'; sizeInBytes?: number }[] = [];
+      const hasInstagramSelected = selectedAccounts.some(a => a.platform === 'instagram');
+
+      for (const file of validFilesToUpload) {
+        let finalUrl = '';
+        let finalType: 'image' | 'video' | 'document' = file.type === 'application/pdf'
+          ? 'document'
+          : file.type.startsWith('video/')
+            ? 'video'
+            : 'image';
+
+        if (finalType === 'image' && hasInstagramSelected) {
+          try {
+            const optRes = await optimizeImageForInstagramInBrowser(
+              file,
+              async (optFile) => (await uploadFileToR2(optFile)).url
+            );
+            if (optRes.optimized && optRes.url) {
+              finalUrl = optRes.url;
+              studioToast.info(optRes.reason || 'Optimized image for Instagram (JPEG)');
+            }
+          } catch {
+            // Fall back to uploading the original file; ensureInstagramMediaReady will retry on publish
+          }
+        }
+
+        if (!finalUrl) {
+          const uploaded = await uploadFileToR2(file);
+          finalUrl = uploaded.url;
+          finalType = uploaded.type;
+        }
+
+        newMediaItems.push({ url: finalUrl, type: finalType, sizeInBytes: file.size });
       }
       
       if (newMediaItems.length > 0) {
@@ -932,6 +965,70 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       processFiles(files);
     }
     e.target.value = '';
+  };
+
+  const ensureInstagramMediaReady = async (
+    items: { url: string; type: 'image' | 'video' | 'document'; sizeInBytes?: number }[]
+  ) => {
+    const imageItems = items.filter(m => m.type === 'image');
+    if (imageItems.length === 0) return items;
+
+    const uploadOptimizedJpeg = async (file: File): Promise<string> => {
+      const res = await fetch('/api/composer/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: file.name, contentType: file.type }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Upload failed for optimized image');
+      const uploadRes = await fetch(data.signedUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type },
+        body: file,
+      });
+      if (!uploadRes.ok) {
+        throw new Error(`Failed to upload optimized Instagram image: ${uploadRes.statusText}`);
+      }
+      return data.url;
+    };
+
+    let changed = false;
+    const nextItems = [...items];
+    for (let i = 0; i < nextItems.length; i += 1) {
+      const item = nextItems[i];
+      if (item.type !== 'image' || !item.url) continue;
+
+      const cached = igOptimizedUrlCacheRef.current.get(item.url);
+      if (cached) {
+        if (cached !== item.url) {
+          nextItems[i] = { ...item, url: cached };
+          changed = true;
+        }
+        continue;
+      }
+
+      try {
+        const res = await optimizeImageForInstagramInBrowser(item.url, uploadOptimizedJpeg, {
+          sizeBytes: item.sizeInBytes ?? null,
+          existingUrl: item.url,
+        });
+        const resolvedUrl = res.url || item.url;
+        igOptimizedUrlCacheRef.current.set(item.url, resolvedUrl);
+        igOptimizedUrlCacheRef.current.set(resolvedUrl, resolvedUrl);
+        if (res.optimized && resolvedUrl !== item.url) {
+          nextItems[i] = { ...item, url: resolvedUrl };
+          changed = true;
+          studioToast.info(res.reason || 'Adjusted image for Instagram (JPEG)');
+        }
+      } catch {
+        // Non-blocking: let server-side optimizer / Meta validation handle it
+      }
+    }
+
+    if (changed) {
+      setMedia(nextItems);
+    }
+    return nextItems;
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -1177,6 +1274,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     setPreviewPlatform(accountsToUse[0].platform);
 
     try {
+      const effectiveMedia = platformsToUse.includes('instagram')
+        ? await ensureInstagramMediaReady(media)
+        : media;
       const res = await fetch('/api/composer/adapt', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1184,7 +1284,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         body: JSON.stringify({ 
           content: sourceContent, 
           profileId: profile?.id || undefined, 
-          mediaItems: media,
+          mediaItems: effectiveMedia,
           selectedPlatforms: platformsToUse,
           selectedTargets: accountsToUse.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           disablePersonalization: !personalizeWithProfile,
@@ -1425,6 +1525,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
     setIsPublishing(true);
     try {
+      const effectiveMedia = igDraft
+        ? await ensureInstagramMediaReady(media)
+        : media;
       const res = await fetch('/api/publish', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1432,7 +1535,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         body: JSON.stringify({
           postId,
           workspaceId,
-          mediaItems: media,
+          mediaItems: effectiveMedia,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
@@ -1561,6 +1664,10 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         return;
       }
 
+      const effectiveMedia = igScheduleDraft
+        ? await ensureInstagramMediaReady(media)
+        : media;
+
       const res = await fetch('/api/composer/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1577,7 +1684,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               content: d.content,
               hashtags: d.hashtags,
               firstCommentHint: d.firstCommentHint,
-              mediaUrls: media.map(m => ({ url: m.url, type: m.type })),
+              mediaUrls: effectiveMedia.map(m => ({ url: m.url, type: m.type })),
               ...(d.platform === 'pinterest' && hasPinterestOptions ? { pinterestOptions } : {}),
               ...((d.platform === 'instagram' || d.platform === 'facebook') && videoCoverOptions
                 ? { videoCover: videoCoverOptions }
@@ -1681,6 +1788,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     }
 
     try {
+      const effectiveMedia = platformsToUse.includes('instagram')
+        ? await ensureInstagramMediaReady(media)
+        : media;
       const res = await fetch('/api/composer/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1688,7 +1798,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         body: JSON.stringify({ 
           content: quickContent, 
           profileId: profile?.id || undefined, 
-          mediaItems: media,
+          mediaItems: effectiveMedia,
           selectedPlatforms: platformsToUse,
           selectedTargets: accountsToUse.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           studioProfile: profile?.studioProfile || null,

@@ -16,6 +16,10 @@ import { validateUrlForFetch } from '@/lib/utils/url-validation';
 export interface PlatformImageSpec {
   /** Ideal width / height ratio (e.g. 4/5 = 0.8). `null` = no constraint. */
   targetRatio: number | null;
+  /** Minimum allowed width / height ratio (e.g. 0.8 for Instagram 4:5). */
+  minRatio?: number;
+  /** Maximum allowed width / height ratio (e.g. 1.91 for Instagram 1.91:1). */
+  maxRatio?: number;
   /** Minimum width in pixels the platform accepts. */
   minWidth?: number;
   /** Minimum height in pixels the platform accepts. */
@@ -34,6 +38,152 @@ export interface PlatformImageSpec {
   quality: number;
   /** Pad colour when letter-boxing to hit the target ratio. */
   background: { r: number; g: number; b: number; alpha: number };
+}
+
+export interface ImageHeaderInfo {
+  width: number;
+  height: number;
+  format: 'jpeg' | 'png' | 'webp' | 'gif' | 'unknown';
+}
+
+/**
+ * Zero-dependency binary image header parser for Cloudflare Workers & Node.js.
+ * Reads width, height, and format from PNG, GIF, WebP (VP8/VP8L/VP8X), and JPEG (SOF0/1/2).
+ */
+export function inspectImageBuffer(bytes: Uint8Array): ImageHeaderInfo | null {
+  if (!bytes || bytes.length < 10) return null;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A + IHDR width/height at offsets 16..23 (big-endian)
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return {
+      width: view.getUint32(16, false),
+      height: view.getUint32(20, false),
+      format: 'png',
+    };
+  }
+
+  // GIF: "GIF87a" / "GIF89a" + little-endian width/height at offsets 6..9
+  if (
+    bytes.length >= 10 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return {
+      width: view.getUint16(6, true),
+      height: view.getUint16(8, true),
+      format: 'gif',
+    };
+  }
+
+  // WebP: "RIFF"...."WEBP"
+  if (
+    bytes.length >= 30 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+    if (chunk === 'VP8X' && bytes.length >= 30) {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return { width, height, format: 'webp' };
+    }
+    if (chunk === 'VP8 ' && bytes.length >= 30) {
+      const width = view.getUint16(26, true) & 0x3fff;
+      const height = view.getUint16(28, true) & 0x3fff;
+      return { width, height, format: 'webp' };
+    }
+    if (chunk === 'VP8L' && bytes.length >= 25) {
+      const bits = view.getUint32(21, true);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      return { width, height, format: 'webp' };
+    }
+    return null;
+  }
+
+  // JPEG: FF D8 ... scan markers for SOF0 (C0), SOF1 (C1), SOF2 (C2)
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let offset = 2;
+    while (offset + 4 < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      const marker = bytes[offset + 1];
+      offset += 2;
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        continue;
+      }
+      if (marker === 0xd9 || marker === 0xda) {
+        break;
+      }
+      if (offset + 2 > bytes.length) break;
+      const segmentLength = view.getUint16(offset, false);
+      if (segmentLength < 2 || offset + segmentLength > bytes.length) break;
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        if (offset + 7 > bytes.length) break;
+        const height = view.getUint16(offset + 3, false);
+        const width = view.getUint16(offset + 5, false);
+        return { width, height, format: 'jpeg' };
+      }
+      offset += segmentLength;
+    }
+  }
+
+  return null;
+}
+
+export function validateInstagramImageBuffer(
+  bytes: Uint8Array
+): { valid: boolean; info: ImageHeaderInfo | null; reason?: string } {
+  const info = inspectImageBuffer(bytes);
+  if (!info) {
+    return { valid: false, info: null, reason: 'Unreadable or unsupported image format.' };
+  }
+  if (info.format !== 'jpeg') {
+    return {
+      valid: false,
+      info,
+      reason: `Instagram requires JPEG images (received ${info.format.toUpperCase()}).`,
+    };
+  }
+  if (bytes.length > 8 * 1024 * 1024) {
+    return { valid: false, info, reason: 'Image exceeds Instagram 8 MB limit.' };
+  }
+  const ratio = info.width / Math.max(1, info.height);
+  if (ratio < 0.8 || ratio > 1.91) {
+    return {
+      valid: false,
+      info,
+      reason: `Aspect ratio ${ratio.toFixed(2)} (${info.width}×${info.height}) is outside Instagram's allowed 4:5 (0.80) to 1.91:1 range.`,
+    };
+  }
+  if (info.width < 320) {
+    return {
+      valid: false,
+      info,
+      reason: `Image width ${info.width}px is below Instagram's 320px minimum.`,
+    };
+  }
+  return { valid: true, info };
 }
 
 /**
@@ -66,9 +216,12 @@ const DEFAULT_SPEC: PlatformImageSpec = {
 const PLATFORM_IMAGE_SPECS: Partial<Record<Platform, PlatformImageSpec>> = {
   // ── Social / Feed ──────────────────────────────────────────────────────
   instagram: {
-    targetRatio: 4 / 5,         // 4:5 portrait for max feed real-estate
-    maxWidth: 1080,
-    maxHeight: 1350,
+    targetRatio: null,          // preserve native ratios inside [4:5, 1.91:1]
+    minRatio: 4 / 5,            // 0.8 portrait limit
+    maxRatio: 1.91,             // 1.91:1 landscape limit
+    minWidth: 320,
+    maxWidth: 1440,
+    maxHeight: 1800,
     maxFileSizeBytes: 8 * 1024 * 1024,
     format: 'jpeg',
     quality: 90,
@@ -274,7 +427,113 @@ export async function optimizeMediaForPlatform(
       // 2. Read metadata -------------------------------------------------------
       const sharp = await loadSharp();
       if (!sharp) {
-        // Native image processing unavailable (e.g. Cloudflare Workers) — use original media
+        // Native image processing unavailable (e.g. Cloudflare Workers).
+        // Inspect binary header first; only attempt cf.image when non-compliant.
+        const header = inspectImageBuffer(buffer);
+        const ratio = header ? header.width / Math.max(1, header.height) : null;
+        const formatOk = !header || header.format === spec.format;
+        const ratioOk =
+          ratio === null ||
+          ((spec.minRatio === undefined || ratio >= spec.minRatio) &&
+            (spec.maxRatio === undefined || ratio <= spec.maxRatio) &&
+            (spec.targetRatio === null || Math.abs(ratio - spec.targetRatio) < 0.005));
+        const boundsOk =
+          !header ||
+          ((!spec.minWidth || header.width >= spec.minWidth) &&
+            (!spec.maxWidth || header.width <= spec.maxWidth) &&
+            buffer.length <= spec.maxFileSizeBytes);
+
+        if (header && formatOk && ratioOk && boundsOk) {
+          optimizedMedia.push(media);
+          continue;
+        }
+
+        if (!media.url.startsWith('data:') && header) {
+          let cfTargetW = header.width;
+          let cfTargetH = header.height;
+          if (spec.minRatio !== undefined && cfTargetW / Math.max(1, cfTargetH) < spec.minRatio) {
+            cfTargetW = Math.ceil(cfTargetH * spec.minRatio);
+          } else if (spec.maxRatio !== undefined && cfTargetW / Math.max(1, cfTargetH) > spec.maxRatio) {
+            cfTargetH = Math.ceil(cfTargetW / (spec.maxRatio - 0.005));
+          } else if (spec.targetRatio !== null) {
+            const curR = cfTargetW / Math.max(1, cfTargetH);
+            if (curR > spec.targetRatio) {
+              cfTargetH = Math.round(cfTargetW / spec.targetRatio);
+            } else {
+              cfTargetW = Math.round(cfTargetH * spec.targetRatio);
+            }
+          }
+          if (cfTargetW > spec.maxWidth || cfTargetH > spec.maxHeight) {
+            const scale = Math.min(spec.maxWidth / cfTargetW, spec.maxHeight / cfTargetH);
+            cfTargetW = Math.max(1, Math.round(cfTargetW * scale));
+            cfTargetH = Math.max(1, Math.round(cfTargetH * scale));
+          }
+          if (spec.minWidth && cfTargetW < spec.minWidth) {
+            const scale = spec.minWidth / cfTargetW;
+            cfTargetW = spec.minWidth;
+            cfTargetH = Math.max(1, Math.round(cfTargetH * scale));
+          }
+
+          try {
+            const cfRes = await fetch(media.url, {
+              signal: AbortSignal.timeout(15_000),
+              cf: {
+                image: {
+                  width: cfTargetW,
+                  height: cfTargetH,
+                  fit: 'pad',
+                  background: '#ffffff',
+                  format: spec.format,
+                  quality: spec.quality,
+                },
+              },
+            } as RequestInit);
+
+            if (cfRes.ok) {
+              const transformed = Buffer.from(await cfRes.arrayBuffer());
+              const transformedHeader = inspectImageBuffer(transformed);
+              const tRatio = transformedHeader
+                ? transformedHeader.width / Math.max(1, transformedHeader.height)
+                : null;
+              const transformedOk =
+                transformedHeader !== null &&
+                transformedHeader.format === spec.format &&
+                tRatio !== null &&
+                (spec.minRatio === undefined || tRatio >= spec.minRatio) &&
+                (spec.maxRatio === undefined || tRatio <= spec.maxRatio);
+
+              if (transformedOk) {
+                const mimeType =
+                  spec.format === 'png'
+                    ? 'image/png'
+                    : spec.format === 'webp'
+                      ? 'image/webp'
+                      : 'image/jpeg';
+                const ext = spec.format === 'jpeg' ? 'jpg' : spec.format;
+                const key = `optimized/${platform}_${crypto.randomUUID()}.${ext}`;
+                const uploaded = await uploadToR2({
+                  bucket: 'post-media',
+                  key,
+                  body: transformed,
+                  contentType: mimeType,
+                });
+                optimizedMedia.push({ ...media, url: uploaded.url });
+                continue;
+              }
+            }
+          } catch (cfErr) {
+            logger.warn('ImageOptimizer: Cloudflare cf.image transform unavailable', {
+              platform,
+              error: cfErr instanceof Error ? cfErr.message : String(cfErr),
+            });
+          }
+        }
+
+        logger.warn('ImageOptimizer: sharp and cf.image unavailable for non-compliant image', {
+          platform,
+          header,
+          sizeBytes: buffer.length,
+        });
         optimizedMedia.push(media);
         continue;
       }
@@ -299,6 +558,25 @@ export async function optimizeMediaForPlatform(
         const targetH = Math.round((targetW * spec.exactRatio.hRatio) / spec.exactRatio.wRatio);
         targetWidth = targetW;
         targetHeight = targetH;
+      } else if (spec.minRatio !== undefined || spec.maxRatio !== undefined) {
+        const currentRatio = targetWidth / targetHeight;
+        if (spec.minRatio !== undefined && currentRatio < spec.minRatio) {
+          targetWidth = Math.ceil(targetHeight * spec.minRatio);
+          logger.info('Padding tall image to platform minimum aspect ratio', {
+            platform,
+            from: `${metadata.width}×${metadata.height}`,
+            to: `${targetWidth}×${targetHeight}`,
+            minRatio: spec.minRatio,
+          });
+        } else if (spec.maxRatio !== undefined && currentRatio > spec.maxRatio) {
+          targetHeight = Math.ceil(targetWidth / (spec.maxRatio - 0.005));
+          logger.info('Padding wide image to platform maximum aspect ratio', {
+            platform,
+            from: `${metadata.width}×${metadata.height}`,
+            to: `${targetWidth}×${targetHeight}`,
+            maxRatio: spec.maxRatio,
+          });
+        }
       } else if (spec.targetRatio !== null) {
         const currentRatio = targetWidth / targetHeight;
 
@@ -364,7 +642,9 @@ export async function optimizeMediaForPlatform(
                           (!spec.maxWidth || metadata.width <= spec.maxWidth) &&
                           (!spec.maxHeight || metadata.height <= spec.maxHeight);
       const dimensionsUnchanged = targetWidth === metadata.width && targetHeight === metadata.height;
-      const ratioUnchanged = spec.targetRatio === null || (exactRatioMatches && boundsMatch);
+      const ratioUnchanged =
+        (spec.targetRatio === null && spec.minRatio === undefined && spec.maxRatio === undefined) ||
+        (exactRatioMatches && boundsMatch && dimensionsUnchanged);
 
       if (dimensionsUnchanged && ratioUnchanged && metadata.format === spec.format) {
         optimizedMedia.push(media);
