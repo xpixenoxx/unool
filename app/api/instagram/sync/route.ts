@@ -15,6 +15,11 @@ import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  formatFollowGatePublicAsk,
+  ensureFollowerLinkPublicReply,
+  resolveCommenterFollowStatus,
+} from '@/lib/services/automation/followGatePolicy';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
@@ -673,12 +678,25 @@ export async function POST(request: NextRequest) {
         }
 
         const activeLinkUrl = mediaLinkUrl;
-        const willPostFollowGate = Boolean(
-          result.shouldSendDM && activeLinkUrl && automationConfig.requireFollowForDm
-        );
+        const isLinkDelivery = Boolean(result.shouldSendDM && activeLinkUrl);
         const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
-        const followAskPublic = `👋 Follow ${brandHandle} then DM us "link" to unlock your access! 🚀`;
-        const plannedReplyText = willPostFollowGate ? followAskPublic : finalReply;
+        let willPostFollowGate = false;
+        if (isLinkDelivery && automationConfig.requireFollowForDm) {
+          const followCheck = await resolveCommenterFollowStatus({
+            workspaceId,
+            accessToken,
+            commenterId: commenterIgScopedId,
+            commenterUsername: rawUsername || commenterUsername,
+            automation,
+          });
+          willPostFollowGate = !followCheck.isFollower;
+        }
+        const followAskPublic = formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle);
+        const plannedReplyText = willPostFollowGate
+          ? followAskPublic
+          : isLinkDelivery
+            ? ensureFollowerLinkPublicReply(finalReply, recentReplies)
+            : finalReply;
 
         // Log classified comment BEFORE outbound API calls so it always appears in Dispatch Ledger even on timeout/blip
         const { error: logErr } = await supabaseAdmin.from('instagram_comment_logs').upsert({
@@ -691,7 +709,7 @@ export async function POST(request: NextRequest) {
           confidence: result.confidence,
           suggested_reply: plannedReplyText,
           auto_replied: false,
-          delivery_status: result.shouldAutoReply || willPostFollowGate ? 'processing' : (result.shouldFlagForReview ? 'needs_review' : 'sent'),
+          delivery_status: result.shouldAutoReply || willPostFollowGate || isLinkDelivery ? 'processing' : (result.shouldFlagForReview ? 'needs_review' : 'sent'),
           flagged_for_review: result.shouldFlagForReview,
           reasoning: result.reasoning + ' (Live sync)',
           lead_score: result.leadScore,
@@ -704,13 +722,13 @@ export async function POST(request: NextRequest) {
         }
 
         let didReply = false;
-        // Post standard public reply only when follow-gate is not taking over the public reply slot
-        if (!willPostFollowGate && result.shouldAutoReply && finalReply && finalReply !== 'SKIP') {
+        // Post standard public reply (or "Check your DM" for verified followers) only when follow-gate is not taking over
+        if (!willPostFollowGate && (result.shouldAutoReply || isLinkDelivery) && plannedReplyText && plannedReplyText !== 'SKIP') {
           const replyResult = await automation.postPublicReply(
             accessToken,
             media.id,
             commentId,
-            finalReply,
+            plannedReplyText,
             rawUsername || commenterUsername
           );
 
@@ -718,7 +736,7 @@ export async function POST(request: NextRequest) {
             didReply = true;
             repliesPosted++;
             await velocityThrottle.recordReply(workspaceId);
-            lexicalEntropyGuard.recordReply(workspaceId, finalReply, media.id);
+            lexicalEntropyGuard.recordReply(workspaceId, plannedReplyText, media.id);
             logger.info('Auto-reply posted via comment sync', { commentId, replyId: replyResult.replyId });
           }
         }

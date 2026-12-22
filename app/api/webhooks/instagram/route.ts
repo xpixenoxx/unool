@@ -34,6 +34,8 @@ import {
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import {
   formatFollowGatePublicAsk,
+  ensureFollowerLinkPublicReply,
+  resolveCommenterFollowStatus,
   checkFollowGateDmEligibility,
 } from '@/lib/services/automation/followGatePolicy';
 import {
@@ -673,6 +675,7 @@ async function processCommentEvent(
         mediaId: commentEvent.mediaId,
         commentText: commentEvent.text,
         commenterUsername: commentEvent.username,
+        commenterId: commenterFromId,
         commentTimestamp: commentEvent.timestamp,
       });
 
@@ -794,6 +797,7 @@ async function processCommentEvent(
         mediaId: commentEvent.mediaId,
         commentText: commentEvent.text,
         commenterUsername: commentEvent.username,
+        commenterId: commenterFromId,
         commentTimestamp: commentEvent.timestamp,
         delaySeconds,
       });
@@ -889,6 +893,24 @@ async function processCommentEvent(
 
   // Act on the classification
   if (result.shouldAutoReply && result.suggestedReply && result.suggestedReply !== 'SKIP') {
+    // Post-linked page + subdomain/slug URL was already resolved in loadAutomationConfig
+    const activeLinkUrl = automationConfig.linkUrl;
+    const isLinkRequestWithUrl = Boolean(result.shouldSendDM && activeLinkUrl);
+    const commenterIgScopedId = (value.from as any)?.id as string | undefined;
+    const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
+
+    let shouldAskToFollow = false;
+    if (isLinkRequestWithUrl && automationConfig.requireFollowForDm) {
+      const followCheck = await resolveCommenterFollowStatus({
+        workspaceId: connection.workspace_id,
+        accessToken,
+        commenterId: commenterIgScopedId,
+        commenterUsername: commentEvent.username,
+        automation,
+      });
+      shouldAskToFollow = !followCheck.isFollower;
+    }
+
     // ── Humanize the reply through ContentHumanizer ─────────────────────
     let finalReply = result.suggestedReply;
     try {
@@ -898,8 +920,14 @@ async function processCommentEvent(
       logger.debug('ContentHumanizer failed — using raw reply');
     }
 
-    // ── Anti-duplication check ─────────────────────────────────────────
-    if (lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
+    const publicReplyToPost = shouldAskToFollow
+      ? formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle)
+      : isLinkRequestWithUrl
+        ? ensureFollowerLinkPublicReply(finalReply, recentReplies)
+        : finalReply;
+
+    // ── Anti-duplication check (skip for fixed follow-gate prompt) ───────
+    if (!shouldAskToFollow && !isLinkRequestWithUrl && lexicalEntropyGuard.isTooSimilar(publicReplyToPost, recentReplies)) {
       logger.info('Reply too similar to recent replies — flagging for review', {
         commentId: commentEvent.commentId,
       });
@@ -908,25 +936,31 @@ async function processCommentEvent(
       // ── Fast jitter delay (1-2s) so response feels natural but runs well within serverless limits
       await humanizedSleep(1, 2);
 
-      // Post the public reply (threaded under the specific comment with user tagging)
+      // Post ONE public reply (either "Follow @author & DM link" OR "Check your DM" OR normal reply)
       const replyResult = await automation.postPublicReply(
         accessToken,
         commentEvent.mediaId,
         commentEvent.commentId,
-        finalReply,
+        publicReplyToPost,
         commentEvent.username
       );
 
       if (replyResult) {
-        // Mark the log row as actually replied
         await supabaseAdmin
           .from('instagram_comment_logs')
-          .update({ auto_replied: true })
+          .update({
+            auto_replied: true,
+            suggested_reply: publicReplyToPost,
+          })
           .eq('comment_id', commentEvent.commentId);
-        // Record in velocity tracker and lexical guard (thread-scoped)
         await velocityThrottle.recordReply(connection.workspace_id);
-        lexicalEntropyGuard.recordReply(connection.workspace_id, finalReply, commentEvent.mediaId);
-        logger.info('Auto-reply posted and logged', { commentId: commentEvent.commentId });
+        lexicalEntropyGuard.recordReply(connection.workspace_id, publicReplyToPost, commentEvent.mediaId);
+        logger.info(
+          shouldAskToFollow
+            ? 'Follow-gate public comment reply posted (DM slot preserved)'
+            : 'Auto-reply posted and logged',
+          { commentId: commentEvent.commentId, username: commentEvent.username }
+        );
       } else {
         logger.error('Failed to post public reply via Instagram Graph API', { commentId: commentEvent.commentId });
         await supabaseAdmin
@@ -938,13 +972,12 @@ async function processCommentEvent(
           })
           .eq('comment_id', commentEvent.commentId);
 
-        // Ensure failed replies appear in the human review queue
         await flagCommentForReview(
           connection.workspace_id,
           commentEvent,
           {
             classification: result.classification,
-            suggestedReply: finalReply,
+            suggestedReply: publicReplyToPost,
             reasoning: `${result.reasoning} (Failed to post reply via Graph API - check account permissions)`,
           },
           result.leadScore
@@ -952,56 +985,25 @@ async function processCommentEvent(
       }
     }
 
-    // Post-linked page + subdomain/slug URL was already resolved in loadAutomationConfig
-    const activeLinkUrl = automationConfig.linkUrl;
-
-    // ── Send DM for link_request / purchase_intent ──────────────────────
-    if (result.shouldSendDM && activeLinkUrl) {
-      const commenterIgScopedId = (value.from as any)?.id as string | undefined;
-      const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
-
-      if (automationConfig.requireFollowForDm) {
-        // Follow-gate is active: post a PUBLIC comment reply to preserve the private-reply
-        // slot (Meta allows only ONE private reply per comment). The private reply slot is
-        // saved for the actual link DM after the user confirms they followed.
-        const followAskPublic = formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle);
-        const publicReplyPosted = await automation.postPublicReply(
-          accessToken,
-          commentEvent.mediaId,
-          commentEvent.commentId,
-          followAskPublic,
-          commentEvent.username
-        );
-        if (publicReplyPosted) {
-          await supabaseAdmin
-            .from('instagram_comment_logs')
-            .update({ auto_replied: true })
-            .eq('comment_id', commentEvent.commentId);
-          logger.info('Follow-gate public comment reply posted (DM slot preserved)', {
-            commentId: commentEvent.commentId,
-            username: commentEvent.username,
-          });
-        }
-      } else {
-        // No follow gate: send via private reply (DM) as usual
-        const dmText = result.suggestedDM
-          ? (automationConfig.linkUrl && activeLinkUrl !== automationConfig.linkUrl
-            ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
-            : result.suggestedDM)
-          : `Hey @${commentEvent.username}! Here's the link you asked for: ${activeLinkUrl}`;
-        const dmRes = await automation.sendDmForComment(
-          accessToken,
-          connection.platform_user_id,
-          commentEvent.commentId,
-          commenterIgScopedId,
-          dmText
-        );
-        if (dmRes) {
-          await supabaseAdmin
-            .from('instagram_comment_logs')
-            .update({ dm_sent: true })
-            .eq('comment_id', commentEvent.commentId);
-        }
+    // ── Send link DM ONLY when not blocked by follow-gate ───────────────
+    if (isLinkRequestWithUrl && !shouldAskToFollow) {
+      const dmText = result.suggestedDM
+        ? (automationConfig.linkUrl && activeLinkUrl !== automationConfig.linkUrl
+          ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
+          : result.suggestedDM)
+        : `Hey @${commentEvent.username}! Here's the link you asked for: ${activeLinkUrl}`;
+      const dmRes = await automation.sendDmForComment(
+        accessToken,
+        connection.platform_user_id,
+        commentEvent.commentId,
+        commenterIgScopedId,
+        dmText
+      );
+      if (dmRes) {
+        await supabaseAdmin
+          .from('instagram_comment_logs')
+          .update({ dm_sent: true })
+          .eq('comment_id', commentEvent.commentId);
       }
     }
   }

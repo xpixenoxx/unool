@@ -552,7 +552,7 @@ RULE 3 (HUMAN-LIKE & VARIED): Default to 1 short sentence or 2 concise sentences
 
 RULE 4 (MODERATION): For "negative" — set shouldFlagForReview to true, and write a calm, empathetic, non-defensive suggestedReply acknowledging frustration and offering to resolve in DMs. Never argue. For "spam" or "harmful" — set suggestedReply to "SKIP", threadHook to null, and shouldFlagForReview to true.
 
-RULE 5 (LINK & PURCHASE INTENT): For "link_request" or "purchase_intent" — respond naturally without aggressive selling; if a link URL is configured, mention you'll DM it and provide a separate natural suggestedDM with the link. If no link URL is configured, do not promise a link.
+RULE 5 (LINK & PURCHASE INTENT): For "link_request" or "purchase_intent" — respond naturally without aggressive selling; if a link URL is configured, NEVER tell the user to "DM us link", "DM us 'link'", or "message us for the link" in "suggestedReply". Keep "suggestedReply" short telling them to check their DM (e.g. "Check your DM! Just sent it over 📩") and provide a separate natural "suggestedDM" with the link. If no link URL is configured, do not promise a link.
 
 RULE 6 (FACTUAL HONESTY & NO AI SLOP): Never invent product details, prices, availability, promotions, or business policies. If information is unavailable, respond honestly without guessing. Strip ALL AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative").
 
@@ -1228,19 +1228,21 @@ Return ONLY valid JSON:
   }
 
   /**
-   * Checks if an Instagram user (IGSID) follows the business account.
-   * Uses the correct API host based on the token type.
-   * Best-effort: returns false on any error rather than blocking the caller.
+   * Checks if an Instagram user (IGSID) follows the business account and returns
+   * a tri-state result so callers can distinguish verified non-followers from
+   * Meta consent/API lookup errors (`unknown`).
    */
-  async checkUserFollowsBusiness(
+  async checkUserFollowStatus(
     accessToken: string,
     recipientIgScopedId: string
-  ): Promise<boolean> {
+  ): Promise<'following' | 'not_following' | 'unknown'> {
+    if (!accessToken || !recipientIgScopedId) return 'unknown';
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
     try {
       const res = await fetch(
-        `${apiHost}/${apiVersion}/${recipientIgScopedId}?fields=name,username,is_user_follow_business&access_token=${accessToken}`
+        `${apiHost}/${apiVersion}/${encodeURIComponent(recipientIgScopedId)}?fields=name,username,is_user_follow_business&access_token=${encodeURIComponent(accessToken)}`,
+        { signal: AbortSignal.timeout(3000) }
       );
       if (res.ok) {
         const data = await res.json();
@@ -1250,19 +1252,28 @@ Return ONLY valid JSON:
             data.username.replace(/^@/, '').trim()
           );
         }
-        if (data?.is_user_follow_business === undefined) {
-          logger.warn('Meta response missing is_user_follow_business field', {
+        if (data?.is_user_follow_business === true) {
+          logger.info('Follow verification result', {
             recipientIgScopedId,
             apiHost,
-            responseKeys: Object.keys(data || {}),
+            isFollowing: true,
           });
+          return 'following';
         }
-        logger.info('Follow verification result', {
+        if (data?.is_user_follow_business === false) {
+          logger.info('Follow verification result', {
+            recipientIgScopedId,
+            apiHost,
+            isFollowing: false,
+          });
+          return 'not_following';
+        }
+        logger.warn('Meta response missing is_user_follow_business field', {
           recipientIgScopedId,
           apiHost,
-          isFollowing: data.is_user_follow_business,
+          responseKeys: Object.keys(data || {}),
         });
-        return !!data.is_user_follow_business;
+        return 'unknown';
       }
 
       const errText = await res.text();
@@ -1272,12 +1283,27 @@ Return ONLY valid JSON:
         status: res.status,
         error: errText.substring(0, 300),
       });
-      return false;
+      return 'unknown';
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      logger.warn('Error verifying follow status via Meta Graph API', { recipientIgScopedId, error: errorMsg });
-      return false;
+      logger.warn('Error verifying follow status via Meta Graph API', {
+        recipientIgScopedId,
+        error: errorMsg,
+      });
+      return 'unknown';
     }
+  }
+
+  /**
+   * Checks if an Instagram user (IGSID) follows the business account.
+   * Uses the correct API host based on the token type.
+   * Best-effort: returns false on any error rather than blocking the caller.
+   */
+  async checkUserFollowsBusiness(
+    accessToken: string,
+    recipientIgScopedId: string
+  ): Promise<boolean> {
+    return (await this.checkUserFollowStatus(accessToken, recipientIgScopedId)) === 'following';
   }
 
   /**

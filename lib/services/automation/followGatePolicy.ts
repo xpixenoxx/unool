@@ -15,7 +15,261 @@ export function formatFollowGatePublicAsk(
   if (trimmed) {
     return trimmed.replace(/\{\{?handle\}?\}/gi, brandHandle);
   }
-  return `👋 Follow ${brandHandle} then DM us "link" to unlock your access! 🚀`;
+  return `👋 Follow ${brandHandle} and DM us "link" to get the link! 🚀`;
+}
+
+const CHECK_YOUR_DM_VARIANTS = [
+  'Check your DM! Sent the link over 📩',
+  'Just sent it over — check your DM! 📩',
+  'Done! Check your DM for the link 📩',
+  'Check your DM, just dropped the link there! 📩',
+];
+
+const ASK_TO_DM_OR_FOLLOW_REGEX =
+  /\b(?:dm\s+us|message\s+us|send\s+us\s+a?\s*dm|inbox\s+us|follow\s+@)/i;
+const ALREADY_SAYS_CHECK_DM_REGEX =
+  /\bcheck\s+(?:your\s+)?dms?\b|\bsent\b.*\bdm|\bdropped\b.*\bdm|\binbox\b/i;
+
+/**
+ * Ensures the public reply sent to a verified follower whose link was dispatched via DM
+ * tells them to "check your DM" — never "DM us link".
+ */
+export function ensureFollowerLinkPublicReply(
+  candidateReply: string | null | undefined,
+  recentReplies: string[] = []
+): string {
+  const trimmed = (candidateReply || '').trim();
+  if (
+    trimmed &&
+    trimmed !== 'SKIP' &&
+    !ASK_TO_DM_OR_FOLLOW_REGEX.test(trimmed) &&
+    ALREADY_SAYS_CHECK_DM_REGEX.test(trimmed)
+  ) {
+    return trimmed;
+  }
+
+  const normalizedRecentOpenings = new Set(
+    recentReplies.slice(0, 10).map((r) =>
+      (r || '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .join(' ')
+    )
+  );
+
+  for (const variant of CHECK_YOUR_DM_VARIANTS) {
+    const opening = variant
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .join(' ');
+    if (!normalizedRecentOpenings.has(opening)) {
+      return variant;
+    }
+  }
+  return CHECK_YOUR_DM_VARIANTS[0];
+}
+
+export interface CommenterFollowCheckResult {
+  isFollower: boolean;
+  status: 'following' | 'not_following' | 'unknown';
+  source: 'meta_live' | 'cached_verified' | 'unverified';
+}
+
+/**
+ * Verifies whether an Instagram commenter follows the creator account BEFORE replying
+ * to a link request in comments.
+ *
+ * Strategy:
+ * 1. Collect candidate IGSIDs from the comment webhook `from.id` plus any consented
+ *    DM IGSID stored in `workspace_contacts` / `instagram_dm_logs`.
+ * 2. Query Meta's live `is_user_follow_business` field via `automation.checkUserFollowStatus`.
+ *    (Falls back cleanly if mocked automations don't implement it.)
+ * 3. If Meta returns `unknown` (e.g. comment-only user has not yet granted DM consent),
+ *    fall back to cached verified follower status from prior DM follow-gate checks.
+ * 4. If still unverified, returns `isFollower: false, source: 'unverified'` so the caller
+ *    asks the user to follow `@author` and DM "link" (which grants consent and unlocks
+ *    live verification inside DMs).
+ */
+export async function resolveCommenterFollowStatus(params: {
+  workspaceId: string;
+  accessToken: string;
+  commenterId?: string | null;
+  commenterUsername?: string | null;
+  automation?: {
+    checkUserFollowStatus?: (
+      token: string,
+      igsid: string
+    ) => Promise<'following' | 'not_following' | 'unknown'>;
+    checkUserFollowsBusiness?: (token: string, igsid: string) => Promise<boolean>;
+  };
+}): Promise<CommenterFollowCheckResult> {
+  const { workspaceId, accessToken, commenterId, commenterUsername, automation } = params;
+  const cleanUsername = commenterUsername ? commenterUsername.replace(/^@/, '').trim() : '';
+  const candidateIds: string[] = [];
+  const addCandidateId = (id?: string | null) => {
+    const cleaned = (id || '').trim();
+    if (cleaned && !candidateIds.includes(cleaned)) {
+      candidateIds.push(cleaned);
+    }
+  };
+
+  addCandidateId(commenterId);
+
+  let cachedIsFollowing: boolean | null = null;
+  let matchedContactId: string | null = null;
+
+  // Step 1: Best-effort lookup of stored consented DM IGSID and cached follow status
+  if (workspaceId && (commenterId || cleanUsername)) {
+    try {
+      if (commenterId) {
+        const { data: contactById } = await supabaseAdmin
+          .from('workspace_contacts')
+          .select('id, platform_user_id, is_following')
+          .eq('workspace_id', workspaceId)
+          .eq('platform', 'instagram')
+          .eq('platform_user_id', commenterId.trim())
+          .maybeSingle();
+        if (contactById) {
+          matchedContactId = contactById.id || null;
+          addCandidateId(contactById.platform_user_id);
+          if (typeof contactById.is_following === 'boolean') {
+            cachedIsFollowing = contactById.is_following;
+          }
+        }
+      }
+
+      if (!matchedContactId && cleanUsername) {
+        const { data: contactByName } = await supabaseAdmin
+          .from('workspace_contacts')
+          .select('id, platform_user_id, is_following')
+          .eq('workspace_id', workspaceId)
+          .eq('platform', 'instagram')
+          .ilike('username', cleanUsername)
+          .maybeSingle();
+        if (contactByName) {
+          matchedContactId = contactByName.id || null;
+          addCandidateId(contactByName.platform_user_id);
+          if (typeof contactByName.is_following === 'boolean') {
+            cachedIsFollowing = contactByName.is_following;
+          }
+        }
+      }
+    } catch (contactErr) {
+      logger.debug('resolveCommenterFollowStatus: workspace_contacts lookup skipped', {
+        workspaceId,
+        error: contactErr instanceof Error ? contactErr.message : String(contactErr),
+      });
+    }
+
+    try {
+      let dmLog: {
+        sender_id?: string | null;
+        follow_status?: string | null;
+        follow_verified?: boolean | null;
+      } | null = null;
+
+      if (commenterId) {
+        const { data } = await supabaseAdmin
+          .from('instagram_dm_logs')
+          .select('sender_id, follow_status, follow_verified')
+          .eq('workspace_id', workspaceId)
+          .eq('sender_id', commenterId.trim())
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        dmLog = data || null;
+      }
+
+      if (!dmLog && cleanUsername) {
+        const { data } = await supabaseAdmin
+          .from('instagram_dm_logs')
+          .select('sender_id, follow_status, follow_verified')
+          .eq('workspace_id', workspaceId)
+          .ilike('sender_username', cleanUsername)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        dmLog = data || null;
+      }
+
+      if (dmLog) {
+        addCandidateId(dmLog.sender_id);
+        if (cachedIsFollowing === null) {
+          if (dmLog.follow_status === 'following' || dmLog.follow_verified === true) {
+            cachedIsFollowing = true;
+          } else if (dmLog.follow_status === 'not_following') {
+            cachedIsFollowing = false;
+          }
+        }
+      }
+    } catch (dmErr) {
+      logger.debug('resolveCommenterFollowStatus: instagram_dm_logs lookup skipped', {
+        workspaceId,
+        error: dmErr instanceof Error ? dmErr.message : String(dmErr),
+      });
+    }
+  }
+
+  // Step 2: Live Meta Graph API check across candidate IGSIDs
+  if (accessToken && typeof automation?.checkUserFollowStatus === 'function') {
+    for (const igsid of candidateIds) {
+      try {
+        const liveStatus = await automation.checkUserFollowStatus(accessToken, igsid);
+        if (liveStatus === 'following' || liveStatus === 'not_following') {
+          const isFollower = liveStatus === 'following';
+          if (matchedContactId) {
+            void supabaseAdmin
+              .from('workspace_contacts')
+              .update({ is_following: isFollower })
+              .eq('id', matchedContactId)
+              .then(
+                () => {},
+                () => {}
+              );
+          }
+          return {
+            isFollower,
+            status: liveStatus,
+            source: 'meta_live',
+          };
+        }
+      } catch (liveErr) {
+        logger.debug('resolveCommenterFollowStatus: live check failed for candidate', {
+          workspaceId,
+          igsid,
+          error: liveErr instanceof Error ? liveErr.message : String(liveErr),
+        });
+      }
+    }
+  }
+
+  // Step 3: Cached verified follower status fallback when Meta returned unknown
+  if (cachedIsFollowing === true) {
+    return {
+      isFollower: true,
+      status: 'following',
+      source: 'cached_verified',
+    };
+  }
+  if (cachedIsFollowing === false) {
+    return {
+      isFollower: false,
+      status: 'not_following',
+      source: 'cached_verified',
+    };
+  }
+
+  return {
+    isFollower: false,
+    status: 'unknown',
+    source: 'unverified',
+  };
 }
 
 /**

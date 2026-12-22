@@ -23,6 +23,11 @@ import { computeContactIntentScore } from '@/lib/services/automation/intentScore
 import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 import { recordBudgetedNotification } from '@/lib/services/automation/notificationBudget';
 import { queueService } from '@/lib/services/QueueService';
+import {
+  formatFollowGatePublicAsk,
+  ensureFollowerLinkPublicReply,
+  resolveCommenterFollowStatus,
+} from '@/lib/services/automation/followGatePolicy';
 
 export interface ExecuteCampaignInput {
   workspaceId: string;
@@ -393,16 +398,61 @@ export async function executeMatchedCampaign(
 
   // ── COMMENT / LIVE COMMENT EXECUTION PATH ─────────────────────────────────
   if (!isDmSurface) {
+    // Follow-gate verification BEFORE replying to a comment link request
+    if (campaign.require_follow) {
+      const followCheck = await resolveCommenterFollowStatus({
+        workspaceId,
+        accessToken,
+        commenterId: platformUserId,
+        commenterUsername: resolvedUsername,
+        automation,
+      });
+      if (!followCheck.isFollower) {
+        if (surface === 'comment') {
+          const askPublic = formatFollowGatePublicAsk(campaign.follow_ask_text, cleanBrand);
+          const pubRes = await automation.postPublicReply(
+            accessToken,
+            mediaId || '',
+            triggerEventId,
+            askPublic,
+            resolvedUsername
+          );
+          if (pubRes) {
+            publicReplySent = true;
+            publicReplyText = askPublic;
+          }
+        }
+        if (enrollmentId) {
+          await supabaseAdmin
+            .from('campaign_enrollments')
+            .update({ stage: 'follow_gate_pending', updated_at: new Date().toISOString() })
+            .eq('id', enrollmentId);
+        }
+        return {
+          executed: true,
+          publicReplySent,
+          publicReplyText,
+          dmSent: false,
+          enrollmentId,
+          abVariant,
+          couponCode,
+        };
+      }
+    }
+
     // Post humanized thread-entropy public reply (falling back to rotating public reply)
     const chosenPublic =
       humanized.publicReply || pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
     if (chosenPublic && surface === 'comment') {
-      const formattedPublic = humanized.publicReply
+      const rawFormattedPublic = humanized.publicReply
         ? chosenPublic
         : interpolateTemplate(chosenPublic, {
             username: resolvedUsername ? `@${resolvedUsername}` : 'there',
             brand: cleanBrand,
           });
+      const formattedPublic = finalDmWithLink
+        ? ensureFollowerLinkPublicReply(rawFormattedPublic, recentPublicReplies)
+        : rawFormattedPublic;
       const pubRes = await automation.postPublicReply(
         accessToken,
         mediaId || '',

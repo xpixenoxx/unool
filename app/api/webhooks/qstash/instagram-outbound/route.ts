@@ -16,6 +16,8 @@ import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import {
   formatFollowGatePublicAsk,
+  ensureFollowerLinkPublicReply,
+  resolveCommenterFollowStatus,
   checkFollowGateDmEligibility,
 } from '@/lib/services/automation/followGatePolicy';
 import { drainDmBurstBufferIfLatest } from '@/lib/services/automation/dmDebouncer';
@@ -96,7 +98,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function handleJob(params: InstagramOutboundJobParams) {
-  const { jobId, jobType, workspaceId, connectionId, commentId, mediaId, commentText, commenterUsername, messageId, senderId, dmText } = params;
+  const { jobId, jobType, workspaceId, connectionId, commentId, mediaId, commentText, commenterUsername, commenterId, messageId, senderId, dmText } = params;
   const targetId = commentId || messageId;
 
   if (!workspaceId || !jobType || !targetId) {
@@ -439,30 +441,46 @@ async function handleJob(params: InstagramOutboundJobParams) {
       // B-05: Sanitize AI output before posting to Meta
       finalReply = ContentGuard.sanitizeOutput(finalReply);
 
-      if (lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
+      const isLinkDelivery = Boolean(classified.shouldSendDM && (classified.suggestedDM || activeLinkUrl));
+
+      if (!isLinkDelivery && lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
         const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
         await flagCommentForDeadLetter(workspaceId, params, errorMsg, finalReply);
         await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
         return NextResponse.json({ success: true, flagged: true }, { status: 200 });
       }
 
-      // Post public reply via Graph API (threaded under specific comment)
-      // B-07: When follow-gate is active and DM is needed, skip posting finalReply here —
-      // we will post only the follow-ask public reply below, to avoid a double public reply.
-      const willPostFollowGate = !!(classified.shouldSendDM && cfg?.require_follow_for_dm);
-      let replyResult: { replyId: string } | null = null;
-      if (!willPostFollowGate) {
-        replyResult = await automation.postPublicReply(
+      // Check follower status BEFORE replying to a comment link request
+      const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
+      let willPostFollowGate = false;
+      if (isLinkDelivery && cfg?.require_follow_for_dm) {
+        const followCheck = await resolveCommenterFollowStatus({
+          workspaceId,
           accessToken,
-          mediaId || '',
-          commentId,
-          finalReply,
-          commenterUsername
-        );
+          commenterId,
+          commenterUsername,
+          automation,
+        });
+        willPostFollowGate = !followCheck.isFollower;
+      }
 
-        if (!replyResult) {
-          throw new Error('Meta API rejected comment reply or returned null');
-        }
+      const publicReplyToPost = willPostFollowGate
+        ? formatFollowGatePublicAsk(cfg?.follow_ask_message, brandHandle)
+        : isLinkDelivery
+          ? ensureFollowerLinkPublicReply(finalReply, recentReplies)
+          : finalReply;
+
+      // Post exactly ONE public reply (either "Follow @author & DM link" OR "Check your DM" OR normal reply)
+      const replyResult = await automation.postPublicReply(
+        accessToken,
+        mediaId || '',
+        commentId,
+        publicReplyToPost,
+        commenterUsername
+      );
+
+      if (!replyResult) {
+        throw new Error('Meta API rejected comment reply or returned null');
       }
 
       // CONFIRMED SUCCESS: Update all tables
@@ -470,43 +488,28 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       let didSendDm = false;
       let sentDmText = '';
-      if (classified.shouldSendDM && (classified.suggestedDM || activeLinkUrl)) {
+      if (isLinkDelivery && !willPostFollowGate) {
         try {
-          const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
-          if (cfg?.require_follow_for_dm) {
-            // B-07: Follow-gate active — post ONE public follow-ask reply (finalReply was skipped above).
-            // This is the ONLY public reply on this comment.
-            const followAskPublic = formatFollowGatePublicAsk(cfg?.follow_ask_message, brandHandle);
-            const pubGateRes = await automation.postPublicReply(
-              accessToken,
-              mediaId || '',
-              commentId,
-              followAskPublic,
-              commenterUsername
-            );
-            if (pubGateRes) {
-              logger.info('QStash worker posted follow-gate public reply (DM slot preserved)', { commentId });
-            }
-          } else {
-            const dmTextToSend =
-              classified.suggestedDM ||
-              `Hey ${commenterUsername ? `@${commenterUsername}` : 'there'}! Here's the link you asked for: ${activeLinkUrl}`;
-            const dmRes = await automation.sendDmForComment(
-              accessToken,
-              connection.platform_user_id,
-              commentId,
-              undefined,
-              dmTextToSend
-            );
-            if (dmRes) {
-              didSendDm = true;
-              sentDmText = dmTextToSend;
-              logger.info('Comment-triggered private reply sent via outbound worker', { commentId, msgId: dmRes.messageId });
-            }
+          const dmTextToSend =
+            classified.suggestedDM ||
+            `Hey ${commenterUsername ? `@${commenterUsername}` : 'there'}! Here's the link you asked for: ${activeLinkUrl}`;
+          const dmRes = await automation.sendDmForComment(
+            accessToken,
+            connection.platform_user_id,
+            commentId,
+            commenterId,
+            dmTextToSend
+          );
+          if (dmRes) {
+            didSendDm = true;
+            sentDmText = dmTextToSend;
+            logger.info('Comment-triggered private reply sent via outbound worker', { commentId, msgId: dmRes.messageId });
           }
         } catch (dmErr) {
-          logger.warn('Failed to send comment-triggered follow-gate/private reply', { commentId, error: dmErr });
+          logger.warn('Failed to send comment-triggered private reply', { commentId, error: dmErr });
         }
+      } else if (willPostFollowGate) {
+        logger.info('QStash worker posted follow-gate public reply (DM slot preserved)', { commentId });
       }
 
       await persistCommentLog({
@@ -521,7 +524,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           auto_replied: true,
           delivery_status: 'sent',
           reply_sent_at: new Date().toISOString(),
-          suggested_reply: finalReply,
+          suggested_reply: publicReplyToPost,
           reasoning: classified.reasoning,
           lead_score: classified.leadScore ?? 0,
           thread_hook: classified.threadHook ?? null,
@@ -531,7 +534,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
       });
 
       await velocityThrottle.recordReply(workspaceId);
-      lexicalEntropyGuard.recordReply(workspaceId, finalReply, mediaId);
+      lexicalEntropyGuard.recordReply(workspaceId, publicReplyToPost, mediaId);
 
       logger.info('QStash outbound worker: comment reply confirmed sent', { commentId, replyId: replyResult?.replyId });
       return NextResponse.json({ success: true, replyId: replyResult?.replyId }, { status: 200 });

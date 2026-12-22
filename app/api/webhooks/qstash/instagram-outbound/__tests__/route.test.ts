@@ -8,6 +8,7 @@ const {
   mockClassifyAndGenerateReply,
   mockClassifyAndReplyDM,
   mockProcessDmFollowGate,
+  mockCheckUserFollowStatus,
   mockProcessStoryReplyInbound,
   mockDecryptToken,
   mockCanReply,
@@ -22,6 +23,7 @@ const {
   const mockClassifyAndGenerateReply = vi.fn();
   const mockClassifyAndReplyDM = vi.fn();
   const mockProcessDmFollowGate = vi.fn();
+  const mockCheckUserFollowStatus = vi.fn().mockResolvedValue('unknown');
   const mockProcessStoryReplyInbound = vi.fn();
   const mockDecryptToken = vi.fn();
   const mockCanReply = vi.fn();
@@ -52,6 +54,7 @@ const {
     mockClassifyAndGenerateReply,
     mockClassifyAndReplyDM,
     mockProcessDmFollowGate,
+    mockCheckUserFollowStatus,
     mockProcessStoryReplyInbound,
     mockDecryptToken,
     mockCanReply,
@@ -126,6 +129,7 @@ vi.mock('@/lib/services/InstagramCommentAutomation', () => ({
     async classifyAndGenerateReply(...args: unknown[]) { return mockClassifyAndGenerateReply(...args); }
     async classifyAndReplyDM(...args: unknown[]) { return mockClassifyAndReplyDM(...args); }
     async processDmFollowGate(...args: unknown[]) { return mockProcessDmFollowGate(...args); }
+    async checkUserFollowStatus(...args: unknown[]) { return mockCheckUserFollowStatus(...args); }
   },
 }));
 
@@ -585,7 +589,51 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(res.status).toBe(200);
     // B-07: Single follow-gate public ask reply preserves private DM slot without double-replying
     expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+    const gateReplyText = String(mockPostPublicReply.mock.calls[0]?.[3] ?? '');
+    expect(gateReplyText).toContain('Follow @brand_account');
     expect(mockSendDmForComment).not.toHaveBeenCalled();
+  });
+
+  it('sends link DM and replies "Check your DM" when commenter IS a verified follower', async () => {
+    jobControlState.requireFollowForDm = true;
+    mockCheckUserFollowStatus.mockResolvedValueOnce('following');
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'link_request',
+      suggestedReply: 'DM us "link" and we will send it!',
+      suggestedDM: 'Hey! Here is your link: https://unool.co/link',
+      shouldAutoReply: true,
+      shouldSendDM: true,
+      shouldFlagForReview: false,
+      reasoning: 'User requested link',
+    });
+    mockSendDmForComment.mockResolvedValueOnce({ messageId: 'dm_priv_1' });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_cmt_verified_follower',
+      jobType: 'comment_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      commentId: 'cmt_follower_1',
+      mediaId: 'media_fg_1',
+      commentText: 'link please',
+      commenterUsername: 'loyal_fan',
+      commenterId: 'igsid_loyal_1',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockCheckUserFollowStatus).toHaveBeenCalledWith('IGqx_VALID_TOKEN', 'igsid_loyal_1');
+    expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+    const pubText = String(mockPostPublicReply.mock.calls[0]?.[3] ?? '');
+    expect(pubText.toLowerCase()).toContain('check your dm');
+    expect(pubText.toLowerCase()).not.toContain('dm us');
+    expect(mockSendDmForComment).toHaveBeenCalledTimes(1);
+    expect(mockSendDmForComment).toHaveBeenCalledWith(
+      'IGqx_VALID_TOKEN',
+      'ig_user_1',
+      'cmt_follower_1',
+      'igsid_loyal_1',
+      'Hey! Here is your link: https://unool.co/link'
+    );
   });
 
   it('passes resolved subdomain/slug linkUrl to classifyAndReplyDM when link_url is null', async () => {
