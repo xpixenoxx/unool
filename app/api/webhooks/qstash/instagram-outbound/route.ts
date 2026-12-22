@@ -13,6 +13,7 @@ import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
+import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import {
   formatFollowGatePublicAsk,
   checkFollowGateDmEligibility,
@@ -327,6 +328,27 @@ async function handleJob(params: InstagramOutboundJobParams) {
         adaptiveCommentCtx = await loadAdaptiveAiContext(workspaceId, 'comment');
       }
 
+      // Best-effort post caption fetch so replies reference real post context
+      let postCaption = '';
+      if (mediaId && accessToken) {
+        try {
+          const apiHost = resolveInstagramApiHost(accessToken);
+          const mediaRes = await fetch(
+            `${apiHost}/${API_VERSIONS.instagram}/${mediaId}?fields=caption`,
+            {
+              headers: { Authorization: `Bearer ${accessToken}` },
+              signal: AbortSignal.timeout(2500),
+            }
+          );
+          if (mediaRes.ok) {
+            const mediaData = await mediaRes.json();
+            postCaption = typeof mediaData?.caption === 'string' ? mediaData.caption : '';
+          }
+        } catch {
+          logger.debug('Could not fetch post caption for QStash comment context', { mediaId });
+        }
+      }
+
       // Generate AI response with thread-scoped anti-duplication
       const recentReplies = await lexicalEntropyGuard.getRecentReplies(workspaceId, 15, mediaId);
       const classified = await automation.classifyAndGenerateReply(
@@ -337,7 +359,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           username: commenterUsername || '',
           timestamp: new Date().toISOString(),
         },
-        '',
+        postCaption,
         {
           enabled: cfg?.enabled ?? true,
           autoReplyPositive: cfg?.auto_reply_positive ?? true,

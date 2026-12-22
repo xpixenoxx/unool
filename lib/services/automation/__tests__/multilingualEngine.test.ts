@@ -24,6 +24,7 @@ import {
   normalizeMultilingualPreferences,
 } from '../multilingualEngine';
 import { evaluateAiReplyQuality } from '../aiReplyQuality';
+import { lexicalEntropyGuard } from '../lexical';
 import { InstagramCommentAutomation } from '../../InstagramCommentAutomation';
 
 describe('Multilingual AI Engine (Comment & DM Automation)', () => {
@@ -161,6 +162,38 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(analyzeMessageLanguage('याची किंमत किती आहे?').primaryLanguage).toBe('mr');
     });
 
+    it('enforces pure NATIVE script when customer writes pure Telugu script', () => {
+      const ctx = deriveConversationLanguageContext('కారు చాలా బాగుంది. ❤️', []);
+      expect(ctx.primary_language).toBe('te');
+      expect(ctx.detected_script).toBe('native');
+      const block = buildMultilingualPromptBlock(ctx, 'comment');
+      expect(block).toContain('MUST reply in NATIVE Telugu script');
+      expect(block).toContain('do NOT switch to Romanized English letters');
+    });
+
+    it('detects shared 3-word phrases and native Telugu repetition in lexicalEntropyGuard', () => {
+      expect(
+        lexicalEntropyGuard.isTooSimilar(
+          'Thank you! ❤️ Car chala stylish ga undi!',
+          ['Avunu, chala stylish ga undi! 🤩']
+        )
+      ).toBe(true);
+
+      expect(
+        lexicalEntropyGuard.isTooSimilar(
+          'థ్యాంక్స్ అండీ! మీకు నచ్చడం హ్యాపీగా ఉంది',
+          ['థ్యాంక్స్ అండీ! చాలా హ్యాపీగా ఉంది']
+        )
+      ).toBe(true);
+
+      expect(
+        lexicalEntropyGuard.isTooSimilar(
+          'Haha matte finish kick vere level!',
+          ['Avunu, chala stylish ga undi! 🤩']
+        )
+      ).toBe(false);
+    });
+
     it('respects owner-configured language, style, and writing script preferences', () => {
       const prefs = normalizeMultilingualPreferences({
         responseLanguage: 'te',
@@ -220,13 +253,16 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(mockGenerateObject).toHaveBeenCalledTimes(1);
       const [promptArg, , optsArg] = mockGenerateObject.mock.calls[0];
       expect(optsArg?.model).toBeUndefined(); // flagship model, NOT gpt-oss-20b fast path
+      expect(optsArg?.skipCache).toBe(true);
+      expect(optsArg?.temperature).toBe(0.85);
       expect(optsArg?.systemPrompt).toContain('human-like social media community manager');
-      expect(optsArg?.systemPrompt).toContain('Car chala bavundi');
-      expect(optsArg?.systemPrompt).toContain('Ye car bahut achi hai');
+      expect(optsArg?.systemPrompt).toContain('Anti-Repetition & Freshness');
+      expect(optsArg?.systemPrompt).toContain('NEVER copy or reuse wording from the examples');
       expect(optsArg?.systemPrompt).toContain('Do not force a question into every reply');
       expect(promptArg).not.toContain('CIALDINI');
       expect(promptArg).not.toContain('MUST end with a SHORT conversational question');
       expect(promptArg).toContain('MULTILINGUAL CONVERSATIONAL ENGINE');
+      expect(promptArg).toContain('Conversational vibe for THIS reply');
       expect(promptArg).toContain('Telugu');
       expect(res.detectedLanguage).toBe('te');
       expect(res.detectedScript).toBe('mixed_script');
@@ -234,22 +270,53 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(res.suggestedReply).toContain('₹1,499');
     });
 
-    it('uses Natural Multilingual system prompt and flagship model for "car chala bavundi"', async () => {
-      mockGenerateObject.mockResolvedValueOnce({
-        ok: true,
-        value: {
-          classification: 'positive',
-          confidence: 0.95,
-          suggestedReply: '"Avunu kada! 😍 Design kuda chala stylish ga undi!"',
-          suggestedDM: null,
-          threadHook: null,
-          leadScore: 0,
-          shouldAutoReply: true,
-          shouldSendDM: false,
-          shouldFlagForReview: false,
-          reasoning: 'Natural Telugu-English compliment reply',
-        },
-      });
+    it('uses Natural Multilingual system prompt and retries once when draft repeats recent reply phrases', async () => {
+      mockGenerateObject
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            classification: 'positive',
+            confidence: 0.95,
+            suggestedReply: '"Thank you! ❤️ Car chala stylish ga undi!"',
+            suggestedDM: null,
+            threadHook: null,
+            leadScore: 0,
+            shouldAutoReply: true,
+            shouldSendDM: false,
+            shouldFlagForReview: false,
+            reasoning: 'Overlapping first draft',
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            classification: 'positive',
+            confidence: 0.95,
+            suggestedReply: '"Haha appreciate that! Aa matte finish vibe vere level."',
+            suggestedDM: null,
+            threadHook: null,
+            leadScore: 0,
+            shouldAutoReply: true,
+            shouldSendDM: false,
+            shouldFlagForReview: false,
+            reasoning: 'Fresh varied Telugu-English compliment reply',
+          },
+        });
+
+      const recentReplies = [
+        'Avunu, chala stylish ga undi! 🤩',
+        'Oldest reply 1',
+        'Oldest reply 2',
+        'Oldest reply 3',
+        'Oldest reply 4',
+        'Oldest reply 5',
+        'Oldest reply 6',
+        'Oldest reply 7',
+        'Oldest reply 8',
+        'Oldest reply 9',
+        'Oldest reply 10',
+        'Dropped oldest reply 11',
+      ];
 
       const engine = new InstagramCommentAutomation('gsk_test_key');
       const res = await engine.classifyAndGenerateReply(
@@ -268,18 +335,30 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
           autoReplyLinkRequests: true,
           flagNegative: true,
           flagSpam: true,
-        }
+        },
+        recentReplies
       );
 
-      expect(mockGenerateObject).toHaveBeenCalledTimes(1);
-      const [, , optsArg] = mockGenerateObject.mock.calls[0];
-      expect(optsArg?.model).toBeUndefined();
-      expect(optsArg?.systemPrompt).toContain('Car chala bavundi');
+      expect(mockGenerateObject).toHaveBeenCalledTimes(2);
+      const [firstPrompt, , firstOpts] = mockGenerateObject.mock.calls[0];
+      expect(firstOpts?.model).toBeUndefined();
+      expect(firstOpts?.skipCache).toBe(true);
+      expect(firstOpts?.temperature).toBe(0.85);
+      expect(firstOpts?.systemPrompt).toContain('Anti-Repetition & Freshness');
+      // Uses newest-first slice(0, 10)
+      expect(firstPrompt).toContain('Avunu, chala stylish ga undi!');
+      expect(firstPrompt).not.toContain('Dropped oldest reply 11');
+
+      const [retryPrompt, , retryOpts] = mockGenerateObject.mock.calls[1];
+      expect(retryPrompt).toContain('ANTI-DUPLICATION RETRY');
+      expect(retryOpts?.temperature).toBe(0.95);
+      expect(retryOpts?.skipCache).toBe(true);
+
       expect(res.detectedLanguage).toBe('te');
       expect(res.detectedScript).toBe('romanized');
       expect(res.isCodeMixed).toBe(true);
       // Outer quotation marks stripped by aiReplyQuality
-      expect(res.suggestedReply).toBe('Avunu kada! 😍 Design kuda chala stylish ga undi!');
+      expect(res.suggestedReply).toBe('Haha appreciate that! Aa matte finish vibe vere level.');
       expect(res.threadHook).toBeNull();
 
       // Verify robotic literal-translated reply is penalized

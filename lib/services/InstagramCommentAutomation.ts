@@ -18,6 +18,7 @@ import {
   type SupportedResponseLanguage,
 } from '@/lib/services/automation/multilingualEngine';
 import { recordAutomatedOutboundMid } from '@/lib/services/automation/echoTracker';
+import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { classifyStoryEmojiReaction } from '@/lib/stories/storyEngagement';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -368,6 +369,25 @@ export function sanitizeOutboundLinks(
   }).replace(/\s{2,}/g, ' ').trim();
 }
 
+// ─── Conversational Variety Angles ───────────────────────────────────────────
+
+const REPLY_ANGLES = [
+  'Quick warm phone reply — brief, genuine, zero fluff, no forced emoji.',
+  'Playful agreement — react like a friend who shares the exact same excitement.',
+  'Behind-the-scenes / post-detail vibe — respond by touching on a real detail from the caption or look (only if supported by context).',
+  'Chill understated appreciation — calm, confident, relaxed tone without exclamation overload.',
+  'Upbeat expressive reaction — energetic and warm, concise 1-liner with at most 1 fitting emoji.',
+  'Light conversational spark — natural reaction that keeps things easygoing (only add a short question if it truly fits).',
+];
+
+function pickReplyAngle(commentId: string, recentCount: number): string {
+  let hash = 0;
+  for (let i = 0; i < commentId.length; i += 1) {
+    hash = (hash * 31 + commentId.charCodeAt(i)) >>> 0;
+  }
+  return REPLY_ANGLES[(hash + recentCount) % REPLY_ANGLES.length];
+}
+
 // ─── Comment Classifier ─────────────────────────────────────────────────────
 
 export class InstagramCommentAutomation {
@@ -415,6 +435,12 @@ export class InstagramCommentAutomation {
       : 'Thread / Parent Post context: (unavailable — parent post text could not be fetched)';
     const threadsInboundLabel = config.eventType === 'mention' ? 'Inbound @Mention' : 'Inbound Reply';
 
+    const replyAngle = pickReplyAngle(comment.commentId || comment.text, recentReplies.length);
+    const newestRecentReplies = recentReplies.slice(0, 10);
+    const recentRepliesBlock =
+      newestRecentReplies.map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)';
+    const systemPrompt = buildNaturalCommentSystemPrompt(config.platform);
+
     const prompt = isThreads
       ? `You are an autonomous Meta Threads public engagement engine for a brand account.
 
@@ -426,8 +452,10 @@ ${threadsInboundLabel} by @${comment.username}: "${comment.text}"
 ${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
 ${linkInstruction}${adaptiveContextBlock}${multilingualBlock}
-Recent replies already sent (DO NOT repeat these patterns):
-${recentReplies.slice(-10).map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)'}
+Conversational vibe for THIS reply (for freshness): ${replyAngle}
+
+Recent replies already sent (newest first — DO NOT repeat openings, structure, or 3-word phrases):
+${recentRepliesBlock}
 
 ═══════════════════════════════════════════════════════════
 CLASSIFICATION RULES
@@ -493,8 +521,10 @@ Comment by @${comment.username}: "${comment.text}"
 ${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
 ${linkInstruction}${adaptiveContextBlock}${multilingualBlock}
-Recent replies already sent (DO NOT repeat these patterns):
-${recentReplies.slice(-10).map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)'}
+Conversational vibe for THIS reply (for freshness): ${replyAngle}
+
+Recent replies already sent (newest first — DO NOT repeat openings, structure, or 3-word phrases):
+${recentRepliesBlock}
 
 ═══════════════════════════════════════════════════════════
 CLASSIFICATION RULES
@@ -550,11 +580,38 @@ Return ONLY valid JSON (no markdown, no explanation):
   "reasoning": "1-sentence explanation"
 }`;
 
-    const result = await this.groq.generateObject(prompt, classificationSchema, {
-      systemPrompt: buildNaturalCommentSystemPrompt(config.platform),
-      temperature: 0.65,
+    let result = await this.groq.generateObject(prompt, classificationSchema, {
+      systemPrompt,
+      temperature: 0.85,
       maxTokens: 2000,
+      skipCache: true,
     });
+
+    // Single variation retry if draft overlaps with recent replies on this thread/workspace
+    if (
+      result.ok &&
+      newestRecentReplies.length > 0 &&
+      result.value.suggestedReply &&
+      result.value.suggestedReply !== 'SKIP' &&
+      lexicalEntropyGuard.isTooSimilar(result.value.suggestedReply, newestRecentReplies)
+    ) {
+      const retryPrompt = `${prompt}
+
+═══════════════════════════════════════════════════════════
+ANTI-DUPLICATION RETRY (REQUIRED)
+═══════════════════════════════════════════════════════════
+Your previous draft "${result.value.suggestedReply}" was too close in wording, opening, or phrasing to one of the recent replies listed above.
+Write a COMPLETELY FRESH, natural reply in the same target language and script. Use a different opening word, a different sentence structure, a different angle, and avoid reusing any 3-word phrase from the previous draft or recent replies.`;
+      const retryResult = await this.groq.generateObject(retryPrompt, classificationSchema, {
+        systemPrompt,
+        temperature: 0.95,
+        maxTokens: 2000,
+        skipCache: true,
+      });
+      if (retryResult.ok && retryResult.value.suggestedReply?.trim()) {
+        result = retryResult;
+      }
+    }
 
     if (!result.ok) {
       logger.error('Comment classification failed', { error: result.error instanceof Error ? result.error : new Error(result.error?.message || String(result.error)), commentId: comment.commentId });
@@ -852,6 +909,7 @@ Return ONLY valid JSON:
     const result = await this.groq.generateObject(prompt, dmClassificationSchema, {
       temperature: 0.75,
       maxTokens: 1800,
+      skipCache: true,
     });
 
     if (!result.ok) {

@@ -174,17 +174,25 @@ export class LexicalEntropyGuard {
     if (recentReplies.length === 0) return false;
 
     const replyOpening = this.getOpening(reply);
+    const replyWords = this.tokenize(reply);
 
     for (const recent of recentReplies) {
       const recentOpening = this.getOpening(recent);
 
-      // Check if openings match (same first 2 words)
+      // Check if openings match (same first 2 Unicode words)
       if (replyOpening === recentOpening && replyOpening.length > 0) {
         return true;
       }
 
-      // Check Jaccard similarity of word sets
-      if (this.jaccardSimilarity(reply, recent) > 0.7) {
+      // Check if any consecutive 3-word phrase repeats verbatim
+      if (this.hasSharedPhrase(reply, recent, 3)) {
+        return true;
+      }
+
+      // Check Jaccard similarity of word sets (stricter for short replies)
+      const recentWords = this.tokenize(recent);
+      const threshold = replyWords.length <= 7 && recentWords.length <= 7 ? 0.5 : 0.58;
+      if (this.jaccardSimilarity(reply, recent) >= threshold) {
         return true;
       }
     }
@@ -193,25 +201,60 @@ export class LexicalEntropyGuard {
   }
 
   /**
-   * Get the opening words of a reply (normalized).
+   * Unicode-aware word tokenizer that works across Latin and all Indic/non-ASCII scripts
+   * (Telugu, Devanagari, Tamil, Kannada, Malayalam, Bengali, Marathi, etc.).
    */
-  private getOpening(text: string): string {
-    return text
+  private tokenize(text: string): string[] {
+    return (text || '')
       .toLowerCase()
-      .replace(/[^\w\s]/g, '')
+      .replace(/https?:\/\/\S+/g, ' ')
+      .replace(/@[\w.]+/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
       .split(/\s+/)
-      .slice(0, 2)
-      .join(' ')
-      .trim();
+      .filter(Boolean);
   }
 
   /**
-   * Jaccard similarity between two texts (word-level).
+   * Checks whether two replies share any consecutive N-word phrase containing
+   * at least one meaningful word (length >= 3).
+   */
+  private hasSharedPhrase(a: string, b: string, ngramSize = 3): boolean {
+    const wordsA = this.tokenize(a);
+    const wordsB = this.tokenize(b);
+    if (wordsA.length < ngramSize || wordsB.length < ngramSize) return false;
+
+    const ngramsA = new Set<string>();
+    for (let i = 0; i <= wordsA.length - ngramSize; i += 1) {
+      const slice = wordsA.slice(i, i + ngramSize);
+      if (slice.some((w) => w.length >= 3)) {
+        ngramsA.add(slice.join(' '));
+      }
+    }
+    if (ngramsA.size === 0) return false;
+
+    for (let i = 0; i <= wordsB.length - ngramSize; i += 1) {
+      const phrase = wordsB.slice(i, i + ngramSize).join(' ');
+      if (ngramsA.has(phrase)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Get the opening words of a reply (Unicode-normalized).
+   */
+  private getOpening(text: string): string {
+    return this.tokenize(text).slice(0, 2).join(' ').trim();
+  }
+
+  /**
+   * Jaccard similarity between two texts (Unicode word-level).
    * Returns 0–1 where 1 = identical word sets.
    */
   private jaccardSimilarity(a: string, b: string): number {
-    const wordsA = new Set(a.toLowerCase().replace(/[^\w\s]/g, '').split(/\s+/).filter(Boolean));
-    const wordsB = new Set(b.toLowerCase().replace(/[^\w\s]/g, '').split(/\s+/).filter(Boolean));
+    const wordsA = new Set(this.tokenize(a));
+    const wordsB = new Set(this.tokenize(b));
 
     if (wordsA.size === 0 && wordsB.size === 0) return 1;
     if (wordsA.size === 0 || wordsB.size === 0) return 0;

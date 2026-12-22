@@ -140,6 +140,7 @@ export class GroqProvider implements AIProvider {
     const gatewayProvider = this.baseUrl.includes('api.openai.com') ? 'openai' : 'groq';
     const gatewayTarget = resolveAiGatewayEndpoint(gatewayProvider, this.baseUrl, {
       cacheTtlSeconds: options?.responseFormatJson ? 180 : 300,
+      skipCache: options?.skipCache,
     });
 
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {

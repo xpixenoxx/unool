@@ -279,6 +279,28 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return inter / (a.size + b.size - inter);
 }
 
+function hasSharedWordPhrase(a: string, b: string, ngramSize = 3): boolean {
+  const wordsA = a.split(' ').filter(Boolean);
+  const wordsB = b.split(' ').filter(Boolean);
+  if (wordsA.length < ngramSize || wordsB.length < ngramSize) return false;
+
+  const ngramsA = new Set<string>();
+  for (let i = 0; i <= wordsA.length - ngramSize; i += 1) {
+    const slice = wordsA.slice(i, i + ngramSize);
+    if (slice.some((w) => w.length >= 3)) {
+      ngramsA.add(slice.join(' '));
+    }
+  }
+  if (ngramsA.size === 0) return false;
+
+  for (let i = 0; i <= wordsB.length - ngramSize; i += 1) {
+    if (ngramsA.has(wordsB.slice(i, i + ngramSize).join(' '))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Evaluates a candidate AI reply for human naturalness, factual grounding, novelty,
  * and confidence. Returns `shouldStop=true` when sending the reply would hurt the
@@ -358,7 +380,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   // 5. Repetition check against recent replies
   const candTokens = tokenizeForSimilarity(cleanedReply);
   const candOpener = normalizedNoEmoji.split(' ').slice(0, 3).join(' ');
-  for (const prev of recentReplies.slice(-10)) {
+  for (const prev of recentReplies.slice(0, 15)) {
     const prevClean = prev
       .toLowerCase()
       .replace(/@[\w.]+/g, '')
@@ -368,6 +390,11 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     if (jaccard(candTokens, tokenizeForSimilarity(prev)) >= 0.68) {
       score -= 42;
       issues.push('too similar to a recently sent reply');
+      break;
+    }
+    if (hasSharedWordPhrase(normalizedNoEmoji, prevClean, 3)) {
+      score -= 30;
+      issues.push('reuses a multi-word phrase from a recent reply');
       break;
     }
     const prevOpener = prevClean.split(' ').slice(0, 3).join(' ');

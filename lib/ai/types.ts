@@ -12,6 +12,7 @@ export interface GenerationOptions {
   maxTokens?: number;
   model?: string;
   systemPrompt?: string;
+  skipCache?: boolean;
 }
 
 export interface AIResponse {
