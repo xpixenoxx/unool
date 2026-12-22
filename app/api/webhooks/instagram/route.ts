@@ -933,7 +933,7 @@ async function processCommentEvent(
     const publicReplyToPost = shouldAskToFollow
       ? formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle)
       : isLinkRequestWithUrl
-        ? ensureFollowerLinkPublicReply(finalReply, recentReplies)
+        ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentEvent.text)
         : finalReply;
 
     // ── Anti-duplication check (skip for fixed follow-gate prompt) ───────

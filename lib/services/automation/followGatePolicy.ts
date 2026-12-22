@@ -2,6 +2,7 @@ import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { getPlanContext } from '@/lib/entitlements';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { logger } from '@/lib/logger';
+import { analyzeMessageLanguage } from '@/lib/services/automation/multilingualEngine';
 
 /**
  * Formats the public comment prompt shown when In-DM Follow Gate is enabled,
@@ -25,10 +26,25 @@ const CHECK_YOUR_DM_VARIANTS = [
   'Check your DM, just dropped the link there! 📩',
 ];
 
+const CHECK_YOUR_DM_REGIONAL_VARIANTS: Partial<Record<string, string[]>> = {
+  te: [
+    'Check your DM! Link pampincha 📩',
+    'DM chudu! Details pampincha 📩',
+  ],
+  hi: [
+    'Check your DM! Link bhej diya 📩',
+    'DM dekho, details bhej di hain 📩',
+  ],
+  ta: [
+    'Check your DM! Link anuppi iruken 📩',
+    'DM paaru, details anuppi iruken 📩',
+  ],
+};
+
 const ASK_TO_DM_OR_FOLLOW_REGEX =
   /\b(?:dm\s+us|message\s+us|send\s+us\s+a?\s*dm|inbox\s+us|follow\s+@)/i;
 const ALREADY_SAYS_CHECK_DM_REGEX =
-  /\bcheck\s+(?:your\s+)?dms?\b|\bsent\b.*\bdm|\bdropped\b.*\bdm|\binbox\b/i;
+  /\bcheck\s+(?:your\s+)?dms?\b|\bsent\b.*\bdm|\bdropped\b.*\bdm|\binbox\b|\bdm\s+(?:chudu|dekho|paaru|pampincha|bhej|anupp)|\b(?:pampincha|bhej\s*diya|anuppi)\b/i;
 
 /**
  * Ensures the public reply sent to a verified follower whose link was dispatched via DM
@@ -36,7 +52,8 @@ const ALREADY_SAYS_CHECK_DM_REGEX =
  */
 export function ensureFollowerLinkPublicReply(
   candidateReply: string | null | undefined,
-  recentReplies: string[] = []
+  recentReplies: string[] = [],
+  inboundText?: string
 ): string {
   const trimmed = (candidateReply || '').trim();
   if (
@@ -60,7 +77,16 @@ export function ensureFollowerLinkPublicReply(
     )
   );
 
-  for (const variant of CHECK_YOUR_DM_VARIANTS) {
+  let pool = CHECK_YOUR_DM_VARIANTS;
+  if (inboundText?.trim()) {
+    const lang = analyzeMessageLanguage(inboundText);
+    const regional = CHECK_YOUR_DM_REGIONAL_VARIANTS[lang.primaryLanguage];
+    if (regional && regional.length > 0 && lang.script === 'romanized') {
+      pool = regional;
+    }
+  }
+
+  for (const variant of pool) {
     const opening = variant
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -72,7 +98,7 @@ export function ensureFollowerLinkPublicReply(
       return variant;
     }
   }
-  return CHECK_YOUR_DM_VARIANTS[0];
+  return pool[0];
 }
 
 export interface CommenterFollowCheckResult {

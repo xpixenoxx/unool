@@ -1083,4 +1083,98 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(promptArg).toContain('₹1,499');
     });
   });
+
+  describe('Romanized Regional Language Matching & LLM Language Promotion', () => {
+    it('detects "yenni sarlu pedathav car bommalu" as Romanized Telugu+English code-mix', () => {
+      const info = analyzeMessageLanguage('yenni sarlu pedathav car bommalu');
+      expect(info.primaryLanguage).toBe('te');
+      expect(info.script).toBe('romanized');
+      expect(info.isCodeMixed).toBe(true);
+      expect(info.detectedLanguages).toEqual(['te', 'en']);
+    });
+
+    it('catches pure-English reply for Romanized Telugu and rewrites it via De-Slop', async () => {
+      const slopReasons = analyzeReplySlop({
+        replyText: 'More car pics are on the way soon! 🚘',
+        commentText: 'yenni sarlu pedathav car bommalu',
+        intent: 'HUMOR',
+        responseStrategy: 'NATURAL_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'romanized',
+      });
+      expect(slopReasons.some((r) => r.includes('language mismatch'))).toBe(true);
+
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          refinedReply: 'Haha car pic craze thaggatledu, inkoti ready ga undi! 🚘',
+          preservedMeaning: true,
+        },
+      });
+
+      const res = await runDeSlopHumanizationLayer({
+        groq: { generateObject: mockGenerateObject },
+        replyText: 'More car pics are on the way soon! 🚘',
+        commentText: 'yenni sarlu pedathav car bommalu',
+        intent: 'HUMOR',
+        sentiment: 'POSITIVE',
+        responseStrategy: 'NATURAL_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'romanized',
+      });
+
+      expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+      expect(res.deSlopApplied).toBe(true);
+      expect(res.replyText).toBe('Haha car pic craze thaggatledu, inkoti ready ga undi! 🚘');
+    });
+
+    it('promotes LLM-reported regional language when heuristic falls back to English', async () => {
+      mockGenerateObject
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            language: 'Telugu',
+            script: 'Romanized',
+            classification: 'positive',
+            intent: 'HUMOR',
+            sentiment: 'POSITIVE',
+            confidence: 0.92,
+            suggestedReply: 'More updates coming soon!',
+            suggestedDM: null,
+            threadHook: null,
+            leadScore: 0,
+            shouldAutoReply: true,
+            shouldSendDM: false,
+            shouldFlagForReview: false,
+            reasoning: 'Playful regional slang comment.',
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            refinedReply: 'Haha inkonni crazy updates vasthunnayi, ready ga undu!',
+            preservedMeaning: true,
+          },
+        });
+
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+      const res = await automation.classifyAndGenerateReply(
+        {
+          commentId: 'llm_lang_1',
+          mediaId: 'm_1',
+          text: 'abbo full hype undiga',
+          username: 'swiha_sri',
+          timestamp: '2026-12-22T15:00:00Z',
+        },
+        'Teaser reel',
+        baseConfig,
+        []
+      );
+
+      expect(res.detectedLanguage).toBe('te');
+      expect(res.detectedScript).toBe('romanized');
+      expect(res.deSlopApplied).toBe(true);
+      expect(res.suggestedReply).toContain('inkonni');
+    });
+  });
 });

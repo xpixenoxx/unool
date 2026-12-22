@@ -5,6 +5,7 @@ import { lexicalEntropyGuard } from './lexical';
 import { detectReplyNaturalnessIssues } from './aiReplyQuality';
 import {
   LANGUAGE_DISPLAY_NAMES,
+  analyzeMessageLanguage,
   type DetectedLanguageCode,
   type DetectedScriptType,
 } from './multilingualEngine';
@@ -781,6 +782,50 @@ function buildResolved(args: {
   };
 }
 
+const LANGUAGE_NAME_TO_CODE: Record<string, DetectedLanguageCode> = {
+  english: 'en',
+  en: 'en',
+  telugu: 'te',
+  tenglish: 'te',
+  te: 'te',
+  hindi: 'hi',
+  hinglish: 'hi',
+  hi: 'hi',
+  tamil: 'ta',
+  tanglish: 'ta',
+  ta: 'ta',
+  kannada: 'kn',
+  kanglish: 'kn',
+  kn: 'kn',
+  malayalam: 'ml',
+  manglish: 'ml',
+  ml: 'ml',
+  bengali: 'bn',
+  bangla: 'bn',
+  banglish: 'bn',
+  bn: 'bn',
+  marathi: 'mr',
+  mr: 'mr',
+  arabic: 'ar',
+  ar: 'ar',
+  spanish: 'es',
+  es: 'es',
+  portuguese: 'pt',
+  pt: 'pt',
+  french: 'fr',
+  fr: 'fr',
+};
+
+/**
+ * Maps an LLM-reported language name (e.g. "Telugu", "Tenglish", "Hinglish")
+ * to our normalized DetectedLanguageCode, or null if unrecognized.
+ */
+export function mapLanguageNameToCode(raw?: string | null): DetectedLanguageCode | null {
+  const cleaned = (raw || '').trim().toLowerCase().split(/[\s/+()-]+/)[0];
+  if (!cleaned) return null;
+  return LANGUAGE_NAME_TO_CODE[cleaned] ?? null;
+}
+
 // ─── De-Slop Humanization Layer (Spec Section 8) ────────────────────────────
 
 const SLOP_CORPORATE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
@@ -917,6 +962,20 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
     const scriptRegex = NATIVE_SCRIPT_REGEX_BY_LANG[input.languageCode];
     if (scriptRegex && !scriptRegex.test(reply)) {
       reasons.push(`script mismatch: customer wrote native ${formatLanguageLabel(input.languageCode)} script`);
+    }
+  }
+
+  // Romanized regional language-mismatch check (e.g. Romanized Telugu answered in pure English)
+  if (input.detectedScript === 'romanized' && input.languageCode !== 'en' && input.languageCode !== 'unknown') {
+    const replyLang = analyzeMessageLanguage(reply);
+    const matchesTarget =
+      replyLang.primaryLanguage === input.languageCode ||
+      replyLang.detectedLanguages.includes(input.languageCode);
+    if (!matchesTarget) {
+      const targetLabel = formatLanguageLabel(input.languageCode);
+      reasons.push(
+        `language mismatch: customer wrote Romanized ${targetLabel} — reply in natural spoken ${targetLabel}+English code-mix, not pure English`
+      );
     }
   }
 
@@ -1114,7 +1173,7 @@ ${recentBlock}
 RULES:
 - Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.
 - Keep the tone matched to strategy "${input.responseStrategy}" (do NOT turn neutral into sarcastic, and keep sarcastic replies mild, playful, witty, never insulting or defensive).
-- Match the commenter's language and script (${languageLabel}, ${scriptLabel}). If the customer wrote pure native script, reply in that SAME native script.
+- Match the commenter's language and script (${languageLabel}, ${scriptLabel}). If the customer wrote pure native script, reply in that SAME native script. If the customer wrote Romanized ${languageLabel} (English letters), you MUST reply in natural spoken ${languageLabel} + English code-mix (the way a normal human talks) — NEVER reply in pure English.
 - Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Theek hai/Okay" compliment openers).
 - Return ONLY valid JSON: { "refinedReply": "the single refined reply text", "preservedMeaning": true }`;
 

@@ -14,6 +14,10 @@ import {
 } from '@/lib/services/automation/campaignMatcher';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { detectMessageLanguageHint } from '@/lib/services/automation/aiReplyQuality';
+import {
+  buildMultilingualPromptBlock,
+  deriveConversationLanguageContext,
+} from '@/lib/services/automation/multilingualEngine';
 import { GroqProvider } from '@/lib/ai/providers/GroqProvider';
 import { config } from '@/lib/config/schema';
 import { z } from 'zod';
@@ -103,7 +107,7 @@ const humanizedOpeningSchema = z.object({
   dmOpener: z.string().min(4).max(260),
 });
 
-const BANNED_ROBOTIC_PHRASES = /\b(check\s+(?:your\s+)?dms?|dm\s+sent|link\s+sent|thanks\s+for\s+reaching\s+out)\b/i;
+const BANNED_ROBOTIC_PHRASES = /\b(dm\s+sent|link\s+sent|thanks\s+for\s+reaching\s+out)\b/i;
 
 /**
  * Anti-"Check DM 🚀" Human Starter Generator (`humanize_opening`).
@@ -132,6 +136,8 @@ export async function generateHumanizedCampaignOpening(params: {
         ? params.recentThreadReplies
         : await lexicalEntropyGuard.getRecentReplies(params.workspaceId, 25, params.mediaId || undefined);
 
+    const langCtx = deriveConversationLanguageContext(params.inboundText, []);
+    const languageBlock = buildMultilingualPromptBlock(langCtx, 'comment');
     const languageHint = detectMessageLanguageHint(params.inboundText);
     const groq = new GroqProvider(apiKey, 'openai/gpt-oss-20b');
 
@@ -140,13 +146,14 @@ Commenter: ${params.commenterUsername ? `@${params.commenterUsername}` : 'a foll
 Their exact comment/message: "${params.inboundText.slice(0, 240)}"
 Core offer context: "${params.baseDmBody.slice(0, 220)}"
 ${languageHint ? `Language mirror: ${languageHint}` : ''}
+${languageBlock}
 Recent replies on this thread (NEVER repeat their first 2 words or phrasing):
 ${recent.slice(-8).map((r, idx) => `${idx + 1}. "${r}"`).join('\n') || '(none yet)'}
 
 STRICT RULES:
-1. NEVER write "Check DM", "Check your DMs", "Sent!", "Link sent", "DM sent", "Hey!", "Great!", or "Thanks for reaching out".
-2. publicReply (max 24 words): Reference what they wrote or asked, mention casually that you dropped the details in their inbox, and END with a short, natural 4–8 word conversational question (thread hook) so they reply back in the comments. Max 1 emoji.
-3. dmOpener (1 short sentence, max 22 words): A warm, human conversational opening line acknowledging their comment BEFORE we append the exact resource link below it. Do NOT invent any URLs, prices, or promo codes.
+1. NEVER write "Sent!", "Link sent", "DM sent", "Hey!", "Great!", or "Thanks for reaching out".
+2. publicReply (max 24 words): Reference what they wrote in their SAME language/script (if Romanized Telugu/Hindi/Tamil, reply in natural spoken Telugu+English / Hinglish — NOT pure English!), let them know casually you dropped the link/details in their DM/inbox, and optionally end with a short natural question. Max 1 emoji.
+3. dmOpener (1 short sentence, max 22 words): A warm, human conversational opening line in their SAME language/script acknowledging their comment BEFORE we append the exact resource link below it. Do NOT invent any URLs, prices, or promo codes.
 
 Return ONLY valid JSON:
 {"publicReply": "...", "dmOpener": "..."}`;
@@ -440,9 +447,15 @@ export async function executeMatchedCampaign(
       }
     }
 
-    // Post humanized thread-entropy public reply (falling back to rotating public reply)
+    // Always post BOTH a public reply AND a DM for verified followers on comments
+    const willSendDmToFollower = Boolean(campaign.dm_opening_enabled || finalDmWithLink);
+    const rotatingPublic = pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
     const chosenPublic =
-      humanized.publicReply || pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
+      humanized.publicReply ||
+      rotatingPublic ||
+      (surface === 'comment' && willSendDmToFollower
+        ? ensureFollowerLinkPublicReply(null, recentPublicReplies, inboundText)
+        : null);
     if (chosenPublic && surface === 'comment') {
       const rawFormattedPublic = humanized.publicReply
         ? chosenPublic
@@ -450,8 +463,8 @@ export async function executeMatchedCampaign(
             username: resolvedUsername ? `@${resolvedUsername}` : 'there',
             brand: cleanBrand,
           });
-      const formattedPublic = finalDmWithLink
-        ? ensureFollowerLinkPublicReply(rawFormattedPublic, recentPublicReplies)
+      const formattedPublic = willSendDmToFollower
+        ? ensureFollowerLinkPublicReply(rawFormattedPublic, recentPublicReplies, inboundText)
         : rawFormattedPublic;
       const pubRes = await automation.postPublicReply(
         accessToken,
@@ -463,6 +476,12 @@ export async function executeMatchedCampaign(
       if (pubRes) {
         publicReplySent = true;
         publicReplyText = formattedPublic;
+      } else {
+        logger.warn('Campaign public reply returned null before DM dispatch', {
+          workspaceId,
+          campaignId: campaign.id,
+          commentId: triggerEventId,
+        });
       }
     }
 

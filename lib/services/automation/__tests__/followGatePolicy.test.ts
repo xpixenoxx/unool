@@ -72,6 +72,21 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
     expect(rotated).not.toBe('Check your DM! Sent the link over 📩');
   });
 
+  it('uses natural regional Check your DM fallbacks for Romanized Telugu and Hindi commenters', () => {
+    const teReply = ensureFollowerLinkPublicReply(null, [], 'link pampinchu bro');
+    expect(teReply).toMatch(/dm/i);
+    expect(teReply).toMatch(/pampincha|chudu/i);
+
+    const hiReply = ensureFollowerLinkPublicReply(null, [], 'link bhejo bhai');
+    expect(hiReply).toMatch(/dm/i);
+    expect(hiReply).toMatch(/bhej|dekho/i);
+
+    // Keeps existing natural regional DM reply untouched
+    expect(
+      ensureFollowerLinkPublicReply('DM chudu! Details pampincha 📩', [], 'link pampinchu bro')
+    ).toBe('DM chudu! Details pampincha 📩');
+  });
+
   it('returns meta_live following when checkUserFollowStatus confirms follower', async () => {
     const checkUserFollowStatus = vi.fn().mockResolvedValue('following');
     const res = await resolveCommenterFollowStatus({

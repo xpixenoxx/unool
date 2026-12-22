@@ -24,6 +24,7 @@ import {
   COMMENT_RESPONSE_STRATEGIES,
   COMMENT_SENTIMENTS,
   StructuredCommentDecisionSchema,
+  mapLanguageNameToCode,
   resolveCommentDecision,
   runDeSlopHumanizationLayer,
   type CommentDecisionAction,
@@ -312,6 +313,8 @@ const classificationSchema = z.object({
   shouldSendDM: z.boolean(),
   shouldFlagForReview: z.boolean(),
   reasoning: z.string(),
+  language: z.string().optional(),
+  script: z.string().optional(),
   intent: z.enum(COMMENT_INTENTS).optional(),
   sentiment: z.enum(COMMENT_SENTIMENTS).optional(),
   is_sarcastic: z.boolean().optional(),
@@ -590,6 +593,8 @@ OUTPUT FORMAT
 ═══════════════════════════════════════════════════════════
 Return ONLY valid JSON (no markdown, no explanation):
 {
+  "language": "English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi|...",
+  "script": "Latin|Romanized|Native|Mixed",
   "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
   "intent": "APPRECIATION|GREETING|QUESTION|INFORMATION_SEEKING|COMPLIMENT|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|ABUSE_OR_HARASSMENT|SPAM|AMBIGUOUS",
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
@@ -668,6 +673,8 @@ OUTPUT FORMAT
 ═══════════════════════════════════════════════════════════
 Return ONLY valid JSON (no markdown, no explanation):
 {
+  "language": "English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi|...",
+  "script": "Latin|Romanized|Native|Mixed",
   "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
   "intent": "APPRECIATION|GREETING|QUESTION|INFORMATION_SEEKING|COMPLIMENT|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|ABUSE_OR_HARASSMENT|SPAM|AMBIGUOUS",
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
@@ -742,6 +749,25 @@ Return ONLY valid JSON (no markdown, no explanation):
 
     // ── Response Decision Engine (Initial Evaluation) ──────────────────────
     let raw = result.value;
+    // Promote heuristic Latin/English fallback when the LLM itself detects a regional language
+    const llmLangCode = mapLanguageNameToCode(raw.language);
+    let effectiveLanguageCode = langCtx.primary_language;
+    let effectiveScript = langCtx.detected_script;
+    let effectiveIsCodeMixed = langCtx.is_code_mixed;
+    if (
+      multilingualPrefs.responseLanguage === 'auto' &&
+      effectiveLanguageCode === 'en' &&
+      llmLangCode &&
+      llmLangCode !== 'en' &&
+      llmLangCode !== 'unknown'
+    ) {
+      effectiveLanguageCode = llmLangCode;
+      if (effectiveScript === 'latin' || effectiveScript === 'unknown') {
+        effectiveScript = 'romanized';
+        effectiveIsCodeMixed = true;
+      }
+    }
+
     let decision = resolveCommentDecision({
       commentText: comment.text,
       legacyClassification: raw.classification,
@@ -755,8 +781,8 @@ Return ONLY valid JSON (no markdown, no explanation):
       shouldFlagForReviewModel: raw.shouldFlagForReview,
       reviewReason: raw.review_reason ?? null,
       reasoning: raw.reasoning,
-      languageCode: langCtx.primary_language,
-      detectedScript: langCtx.detected_script,
+      languageCode: effectiveLanguageCode,
+      detectedScript: effectiveScript,
       config,
       isFinalEvaluation: false,
     });
@@ -782,6 +808,20 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       if (reEvalResult.ok) {
         raw = reEvalResult.value;
         result = reEvalResult;
+        const reEvalLang = mapLanguageNameToCode(raw.language);
+        if (
+          multilingualPrefs.responseLanguage === 'auto' &&
+          effectiveLanguageCode === 'en' &&
+          reEvalLang &&
+          reEvalLang !== 'en' &&
+          reEvalLang !== 'unknown'
+        ) {
+          effectiveLanguageCode = reEvalLang;
+          if (effectiveScript === 'latin' || effectiveScript === 'unknown') {
+            effectiveScript = 'romanized';
+            effectiveIsCodeMixed = true;
+          }
+        }
       }
       decision = resolveCommentDecision({
         commentText: comment.text,
@@ -796,8 +836,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         shouldFlagForReviewModel: raw.shouldFlagForReview,
         reviewReason: raw.review_reason ?? null,
         reasoning: raw.reasoning,
-        languageCode: langCtx.primary_language,
-        detectedScript: langCtx.detected_script,
+        languageCode: effectiveLanguageCode,
+        detectedScript: effectiveScript,
         config,
         isFinalEvaluation: true,
       });
@@ -845,8 +885,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         intent: decision.intent,
         sentiment: decision.sentiment,
         responseStrategy: decision.responseStrategy,
-        languageCode: langCtx.primary_language,
-        detectedScript: langCtx.detected_script,
+        languageCode: effectiveLanguageCode,
+        detectedScript: effectiveScript,
         allowedFactsText: allowedFactsCombined,
         recentReplies: newestRecentReplies,
         legacyClassification: decision.classification,
@@ -869,9 +909,9 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         ? false
         : decision.action === 'AUTO_REPLY' && Boolean(raw.shouldSendDM) && Boolean(config.linkUrl),
       shouldFlagForReview: decision.shouldFlagForReview,
-      detectedLanguage: langCtx.primary_language,
-      detectedScript: langCtx.detected_script,
-      isCodeMixed: langCtx.is_code_mixed,
+      detectedLanguage: effectiveLanguageCode,
+      detectedScript: effectiveScript,
+      isCodeMixed: effectiveIsCodeMixed,
       intent: decision.intent,
       sentiment: decision.sentiment,
       isSarcastic: decision.isSarcastic,

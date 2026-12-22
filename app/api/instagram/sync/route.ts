@@ -695,7 +695,7 @@ export async function POST(request: NextRequest) {
         const plannedReplyText = willPostFollowGate
           ? followAskPublic
           : isLinkDelivery
-            ? ensureFollowerLinkPublicReply(finalReply, recentReplies)
+            ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentText)
             : finalReply;
 
         // Log classified comment BEFORE outbound API calls so it always appears in Dispatch Ledger even on timeout/blip

@@ -474,7 +474,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
       const publicReplyToPost = willPostFollowGate
         ? formatFollowGatePublicAsk(cfg?.follow_ask_message, brandHandle)
         : isLinkDelivery
-          ? ensureFollowerLinkPublicReply(finalReply, recentReplies)
+          ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentText)
           : finalReply;
 
       // Post exactly ONE public reply (either "Follow @author & DM link" OR "Check your DM" OR normal reply)
