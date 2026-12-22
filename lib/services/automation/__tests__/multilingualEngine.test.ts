@@ -138,6 +138,20 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(qa.issues).not.toContain('reply is too generic/short without specific context');
     });
 
+    it('detects casual Romanized Telugu-English and Hindi-English compliments as code-mixed', () => {
+      const te = analyzeMessageLanguage('car chala bavundi');
+      expect(te.primaryLanguage).toBe('te');
+      expect(te.script).toBe('romanized');
+      expect(te.isCodeMixed).toBe(true);
+      expect(te.detectedLanguages).toEqual(['te', 'en']);
+
+      const hi = analyzeMessageLanguage('Ye car bahut achi hai');
+      expect(hi.primaryLanguage).toBe('hi');
+      expect(hi.script).toBe('romanized');
+      expect(hi.isCodeMixed).toBe(true);
+      expect(hi.detectedLanguages).toEqual(['hi', 'en']);
+    });
+
     it('detects Tamil, Kannada, Malayalam, Bengali, and Marathi', () => {
       expect(analyzeMessageLanguage('இந்த product விலை என்ன?').primaryLanguage).toBe('ta');
       expect(analyzeMessageLanguage('Indha product price evlo?').primaryLanguage).toBe('ta');
@@ -206,12 +220,80 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(mockGenerateObject).toHaveBeenCalledTimes(1);
       const [promptArg, , optsArg] = mockGenerateObject.mock.calls[0];
       expect(optsArg?.model).toBeUndefined(); // flagship model, NOT gpt-oss-20b fast path
+      expect(optsArg?.systemPrompt).toContain('human-like social media community manager');
+      expect(optsArg?.systemPrompt).toContain('Car chala bavundi');
+      expect(optsArg?.systemPrompt).toContain('Ye car bahut achi hai');
+      expect(optsArg?.systemPrompt).toContain('Do not force a question into every reply');
+      expect(promptArg).not.toContain('CIALDINI');
+      expect(promptArg).not.toContain('MUST end with a SHORT conversational question');
       expect(promptArg).toContain('MULTILINGUAL CONVERSATIONAL ENGINE');
       expect(promptArg).toContain('Telugu');
       expect(res.detectedLanguage).toBe('te');
       expect(res.detectedScript).toBe('mixed_script');
       expect(res.isCodeMixed).toBe(true);
       expect(res.suggestedReply).toContain('₹1,499');
+    });
+
+    it('uses Natural Multilingual system prompt and flagship model for "car chala bavundi"', async () => {
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          classification: 'positive',
+          confidence: 0.95,
+          suggestedReply: '"Avunu kada! 😍 Design kuda chala stylish ga undi!"',
+          suggestedDM: null,
+          threadHook: null,
+          leadScore: 0,
+          shouldAutoReply: true,
+          shouldSendDM: false,
+          shouldFlagForReview: false,
+          reasoning: 'Natural Telugu-English compliment reply',
+        },
+      });
+
+      const engine = new InstagramCommentAutomation('gsk_test_key');
+      const res = await engine.classifyAndGenerateReply(
+        {
+          commentId: 'cmt_te_car',
+          mediaId: 'media_car',
+          text: 'car chala bavundi',
+          username: 'avadika_senakkay',
+          timestamp: '2026-12-22T08:50:00Z',
+        },
+        'New black sedan showcase',
+        {
+          enabled: true,
+          autoReplyPositive: true,
+          autoReplyQuestions: true,
+          autoReplyLinkRequests: true,
+          flagNegative: true,
+          flagSpam: true,
+        }
+      );
+
+      expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+      const [, , optsArg] = mockGenerateObject.mock.calls[0];
+      expect(optsArg?.model).toBeUndefined();
+      expect(optsArg?.systemPrompt).toContain('Car chala bavundi');
+      expect(res.detectedLanguage).toBe('te');
+      expect(res.detectedScript).toBe('romanized');
+      expect(res.isCodeMixed).toBe(true);
+      // Outer quotation marks stripped by aiReplyQuality
+      expect(res.suggestedReply).toBe('Avunu kada! 😍 Design kuda chala stylish ga undi!');
+      expect(res.threadHook).toBeNull();
+
+      // Verify robotic literal-translated reply is penalized
+      const roboticEval = evaluateAiReplyQuality({
+        replyText:
+          'Awesome, car chala bavundi ani vinadam chaala santosham! Ee post lo inka ye vishayam meeku interest untundi?',
+        inboundText: 'car chala bavundi',
+        channel: 'comment',
+        modelConfidence: 0.9,
+        enforceStopOnLowQuality: true,
+      });
+      expect(roboticEval.shouldStop).toBe(true);
+      expect(roboticEval.issues).toContain('literal translated Telugu filler');
+      expect(roboticEval.issues).toContain('forced generic Telugu question');
     });
 
     it('Test H: passes business context into DM prompt and catches hallucinated prices in quality gate', async () => {

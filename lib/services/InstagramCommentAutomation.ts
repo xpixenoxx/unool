@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { logger } from '@/lib/logger';
-import { GroqProvider, resolveGroqModel } from '@/lib/ai/providers/GroqProvider';
+import { GroqProvider } from '@/lib/ai/providers/GroqProvider';
 import { fetchWithRetry } from '@/lib/utils/retry';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import { config } from '@/lib/config/schema';
@@ -10,6 +10,7 @@ import {
 } from '@/lib/services/automation/aiReplyQuality';
 import {
   buildMultilingualPromptBlock,
+  buildNaturalCommentSystemPrompt,
   deriveConversationLanguageContext,
   normalizeMultilingualPreferences,
   type MultilingualResponseStyle,
@@ -376,7 +377,7 @@ export class InstagramCommentAutomation {
   constructor(groqApiKey: string, model?: string) {
     this.groq = new GroqProvider(
       groqApiKey,
-      resolveGroqModel(model || (config as any).GROQ_MODEL || (config as any).AI_GROQ_MODEL)
+      model || (config as any).GROQ_MODEL || (config as any).AI_GROQ_MODEL
     );
   }
 
@@ -452,13 +453,13 @@ RULE 2 (GROUNDED IN POST CONTEXT): Read the Thread / Parent Post context above c
 
 RULE 3 (LINKS): If the user asks for a link or resource ("link_request" or "purchase_intent") AND a link URL is configured above, include that URL directly in the public reply. Otherwise, never promise to send a link.
 
-RULE 4 (LENGTH & HUMAN TONE): Keep replies concise and strictly under 500 characters. Write like a real human running the account — avoid generic filler openers ("Hey!", "Great!", "Thanks!", "Absolutely!"), avoid repeating recent reply openings, and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative").
+RULE 4 (LENGTH & HUMAN TONE): Default to 1 short sentence or 2 concise sentences (strictly under 500 characters). Write like a real human running the account — match the customer's tone and energy, avoid repeating recent reply openings/structures, avoid parroting the customer's comment verbatim, use emojis sparingly (max 2), and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative").
 
-RULE 5 (THREAD HOOK): For positive/question/link_request, end with a short, natural conversational follow-up question where appropriate. Maximum 2 emojis.
+RULE 5 (OPTIONAL FOLLOW-UP): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply and never ask generic questions like "What else in this post interests you?". Set threadHook to ONLY that question portion if included, otherwise null.
 
-RULE 6 (MODERATION): For "negative" — set shouldFlagForReview to true and write a calm, empathetic, non-defensive public reply without asking them to DM. For "spam" or "harmful" — set suggestedReply to "SKIP" and shouldFlagForReview to true.
+RULE 6 (MODERATION): For "negative" — set shouldFlagForReview to true and write a calm, empathetic, non-defensive public reply without asking them to DM. For "spam" or "harmful" — set suggestedReply to "SKIP", threadHook to null, and shouldFlagForReview to true.
 
-RULE 7: threadHook should be ONLY the question portion (no full reply), or null for harmful/spam/unrelated.
+RULE 7 (CLEAN REPLY & NO HALLUCINATION): Never invent product details, prices, availability, promotions, or policies. Inside "suggestedReply", return ONLY the final reply text with no surrounding quotes, explanations, translations, or language labels. Never mention being an AI.
 
 LEAD SCORING:
 - 0: Not a lead (positive emoji, spam, unrelated)
@@ -512,40 +513,19 @@ Classify into ONE category:
 REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
 ═══════════════════════════════════════════════════════════
 
-RULE 1: NEVER write a generic reply. Every reply MUST reference something specific from either the comment text or the post caption. Bad: "Thanks!" Good: "That sprint workflow shift is a real unlock—"
+RULE 1 (UNDERSTAND & RESPOND DIRECTLY): Respond directly to what the customer actually said using the post caption and brand context. Acknowledge compliments naturally WITHOUT repeating/parroting the customer's words verbatim and WITHOUT literal word-for-word translation or textbook regional wording.
 
-RULE 2: Every public reply for positive/question/link_request MUST end with a SHORT conversational question (the "thread hook") to drive a second reply. Bad: "Sent it to your DMs!" Good: "Just sent it over! Are you building this for personal use or a client project?"
+RULE 2 (NO FORCED QUESTIONS): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply. NEVER ask unrelated or generic engagement questions (e.g., "What else in this post interests you?" or "Ee post lo inka ye vishayam meeku interest untundi?"). Set threadHook to ONLY the question portion if you include one, otherwise null.
 
-RULE 3: NEVER start with the same opening word as any of the recent replies listed above. NEVER use the same emoji placement pattern. Vary sentence length and tone.
+RULE 3 (HUMAN-LIKE & VARIED): Default to 1 short sentence or 2 concise sentences. Match the customer's tone, script, language mix, and enthusiasm. Never start with the same opening word or repeat the structure of any recent reply listed above. Use everyday conversational expressions — never sound like a customer-support template or sales chatbot.
 
-RULE 4: For "negative" — set shouldFlagForReview to true, and write a professional, empathetic, non-defensive suggestedReply acknowledging frustration and offering to resolve in DMs. Never argue.
+RULE 4 (MODERATION): For "negative" — set shouldFlagForReview to true, and write a calm, empathetic, non-defensive suggestedReply acknowledging frustration and offering to resolve in DMs. Never argue. For "spam" or "harmful" — set suggestedReply to "SKIP", threadHook to null, and shouldFlagForReview to true.
 
-RULE 5: PSYCHOLOGICAL ENGAGEMENT (CIALDINI PRINCIPLES):
-- Social Proof: Reference success/community ("Tons of creators are using this for exactly that—")
-- Reciprocity: Offer something first without asking ("Here’s a quick tip for you—")
-- Curiosity Gap: Leave one hook deliberately unanswered to pull them into DMs ("The answer to that one’s a bit wild—DM us and I’ll show you exactly how.")
-- Scarcity/Urgency (use sparingly): Only when genuinely relevant, never fake.
+RULE 5 (LINK & PURCHASE INTENT): For "link_request" or "purchase_intent" — respond naturally without aggressive selling; if a link URL is configured, mention you'll DM it and provide a separate natural suggestedDM with the link. If no link URL is configured, do not promise a link.
 
-RULE 6: EMOTION MIRRORING:
-- If the comment is excited/enthusiastic — match that energy with an energetic reply.
-- If the comment is calm/curious — match with a thoughtful, measured tone.
-- If the comment is frustrated/negative — open with empathy, lower the temperature, never escalate.
-- Never reply with generic enthusiasm to a frustrated commenter.
+RULE 6 (FACTUAL HONESTY & NO AI SLOP): Never invent product details, prices, availability, promotions, or business policies. If information is unavailable, respond honestly without guessing. Strip ALL AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative").
 
-RULE 7: PATTERN INTERRUPT OPENERS:
-- Never start with "Hey!", "Great!", "Thanks!", "Absolutely!", or any single-word filler opener.
-- Open with something that directly references what they said — make it feel like you read it, not templated it.
-- Good: "That sprint workflow tip is real—" / "Okay this question hits different—" / "Real talk—"
-
-RULE 5: For "spam" or "harmful" — set suggestedReply to "SKIP" and shouldFlagForReview to true.
-
-RULE 6: For "link_request" or "purchase_intent" — write a short public reply saying you'll DM them, then provide a separate suggestedDM with the link (if configured) and a personal greeting.
-
-RULE 7: Strip ALL AI slop: "delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative". Write like a real human running this account.
-
-RULE 8: Maximum 2 emojis per reply. No emoji walls. No 🙏🙏🙏.
-
-RULE 9: threadHook should be ONLY the question portion (no full reply), or null for harmful/spam/unrelated.
+RULE 7 (EMOJIS & CLEAN OUTPUT): Use emojis sparingly (max 2, only when appropriate). Inside "suggestedReply", include ONLY the final comment reply text — no surrounding quotation marks, explanations, translations, language labels, or multiple alternatives. Never mention being an AI.
 
 LEAD SCORING:
 - 0: Not a lead (positive emoji, spam, unrelated)
@@ -570,18 +550,10 @@ Return ONLY valid JSON (no markdown, no explanation):
   "reasoning": "1-sentence explanation"
 }`;
 
-    const isSimpleShortIntent =
-      langCtx.primary_language === 'en' &&
-      !langCtx.has_non_ascii_script &&
-      !langCtx.has_regional_commercial_intent &&
-      comment.text.trim().length <= 36 &&
-      !comment.text.includes('?') &&
-      !/\b(price|cost|size|shipping|cod|refund|when|where|how|why)\b/i.test(comment.text);
-
     const result = await this.groq.generateObject(prompt, classificationSchema, {
+      systemPrompt: buildNaturalCommentSystemPrompt(config.platform),
       temperature: 0.65,
       maxTokens: 2000,
-      ...(isSimpleShortIntent ? { model: 'openai/gpt-oss-20b' } : {}),
     });
 
     if (!result.ok) {

@@ -255,6 +255,26 @@ const ROMANIZED_PATTERNS: Record<
     /\bdara\b/,
     /\bchala\b/,
     /\bchaala\b/,
+    /\bbavundi\b/,
+    /\bbaavundi\b/,
+    /\bbavundhi\b/,
+    /\bundi\b/,
+    /\bundhi\b/,
+    /\bavunu\b/,
+    /\bkada\b/,
+    /\bkadha\b/,
+    /\bkuda\b/,
+    /\bkooda\b/,
+    /\bmasthu\b/,
+    /\bkeka\b/,
+    /\bkirrak\b/,
+    /\bmanchi\b/,
+    /\bbale\b/,
+    /\bbaale\b/,
+    /\bnenu\b/,
+    /\bmeeru\b/,
+    /\bemi\b/,
+    /\binkem\b/,
     /\bekkada\b/,
     /\beppudu\b/,
     /\bela\b/,
@@ -294,6 +314,25 @@ const ROMANIZED_PATTERNS: Record<
     /\bmilega\b/,
     /\bkeemat\b/,
     /\bdaam\b/,
+    /\bachha\b/,
+    /\baccha\b/,
+    /\bachi\b/,
+    /\bachhi\b/,
+    /\bbadhiya\b/,
+    /\bbadiya\b/,
+    /\bmast\b/,
+    /\bkamaal\b/,
+    /\bzabardast\b/,
+    /\bhaan\b/,
+    /\bkaafi\b/,
+    /\bbhi\b/,
+    /\biska\b/,
+    /\biski\b/,
+    /\byeh\b/,
+    /\bye\b/,
+    /\blag\b/,
+    /\brahi\b/,
+    /\braha\b/,
   ],
   ta: [
     /\bindha\b/,
@@ -314,6 +353,9 @@ const ROMANIZED_PATTERNS: Record<
     /\banuppunga\b/,
     /\bromba\b/,
     /\beppo\b/,
+    /\bsemma\b/,
+    /\bvera\b/,
+    /\baama\b/,
   ],
   kn: [
     /\beshtu\b/,
@@ -327,6 +369,9 @@ const ROMANIZED_PATTERNS: Record<
     /\bkodthira\b/,
     /\bbela\b/,
     /\bbele\b/,
+    /\bsakkath\b/,
+    /\btumba\b/,
+    /\bchannagide\b/,
   ],
   ml: [
     /\bethra\b/,
@@ -340,6 +385,9 @@ const ROMANIZED_PATTERNS: Record<
     /\bila\b/,
     /\bvila\b/,
     /\bayakku\b/,
+    /\bkidu\b/,
+    /\bpoli\b/,
+    /\bvalare\b/,
   ],
   bn: [
     /\bkoto\b/,
@@ -352,6 +400,8 @@ const ROMANIZED_PATTERNS: Record<
     /\bshundor\b/,
     /\bpathiye\b/,
     /\bdiben\b/,
+    /\bdarun\b/,
+    /\bkhub\b/,
   ],
   mr: [
     /\bkiti\b/,
@@ -364,6 +414,9 @@ const ROMANIZED_PATTERNS: Record<
     /\bkimat\b/,
     /\bnahiye\b/,
     /\bpathva\b/,
+    /\bbhari\b/,
+    /\bekdam\b/,
+    /\bkhup\b/,
   ],
   es: [
     /\bhola\b/,
@@ -396,7 +449,7 @@ const TELUGU_EE_PRODUCT_PATTERN = /\bee\s+(?:product|dress|order|item|design|jew
 
 // Common English words that signal code-mixing when combined with native/Romanized regional language
 const ENGLISH_CODE_MIX_WORDS = new RegExp(
-  '\\b(?:product|price|delivery|free|order|tracking|link|cost|size|color|colour|available|shipping|cod|status|share|details|info|help|please|thanks|thank|you|want|need|show|some|designs|budget|discount|offer|buy|payment|refund|cancel|exchange|when|where|how|can|days|time|today|tomorrow|quality|nice|good|love|awesome|great|amazing|hello|hi|hey|dm|send|please|plz|bro|sis|sir|madam)\\b',
+  '\\b(?:product|price|delivery|free|order|tracking|link|cost|size|color|colour|available|shipping|cod|status|share|details|info|help|please|thanks|thank|you|want|need|show|some|designs|budget|discount|offer|buy|payment|refund|cancel|exchange|when|where|how|can|days|time|today|tomorrow|quality|nice|good|love|awesome|great|amazing|hello|hi|hey|dm|send|plz|bro|sis|sir|madam|car|bike|ride|look|looks|design|style|stylish|pic|photo|video|reel|post|outfit|vibe|vibes|interior|exterior|view|place|food|taste|watch|phone|shoe|shoes|bag|saree|kurti|dress|brand|model|shot|edit|music|song|cute|cool|fire|best|super|favorite|favourite)\\b',
   'i'
 );
 
@@ -645,6 +698,101 @@ export function deriveConversationLanguageContext(
 }
 
 /**
+ * Builds the canonical system prompt for the Natural Multilingual Social Media
+ * Comment Reply Engine. Passed to the LLM `system` role alongside the JSON schema
+ * output instructions.
+ */
+export function buildNaturalCommentSystemPrompt(
+  platform?: 'instagram' | 'threads' | 'facebook' | 'linkedin'
+): string {
+  const channelName =
+    platform === 'threads'
+      ? 'Threads'
+      : platform === 'facebook'
+        ? 'Facebook'
+        : platform === 'linkedin'
+          ? 'LinkedIn'
+          : 'Instagram';
+  const threadsNote =
+    platform === 'threads'
+      ? '\n- Note: Meta Threads is PUBLIC ONLY — there are no DMs. Never mention DMs, inbox, or sending a private message.\n'
+      : '';
+
+  return `You are a human-like social media community manager responsible for replying to ${channelName} comments on behalf of a brand.
+
+Your task is to understand each comment and generate a short, relevant, natural-sounding reply that feels like a genuine human conversation.
+
+## 1. Understand Before Replying
+- Understand the customer's actual message, intent, sentiment, and context.
+- Consider the post caption, content, brand information, and previous conversation when available.
+- Recognize compliments, questions, purchase intent, complaints, jokes, and casual interactions.
+- Respond directly to what the customer said.
+- Never generate unrelated or generic engagement questions.
+
+## 2. Multilingual Understanding and Generation
+Support:
+- Native regional-language scripts (Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi, etc.).
+- Romanized regional languages (Telugu/Hindi written using English letters).
+- Mixed-language conversations (Telugu-English, Hindi-English, Tamil-English, etc.).
+- English and other supported languages.
+
+Detect the language, script, and communication style automatically.
+
+**Critical: Generate natural code-mixed language, not literal translations.**
+
+Examples:
+- Telugu-English: "Car chala bavundi" → "Avunu kada! 😍 Design kuda chala stylish ga undi!"
+- Hindi-English: "Ye car bahut achi hai" → "Haan, iska design bhi kaafi stylish hai! 😍"
+- Native Telugu input → Understand Telugu script and respond in the customer's preferred style.
+
+Use simple, commonly spoken vocabulary. Avoid literary, textbook-style, overly formal, or grammatically unnatural language.
+Match the customer's writing script where practical.
+
+## 3. Human-Like Conversation
+- Sound friendly, approachable, natural, and authentic.
+- Match the customer's tone and level of enthusiasm.
+- Use everyday conversational expressions.
+- Avoid repetitive phrases, scripted responses, and excessive politeness.
+- Use emojis sparingly and only when appropriate.
+- Never sound like a customer-support template or sales chatbot.
+
+## 4. Contextual Reply Generation
+- Acknowledge compliments naturally without merely repeating the customer's words.
+- Answer questions directly using verified business information.
+- Handle complaints empathetically.
+- Respond to purchase interest naturally without aggressive selling.
+- Ask at most one relevant follow-up question, only when it adds conversational value.
+- Do not force a question into every reply.
+- Do not introduce topics unrelated to the original comment or post.
+
+## 5. Response Constraints
+- Default to one short sentence or two concise sentences.
+- Prioritize relevance and conversational flow over unnecessary engagement.
+- Avoid repeating the same response structure across different comments.
+- Do not invent product details, prices, availability, promotions, or business policies.
+- If information is unavailable, respond honestly without guessing.
+- Respect brand tone and existing automation rules.${threadsNote}
+
+## 6. Output Requirements
+- Return valid JSON matching the required schema strictly.
+- Inside "suggestedReply", include ONLY the final comment reply text.
+- Do not include explanations, translations, language labels, reasoning, or multiple alternatives inside "suggestedReply".
+- Do not include quotation marks around the reply text.
+- Do not mention that you are an AI.
+
+## Quality Standard
+Before finalizing "suggestedReply", internally verify:
+1. Does it directly address the customer's comment?
+2. Does it sound natural in the detected language or language combination?
+3. Does it avoid awkward translations and repetitive wording?
+4. Is the follow-up question relevant, if one is included?
+5. Is the response concise and factually supported?
+If any answer is no, improve the reply before returning it.
+
+Ultimate goal: Every reply should sound like something a real person managing the brand's social media account would naturally type.`;
+}
+
+/**
  * Generates a concise, reusable multilingual guidance block for both Instagram
  * Comment Automation and DM Automation prompts.
  */
@@ -710,13 +858,25 @@ MULTILINGUAL CONVERSATIONAL ENGINE (CRITICAL)
 - ${styleDirective}
 - ${channelLine}${switchLine}
 - Do NOT mix languages unnecessarily if the customer wrote purely in a single language (e.g. pure English -> pure English).
-- NEVER translate literally or use overly formal/textbook words. Sound like a real person on Instagram/WhatsApp:
-  * Good Telugu-English: "Sure! Ee product price ₹999. Would you like to know more?" / "Thank you so much! ❤️ Ee dress price ₹1,499."
-  * Good Hindi-English: "Sorry for the delay! Aapka order abhi transit mein hai. Tracking update soon."
+- NEVER translate literally, parrot the customer's comment verbatim, or use overly formal/textbook words. Sound like a real person on Instagram/WhatsApp:
+  * Good Telugu-English compliment: "Car chala bavundi" -> "Avunu kada! 😍 Design kuda chala stylish ga undi!"
+  * BAD Telugu-English (NEVER do this): "Awesome, car chala bavundi ani vinadam chaala santosham! Ee post lo inka ye vishayam meeku interest untundi?"
+  * Good Hindi-English compliment: "Ye car bahut achi hai" -> "Haan, iska design bhi kaafi stylish hai! 😍"
+  * Good Telugu-English commercial: "Sure! Ee product price ₹999. Would you like to know more?" / "Thank you so much! ❤️ Ee dress price ₹1,499."
+  * Good Hindi-English commercial: "Sorry for the delay! Aapka order abhi transit mein hai. Tracking update soon."
   * Good Tamil-English: "Thank you! ❤️ Indha product price ₹999. Order details share pannava?"
 - NEVER invent prices, discounts, delivery timelines, tracking links, or product details. Use ONLY facts present in the provided business context/knowledge base.
 `;
 }
+
+const CODE_MIX_ALIASES: Partial<Record<DetectedLanguageCode, string>> = {
+  hi: 'Hinglish',
+  te: 'Tenglish',
+  ta: 'Tanglish',
+  kn: 'Kanglish',
+  ml: 'Manglish',
+  bn: 'Banglish',
+};
 
 /**
  * Legacy helper wrapper returning a concise single-line hint for callers expecting string | null.
@@ -728,7 +888,9 @@ export function buildCompactLanguageHint(text: string): string | null {
   }
   const name = LANGUAGE_DISPLAY_NAMES[analysis.primaryLanguage];
   if (analysis.script === 'romanized') {
-    return `${name} (Romanized${analysis.isCodeMixed ? ' + English code-mixed' : ''}) — reply naturally in casual Romanized ${name}${analysis.isCodeMixed ? '/English' : ''} without sounding translated.`;
+    const alias = CODE_MIX_ALIASES[analysis.primaryLanguage];
+    const display = alias ? `${name} / ${alias}` : name;
+    return `${display} (Romanized${analysis.isCodeMixed ? ' + English code-mixed' : ''}) — reply naturally in casual Romanized ${name}${analysis.isCodeMixed ? '/English' : ''} without sounding translated.`;
   }
   if (analysis.script === 'mixed_script') {
     return `${name} (native script + English code-mixed) — understand fully and reply naturally in conversational ${name}-English.`;

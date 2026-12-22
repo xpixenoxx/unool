@@ -60,6 +60,10 @@ const GENERIC_AI_PHRASES: Array<{ pattern: RegExp; label: string; penalty: numbe
   { pattern: /\b(delve|tapestry|seamlessly|game[- ]changer|transformative|synergy|holistic|paradigm|supercharge|unlock\s+your\s+potential)\b/i, label: 'AI slop vocabulary', penalty: 22 },
   { pattern: /\bin\s+today['’]?s\s+(?:fast[- ]paced|digital)\s+(?:world|landscape)\b/i, label: 'stock AI intro', penalty: 28 },
   { pattern: /\bi\s+understand\s+your\s+frustration\b/i, label: 'canned support apology', penalty: 18 },
+  { pattern: /ani\s+vinadam\s+cha+la\s+santosham/i, label: 'literal translated Telugu filler', penalty: 28 },
+  { pattern: /vishayam\s+meeku\s+interest\s+untundi/i, label: 'forced generic Telugu question', penalty: 25 },
+  { pattern: /what\s+else\s+in\s+this\s+post\s+interests\s+you/i, label: 'forced generic engagement question', penalty: 22 },
+  { pattern: /what['’]?s\s+catching\s+your\s+eye\s+on\s+our\s+page/i, label: 'generic engagement question', penalty: 22 },
 ];
 
 const PURE_GENERIC_FILLERS = new Set([
@@ -235,13 +239,24 @@ function findUnverifiedFactClaims(replyText: string, allowedFactsText: string): 
 // ─── Token Overlap & Markdown Cleanup ────────────────────────────────────────
 
 function stripRoboticMarkdown(text: string): string {
-  return text
+  const cleaned = text
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/^#{1,4}\s+/gm, '')
     .replace(/^\s*[-*•]\s+/gm, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+
+  // Strip wrapping outer quotation marks if the model enclosed the whole reply
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith('“') && cleaned.endsWith('”')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    return cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
 }
 
 function tokenizeForSimilarity(text: string): Set<string> {
