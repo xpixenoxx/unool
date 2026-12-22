@@ -371,4 +371,48 @@ describe('SignalYouTubePanel', () => {
       root.unmount();
     });
   });
+
+  it('renders Lifetime badge on lifetime-hydrated videos and inline diagnostic notice when all videos are data_api', () => {
+    const payload = buildFullPayload();
+    payload.notices = ['YouTube Analytics API is disabled in your Google Cloud project.'];
+    payload.videos = [
+      {
+        ...payload.videos[0],
+        dataSource: 'data_api',
+        metricWindow: 'lifetime',
+        watchTimeMinutes: null,
+        averageViewDurationSec: null,
+        dislikes: null,
+        shares: null,
+        subscribersGained: null,
+        subscribersLost: null,
+      },
+    ];
+
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        <SignalYouTubePanel
+          data={payload}
+          loading={false}
+          syncing={false}
+          error={null}
+          selectedConnectionId="conn-1"
+          onSelectConnection={vi.fn()}
+          onSync={vi.fn()}
+        />
+      );
+    });
+
+    expect(container.querySelector('[data-testid="youtube-video-diagnostic-notice"]')?.textContent).toContain(
+      'YouTube Analytics API is disabled'
+    );
+    expect(container.querySelector('[data-testid="youtube-video-lifetime-badge"]')?.textContent).toBe(
+      'Lifetime'
+    );
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

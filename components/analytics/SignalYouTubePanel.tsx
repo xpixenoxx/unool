@@ -768,6 +768,19 @@ export function SignalYouTubePanel({
           </div>
         </div>
 
+        {!permissions.needsAnalyticsReconnect &&
+          notices.length > 0 &&
+          filteredVideos.length > 0 &&
+          filteredVideos.every((v) => v.dataSource === 'data_api') && (
+            <div
+              data-testid="youtube-video-diagnostic-notice"
+              className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>{notices[0]}</span>
+            </div>
+          )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="border-b border-[#E8E0D4] text-[#78716C]">
@@ -826,6 +839,15 @@ export function SignalYouTubePanel({
                             >
                               {video.isShort ? 'Short' : 'Video'}
                             </span>
+                            {video.metricWindow === 'lifetime' && (
+                              <span
+                                data-testid="youtube-video-lifetime-badge"
+                                title="No views in selected range — showing lifetime YouTube Analytics metrics"
+                                className="px-1.5 py-0.5 rounded font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                              >
+                                Lifetime
+                              </span>
+                            )}
                             {video.durationSec !== null && (
                               <span className="tabular-nums">{formatDuration(video.durationSec)}</span>
                             )}

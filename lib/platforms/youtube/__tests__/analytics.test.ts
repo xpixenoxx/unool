@@ -705,5 +705,225 @@ describe('YouTube Analytics API v2 helpers & loader', () => {
       expect(payload.permissions.needsAnalyticsReconnect).toBe(false);
       expect(payload.notices[0]).toContain('YouTube Analytics API is disabled');
     });
+
+    it('falls back to reduced metric set when dimensions=video returns HTTP 400 on averageViewPercentage', async () => {
+      const connRow = {
+        id: 'conn-yt-400',
+        display_name: 'Fallback Channel',
+        username: '@fallback',
+        avatar_url: null,
+        platform_user_id: 'UC400',
+        scopes: [YOUTUBE_ANALYTICS_SCOPE],
+        access_token_encrypted: 'enc_tok',
+        updated_at: '2026-12-20T00:00:00Z',
+      };
+
+      mockFrom.mockImplementation(() => {
+        const q = createChainableQuery({ data: [connRow], error: null });
+        q.maybeSingle = vi.fn().mockResolvedValue({ data: connRow, error: null });
+        return q;
+      });
+
+      globalThis.fetch = vi.fn().mockImplementation(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes('/youtube/v3/channels')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'UC400',
+                  snippet: { title: 'Fallback Channel', customUrl: '@fallback', publishedAt: '2025-01-01T00:00:00Z' },
+                  statistics: { subscriberCount: '20', viewCount: '300', videoCount: '1' },
+                  contentDetails: { relatedPlaylists: { uploads: 'UU400' } },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('/youtube/v3/videos')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'vid-400',
+                  snippet: { title: 'Car Short', publishedAt: '2026-08-11T00:00:00Z' },
+                  statistics: { viewCount: '294', likeCount: '19', commentCount: '2' },
+                  contentDetails: { duration: 'PT58S' },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('youtubeanalytics.googleapis.com/v2/reports')) {
+          const parsed = new URL(s);
+          const dims = parsed.searchParams.get('dimensions');
+          const metrics = parsed.searchParams.get('metrics') || '';
+          if (dims === 'video' && metrics.includes('averageViewPercentage')) {
+            return new Response(
+              JSON.stringify({ error: { message: 'The query is not supported.' } }),
+              { status: 400 }
+            );
+          }
+          if (dims === 'video') {
+            return new Response(
+              JSON.stringify({
+                columnHeaders: [
+                  { name: 'video' },
+                  { name: 'views' },
+                  { name: 'estimatedMinutesWatched' },
+                  { name: 'averageViewDuration' },
+                  { name: 'likes' },
+                  { name: 'dislikes' },
+                  { name: 'comments' },
+                  { name: 'shares' },
+                  { name: 'subscribersGained' },
+                  { name: 'subscribersLost' },
+                ],
+                rows: [['vid-400', 294, 145, 30, 19, 1, 2, 7, 4, 1]],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ columnHeaders: [], rows: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }) as any;
+
+      const payload = await loadWorkspaceYouTubeAnalytics('ws-1', { range: '30d' });
+      expect(payload.videos).toHaveLength(1);
+      expect(payload.videos[0]).toMatchObject({
+        videoId: 'vid-400',
+        dataSource: 'analytics',
+        watchTimeMinutes: 145,
+        averageViewDurationSec: 30,
+        averageViewPercentage: null,
+        dislikes: 1,
+        shares: 7,
+        subscribersGained: 4,
+        subscribersLost: 1,
+      });
+    });
+
+    it('hydrates older uploads with lifetime YouTube Analytics metrics when 30d report returns 0 rows', async () => {
+      const connRow = {
+        id: 'conn-yt-lt',
+        display_name: 'Lifetime Hydrate',
+        username: '@lifetime',
+        avatar_url: null,
+        platform_user_id: 'UCLT',
+        scopes: [YOUTUBE_ANALYTICS_SCOPE],
+        access_token_encrypted: 'enc_tok',
+        updated_at: '2026-12-20T00:00:00Z',
+      };
+
+      mockFrom.mockImplementation(() => {
+        const q = createChainableQuery({ data: [connRow], error: null });
+        q.maybeSingle = vi.fn().mockResolvedValue({ data: connRow, error: null });
+        return q;
+      });
+
+      globalThis.fetch = vi.fn().mockImplementation(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes('/youtube/v3/channels')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'UCLT',
+                  snippet: { title: 'Lifetime Hydrate', customUrl: '@lifetime', publishedAt: '2026-01-01T00:00:00Z' },
+                  statistics: { subscriberCount: '15', viewCount: '544', videoCount: '2' },
+                  contentDetails: { relatedPlaylists: { uploads: 'UULT' } },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('/youtube/v3/playlistItems')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { contentDetails: { videoId: 'old-aug-short' } },
+                { contentDetails: { videoId: 'new-today-short' } },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('/youtube/v3/videos')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'old-aug-short',
+                  snippet: { title: 'Aug Short', publishedAt: '2026-08-11T00:00:00Z' },
+                  statistics: { viewCount: '294', likeCount: '19', commentCount: '2' },
+                  contentDetails: { duration: 'PT58S' },
+                },
+                {
+                  id: 'new-today-short',
+                  snippet: { title: 'Today Short', publishedAt: '2026-12-22T00:00:00Z' },
+                  statistics: { viewCount: '1', likeCount: '0', commentCount: '1' },
+                  contentDetails: { duration: 'PT17S' },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('youtubeanalytics.googleapis.com/v2/reports')) {
+          const parsed = new URL(s);
+          const dims = parsed.searchParams.get('dimensions');
+          const startDate = parsed.searchParams.get('startDate');
+          const maxResults = parsed.searchParams.get('maxResults');
+          if (dims === 'video' && startDate === '2026-01-01' && maxResults === '50') {
+            return new Response(
+              JSON.stringify({
+                columnHeaders: [
+                  { name: 'video' },
+                  { name: 'views' },
+                  { name: 'estimatedMinutesWatched' },
+                  { name: 'averageViewDuration' },
+                  { name: 'averageViewPercentage' },
+                  { name: 'likes' },
+                  { name: 'dislikes' },
+                  { name: 'comments' },
+                  { name: 'shares' },
+                  { name: 'subscribersGained' },
+                  { name: 'subscribersLost' },
+                ],
+                rows: [['old-aug-short', 290, 96.5, 29, 50.0, 19, 2, 2, 5, 3, 0]],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ columnHeaders: [], rows: [] }), { status: 200 });
+        }
+        return new Response('{}', { status: 404 });
+      }) as any;
+
+      const payload = await loadWorkspaceYouTubeAnalytics('ws-1', { range: '30d' });
+      expect(payload.videos).toHaveLength(2);
+      const aug = payload.videos.find((v) => v.videoId === 'old-aug-short');
+      const today = payload.videos.find((v) => v.videoId === 'new-today-short');
+      expect(aug).toMatchObject({
+        dataSource: 'analytics',
+        metricWindow: 'lifetime',
+        views: 294, // Math.max(294 live, 290 analytics)
+        watchTimeMinutes: 96.5,
+        averageViewDurationSec: 29,
+        dislikes: 2,
+        shares: 5,
+        subscribersGained: 3,
+        subscribersLost: 0,
+      });
+      expect(today).toMatchObject({
+        dataSource: 'data_api',
+        watchTimeMinutes: null,
+      });
+      expect(payload.notices[0]).toContain('showing lifetime Analytics metrics');
+    });
   });
 });

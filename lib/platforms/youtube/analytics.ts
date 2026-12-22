@@ -90,6 +90,7 @@ export interface YouTubeVideoMetric {
   subscribersGained: number | null;
   subscribersLost: number | null;
   dataSource: 'analytics' | 'data_api';
+  metricWindow?: 'range' | 'lifetime';
 }
 
 export interface YouTubeAgeGroupItem {
@@ -187,6 +188,12 @@ const GENDER_LABELS: Record<string, string> = {
 
 const CORE_ANALYTICS_METRICS =
   'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,dislikes,comments,shares,subscribersGained,subscribersLost';
+
+const CORE_ANALYTICS_METRICS_NO_PCT =
+  'views,estimatedMinutesWatched,averageViewDuration,likes,dislikes,comments,shares,subscribersGained,subscribersLost';
+
+const CORE_ANALYTICS_METRICS_BASIC =
+  'views,estimatedMinutesWatched,averageViewDuration,likes,comments,shares';
 
 const REVENUE_ANALYTICS_METRICS =
   'estimatedRevenue,estimatedAdRevenue,estimatedRedPartnerRevenue,cpm,playbackBasedCpm,monetizedPlaybacks';
@@ -554,10 +561,46 @@ async function fetchRecentUploadsFallback(
     .map((item) => buildVideoMetricFromMeta(String(item.id), item, null));
 }
 
+async function queryCoreAnalyticsWithFallback(
+  accessToken: string,
+  params: Record<string, string>
+): Promise<ReportQueryResult> {
+  const tiers = [
+    CORE_ANALYTICS_METRICS,
+    CORE_ANALYTICS_METRICS_NO_PCT,
+    CORE_ANALYTICS_METRICS_BASIC,
+  ];
+  let lastResult: ReportQueryResult = {
+    ok: false,
+    status: 500,
+    reason: 'unknown',
+    message: 'No metrics query attempted',
+  };
+
+  for (const metrics of tiers) {
+    const res = await queryYouTubeAnalyticsReport(accessToken, {
+      ...params,
+      metrics,
+    });
+    if (res.ok || res.status !== 400) {
+      return res;
+    }
+    lastResult = res;
+    logger.warn('YouTube Analytics query returned 400; retrying with reduced metric set', {
+      dimensions: params.dimensions,
+      metricsCount: metrics.split(',').length,
+      message: res.message,
+    });
+  }
+
+  return lastResult;
+}
+
 function buildVideoMetricFromMeta(
   videoId: string,
   meta: Record<string, any> | undefined,
-  analyticsRow: Record<string, string | number> | null
+  analyticsRow: Record<string, string | number> | null,
+  metricWindow?: 'range' | 'lifetime'
 ): YouTubeVideoMetric {
   const snippet = meta?.snippet || {};
   const stats = meta?.statistics || {};
@@ -582,16 +625,38 @@ function buildVideoMetricFromMeta(
       isShort,
       url,
       views: Math.max(0, Math.round(toFiniteNumber(analyticsRow.views, toFiniteNumber(stats.viewCount, 0)))),
-      watchTimeMinutes: roundTo(Math.max(0, toFiniteNumber(analyticsRow.estimatedMinutesWatched, 0)), 1),
-      averageViewDurationSec: Math.max(0, Math.round(toFiniteNumber(analyticsRow.averageViewDuration, 0))),
-      averageViewPercentage: roundTo(Math.max(0, toFiniteNumber(analyticsRow.averageViewPercentage, 0)), 1),
+      watchTimeMinutes:
+        analyticsRow.estimatedMinutesWatched !== undefined
+          ? roundTo(Math.max(0, toFiniteNumber(analyticsRow.estimatedMinutesWatched, 0)), 1)
+          : null,
+      averageViewDurationSec:
+        analyticsRow.averageViewDuration !== undefined
+          ? Math.max(0, Math.round(toFiniteNumber(analyticsRow.averageViewDuration, 0)))
+          : null,
+      averageViewPercentage:
+        analyticsRow.averageViewPercentage !== undefined
+          ? roundTo(Math.max(0, toFiniteNumber(analyticsRow.averageViewPercentage, 0)), 1)
+          : null,
       likes: Math.max(0, Math.round(toFiniteNumber(analyticsRow.likes, toFiniteNumber(stats.likeCount, 0)))),
-      dislikes: Math.max(0, Math.round(toFiniteNumber(analyticsRow.dislikes, 0))),
+      dislikes:
+        analyticsRow.dislikes !== undefined
+          ? Math.max(0, Math.round(toFiniteNumber(analyticsRow.dislikes, 0)))
+          : null,
       comments: Math.max(0, Math.round(toFiniteNumber(analyticsRow.comments, toFiniteNumber(stats.commentCount, 0)))),
-      shares: Math.max(0, Math.round(toFiniteNumber(analyticsRow.shares, 0))),
-      subscribersGained: Math.max(0, Math.round(toFiniteNumber(analyticsRow.subscribersGained, 0))),
-      subscribersLost: Math.max(0, Math.round(toFiniteNumber(analyticsRow.subscribersLost, 0))),
+      shares:
+        analyticsRow.shares !== undefined
+          ? Math.max(0, Math.round(toFiniteNumber(analyticsRow.shares, 0)))
+          : null,
+      subscribersGained:
+        analyticsRow.subscribersGained !== undefined
+          ? Math.max(0, Math.round(toFiniteNumber(analyticsRow.subscribersGained, 0)))
+          : null,
+      subscribersLost:
+        analyticsRow.subscribersLost !== undefined
+          ? Math.max(0, Math.round(toFiniteNumber(analyticsRow.subscribersLost, 0)))
+          : null,
       dataSource: 'analytics',
+      metricWindow: metricWindow || 'range',
     };
   }
 
@@ -790,16 +855,14 @@ export async function loadWorkspaceYouTubeAnalytics(
 
       const [dailyResult, videosResult, ageGenderResult, countryResult, revenueResult, recentUploads] =
         await Promise.all([
-          queryYouTubeAnalyticsReport(accessToken, {
+          queryCoreAnalyticsWithFallback(accessToken, {
             ...baseDateParams,
             dimensions: 'day',
-            metrics: CORE_ANALYTICS_METRICS,
             sort: 'day',
           }),
-          queryYouTubeAnalyticsReport(accessToken, {
+          queryCoreAnalyticsWithFallback(accessToken, {
             ...baseDateParams,
             dimensions: 'video',
-            metrics: CORE_ANALYTICS_METRICS,
             sort: '-views',
             maxResults: '25',
           }),
@@ -1036,22 +1099,25 @@ export async function loadWorkspaceYouTubeAnalytics(
           shares,
         };
       } else {
-        notices.push(`Daily YouTube Analytics could not be loaded: ${dailyResult.message}`);
+        notices.push(
+          `Daily YouTube Analytics could not be loaded (${dailyResult.status}): ${dailyResult.message}`
+        );
       }
 
-      // Build video performance list (Analytics v2 merged with live Data API v3 uploads)
+      // Build video performance list (Analytics v2 merged with lifetime hydration & live Data API v3 uploads)
       let videos: YouTubeVideoMetric[] = [];
+      const recentById = new Map(recentUploads.map((v) => [v.videoId, v]));
+
       if (videosResult.ok) {
         const videoRows = parseYouTubeReportRows(videosResult.data);
         if (videoRows.length > 0) {
           const videoIds = videoRows.map((r) => String(r.video || '').trim()).filter(Boolean);
           const metaMap = await fetchVideoMetadataMap(accessToken, videoIds);
-          const recentById = new Map(recentUploads.map((v) => [v.videoId, v]));
-          const analyticsVideos = videoRows
+          videos = videoRows
             .map((row) => {
               const videoId = String(row.video || '').trim();
               if (!videoId) return null;
-              const metric = buildVideoMetricFromMeta(videoId, metaMap.get(videoId), row);
+              const metric = buildVideoMetricFromMeta(videoId, metaMap.get(videoId), row, dateWindow.range === 'all' ? 'lifetime' : 'range');
               // On lifetime ("all") window, reflect real-time Data API spikes immediately
               if (dateWindow.range === 'all') {
                 const live = recentById.get(videoId);
@@ -1066,20 +1132,124 @@ export async function loadWorkspaceYouTubeAnalytics(
               return metric;
             })
             .filter((v): v is YouTubeVideoMetric => Boolean(v));
-
-          const seenIds = new Set(analyticsVideos.map((v) => v.videoId));
-          const pendingUploads = recentUploads.filter((u) => !seenIds.has(u.videoId));
-          videos = [...analyticsVideos, ...pendingUploads];
-        } else {
-          videos = recentUploads;
-          if (videos.length > 0) {
-            notices.push(
-              'No YouTube Analytics video rows were returned for this date range yet (YouTube typically lags ~2 days). Showing latest uploads from Data API v3.'
-            );
-          }
         }
       } else {
-        videos = recentUploads;
+        notices.push(
+          `Video Analytics could not be loaded (${videosResult.status}): ${videosResult.message}`
+        );
+      }
+
+      const seenIds = new Set(videos.map((v) => v.videoId));
+      const missingUploads = recentUploads.filter((u) => !seenIds.has(u.videoId));
+
+      // Hydrate older uploads that had 0 views inside the selected window with their lifetime Analytics metrics
+      let lifetimeHydrated: YouTubeVideoMetric[] = [];
+      let stillPendingUploads = missingUploads;
+      if (hasAnalyticsScope && dateWindow.range !== 'all' && missingUploads.length > 0) {
+        const lifetimeWindow = resolveYouTubeDateWindow('all', options.now, channelPublishedAt);
+        // Prefer Google's canonical unfiltered top-videos query (avoids filters= quirks on some channels)
+        const lifetimeTopRes = await queryCoreAnalyticsWithFallback(accessToken, {
+          startDate: lifetimeWindow.startDate,
+          endDate: lifetimeWindow.endDate,
+          dimensions: 'video',
+          sort: '-views',
+          maxResults: '50',
+        });
+
+        const ltById = new Map<string, Record<string, string | number>>();
+        if (lifetimeTopRes.ok) {
+          for (const row of parseYouTubeReportRows(lifetimeTopRes.data)) {
+            const vid = String(row.video || '').trim();
+            if (vid) ltById.set(vid, row);
+          }
+        } else {
+          notices.push(
+            `Lifetime Video Analytics failed (${lifetimeTopRes.status}): ${lifetimeTopRes.message}`
+          );
+        }
+
+        // For channels with >50 videos, query any still-unmatched IDs with a targeted filter
+        const remainingIds = missingUploads
+          .map((u) => u.videoId)
+          .filter((id) => !ltById.has(id))
+          .slice(0, 50);
+        if (lifetimeTopRes.ok && ltById.size >= 50 && remainingIds.length > 0) {
+          const filteredRes = await queryCoreAnalyticsWithFallback(accessToken, {
+            startDate: lifetimeWindow.startDate,
+            endDate: lifetimeWindow.endDate,
+            dimensions: 'video',
+            filters: `video==${remainingIds.join(',')}`,
+            sort: '-views',
+            maxResults: '50',
+          });
+          if (filteredRes.ok) {
+            for (const row of parseYouTubeReportRows(filteredRes.data)) {
+              const vid = String(row.video || '').trim();
+              if (vid) ltById.set(vid, row);
+            }
+          }
+        }
+
+        if (ltById.size > 0) {
+          lifetimeHydrated = [];
+          stillPendingUploads = [];
+          for (const upload of missingUploads) {
+            const row = ltById.get(upload.videoId);
+            if (!row) {
+              stillPendingUploads.push(upload);
+              continue;
+            }
+            lifetimeHydrated.push({
+              ...upload,
+              views: Math.max(upload.views, Math.round(toFiniteNumber(row.views, upload.views))),
+              watchTimeMinutes:
+                row.estimatedMinutesWatched !== undefined
+                  ? roundTo(Math.max(0, toFiniteNumber(row.estimatedMinutesWatched, 0)), 1)
+                  : null,
+              averageViewDurationSec:
+                row.averageViewDuration !== undefined
+                  ? Math.max(0, Math.round(toFiniteNumber(row.averageViewDuration, 0)))
+                  : null,
+              averageViewPercentage:
+                row.averageViewPercentage !== undefined
+                  ? roundTo(Math.max(0, toFiniteNumber(row.averageViewPercentage, 0)), 1)
+                  : null,
+              likes: Math.max(upload.likes, Math.round(toFiniteNumber(row.likes, upload.likes))),
+              dislikes:
+                row.dislikes !== undefined
+                  ? Math.max(0, Math.round(toFiniteNumber(row.dislikes, 0)))
+                  : null,
+              comments: Math.max(upload.comments, Math.round(toFiniteNumber(row.comments, upload.comments))),
+              shares:
+                row.shares !== undefined
+                  ? Math.max(0, Math.round(toFiniteNumber(row.shares, 0)))
+                  : null,
+              subscribersGained:
+                row.subscribersGained !== undefined
+                  ? Math.max(0, Math.round(toFiniteNumber(row.subscribersGained, 0)))
+                  : null,
+              subscribersLost:
+                row.subscribersLost !== undefined
+                  ? Math.max(0, Math.round(toFiniteNumber(row.subscribersLost, 0)))
+                  : null,
+              dataSource: 'analytics',
+              metricWindow: 'lifetime',
+            });
+          }
+        }
+      }
+
+      videos = [...videos, ...lifetimeHydrated, ...stillPendingUploads];
+      if (videos.length > 0 && videosResult.ok && parseYouTubeReportRows(videosResult.data).length === 0) {
+        if (lifetimeHydrated.length > 0) {
+          notices.push(
+            `No views occurred in the last ${dateWindow.range.toUpperCase()} window on YouTube Analytics — showing lifetime Analytics metrics for older uploads.`
+          );
+        } else {
+          notices.push(
+            'No YouTube Analytics video rows were returned for this date range yet (YouTube typically lags ~2 days). Showing latest uploads from Data API v3.'
+          );
+        }
       }
 
       // Demographics
