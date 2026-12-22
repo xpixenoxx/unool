@@ -300,6 +300,42 @@ describe('SignalYouTubePanel', () => {
     expect(reconnectLink?.getAttribute('href')).toContain('reconnectConnectionId=conn-1');
     expect(container.textContent).toContain('Reconnect for revenue scope');
     expect(container.textContent).toContain('—');
+    const videoReconnect = container.querySelector('[data-testid="youtube-video-reconnect-cta"]') as HTMLAnchorElement;
+    expect(videoReconnect).not.toBeNull();
+    expect(videoReconnect?.getAttribute('href')).toContain('reconnectConnectionId=conn-1');
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  it('renders live status indicator and toggles real-time refresh', () => {
+    const onToggleLiveRefresh = vi.fn();
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        <SignalYouTubePanel
+          data={buildFullPayload()}
+          loading={false}
+          syncing={false}
+          error={null}
+          selectedConnectionId="conn-1"
+          onSelectConnection={vi.fn()}
+          onSync={vi.fn()}
+          liveRefresh={true}
+          onToggleLiveRefresh={onToggleLiveRefresh}
+        />
+      );
+    });
+
+    const liveStatus = container.querySelector('[data-testid="youtube-live-status"]');
+    expect(liveStatus?.textContent).toContain('Live');
+    const toggleBtn = container.querySelector('[data-testid="youtube-live-toggle"]') as HTMLButtonElement;
+    expect(toggleBtn?.textContent).toContain('Live 30s');
+    act(() => {
+      toggleBtn.click();
+    });
+    expect(onToggleLiveRefresh).toHaveBeenCalledTimes(1);
 
     act(() => {
       root.unmount();

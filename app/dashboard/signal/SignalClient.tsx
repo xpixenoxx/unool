@@ -236,6 +236,7 @@ export function SignalClient() {
   const [youtubeError, setYoutubeError] = useState<string | null>(null);
   const [youtubeReconnectUrl, setYoutubeReconnectUrl] = useState<string | null>(null);
   const [isSyncingYouTube, setIsSyncingYouTube] = useState<boolean>(false);
+  const [youtubeLiveRefresh, setYoutubeLiveRefresh] = useState<boolean>(true);
   const [selectedYouTubeConnId, setSelectedYouTubeConnId] = useState<string | null>(null);
   const [profileSubdomain, setProfileSubdomain] = useState<string | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
@@ -490,20 +491,23 @@ export function SignalClient() {
   }, [fetchStories]);
 
   const fetchYouTube = useCallback(
-    async (options: { sync?: boolean; connectionId?: string | null } = {}) => {
-      const { sync = false, connectionId = selectedYouTubeConnId } = options;
-      if (sync) {
-        setIsSyncingYouTube(true);
-      } else {
-        setYoutubeLoading(true);
+    async (options: { sync?: boolean; silent?: boolean; connectionId?: string | null } = {}) => {
+      const { sync = false, silent = false, connectionId = selectedYouTubeConnId } = options;
+      if (!silent) {
+        if (sync) {
+          setIsSyncingYouTube(true);
+        } else {
+          setYoutubeLoading(true);
+        }
+        setYoutubeError(null);
       }
-      setYoutubeError(null);
       try {
         const sp = new URLSearchParams();
         sp.set('range', range);
         if (connectionId) sp.set('connectionId', connectionId);
         if (activeWorkspaceId) sp.set('workspaceId', activeWorkspaceId);
         if (sync) sp.set('sync', 'true');
+        sp.set('_ts', String(Date.now()));
 
         const res = await fetch(`/api/signal/youtube?${sp.toString()}`, {
           credentials: 'include',
@@ -514,19 +518,26 @@ export function SignalClient() {
           if (payload?.reconnectUrl) {
             setYoutubeReconnectUrl(String(payload.reconnectUrl));
           }
-          setYoutubeError(payload?.error || `Request failed (${res.status})`);
+          if (!silent) {
+            setYoutubeError(payload?.error || `Request failed (${res.status})`);
+          }
           return;
         }
         if (payload && typeof payload.connected === 'boolean' && payload.permissions) {
           setYoutubeData(payload as SignalYouTubePayload);
           setYoutubeReconnectUrl(payload.permissions.reconnectUrl || null);
-          if (sync) toast.success('YouTube analytics synced!');
+          setYoutubeError(null);
+          if (sync && !silent) toast.success('YouTube analytics synced!');
         }
       } catch (err) {
-        setYoutubeError(err instanceof Error ? err.message : 'Network error');
+        if (!silent) {
+          setYoutubeError(err instanceof Error ? err.message : 'Network error');
+        }
       } finally {
-        setYoutubeLoading(false);
-        setIsSyncingYouTube(false);
+        if (!silent) {
+          setYoutubeLoading(false);
+          setIsSyncingYouTube(false);
+        }
       }
     },
     [range, selectedYouTubeConnId, activeWorkspaceId]
@@ -537,6 +548,39 @@ export function SignalClient() {
       void fetchYouTube();
     }
   }, [view, fetchYouTube]);
+
+  // Real-time auto-refresh for YouTube view (every 30s while visible, plus tab focus & publish events)
+  useEffect(() => {
+    if (view !== 'youtube') return;
+
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchYouTube({ silent: true });
+      }
+    };
+
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    window.addEventListener('signal-posts-updated', refreshIfVisible);
+    window.addEventListener('signal-strip-publish', refreshIfVisible);
+
+    const timer =
+      youtubeLiveRefresh && !youtubeError
+        ? setInterval(() => {
+            if (document.visibilityState === 'visible') {
+              void fetchYouTube({ silent: true });
+            }
+          }, 30_000)
+        : null;
+
+    return () => {
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+      window.removeEventListener('signal-posts-updated', refreshIfVisible);
+      window.removeEventListener('signal-strip-publish', refreshIfVisible);
+      if (timer) clearInterval(timer);
+    };
+  }, [view, youtubeLiveRefresh, youtubeError, fetchYouTube]);
 
   // Listen to Studio / SignalStrip broadcast events + gently poll while publishing is active.
   // When idle (no posts publishing), poll every 5 minutes instead of every 30s and pause
@@ -1967,6 +2011,8 @@ export function SignalClient() {
             void fetchYouTube({ connectionId: connId });
           }}
           onSync={() => void fetchYouTube({ sync: true })}
+          liveRefresh={youtubeLiveRefresh}
+          onToggleLiveRefresh={() => setYoutubeLiveRefresh((v) => !v)}
         />
       )}
 

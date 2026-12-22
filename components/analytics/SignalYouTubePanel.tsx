@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -32,6 +32,8 @@ export interface SignalYouTubePanelProps {
   selectedConnectionId: string | null;
   onSelectConnection: (connectionId: string) => void;
   onSync: () => void;
+  liveRefresh?: boolean;
+  onToggleLiveRefresh?: () => void;
 }
 
 type VideoSortKey =
@@ -129,10 +131,29 @@ export function SignalYouTubePanel({
   selectedConnectionId,
   onSelectConnection,
   onSync,
+  liveRefresh = true,
+  onToggleLiveRefresh,
 }: SignalYouTubePanelProps) {
   const [trendMetric, setTrendMetric] = useState<TrendMetricKey>('views');
   const [videoSearch, setVideoSearch] = useState('');
   const [videoSort, setVideoSort] = useState<VideoSortKey>('views');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const ticker = setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => clearInterval(ticker);
+  }, []);
+
+  const updatedAgoLabel = useMemo(() => {
+    if (!data?.fetchedAt) return null;
+    const parsed = Date.parse(data.fetchedAt);
+    if (!Number.isFinite(parsed)) return null;
+    const diffSec = Math.max(0, Math.round((nowMs - parsed) / 1000));
+    if (diffSec < 10) return 'Updated just now';
+    if (diffSec < 60) return `Updated ${diffSec}s ago`;
+    const mins = Math.floor(diffSec / 60);
+    return `Updated ${mins}m ago`;
+  }, [data?.fetchedAt, nowMs]);
 
   const filteredVideos = useMemo(() => {
     const list: YouTubeVideoMetric[] = Array.isArray(data?.videos) ? data.videos : [];
@@ -326,11 +347,47 @@ export function SignalYouTubePanel({
                   Window: {data.startDate} → {data.endDate}
                 </span>
               )}
+              {updatedAgoLabel && (
+                <span
+                  data-testid="youtube-live-status"
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                    liveRefresh
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-[#FAF7F2] text-[#78716C] border-[#E8E0D4]'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      liveRefresh ? 'bg-emerald-500 animate-pulse' : 'bg-[#A8A29E]'
+                    }`}
+                  />
+                  {liveRefresh ? 'Live' : 'Paused'} · {updatedAgoLabel}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onToggleLiveRefresh && (
+            <button
+              type="button"
+              onClick={onToggleLiveRefresh}
+              data-testid="youtube-live-toggle"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                liveRefresh
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-[#FAF7F2] border-[#E8E0D4] text-[#57534E] hover:border-[#C8613D]'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  liveRefresh ? 'bg-emerald-500 animate-pulse' : 'bg-[#A8A29E]'
+                }`}
+              />
+              <span>{liveRefresh ? 'Live 30s' : 'Paused'}</span>
+            </button>
+          )}
           {data.channels.length > 1 && (
             <select
               aria-label="Select YouTube channel"
@@ -602,10 +659,21 @@ export function SignalYouTubePanel({
         </div>
 
         {trendSeries.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[#78716C] bg-[#FAF7F2] rounded-xl border border-dashed border-[#E8E0D4]">
-            {permissions.needsAnalyticsReconnect
-              ? 'Reconnect YouTube with Analytics access to view daily performance trends.'
-              : 'No daily YouTube Analytics data returned for this date range yet.'}
+          <div className="py-10 px-4 text-center space-y-3 bg-[#FAF7F2] rounded-xl border border-dashed border-[#E8E0D4]">
+            <p className="text-xs text-[#78716C]">
+              {permissions.needsAnalyticsReconnect
+                ? 'Reconnect YouTube with Analytics access to view daily performance trends.'
+                : notices[0] || 'No daily YouTube Analytics data returned for this date range yet.'}
+            </p>
+            {permissions.needsAnalyticsReconnect && (
+              <a
+                href={effectiveReconnectUrl}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#332C25]"
+              >
+                <span>Reconnect YouTube for Analytics</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
           </div>
         ) : (
           <div className="space-y-2">
@@ -661,6 +729,16 @@ export function SignalYouTubePanel({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {permissions.needsAnalyticsReconnect && (
+              <a
+                href={effectiveReconnectUrl}
+                data-testid="youtube-video-reconnect-cta"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#332C25] shrink-0"
+              >
+                <span>Reconnect YouTube for Analytics</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[#78716C] absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -759,25 +837,70 @@ export function SignalYouTubePanel({
                     <td className="py-2.5 px-2 text-right font-semibold text-[#1A1612] tabular-nums">
                       {formatCompact(video.views)}
                     </td>
-                    <td className="py-2.5 px-2 text-right text-[#57534E] tabular-nums">
+                    <td
+                      className="py-2.5 px-2 text-right text-[#57534E] tabular-nums"
+                      title={
+                        video.watchTimeMinutes === null
+                          ? permissions.needsAnalyticsReconnect
+                            ? 'Reconnect YouTube with Analytics access to populate Watch Time'
+                            : 'Waiting for YouTube Analytics (~24–48h reporting window) or 0 activity in selected range'
+                          : undefined
+                      }
+                    >
                       {formatWatchTime(video.watchTimeMinutes)}
                     </td>
-                    <td className="py-2.5 px-2 text-right text-[#57534E] tabular-nums">
+                    <td
+                      className="py-2.5 px-2 text-right text-[#57534E] tabular-nums"
+                      title={
+                        video.averageViewDurationSec === null
+                          ? permissions.needsAnalyticsReconnect
+                            ? 'Reconnect YouTube with Analytics access to populate Avg Duration'
+                            : 'Waiting for YouTube Analytics (~24–48h reporting window) or 0 activity in selected range'
+                          : undefined
+                      }
+                    >
                       {formatDuration(video.averageViewDurationSec)}
                     </td>
                     <td className="py-2.5 px-2 text-right text-[#57534E] tabular-nums">
                       {formatCompact(video.likes)}
                     </td>
-                    <td className="py-2.5 px-2 text-right text-[#57534E] tabular-nums">
+                    <td
+                      className="py-2.5 px-2 text-right text-[#57534E] tabular-nums"
+                      title={
+                        video.dislikes === null
+                          ? permissions.needsAnalyticsReconnect
+                            ? 'Reconnect YouTube with Analytics access to populate Dislikes'
+                            : 'Waiting for YouTube Analytics (~24–48h reporting window) or 0 activity in selected range'
+                          : undefined
+                      }
+                    >
                       {formatCompact(video.dislikes)}
                     </td>
                     <td className="py-2.5 px-2 text-right text-[#57534E] tabular-nums">
                       {formatCompact(video.comments)}
                     </td>
-                    <td className="py-2.5 px-2 text-right text-[#57534E] tabular-nums">
+                    <td
+                      className="py-2.5 px-2 text-right text-[#57534E] tabular-nums"
+                      title={
+                        video.shares === null
+                          ? permissions.needsAnalyticsReconnect
+                            ? 'Reconnect YouTube with Analytics access to populate Shares'
+                            : 'Waiting for YouTube Analytics (~24–48h reporting window) or 0 activity in selected range'
+                          : undefined
+                      }
+                    >
                       {formatCompact(video.shares)}
                     </td>
-                    <td className="py-2.5 pl-2 text-right tabular-nums whitespace-nowrap">
+                    <td
+                      className="py-2.5 pl-2 text-right tabular-nums whitespace-nowrap"
+                      title={
+                        video.subscribersGained === null
+                          ? permissions.needsAnalyticsReconnect
+                            ? 'Reconnect YouTube with Analytics access to populate subscriber gains/losses'
+                            : 'Waiting for YouTube Analytics (~24–48h reporting window) or 0 activity in selected range'
+                          : undefined
+                      }
+                    >
                       {video.subscribersGained !== null && video.subscribersLost !== null ? (
                         <span>
                           <span className="text-emerald-700 font-semibold">

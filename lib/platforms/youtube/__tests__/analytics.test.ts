@@ -522,5 +522,188 @@ describe('YouTube Analytics API v2 helpers & loader', () => {
       expect(payload.revenue.status).toBe('not_monetized');
       expect(payload.revenue.estimatedRevenue).toBeNull();
     });
+
+    it('merges brand-new Data API uploads not yet in Analytics video rows and uses live max counts on all range', async () => {
+      const connRow = {
+        id: 'conn-yt-merge',
+        display_name: 'Merge Channel',
+        username: '@merge',
+        avatar_url: null,
+        platform_user_id: 'UC555',
+        scopes: [YOUTUBE_ANALYTICS_SCOPE],
+        access_token_encrypted: 'enc_tok',
+        updated_at: '2026-12-20T00:00:00Z',
+      };
+
+      mockFrom.mockImplementation(() => {
+        const q = createChainableQuery({ data: [connRow], error: null });
+        q.maybeSingle = vi.fn().mockResolvedValue({ data: connRow, error: null });
+        return q;
+      });
+
+      globalThis.fetch = vi.fn().mockImplementation(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes('/youtube/v3/channels')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'UC555',
+                  snippet: { title: 'Merge Channel', customUrl: '@merge', publishedAt: '2024-01-01T00:00:00Z' },
+                  statistics: { subscriberCount: '100', viewCount: '500', videoCount: '2' },
+                  contentDetails: { relatedPlaylists: { uploads: 'UU555' } },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('/youtube/v3/playlistItems')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                { contentDetails: { videoId: 'vid-analytics' } },
+                { contentDetails: { videoId: 'vid-brand-new' } },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('/youtube/v3/videos')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'vid-analytics',
+                  snippet: { title: 'Tracked Video', publishedAt: '2026-12-01T00:00:00Z' },
+                  statistics: { viewCount: '220', likeCount: '25', commentCount: '5' },
+                  contentDetails: { duration: 'PT2M0S' },
+                },
+                {
+                  id: 'vid-brand-new',
+                  snippet: { title: 'Just Uploaded Short', publishedAt: '2026-12-22T00:00:00Z' },
+                  statistics: { viewCount: '18', likeCount: '3', commentCount: '1' },
+                  contentDetails: { duration: 'PT30S' },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('youtubeanalytics.googleapis.com/v2/reports')) {
+          const parsed = new URL(s);
+          const dims = parsed.searchParams.get('dimensions');
+          if (dims === 'video') {
+            return new Response(
+              JSON.stringify({
+                columnHeaders: [
+                  { name: 'video' },
+                  { name: 'views' },
+                  { name: 'estimatedMinutesWatched' },
+                  { name: 'averageViewDuration' },
+                  { name: 'averageViewPercentage' },
+                  { name: 'likes' },
+                  { name: 'dislikes' },
+                  { name: 'comments' },
+                  { name: 'shares' },
+                  { name: 'subscribersGained' },
+                  { name: 'subscribersLost' },
+                ],
+                rows: [['vid-analytics', 180, 300, 100, 50, 20, 1, 4, 3, 2, 0]],
+              }),
+              { status: 200 }
+            );
+          }
+          if (dims === 'day') {
+            return new Response(
+              JSON.stringify({
+                columnHeaders: [
+                  { name: 'day' },
+                  { name: 'views' },
+                  { name: 'estimatedMinutesWatched' },
+                  { name: 'averageViewDuration' },
+                  { name: 'averageViewPercentage' },
+                  { name: 'likes' },
+                  { name: 'dislikes' },
+                  { name: 'comments' },
+                  { name: 'shares' },
+                  { name: 'subscribersGained' },
+                  { name: 'subscribersLost' },
+                ],
+                rows: [['2026-12-19', 180, 300, 100, 50, 20, 1, 4, 3, 2, 0]],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ columnHeaders: [], rows: [] }), { status: 200 });
+        }
+        return new Response('{}', { status: 404 });
+      }) as any;
+
+      const payload = await loadWorkspaceYouTubeAnalytics('ws-1', { range: 'all' });
+      expect(payload.videos).toHaveLength(2);
+      const tracked = payload.videos.find((v) => v.videoId === 'vid-analytics');
+      const brandNew = payload.videos.find((v) => v.videoId === 'vid-brand-new');
+      expect(tracked?.dataSource).toBe('analytics');
+      expect(tracked?.views).toBe(220); // live Data API max beats lagging 180
+      expect(tracked?.likes).toBe(25);
+      expect(tracked?.comments).toBe(5);
+      expect(brandNew?.dataSource).toBe('data_api');
+      expect(brandNew?.views).toBe(18);
+    });
+
+    it('surfaces Google Cloud enable-API notice instead of reconnect CTA on 403 accessNotConfigured', async () => {
+      const connRow = {
+        id: 'conn-yt-disabled',
+        display_name: 'Disabled API Channel',
+        username: '@disabledapi',
+        avatar_url: null,
+        platform_user_id: 'UC888',
+        scopes: [YOUTUBE_ANALYTICS_SCOPE, YOUTUBE_ANALYTICS_MONETARY_SCOPE],
+        access_token_encrypted: 'enc_tok',
+        updated_at: '2026-12-20T00:00:00Z',
+      };
+
+      mockFrom.mockImplementation(() => {
+        const q = createChainableQuery({ data: [connRow], error: null });
+        q.maybeSingle = vi.fn().mockResolvedValue({ data: connRow, error: null });
+        return q;
+      });
+
+      globalThis.fetch = vi.fn().mockImplementation(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes('/youtube/v3/channels')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'UC888',
+                  snippet: { title: 'Disabled API Channel', customUrl: '@disabledapi' },
+                  statistics: { subscriberCount: '50', viewCount: '300', videoCount: '1' },
+                  contentDetails: { relatedPlaylists: { uploads: 'UU888' } },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('youtubeanalytics.googleapis.com/v2/reports')) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                message: 'YouTube Analytics API has not been used in project 123456 before or it is disabled.',
+                errors: [{ reason: 'accessNotConfigured' }],
+              },
+            }),
+            { status: 403 }
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }) as any;
+
+      const payload = await loadWorkspaceYouTubeAnalytics('ws-1', { range: '30d' });
+      expect(payload.permissions.needsAnalyticsReconnect).toBe(false);
+      expect(payload.notices[0]).toContain('YouTube Analytics API is disabled');
+    });
   });
 });

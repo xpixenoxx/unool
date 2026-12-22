@@ -417,16 +417,28 @@ function emptyPayload(workspaceId: string, range: string, startDate: string, end
   };
 }
 
+function isAnalyticsApiDisabledError(status: number, reason: string, message: string): boolean {
+  if (status !== 403) return false;
+  const hay = `${reason} ${message}`.toLowerCase();
+  return (
+    hay.includes('accessnotconfigured') ||
+    hay.includes('has not been used in project') ||
+    (hay.includes('youtubeanalytics.googleapis.com') && hay.includes('disabled')) ||
+    hay.includes('api has not been enabled') ||
+    hay.includes('access not configured')
+  );
+}
+
 function isInsufficientScopeError(status: number, reason: string, message: string): boolean {
   if (status !== 403) return false;
+  if (isAnalyticsApiDisabledError(status, reason, message)) return false;
   const hay = `${reason} ${message}`.toLowerCase();
   return (
     hay.includes('insufficient') ||
     hay.includes('permission') ||
     hay.includes('scope') ||
     hay.includes('forbidden') ||
-    hay.includes('unauthorized') ||
-    hay.includes('access not configured')
+    hay.includes('unauthorized')
   );
 }
 
@@ -768,7 +780,7 @@ export async function loadWorkspaceYouTubeAnalytics(
         };
       }
 
-      // 2. Query YouTube Analytics API v2 reports in parallel
+      // 2. Query YouTube Analytics API v2 reports AND live recent uploads in parallel
       const baseDateParams = {
         startDate: dateWindow.startDate,
         endDate: dateWindow.endDate,
@@ -776,7 +788,7 @@ export async function loadWorkspaceYouTubeAnalytics(
 
       const shouldQueryRevenue = hasMonetaryScope || !scopeListPresent;
 
-      const [dailyResult, videosResult, ageGenderResult, countryResult, revenueResult] =
+      const [dailyResult, videosResult, ageGenderResult, countryResult, revenueResult, recentUploads] =
         await Promise.all([
           queryYouTubeAnalyticsReport(accessToken, {
             ...baseDateParams,
@@ -816,7 +828,66 @@ export async function loadWorkspaceYouTubeAnalytics(
                 reason: 'scope_missing',
                 message: 'Monetary Analytics scope not granted yet.',
               }),
+          fetchRecentUploadsFallback(accessToken, uploadsPlaylistId, 25).catch(() => []),
         ]);
+
+      // If Google Cloud project has not enabled the YouTube Analytics API itself, surface an
+      // actionable enable-API notice instead of falsely prompting OAuth reconnect.
+      if (
+        !dailyResult.ok &&
+        isAnalyticsApiDisabledError(dailyResult.status, dailyResult.reason, dailyResult.message)
+      ) {
+        logger.warn('YouTube Analytics API is disabled in Google Cloud project', {
+          workspaceId,
+          connectionId: targetConn.id,
+          reason: dailyResult.reason,
+        });
+        notices.push(
+          "YouTube Analytics API is disabled in your Google Cloud project. Enable 'YouTube Analytics API' in Google Cloud Console → APIs & Services → Library, then refresh."
+        );
+        return {
+          connected: true,
+          workspaceId,
+          range: dateWindow.range,
+          startDate: dateWindow.startDate,
+          endDate: dateWindow.endDate,
+          channels: updatedChannels,
+          selectedChannel,
+          permissions: {
+            hasAnalyticsScope: false,
+            hasMonetaryScope: false,
+            needsAnalyticsReconnect: false,
+            needsMonetaryReconnect: false,
+            reconnectUrl,
+          },
+          overview: emptyOverview(selectedChannel.subscribers),
+          dailySeries: [],
+          videos: recentUploads,
+          demographics: {
+            available: false,
+            reason:
+              "Enable 'YouTube Analytics API' in your Google Cloud project to load audience demographics.",
+            ageGroups: [],
+            genders: [],
+            topCountries: [],
+          },
+          revenue: {
+            status: 'unavailable',
+            reason:
+              "Enable 'YouTube Analytics API' in your Google Cloud project to check revenue metrics.",
+            currency: 'USD',
+            estimatedRevenue: null,
+            estimatedAdRevenue: null,
+            estimatedRedPartnerRevenue: null,
+            cpm: null,
+            playbackBasedCpm: null,
+            monetizedPlaybacks: null,
+            dailySeries: [],
+          },
+          notices,
+          fetchedAt: new Date().toISOString(),
+        };
+      }
 
       // If daily report returned 403 insufficient permissions, degrade gracefully to Data API v3
       if (
@@ -828,7 +899,6 @@ export async function loadWorkspaceYouTubeAnalytics(
           connectionId: targetConn.id,
           reason: dailyResult.reason,
         });
-        const fallbackVideos = await fetchRecentUploadsFallback(accessToken, uploadsPlaylistId, 20);
         notices.push(
           'Reconnect YouTube to grant Analytics read access (watch time, avg view duration, subscriber gains/losses, dislikes, shares, demographics & revenue).'
         );
@@ -849,7 +919,7 @@ export async function loadWorkspaceYouTubeAnalytics(
           },
           overview: emptyOverview(selectedChannel.subscribers),
           dailySeries: [],
-          videos: fallbackVideos,
+          videos: recentUploads,
           demographics: {
             available: false,
             reason:
@@ -969,22 +1039,39 @@ export async function loadWorkspaceYouTubeAnalytics(
         notices.push(`Daily YouTube Analytics could not be loaded: ${dailyResult.message}`);
       }
 
-      // Build video performance list
+      // Build video performance list (Analytics v2 merged with live Data API v3 uploads)
       let videos: YouTubeVideoMetric[] = [];
       if (videosResult.ok) {
         const videoRows = parseYouTubeReportRows(videosResult.data);
         if (videoRows.length > 0) {
           const videoIds = videoRows.map((r) => String(r.video || '').trim()).filter(Boolean);
           const metaMap = await fetchVideoMetadataMap(accessToken, videoIds);
-          videos = videoRows
+          const recentById = new Map(recentUploads.map((v) => [v.videoId, v]));
+          const analyticsVideos = videoRows
             .map((row) => {
               const videoId = String(row.video || '').trim();
               if (!videoId) return null;
-              return buildVideoMetricFromMeta(videoId, metaMap.get(videoId), row);
+              const metric = buildVideoMetricFromMeta(videoId, metaMap.get(videoId), row);
+              // On lifetime ("all") window, reflect real-time Data API spikes immediately
+              if (dateWindow.range === 'all') {
+                const live = recentById.get(videoId);
+                const liveStats = metaMap.get(videoId)?.statistics || {};
+                const liveViews = live?.views ?? Math.max(0, Math.round(toFiniteNumber(liveStats.viewCount, 0)));
+                const liveLikes = live?.likes ?? Math.max(0, Math.round(toFiniteNumber(liveStats.likeCount, 0)));
+                const liveComments = live?.comments ?? Math.max(0, Math.round(toFiniteNumber(liveStats.commentCount, 0)));
+                metric.views = Math.max(metric.views, liveViews);
+                metric.likes = Math.max(metric.likes, liveLikes);
+                metric.comments = Math.max(metric.comments, liveComments);
+              }
+              return metric;
             })
             .filter((v): v is YouTubeVideoMetric => Boolean(v));
+
+          const seenIds = new Set(analyticsVideos.map((v) => v.videoId));
+          const pendingUploads = recentUploads.filter((u) => !seenIds.has(u.videoId));
+          videos = [...analyticsVideos, ...pendingUploads];
         } else {
-          videos = await fetchRecentUploadsFallback(accessToken, uploadsPlaylistId, 20);
+          videos = recentUploads;
           if (videos.length > 0) {
             notices.push(
               'No YouTube Analytics video rows were returned for this date range yet (YouTube typically lags ~2 days). Showing latest uploads from Data API v3.'
@@ -992,7 +1079,7 @@ export async function loadWorkspaceYouTubeAnalytics(
           }
         }
       } else {
-        videos = await fetchRecentUploadsFallback(accessToken, uploadsPlaylistId, 20);
+        videos = recentUploads;
       }
 
       // Demographics
