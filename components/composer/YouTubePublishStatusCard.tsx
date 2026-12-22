@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, ExternalLink, Loader2, Pin, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { YouTubeExecutionState, YouTubeTaskState } from '@/lib/platforms/youtube/options';
 
@@ -168,27 +168,50 @@ export function YouTubePublishStatusCard({
           </div>
         )}
 
-        {exec.firstComment.status !== 'skipped' && (
-          <div className="flex items-center justify-between py-1.5 gap-2">
-            <div className="min-w-0">
-              <span className="font-medium text-[#3D2B1F]">First Comment</span>
-              {exec.firstComment.error && <p className="text-[10px] text-red-700">{exec.firstComment.error}</p>}
+        {exec.firstComment.status !== 'skipped' && (() => {
+          const pinUrl =
+            exec.videoUrl && exec.firstComment.commentId && exec.videoUrl.includes('watch?v=')
+              ? `${exec.videoUrl}${exec.videoUrl.includes('?') ? '&' : '?'}lc=${encodeURIComponent(exec.firstComment.commentId)}`
+              : exec.videoUrl;
+          return (
+            <div className="flex items-center justify-between py-1.5 gap-2">
+              <div className="min-w-0">
+                <span className="font-medium text-[#3D2B1F]">First Comment</span>
+                {exec.firstComment.status === 'completed' && (
+                  <p className="text-[10px] text-[#8A6D4B]">
+                    Pinning requires YouTube&apos;s native menu (⋮ → Pin).
+                  </p>
+                )}
+                {exec.firstComment.error && <p className="text-[10px] text-red-700">{exec.firstComment.error}</p>}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <StatusBadge status={exec.firstComment.status} />
+                {exec.firstComment.status === 'completed' && pinUrl && (
+                  <a
+                    href={pinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="youtube-open-to-pin-link"
+                    className="inline-flex items-center gap-1 rounded bg-[#231C16] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-[#3D2B1F]"
+                  >
+                    <Pin className="w-2.5 h-2.5" />
+                    <span>Open on YouTube to Pin</span>
+                  </a>
+                )}
+                {exec.firstComment.status === 'failed' && (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => runAction('retry_first_comment')}
+                    className="rounded bg-[#231C16] px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
+                  >
+                    {busyAction === 'retry_first_comment' ? 'Retrying…' : 'Retry'}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <StatusBadge status={exec.firstComment.status} />
-              {exec.firstComment.status === 'failed' && (
-                <button
-                  type="button"
-                  disabled={busyAction !== null}
-                  onClick={() => runAction('retry_first_comment')}
-                  className="rounded bg-[#231C16] px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
-                >
-                  {busyAction === 'retry_first_comment' ? 'Retrying…' : 'Retry'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

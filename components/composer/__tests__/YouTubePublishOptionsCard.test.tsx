@@ -71,6 +71,9 @@ describe('YouTubePublishOptionsCard', () => {
     expect(text).toContain('4. Custom Thumbnail');
     expect(text).toContain('5. Scheduling (Native YouTube)');
     expect(text).toContain('6. First Comment (Optional)');
+    expect(
+      container.querySelector('[data-testid="youtube-pin-limitation-note"]')?.textContent
+    ).toContain('Open on YouTube to Pin');
     expect(text).toContain('Science & Technology');
     expect(text).toContain('Product Launches');
     expect(text).toContain('Reconnect your YouTube account in Channels');

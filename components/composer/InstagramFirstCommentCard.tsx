@@ -74,10 +74,17 @@ export function InstagramFirstCommentCard({
       />
 
       <div className="flex items-start justify-between gap-3">
-        <p className="text-[11px] leading-snug text-[#7A6B60]">
-          Posted automatically right after your Instagram post or Reel publishes (applies to feed
-          posts &amp; Reels, not Stories).
-        </p>
+        <div className="space-y-1 text-[11px] leading-snug text-[#7A6B60]">
+          <p>
+            Posted automatically right after your Instagram post or Reel publishes (applies to feed
+            posts &amp; Reels, not Stories).
+          </p>
+          <p data-testid="instagram-pin-limitation-note" className="text-[#8A6D4B]">
+            Pinning isn&apos;t supported by Meta&apos;s Instagram API — use the{' '}
+            <strong className="font-semibold">Open on Instagram to Pin</strong> link in Signal after
+            publishing to pin it in one tap.
+          </p>
+        </div>
         <span
           data-testid="instagram-first-comment-counter"
           className={`text-[11px] font-mono font-semibold shrink-0 ${

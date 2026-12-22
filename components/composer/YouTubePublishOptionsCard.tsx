@@ -837,6 +837,15 @@ export function YouTubePublishOptionsCard({
               placeholder="Automatically posted as a top-level comment after upload via commentThreads.insert"
               className="w-full rounded-lg border border-[#DDD2C0] bg-white px-2.5 py-1.5 text-xs text-[#231C16]"
             />
+            <p
+              data-testid="youtube-pin-limitation-note"
+              className="text-[10px] leading-snug text-[#8A6D4B]"
+            >
+              Posted automatically after upload via YouTube&apos;s comment API. Pinning isn&apos;t
+              supported by YouTube Data API v3 — use the{' '}
+              <strong className="font-semibold">Open on YouTube to Pin</strong> link after
+              publishing to pin it in one tap.
+            </p>
           </div>
 
           {/* Pre-publish Summary */}

@@ -14,6 +14,7 @@ import {
   Flame,
   Info,
   Loader2,
+  Pin,
   RefreshCw,
   Share2,
   Sparkles,
@@ -544,6 +545,52 @@ export function PostInspectorDrawer({
                   <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                   <span>{v.capability.apiLimitationNote}</span>
                 </p>
+
+                {v.status === 'published' &&
+                  (v.canonicalPlatform === 'instagram' || v.canonicalPlatform === 'youtube') &&
+                  v.autoFirstComment &&
+                  v.platformUrl && (() => {
+                    const isYt = v.canonicalPlatform === 'youtube';
+                    const pinUrl =
+                      isYt && v.firstCommentId && v.platformUrl.includes('watch?v=')
+                        ? `${v.platformUrl}${v.platformUrl.includes('?') ? '&' : '?'}lc=${encodeURIComponent(v.firstCommentId)}`
+                        : v.platformUrl;
+                    return (
+                      <div className="p-2.5 rounded-xl bg-[#FDF8F1] border border-[#E8D9C5] space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#3D2B1F]">
+                            <Pin className="w-3.5 h-3.5 text-[#C8613D]" />
+                            <span>Author First Comment</span>
+                            {v.firstCommentStatus === 'posted' && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Posted
+                              </span>
+                            )}
+                            {v.firstCommentStatus === 'failed' && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                Failed
+                              </span>
+                            )}
+                          </div>
+                          <a
+                            href={pinUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1A1612] text-white text-[11px] font-semibold hover:bg-[#332C25]"
+                          >
+                            <Pin className="w-3 h-3" />
+                            <span>Open on {isYt ? 'YouTube' : 'Instagram'} to Pin</span>
+                          </a>
+                        </div>
+                        <p className="text-[11px] text-[#57534E] line-clamp-2 whitespace-pre-wrap">
+                          {v.autoFirstComment}
+                        </p>
+                        <p className="text-[10px] text-[#8A6D4B]">
+                          Platform APIs don&apos;t support auto-pinning — open the {isYt ? 'video' : 'post'} to pin in one tap.
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                 {v.adaptedContent && (
                   <details className="text-xs">

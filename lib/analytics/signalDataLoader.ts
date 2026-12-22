@@ -294,6 +294,20 @@ export async function loadWorkspaceSignalAnalytics(
 
     rawVariantsByPost[v.post_id].push({ v, primaryPp, connMeta, resolvedConnId });
 
+    const meta = (v.platform_metadata as Record<string, any> | null) || null;
+    const fcExec = meta?.firstCommentExecution;
+    const ytFcExec = meta?.youtubeExecution?.firstComment;
+    const autoFirstComment =
+      v.auto_first_comment || meta?.youtube?.firstComment || null;
+    const firstCommentId =
+      fcExec?.commentId || ytFcExec?.commentId || null;
+    const firstCommentStatus: 'posted' | 'failed' | null =
+      fcExec?.status === 'posted' || ytFcExec?.status === 'completed'
+        ? 'posted'
+        : fcExec?.status === 'failed' || ytFcExec?.status === 'failed'
+          ? 'failed'
+          : null;
+
     variantsByPostInput[v.post_id].push({
       id: v.id,
       platform: v.platform,
@@ -306,6 +320,9 @@ export async function loadWorkspaceSignalAnalytics(
       adaptedContent: v.adapted_content || '',
       hashtagStrategy: Array.isArray(v.hashtag_strategy) ? v.hashtag_strategy : [],
       firstCommentHint: v.first_comment_hint ?? null,
+      autoFirstComment,
+      firstCommentId,
+      firstCommentStatus,
       scheduledAt: v.scheduled_at ?? null,
       publishedAt: v.published_at ?? primaryPp?.published_at ?? null,
       platformPostId: primaryPp?.platform_post_id || v.platform_post_id || null,

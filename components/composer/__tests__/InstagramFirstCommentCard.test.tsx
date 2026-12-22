@@ -44,6 +44,9 @@ describe('InstagramFirstCommentCard', () => {
     renderCard('');
     expect(container.textContent).toContain('Instagram First Comment');
     expect(container.textContent).toContain('@demo_creator');
+    expect(
+      container.querySelector('[data-testid="instagram-pin-limitation-note"]')?.textContent
+    ).toContain('Open on Instagram to Pin');
     expect(container.querySelector('[data-testid="instagram-first-comment-counter"]')?.textContent).toBe(
       `0 / ${INSTAGRAM_FIRST_COMMENT_MAX_CHARS.toLocaleString()}`
     );

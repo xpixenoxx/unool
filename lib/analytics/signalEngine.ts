@@ -176,6 +176,9 @@ export interface SignalVariantInput {
   adaptedContent?: string;
   hashtagStrategy?: string[];
   firstCommentHint?: string | null;
+  autoFirstComment?: string | null;
+  firstCommentId?: string | null;
+  firstCommentStatus?: 'posted' | 'failed' | null;
   scheduledAt?: string | null;
   publishedAt?: string | null;
   platformPostId?: string | null;
@@ -279,6 +282,9 @@ export interface EnrichedVariantMetrics {
   adaptedContent: string;
   hashtagStrategy: string[];
   firstCommentHint: string | null;
+  autoFirstComment?: string | null;
+  firstCommentId?: string | null;
+  firstCommentStatus?: 'posted' | 'failed' | null;
   scheduledAt: string | null;
   publishedAt: string | null;
   platformPostId: string | null;
@@ -805,6 +811,9 @@ function resolveVariantMetrics(
     adaptedContent: variant.adaptedContent || '',
     hashtagStrategy: Array.isArray(variant.hashtagStrategy) ? variant.hashtagStrategy : [],
     firstCommentHint: variant.firstCommentHint ?? null,
+    autoFirstComment: variant.autoFirstComment ?? null,
+    firstCommentId: variant.firstCommentId ?? null,
+    firstCommentStatus: variant.firstCommentStatus ?? null,
     scheduledAt: variant.scheduledAt ?? null,
     publishedAt: variant.publishedAt ?? null,
     platformPostId: variant.platformPostId ?? null,
