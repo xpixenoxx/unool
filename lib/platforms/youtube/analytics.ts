@@ -905,8 +905,12 @@ export async function loadWorkspaceYouTubeAnalytics(
           connectionId: targetConn.id,
           reason: dailyResult.reason,
         });
+        const projectMatch = dailyResult.message.match(/project(?:=|\s+)(\d{4,18})/i);
+        const projectNum = projectMatch?.[1];
         notices.push(
-          "YouTube Analytics API is disabled in your Google Cloud project. Enable 'YouTube Analytics API' in Google Cloud Console → APIs & Services → Library, then refresh."
+          projectNum
+            ? `YouTube Analytics API is disabled in Google Cloud project ${projectNum}. Enable it directly at https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com?project=${projectNum} then wait 2 minutes and refresh.`
+            : `YouTube Analytics API is disabled in your Google Cloud project (${dailyResult.message}). Enable 'YouTube Analytics API' in Google Cloud Console → APIs & Services → Library, then refresh.`
         );
         return {
           connected: true,

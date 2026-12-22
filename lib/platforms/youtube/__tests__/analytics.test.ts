@@ -704,6 +704,8 @@ describe('YouTube Analytics API v2 helpers & loader', () => {
       const payload = await loadWorkspaceYouTubeAnalytics('ws-1', { range: '30d' });
       expect(payload.permissions.needsAnalyticsReconnect).toBe(false);
       expect(payload.notices[0]).toContain('YouTube Analytics API is disabled');
+      expect(payload.notices[0]).toContain('project 123456');
+      expect(payload.notices[0]).toContain('project=123456');
     });
 
     it('falls back to reduced metric set when dimensions=video returns HTTP 400 on averageViewPercentage', async () => {
