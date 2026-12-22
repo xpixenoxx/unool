@@ -106,6 +106,9 @@ export async function POST(request: NextRequest) {
           aiConfidenceThreshold: data.ai_confidence_threshold ?? 0,
           adaptiveVoiceEnabled: data.adaptive_voice_enabled ?? false,
           autoStopOnLowQuality: data.auto_stop_on_low_quality ?? false,
+          responseLanguage: data.response_language || 'auto',
+          responseStyle: data.response_style || 'natural_code_mixed',
+          writingScript: data.writing_script || 'match_customer',
         };
       } else {
         automationConfig = {
@@ -201,6 +204,9 @@ export async function POST(request: NextRequest) {
         qualityIssues: result.qualityIssues,
         stoppedByQualityGate: result.stoppedByQualityGate,
         stopReason: result.stopReason,
+        detectedLanguage: result.detectedLanguage,
+        detectedScript: result.detectedScript,
+        isCodeMixed: result.isCodeMixed,
         adaptiveExemplarsUsed: adaptiveCtx.exemplarCount,
         matchedCampaign: matchedCampaign ? { id: matchedCampaign.campaign.id, name: matchedCampaign.campaign.name, matchType: matchedCampaign.matchType } : null,
         reasoning: result.reasoning,
@@ -244,6 +250,9 @@ export async function POST(request: NextRequest) {
       qualityIssues: result.qualityIssues,
       stoppedByQualityGate: result.stoppedByQualityGate,
       stopReason: result.stopReason,
+      detectedLanguage: result.detectedLanguage,
+      detectedScript: result.detectedScript,
+      isCodeMixed: result.isCodeMixed,
       adaptiveExemplarsUsed: adaptiveCtx.exemplarCount,
       matchedCampaign: matchedCampaign ? { id: matchedCampaign.campaign.id, name: matchedCampaign.campaign.name, matchType: matchedCampaign.matchType } : null,
       reasoning: result.reasoning,

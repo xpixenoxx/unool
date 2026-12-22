@@ -6,6 +6,11 @@
  * generic slop, hallucinations, or awkward conversation loops.
  */
 
+import {
+  analyzeMessageLanguage,
+  buildCompactLanguageHint,
+} from './multilingualEngine';
+
 export interface StopSignalResult {
   shouldStop: boolean;
   reason:
@@ -186,54 +191,7 @@ export function isOptInResumeSignal(inboundText: string): boolean {
 // ─── Language & Register Auto-Mirroring ──────────────────────────────────────
 
 export function detectMessageLanguageHint(text: string): string | null {
-  const trimmed = (text || '').trim();
-  if (!trimmed) return null;
-
-  if (/[\u0900-\u097F]/.test(trimmed)) {
-    return 'Hindi (Devanagari script) — reply naturally in Hindi matching their warmth.';
-  }
-  if (/[\u0C00-\u0C7F]/.test(trimmed)) {
-    return 'Telugu — reply naturally in Telugu.';
-  }
-  if (/[\u0B80-\u0BFF]/.test(trimmed)) {
-    return 'Tamil — reply naturally in Tamil.';
-  }
-  if (/[\u0600-\u06FF]/.test(trimmed)) {
-    return 'Arabic — reply naturally in Arabic.';
-  }
-
-  const lower = trimmed.toLowerCase();
-  const hinglishHits = [
-    /\bbhai\b/,
-    /\byaar\b/,
-    /\bkya\b/,
-    /\bkaise\b/,
-    /\bkitna\b/,
-    /\bkitne\b/,
-    /\bbhejo\b/,
-    /\bchahiye\b/,
-    /\bbatao\b/,
-    /\bkaro\b/,
-    /\bmujhe\b/,
-    /\bmere\b/,
-    /\bbohot\b/,
-    /\bbahut\b/,
-  ].filter((p) => p.test(lower)).length;
-  if (hinglishHits >= 1) {
-    return 'Hinglish (casual Indian English + Hindi in Latin script) — mirror their exact casual Hinglish vibe naturally without sounding translated.';
-  }
-
-  if (/\b(?:hola|precio|enlace|gracias|quiero|como\s+funciona|informaci[oó]n)\b/i.test(lower)) {
-    return 'Spanish — reply naturally in casual Spanish.';
-  }
-  if (/\b(?:ol[aá]|obrigad[oa]|quanto\s+custa|quero|manda\s+o\s+link)\b/i.test(lower)) {
-    return 'Portuguese — reply naturally in casual Portuguese.';
-  }
-  if (/\b(?:bonjour|salut|combien|merci|je\s+veux|lien)\b/i.test(lower)) {
-    return 'French — reply naturally in casual French.';
-  }
-
-  return null;
+  return buildCompactLanguageHint(text);
 }
 
 // ─── Hallucination / Fact-Grounding Check ────────────────────────────────────
@@ -350,13 +308,19 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   }
 
   // 2. Pure generic filler reply check (e.g., "Thanks!", "Appreciate it!")
+  // Allow concise warm replies (2–3 words) when replying in regional scripts or to ultra-short praise.
   const normalizedNoEmoji = cleanedReply
     .toLowerCase()
     .replace(/@[\w.]+/g, '')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || normalizedNoEmoji.split(' ').filter(Boolean).length <= 2) {
+  const replyWordCount = normalizedNoEmoji.split(' ').filter(Boolean).length;
+  const replyLang = analyzeMessageLanguage(cleanedReply);
+  const inboundLang = analyzeMessageLanguage(inboundText);
+  const isShortRegionalOk =
+    (replyLang.hasNonAsciiScript || inboundLang.hasNonAsciiScript) && replyWordCount >= 2;
+  if (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || (replyWordCount <= 2 && !isShortRegionalOk)) {
     score -= 35;
     issues.push('reply is too generic/short without specific context');
   }

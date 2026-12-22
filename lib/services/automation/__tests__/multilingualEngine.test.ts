@@ -1,0 +1,305 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const { mockGenerateObject } = vi.hoisted(() => ({
+  mockGenerateObject: vi.fn(),
+}));
+
+vi.mock('@/lib/ai/providers/GroqProvider', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/ai/providers/GroqProvider')>(
+    '@/lib/ai/providers/GroqProvider'
+  );
+  return {
+    ...actual,
+    GroqProvider: class {
+      generateObject = mockGenerateObject;
+    },
+  };
+});
+
+import { resolveGroqModel } from '@/lib/ai/providers/GroqProvider';
+import {
+  analyzeMessageLanguage,
+  buildMultilingualPromptBlock,
+  deriveConversationLanguageContext,
+  normalizeMultilingualPreferences,
+} from '../multilingualEngine';
+import { evaluateAiReplyQuality } from '../aiReplyQuality';
+import { InstagramCommentAutomation } from '../../InstagramCommentAutomation';
+
+describe('Multilingual AI Engine (Comment & DM Automation)', () => {
+  const origGroqModel = process.env.GROQ_MODEL;
+  const origAiGroqModel = process.env.AI_GROQ_MODEL;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    delete process.env.GROQ_MODEL;
+    delete process.env.AI_GROQ_MODEL;
+  });
+
+  afterEach(() => {
+    if (origGroqModel !== undefined) process.env.GROQ_MODEL = origGroqModel;
+    else delete process.env.GROQ_MODEL;
+    if (origAiGroqModel !== undefined) process.env.AI_GROQ_MODEL = origAiGroqModel;
+    else delete process.env.AI_GROQ_MODEL;
+  });
+
+  describe('resolveGroqModel', () => {
+    it('prefers explicit arg, then GROQ_MODEL, then AI_GROQ_MODEL, then default', () => {
+      expect(resolveGroqModel('custom-model')).toBe('custom-model');
+      process.env.AI_GROQ_MODEL = 'llama-3.3-70b-versatile';
+      expect(resolveGroqModel()).toBe('llama-3.3-70b-versatile');
+      process.env.GROQ_MODEL = 'qwen/qwen3-32b';
+      expect(resolveGroqModel()).toBe('qwen/qwen3-32b');
+      delete process.env.GROQ_MODEL;
+      delete process.env.AI_GROQ_MODEL;
+      expect(resolveGroqModel()).toBe('openai/gpt-oss-120b');
+    });
+  });
+
+  describe('language, script & code-switching detection (Tests A–G)', () => {
+    it('Test A: detects native Telugu script', () => {
+      const res = analyzeMessageLanguage('నాకు ఈ ప్రొడక్ట్ ధర ఎంత?');
+      expect(res.primaryLanguage).toBe('te');
+      expect(res.script).toBe('native');
+      expect(res.hasNonAsciiScript).toBe(true);
+      expect(res.hasRegionalCommercialIntent).toBe(true);
+    });
+
+    it('Test B: detects Romanized Telugu', () => {
+      const res = analyzeMessageLanguage('Naku ee product price entha?');
+      expect(res.primaryLanguage).toBe('te');
+      expect(res.script).toBe('romanized');
+      expect(res.isCodeMixed).toBe(true);
+      expect(res.detectedLanguages).toEqual(['te', 'en']);
+      expect(res.hasRegionalCommercialIntent).toBe(true);
+    });
+
+    it('Test C: detects native Hindi script', () => {
+      const res = analyzeMessageLanguage('मुझे इस प्रोडक्ट की कीमत बताइए।');
+      expect(res.primaryLanguage).toBe('hi');
+      expect(res.script).toBe('native');
+      expect(res.hasRegionalCommercialIntent).toBe(true);
+    });
+
+    it('Test D: detects Romanized Hindi / Hinglish', () => {
+      const res = analyzeMessageLanguage('Mujhe is product ki price batao.');
+      expect(res.primaryLanguage).toBe('hi');
+      expect(res.script).toBe('romanized');
+      expect(res.isCodeMixed).toBe(true);
+      expect(res.detectedLanguages).toEqual(['hi', 'en']);
+    });
+
+    it('Test E: detects Telugu-English mixed delivery inquiry', () => {
+      const res = analyzeMessageLanguage('Ee product delivery ki enni days paduthayi?');
+      expect(res.primaryLanguage).toBe('te');
+      expect(res.script).toBe('romanized');
+      expect(res.isCodeMixed).toBe(true);
+      expect(res.hasRegionalCommercialIntent).toBe(true);
+    });
+
+    it('Test F: adapts across mid-conversation language switching without locking to Turn 1', () => {
+      const turn1 = deriveConversationLanguageContext('Hello, I need some help.', []);
+      expect(turn1.primary_language).toBe('en');
+      expect(turn1.switched_from_previous).toBe(false);
+
+      const turn2 = deriveConversationLanguageContext('Naku order status kavali.', [
+        { role: 'user', text: 'Hello, I need some help.' },
+        { role: 'assistant', text: 'Sure! How can I help you?' },
+      ]);
+      expect(turn2.primary_language).toBe('te');
+      expect(turn2.preferred_script).toBe('romanized');
+      expect(turn2.switched_from_previous).toBe(true);
+      expect(turn2.previous_language).toBe('en');
+
+      const turn3 = deriveConversationLanguageContext('Can you share the tracking link?', [
+        { role: 'user', text: 'Hello, I need some help.' },
+        { role: 'assistant', text: 'Sure! How can I help you?' },
+        { role: 'user', text: 'Naku order status kavali.' },
+        { role: 'assistant', text: 'Sure! Mee order number share cheyandi.' },
+      ]);
+      expect(turn3.primary_language).toBe('en');
+      expect(turn3.switched_from_previous).toBe(true);
+      expect(turn3.previous_language).toBe('te');
+    });
+
+    it('Test G: handles short native Telugu compliment cleanly', () => {
+      const res = analyzeMessageLanguage('చాలా బాగుంది ❤️');
+      expect(res.primaryLanguage).toBe('te');
+      expect(res.script).toBe('native');
+      expect(res.insufficientSignal).toBe(false);
+
+      // Quality gate does not penalize a concise 2-word warm Telugu reply
+      const qa = evaluateAiReplyQuality({
+        replyText: 'చాలా థాంక్స్ ❤️',
+        inboundText: 'చాలా బాగుంది ❤️',
+        channel: 'comment',
+        modelConfidence: 0.9,
+      });
+      expect(qa.issues).not.toContain('reply is too generic/short without specific context');
+    });
+
+    it('detects Tamil, Kannada, Malayalam, Bengali, and Marathi', () => {
+      expect(analyzeMessageLanguage('இந்த product விலை என்ன?').primaryLanguage).toBe('ta');
+      expect(analyzeMessageLanguage('Indha product price evlo?').primaryLanguage).toBe('ta');
+      expect(analyzeMessageLanguage('ಈ ಪ್ರಾಡಕ್ಟ್ ಬೆಲೆ ಎಷ್ಟು?').primaryLanguage).toBe('kn');
+      expect(analyzeMessageLanguage('ഈ ഉൽപ്പന്നത്തിന്റെ വില എത്ര?').primaryLanguage).toBe('ml');
+      expect(analyzeMessageLanguage('এই প্রোডাক্টের দাম কত?').primaryLanguage).toBe('bn');
+      expect(analyzeMessageLanguage('याची किंमत किती आहे?').primaryLanguage).toBe('mr');
+    });
+
+    it('respects owner-configured language, style, and writing script preferences', () => {
+      const prefs = normalizeMultilingualPreferences({
+        responseLanguage: 'te',
+        responseStyle: 'simple_native',
+        writingScript: 'native',
+      });
+      const ctx = deriveConversationLanguageContext('What is the price?', [], prefs);
+      expect(ctx.primary_language).toBe('te');
+      expect(ctx.preferred_script).toBe('native');
+      expect(ctx.preferred_response_style).toBe('simple_native');
+
+      const block = buildMultilingualPromptBlock(ctx, 'dm', prefs);
+      expect(block).toContain('ALWAYS respond primarily in Telugu');
+      expect(block).toContain('NATIVE script');
+      expect(block).toContain('simple, everyday regional vocabulary');
+    });
+  });
+
+  describe('InstagramCommentAutomation integration (Comment + DM)', () => {
+    it('uses flagship multilingual model (no downgrade) for short regional comments in a single LLM call', async () => {
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          classification: 'positive',
+          confidence: 0.94,
+          suggestedReply: 'Thank you so much! ❤️ Ee dress price ₹1,499.',
+          suggestedDM: null,
+          threadHook: 'Interested in ordering?',
+          leadScore: 2,
+          shouldAutoReply: true,
+          shouldSendDM: false,
+          shouldFlagForReview: false,
+          reasoning: 'Positive Telugu comment asking price',
+        },
+      });
+
+      const engine = new InstagramCommentAutomation('gsk_test_key');
+      const res = await engine.classifyAndGenerateReply(
+        {
+          commentId: 'cmt_te_1',
+          mediaId: 'media_1',
+          text: 'ఈ డ్రెస్ చాలా బాగుంది. Price ఎంత?',
+          username: 'ananya',
+          timestamp: '2026-12-22T05:00:00Z',
+        },
+        'Festive silk dress — Price ₹1,499',
+        {
+          enabled: true,
+          autoReplyPositive: true,
+          autoReplyQuestions: true,
+          autoReplyLinkRequests: true,
+          flagNegative: true,
+          flagSpam: true,
+        }
+      );
+
+      expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+      const [promptArg, , optsArg] = mockGenerateObject.mock.calls[0];
+      expect(optsArg?.model).toBeUndefined(); // flagship model, NOT gpt-oss-20b fast path
+      expect(promptArg).toContain('MULTILINGUAL CONVERSATIONAL ENGINE');
+      expect(promptArg).toContain('Telugu');
+      expect(res.detectedLanguage).toBe('te');
+      expect(res.detectedScript).toBe('mixed_script');
+      expect(res.isCodeMixed).toBe(true);
+      expect(res.suggestedReply).toContain('₹1,499');
+    });
+
+    it('Test H: passes business context into DM prompt and catches hallucinated prices in quality gate', async () => {
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          classification: 'purchase_intent',
+          confidence: 0.92,
+          suggestedReply: 'Sure! Is product ki price ₹499 hai.',
+          leadScore: 2,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Asked for product price in Hinglish',
+        },
+      });
+
+      const engine = new InstagramCommentAutomation('gsk_test_key');
+      const res = await engine.classifyAndReplyDM(
+        {
+          messageId: 'dm_hi_1',
+          senderId: 'user_1',
+          senderUsername: 'rahul',
+          text: 'Is product ki price kya hai?',
+          timestamp: '2026-12-22T05:00:00Z',
+        },
+        {
+          enabled: true,
+          autoReplyPositive: true,
+          autoReplyQuestions: true,
+          autoReplyLinkRequests: true,
+          flagNegative: true,
+          flagSpam: true,
+          dmAutoReplyEnabled: true,
+          dmKnowledgeBase: 'Silver Pendant price is ₹999. Delivery takes 3–5 days.',
+          autoStopOnLowQuality: true,
+        },
+        [],
+        1,
+        'SilverCo'
+      );
+
+      expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+      const [promptArg] = mockGenerateObject.mock.calls[0];
+      expect(promptArg).toContain('₹999');
+      expect(promptArg).toContain('NEVER invent prices');
+      expect(res.detectedLanguage).toBe('hi');
+      expect(res.detectedScript).toBe('romanized');
+      // Hallucinated ₹499 caught by quality gate because KB states ₹999
+      expect(res.stoppedByQualityGate).toBe(true);
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+    });
+
+    it('fails safely without crashing when Groq API errors or times out', async () => {
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: 'NETWORK_ERROR',
+          message: 'The operation timed out',
+          provider: 'groq',
+          retryable: true,
+          name: 'GroqError',
+        },
+      });
+
+      const engine = new InstagramCommentAutomation('gsk_test_key');
+      const dmRes = await engine.classifyAndReplyDM(
+        {
+          messageId: 'dm_err_1',
+          senderId: 'user_2',
+          text: 'Naku ee product kavali',
+          timestamp: '2026-12-22T05:00:00Z',
+        },
+        {
+          enabled: true,
+          autoReplyPositive: true,
+          autoReplyQuestions: true,
+          autoReplyLinkRequests: true,
+          flagNegative: true,
+          flagSpam: true,
+          dmAutoReplyEnabled: true,
+          dmEscalationEnabled: true,
+        }
+      );
+
+      expect(dmRes.shouldAutoReply).toBe(false);
+      expect(dmRes.shouldEscalate).toBe(true);
+      expect(dmRes.detectedLanguage).toBe('te');
+    });
+  });
+});

@@ -63,6 +63,18 @@ function parseAndValidateObject<T extends z.ZodTypeAny>(rawText: string, schema:
 }
 
 /**
+ * Resolves the active Groq model from explicit argument, GROQ_MODEL,
+ * AI_GROQ_MODEL, or the safe default flagship model.
+ */
+export function resolveGroqModel(explicitModel?: string): string {
+  const fromArg = explicitModel?.trim();
+  if (fromArg) return fromArg;
+  const fromEnv = process.env.GROQ_MODEL?.trim() || process.env.AI_GROQ_MODEL?.trim();
+  if (fromEnv) return fromEnv;
+  return 'openai/gpt-oss-120b';
+}
+
+/**
  * Groq AI provider — uses the OpenAI-compatible API at api.groq.com.
  * Supports high-throughput generation using models like openai/gpt-oss-120b.
  */
@@ -73,7 +85,7 @@ export class GroqProvider implements AIProvider {
   private defaultModel: string;
   private baseUrl = 'https://api.groq.com/openai/v1';
 
-  constructor(apiKey: string, defaultModel: string = 'openai/gpt-oss-120b') {
+  constructor(apiKey: string, defaultModel?: string) {
     this.apiKey = apiKey;
     const isOpenAiKey = Boolean(apiKey && apiKey.startsWith('sk-') && !apiKey.startsWith('gsk_'));
     if (isOpenAiKey) {
@@ -83,7 +95,7 @@ export class GroqProvider implements AIProvider {
           ? defaultModel
           : process.env.AI_OPENAI_MODEL || 'gpt-4o-mini';
     } else {
-      this.defaultModel = defaultModel;
+      this.defaultModel = resolveGroqModel(defaultModel);
     }
   }
 
@@ -140,6 +152,7 @@ export class GroqProvider implements AIProvider {
             ...gatewayTarget.extraHeaders,
           },
           body: JSON.stringify(requestBody),
+          signal: AbortSignal.timeout(25_000),
         });
 
         const data = await response.json();

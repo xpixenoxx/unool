@@ -41,6 +41,9 @@ const COMMENT_PRESETS = [
   { label: 'Technical Inquiry', text: 'Does this support Supabase webhooks and multi-account dispatch?', caption: 'Architecture breakdown of our high-concurrency event system.' },
   { label: 'Customer Complaint', text: 'Payment went through but my access key was not delivered. Need help ASAP.', caption: 'Weekly platform changelog and status note.' },
   { label: 'Spam Comment', text: 'Earn $5000 a day using this secret trading bot! Send DM to start.', caption: 'Community announcements and upcoming live sessions.' },
+  { label: 'Telugu Script', text: 'ఈ డ్రెస్ చాలా బాగుంది. Price ఎంత?', caption: 'New festive dress collection — price ₹1,499 with free delivery.' },
+  { label: 'Romanized Telugu', text: 'Naku ee product price entha?', caption: 'Featured product price ₹999. DM or comment for order link.' },
+  { label: 'Hinglish', text: 'Bahut sundar hai! Price kya hai?', caption: 'New festive dress collection — price ₹1,499.' },
 ];
 
 const DM_PRESETS = [
@@ -48,6 +51,9 @@ const DM_PRESETS = [
   { label: 'Story Resource Ask', text: 'Hey! Dropping in from your story—can you send the automation cheatsheet link?' },
   { label: 'Partnership Offer', text: 'Hi team, love the software. Would you be open to an integration partner call?' },
   { label: 'Escalation Issue', text: 'My webhook stopped receiving Instagram events 2 hours ago. Can someone review this?' },
+  { label: 'Telugu Native DM', text: 'నాకు ఈ ప్రొడక్ట్ ధర ఎంత?' },
+  { label: 'Telugu-English DM', text: 'Ee product delivery ki enni days paduthayi?' },
+  { label: 'Hinglish DM', text: 'Mera order abhi tak deliver nahi hua.' },
 ];
 
 // ─── Custom Stylesheet: Light Luxury Biscuit System ──────────────────────────
@@ -1026,6 +1032,74 @@ export default function AutomationClient({
                         value={config.customInstructions || ''}
                         onChange={e => updateConfig({ customInstructions: e.target.value || null })}
                       />
+                    </div>
+
+                    <div
+                      style={{
+                        marginTop: 14,
+                        paddingTop: 14,
+                        borderTop: '1px solid #EFE7DA',
+                      }}
+                    >
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#231C16', marginBottom: 4 }}>
+                        Multilingual AI Response Preferences
+                      </div>
+                      <div style={{ fontSize: 11, color: '#7A6B60', marginBottom: 10 }}>
+                        Understands English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali &amp; Marathi in native script, Romanized text, or mixed-language conversations.
+                      </div>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                          gap: 10,
+                        }}
+                      >
+                        <div className="un-field" style={{ marginBottom: 0 }}>
+                          <label className="un-label">Response Language</label>
+                          <select
+                            className="un-input"
+                            value={config.responseLanguage || 'auto'}
+                            onChange={e => updateConfig({ responseLanguage: e.target.value as AutomationConfig['responseLanguage'] })}
+                          >
+                            <option value="auto">Automatic detection</option>
+                            <option value="en">English</option>
+                            <option value="te">Telugu (తెలుగు / Tenglish)</option>
+                            <option value="hi">Hindi (हिंदी / Hinglish)</option>
+                            <option value="ta">Tamil (தமிழ் / Tanglish)</option>
+                            <option value="kn">Kannada (ಕನ್ನಡ / Kanglish)</option>
+                            <option value="ml">Malayalam (മലയാളം / Manglish)</option>
+                            <option value="bn">Bengali (বাংলা / Banglish)</option>
+                            <option value="mr">Marathi (मराठी)</option>
+                          </select>
+                        </div>
+
+                        <div className="un-field" style={{ marginBottom: 0 }}>
+                          <label className="un-label">Response Style</label>
+                          <select
+                            className="un-input"
+                            value={config.responseStyle || 'natural_code_mixed'}
+                            onChange={e => updateConfig({ responseStyle: e.target.value as AutomationConfig['responseStyle'] })}
+                          >
+                            <option value="natural_code_mixed">Natural mixed language</option>
+                            <option value="simple_native">Simple native language</option>
+                            <option value="casual_friendly">Casual &amp; friendly</option>
+                            <option value="professional">Professional</option>
+                          </select>
+                        </div>
+
+                        <div className="un-field" style={{ marginBottom: 0 }}>
+                          <label className="un-label">Writing Script</label>
+                          <select
+                            className="un-input"
+                            value={config.writingScript || 'match_customer'}
+                            onChange={e => updateConfig({ writingScript: e.target.value as AutomationConfig['writingScript'] })}
+                          >
+                            <option value="match_customer">Match customer style</option>
+                            <option value="romanized">Romanized (English letters)</option>
+                            <option value="native">Native script</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
                   </div>
 

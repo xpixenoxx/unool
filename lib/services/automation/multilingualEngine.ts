@@ -1,0 +1,737 @@
+/**
+ * Multilingual AI Engine for Instagram Comment & DM Automation
+ *
+ * Understands native scripts, Romanized regional languages, and natural
+ * code-switching across English, Telugu, Hindi, Tamil, Kannada, Malayalam,
+ * Bengali, and Marathi — without external translation APIs or extra LLM calls.
+ */
+
+export type SupportedResponseLanguage =
+  | 'auto'
+  | 'en'
+  | 'te'
+  | 'hi'
+  | 'ta'
+  | 'kn'
+  | 'ml'
+  | 'bn'
+  | 'mr';
+
+export type MultilingualResponseStyle =
+  | 'natural_code_mixed'
+  | 'simple_native'
+  | 'professional'
+  | 'casual_friendly';
+
+export type MultilingualWritingScript =
+  | 'match_customer'
+  | 'native'
+  | 'romanized';
+
+export type DetectedLanguageCode =
+  | 'en'
+  | 'te'
+  | 'hi'
+  | 'ta'
+  | 'kn'
+  | 'ml'
+  | 'bn'
+  | 'mr'
+  | 'ar'
+  | 'es'
+  | 'pt'
+  | 'fr'
+  | 'unknown';
+
+export type DetectedScriptType =
+  | 'native'
+  | 'romanized'
+  | 'mixed_script'
+  | 'latin'
+  | 'unknown';
+
+export interface MultilingualPreferences {
+  responseLanguage: SupportedResponseLanguage;
+  responseStyle: MultilingualResponseStyle;
+  writingScript: MultilingualWritingScript;
+}
+
+export const DEFAULT_MULTILINGUAL_PREFERENCES: MultilingualPreferences = {
+  responseLanguage: 'auto',
+  responseStyle: 'natural_code_mixed',
+  writingScript: 'match_customer',
+};
+
+export const SUPPORTED_RESPONSE_LANGUAGES: Array<{
+  value: SupportedResponseLanguage;
+  label: string;
+}> = [
+  { value: 'auto', label: 'Automatic detection (Recommended)' },
+  { value: 'en', label: 'English' },
+  { value: 'te', label: 'Telugu (తెలుగు / Tenglish)' },
+  { value: 'hi', label: 'Hindi (हिंदी / Hinglish)' },
+  { value: 'ta', label: 'Tamil (தமிழ் / Tanglish)' },
+  { value: 'kn', label: 'Kannada (ಕನ್ನಡ / Kanglish)' },
+  { value: 'ml', label: 'Malayalam (മലയാളം / Manglish)' },
+  { value: 'bn', label: 'Bengali (বাংলা / Banglish)' },
+  { value: 'mr', label: 'Marathi (मराठी)' },
+];
+
+export const MULTILINGUAL_RESPONSE_STYLES: Array<{
+  value: MultilingualResponseStyle;
+  label: string;
+}> = [
+  { value: 'natural_code_mixed', label: 'Natural mixed language (Recommended)' },
+  { value: 'simple_native', label: 'Simple everyday native language' },
+  { value: 'casual_friendly', label: 'Casual and friendly' },
+  { value: 'professional', label: 'Professional & clear' },
+];
+
+export const MULTILINGUAL_WRITING_SCRIPTS: Array<{
+  value: MultilingualWritingScript;
+  label: string;
+}> = [
+  { value: 'match_customer', label: "Match customer's writing style (Recommended)" },
+  { value: 'romanized', label: 'Romanized script (English letters)' },
+  { value: 'native', label: 'Native script (Telugu, Devanagari, etc.)' },
+];
+
+export const LANGUAGE_DISPLAY_NAMES: Record<DetectedLanguageCode, string> = {
+  en: 'English',
+  te: 'Telugu',
+  hi: 'Hindi',
+  ta: 'Tamil',
+  kn: 'Kannada',
+  ml: 'Malayalam',
+  bn: 'Bengali',
+  mr: 'Marathi',
+  ar: 'Arabic',
+  es: 'Spanish',
+  pt: 'Portuguese',
+  fr: 'French',
+  unknown: 'Unknown',
+};
+
+const VALID_LANGUAGES = new Set<SupportedResponseLanguage>([
+  'auto',
+  'en',
+  'te',
+  'hi',
+  'ta',
+  'kn',
+  'ml',
+  'bn',
+  'mr',
+]);
+
+const VALID_STYLES = new Set<MultilingualResponseStyle>([
+  'natural_code_mixed',
+  'simple_native',
+  'professional',
+  'casual_friendly',
+]);
+
+const VALID_SCRIPTS = new Set<MultilingualWritingScript>([
+  'match_customer',
+  'native',
+  'romanized',
+]);
+
+export function normalizeMultilingualPreferences(
+  input?: Partial<{
+    responseLanguage?: string | null;
+    responseStyle?: string | null;
+    writingScript?: string | null;
+  }> | null
+): MultilingualPreferences {
+  const rawLang = String(input?.responseLanguage || '').trim().toLowerCase() as SupportedResponseLanguage;
+  const rawStyle = String(input?.responseStyle || '').trim().toLowerCase() as MultilingualResponseStyle;
+  const rawScript = String(input?.writingScript || '').trim().toLowerCase() as MultilingualWritingScript;
+
+  return {
+    responseLanguage: VALID_LANGUAGES.has(rawLang)
+      ? rawLang
+      : DEFAULT_MULTILINGUAL_PREFERENCES.responseLanguage,
+    responseStyle: VALID_STYLES.has(rawStyle)
+      ? rawStyle
+      : DEFAULT_MULTILINGUAL_PREFERENCES.responseStyle,
+    writingScript: VALID_SCRIPTS.has(rawScript)
+      ? rawScript
+      : DEFAULT_MULTILINGUAL_PREFERENCES.writingScript,
+  };
+}
+
+export interface MessageLanguageAnalysis {
+  primaryLanguage: DetectedLanguageCode;
+  detectedLanguages: DetectedLanguageCode[];
+  script: DetectedScriptType;
+  isCodeMixed: boolean;
+  insufficientSignal: boolean;
+  hasRegionalCommercialIntent: boolean;
+  hasNonAsciiScript: boolean;
+}
+
+export interface ConversationLanguageContext {
+  primary_language: DetectedLanguageCode;
+  detected_languages: DetectedLanguageCode[];
+  detected_script: DetectedScriptType;
+  preferred_script: 'native' | 'romanized' | 'latin';
+  preferred_response_style: MultilingualResponseStyle;
+  tone: string;
+  is_code_mixed: boolean;
+  insufficient_signal: boolean;
+  switched_from_previous: boolean;
+  previous_language: DetectedLanguageCode | null;
+  has_regional_commercial_intent: boolean;
+  has_non_ascii_script: boolean;
+}
+
+// ─── Native Script Ranges ────────────────────────────────────────────────────
+
+const NATIVE_SCRIPT_CHECKS: Array<{ code: DetectedLanguageCode; regex: RegExp }> = [
+  { code: 'te', regex: /[\u0C00-\u0C7F]/ }, // Telugu
+  { code: 'ta', regex: /[\u0B80-\u0BFF]/ }, // Tamil
+  { code: 'kn', regex: /[\u0C80-\u0CFF]/ }, // Kannada
+  { code: 'ml', regex: /[\u0D00-\u0D7F]/ }, // Malayalam
+  { code: 'bn', regex: /[\u0980-\u09FF]/ }, // Bengali
+  { code: 'ar', regex: /[\u0600-\u06FF]/ }, // Arabic
+];
+
+const DEVANAGARI_REGEX = /[\u0900-\u097F]/;
+
+// Marathi-specific vocabulary in Devanagari script to distinguish from Hindi
+const MARATHI_DEVANAGARI_WORDS = [
+  'आहे',
+  'नाही',
+  'किती',
+  'मला',
+  'तुम्ही',
+  'तुला',
+  'पाहिजे',
+  'कसे',
+  'कसा',
+  'कशी',
+  'माझा',
+  'माझी',
+  'माझे',
+  'छान',
+  'किंमत',
+  'द्या',
+  'सांगा',
+  'काय',
+];
+
+// ─── Romanized Regional Language Dictionaries (High-Signal Tokens) ──────────
+
+const ROMANIZED_PATTERNS: Record<
+  Exclude<DetectedLanguageCode, 'en' | 'unknown' | 'ar'>,
+  RegExp[]
+> = {
+  te: [
+    /\bnaku\b/,
+    /\bnaaku\b/,
+    /\bentha\b/,
+    /\benta\b/,
+    /\bkavali\b/,
+    /\bkaavali\b/,
+    /\bbagundi\b/,
+    /\bbaagundi\b/,
+    /\bbagunnara\b/,
+    /\bnachindi\b/,
+    /\bnachindhi\b/,
+    /\bpaduthayi\b/,
+    /\bpadutundi\b/,
+    /\benni\b/,
+    /\bcheppandi\b/,
+    /\bcheppu\b/,
+    /\bpampandi\b/,
+    /\bpampu\b/,
+    /\bmee\b/,
+    /\bundha\b/,
+    /\bunda\b/,
+    /\bledhu\b/,
+    /\bledu\b/,
+    /\bdhara\b/,
+    /\bdara\b/,
+    /\bchala\b/,
+    /\bchaala\b/,
+    /\bekkada\b/,
+    /\beppudu\b/,
+    /\bela\b/,
+    /\bkodali\b/,
+    /\bvastundi\b/,
+  ],
+  hi: [
+    /\bmujhe\b/,
+    /\bkya\b/,
+    /\bhai\b/,
+    /\bhain\b/,
+    /\bbatao\b/,
+    /\bbataiye\b/,
+    /\bkitna\b/,
+    /\bkitne\b/,
+    /\bchahiye\b/,
+    /\bchaiye\b/,
+    /\bbhejo\b/,
+    /\bbhejdo\b/,
+    /\bbahut\b/,
+    /\bbohot\b/,
+    /\babhi\b/,
+    /\bnahi\b/,
+    /\baapka\b/,
+    /\baapki\b/,
+    /\bmera\b/,
+    /\bmere\b/,
+    /\bmeri\b/,
+    /\bsundar\b/,
+    /\bbhai\b/,
+    /\byaar\b/,
+    /\bkaise\b/,
+    /\bkaro\b/,
+    /\bhua\b/,
+    /\btak\b/,
+    /\bmein\b/,
+    /\bmilega\b/,
+    /\bkeemat\b/,
+    /\bdaam\b/,
+  ],
+  ta: [
+    /\bindha\b/,
+    /\bintha\b/,
+    /\bevlo\b/,
+    /\bevalavu\b/,
+    /\benna\b/,
+    /\bvenum\b/,
+    /\bvenuma\b/,
+    /\bnalla\b/,
+    /\biruku\b/,
+    /\birukku\b/,
+    /\bsollunga\b/,
+    /\bkedaikuma\b/,
+    /\bkidaikuma\b/,
+    /\boda\b/,
+    /\bvilai\b/,
+    /\banuppunga\b/,
+    /\bromba\b/,
+    /\beppo\b/,
+  ],
+  kn: [
+    /\beshtu\b/,
+    /\bbeku\b/,
+    /\bchennagide\b/,
+    /\bheli\b/,
+    /\bnange\b/,
+    /\bhegide\b/,
+    /\byava\b/,
+    /\bsigutta\b/,
+    /\bkodthira\b/,
+    /\bbela\b/,
+    /\bbele\b/,
+  ],
+  ml: [
+    /\bethra\b/,
+    /\bvenam\b/,
+    /\bparayu\b/,
+    /\bparayumo\b/,
+    /\benikku\b/,
+    /\badipoli\b/,
+    /\bkittumo\b/,
+    /\bundo\b/,
+    /\bila\b/,
+    /\bvila\b/,
+    /\bayakku\b/,
+  ],
+  bn: [
+    /\bkoto\b/,
+    /\bamar\b/,
+    /\bbhalo\b/,
+    /\bbolun\b/,
+    /\blagbe\b/,
+    /\bpabo\b/,
+    /\bdam\b/,
+    /\bshundor\b/,
+    /\bpathiye\b/,
+    /\bdiben\b/,
+  ],
+  mr: [
+    /\bkiti\b/,
+    /\bmala\b/,
+    /\baahe\b/,
+    /\bpahije\b/,
+    /\bsanga\b/,
+    /\bkasa\b/,
+    /\bchhan\b/,
+    /\bkimat\b/,
+    /\bnahiye\b/,
+    /\bpathva\b/,
+  ],
+  es: [
+    /\bhola\b/,
+    /\bprecio\b/,
+    /\benlace\b/,
+    /\bgracias\b/,
+    /\bquiero\b/,
+    /\binformaci[oó]n\b/,
+    /\bcu[aá]nto\b/,
+  ],
+  pt: [
+    /\bol[aá]\b/,
+    /\bobrigad[oa]\b/,
+    /\bquanto\s+custa\b/,
+    /\bquero\b/,
+    /\bmanda\s+o\s+link\b/,
+  ],
+  fr: [
+    /\bbonjour\b/,
+    /\bsalut\b/,
+    /\bcombien\b/,
+    /\bmerci\b/,
+    /\bje\s+veux\b/,
+    /\blien\b/,
+  ],
+};
+
+// Contextual Telugu particle "ee" (this) only counts when paired with another Telugu cue or product word
+const TELUGU_EE_PRODUCT_PATTERN = /\bee\s+(?:product|dress|order|item|design|jewellery|jewelry|link|offer|course|plan|kit|video|reel|post)\b/;
+
+// Common English words that signal code-mixing when combined with native/Romanized regional language
+const ENGLISH_CODE_MIX_WORDS = new RegExp(
+  '\\b(?:product|price|delivery|free|order|tracking|link|cost|size|color|colour|available|shipping|cod|status|share|details|info|help|please|thanks|thank|you|want|need|show|some|designs|budget|discount|offer|buy|payment|refund|cancel|exchange|when|where|how|can|days|time|today|tomorrow|quality|nice|good|love|awesome|great|amazing|hello|hi|hey|dm|send|please|plz|bro|sis|sir|madam)\\b',
+  'i'
+);
+
+// Regional commercial/question intent cues so short regional comments aren't sent to smaller fast-path models
+const REGIONAL_COMMERCIAL_INTENT_REGEX =
+  /ధర|ఎంత|కావాలి|ఆర్డర్|డెలివరీ|పంపండి|कीमत|कितना|कितने|चाहिए|डिलीवरी|ऑर्डर|விலை|எவ்வளவு|வேண்டும்|ಬೆಲೆ|ಎಷ್ಟು|ಬೇಕು|വില|എത്ര|വേണം|দাম|কত|লাগবে|किंमत|किती|पाहिजे|\b(?:entha|enta|dhara|kavali|pampandi|cheppandi|paduthayi|enni|kitna|kitne|keemat|daam|chahiye|batao|bhejo|evlo|venum|vilai|eshtu|beku|ethra|venam|koto|lagbe|kiti|pahije)\b/i;
+
+function detectDevanagariLanguage(text: string): 'hi' | 'mr' {
+  const mrHits = MARATHI_DEVANAGARI_WORDS.filter((w) => text.includes(w)).length;
+  // Require strong Marathi cue (at least 1 uniquely Marathi word like आहे/किती/मला/पाहिजे/तुम्ही/काय)
+  const uniqueMarathi = ['आहे', 'किती', 'मला', 'तुम्ही', 'पाहिजे', 'सांगा', 'छान', 'किंमत', 'माझा', 'माझी', 'माझे'];
+  const strongHits = uniqueMarathi.filter((w) => text.includes(w)).length;
+  if (strongHits >= 1 || mrHits >= 2) {
+    return 'mr';
+  }
+  return 'hi';
+}
+
+/**
+ * Lightweight, zero-dependency heuristic language & script analyzer.
+ * Supplements the LLM's native multilingual understanding — never used to block
+ * or reject messages, only to provide structured script/language guidance and
+ * conversation-level preference tracking.
+ */
+export function analyzeMessageLanguage(text: string): MessageLanguageAnalysis {
+  const trimmed = (text || '').trim();
+  if (!trimmed) {
+    return {
+      primaryLanguage: 'unknown',
+      detectedLanguages: [],
+      script: 'unknown',
+      isCodeMixed: false,
+      insufficientSignal: true,
+      hasRegionalCommercialIntent: false,
+      hasNonAsciiScript: false,
+    };
+  }
+
+  // Strip URLs, @mentions, emojis, and punctuation to inspect actual text signal
+  const cleanedForSignal = trimmed
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/@[\w.]+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleanedForSignal) {
+    return {
+      primaryLanguage: 'unknown',
+      detectedLanguages: [],
+      script: 'unknown',
+      isCodeMixed: false,
+      insufficientSignal: true,
+      hasRegionalCommercialIntent: false,
+      hasNonAsciiScript: false,
+    };
+  }
+
+  const hasRegionalCommercialIntent = REGIONAL_COMMERCIAL_INTENT_REGEX.test(trimmed);
+  const detectedSet = new Set<DetectedLanguageCode>();
+  let nativeLang: DetectedLanguageCode | null = null;
+  let hasNonAsciiScript = false;
+
+  if (DEVANAGARI_REGEX.test(trimmed)) {
+    nativeLang = detectDevanagariLanguage(trimmed);
+    detectedSet.add(nativeLang);
+    hasNonAsciiScript = true;
+  } else {
+    for (const check of NATIVE_SCRIPT_CHECKS) {
+      if (check.regex.test(trimmed)) {
+        nativeLang = check.code;
+        detectedSet.add(check.code);
+        hasNonAsciiScript = true;
+        break;
+      }
+    }
+  }
+
+  const hasLatinWords = /[a-zA-Z]{2,}/.test(cleanedForSignal);
+  const lower = cleanedForSignal.toLowerCase();
+
+  if (nativeLang) {
+    const isCodeMixed = hasLatinWords;
+    if (isCodeMixed) detectedSet.add('en');
+    return {
+      primaryLanguage: nativeLang,
+      detectedLanguages: Array.from(detectedSet),
+      script: isCodeMixed ? 'mixed_script' : 'native',
+      isCodeMixed,
+      insufficientSignal: false,
+      hasRegionalCommercialIntent,
+      hasNonAsciiScript,
+    };
+  }
+
+  // Score Romanized regional languages
+  const scores: Array<{ code: DetectedLanguageCode; count: number }> = [];
+  const candidateCodes = Object.keys(ROMANIZED_PATTERNS) as Array<
+    Exclude<DetectedLanguageCode, 'en' | 'unknown' | 'ar'>
+  >;
+  for (const code of candidateCodes) {
+    let count = ROMANIZED_PATTERNS[code].filter((p) => p.test(lower)).length;
+    if (code === 'te' && TELUGU_EE_PRODUCT_PATTERN.test(lower)) {
+      count += 1;
+    }
+    if (count > 0) {
+      scores.push({ code, count });
+    }
+  }
+
+  scores.sort((a, b) => b.count - a.count);
+  const topRoman = scores[0];
+
+  if (topRoman && topRoman.count >= 1) {
+    // Disambiguate Romanized Marathi vs Hindi when both share common tokens like "nahi"
+    let primary = topRoman.code;
+    if (
+      scores.length >= 2 &&
+      topRoman.code === 'hi' &&
+      scores.some((s) => s.code === 'mr' && s.count >= 1) &&
+      /\b(?:aahe|kiti|mala|pahije|sanga|kasa|chhan|kimat)\b/.test(lower)
+    ) {
+      primary = 'mr';
+    }
+    detectedSet.add(primary);
+    const hasEnglish = ENGLISH_CODE_MIX_WORDS.test(lower);
+    if (hasEnglish) {
+      detectedSet.add('en');
+    }
+    return {
+      primaryLanguage: primary,
+      detectedLanguages: Array.from(detectedSet),
+      script: 'romanized',
+      isCodeMixed: hasEnglish,
+      insufficientSignal: false,
+      hasRegionalCommercialIntent,
+      hasNonAsciiScript: false,
+    };
+  }
+
+  if (cleanedForSignal.length <= 2) {
+    return {
+      primaryLanguage: 'unknown',
+      detectedLanguages: [],
+      script: 'unknown',
+      isCodeMixed: false,
+      insufficientSignal: true,
+      hasRegionalCommercialIntent: false,
+      hasNonAsciiScript: false,
+    };
+  }
+
+  return {
+    primaryLanguage: 'en',
+    detectedLanguages: ['en'],
+    script: 'latin',
+    isCodeMixed: false,
+    insufficientSignal: false,
+    hasRegionalCommercialIntent,
+    hasNonAsciiScript: false,
+  };
+}
+
+/**
+ * Derives lightweight, dynamic conversation-level language preferences from
+ * the current inbound message, recent conversation history, and owner settings.
+ * Never locks a conversation to its first message — always adapts when the
+ * customer switches languages mid-thread.
+ */
+export function deriveConversationLanguageContext(
+  currentText: string,
+  conversationHistory: Array<{ role: 'user' | 'assistant'; text: string }> = [],
+  preferences?: Partial<MultilingualPreferences> | null
+): ConversationLanguageContext {
+  const prefs = normalizeMultilingualPreferences(preferences);
+  const currentAnalysis = analyzeMessageLanguage(currentText);
+
+  // Inspect latest informative prior user message to detect mid-conversation language switches
+  let previousLanguage: DetectedLanguageCode | null = null;
+  for (let i = conversationHistory.length - 1; i >= 0; i -= 1) {
+    const msg = conversationHistory[i];
+    if (msg.role !== 'user' || !msg.text?.trim()) continue;
+    const prevAnalysis = analyzeMessageLanguage(msg.text);
+    if (!prevAnalysis.insufficientSignal && prevAnalysis.primaryLanguage !== 'unknown') {
+      previousLanguage = prevAnalysis.primaryLanguage;
+      break;
+    }
+  }
+
+  // If current message has insufficient signal (e.g. just "🙏" or "?"), inherit previous user language
+  const effectiveAnalysis =
+    currentAnalysis.insufficientSignal && previousLanguage
+      ? {
+          ...currentAnalysis,
+          primaryLanguage: previousLanguage,
+          detectedLanguages: [previousLanguage],
+        }
+      : currentAnalysis;
+
+  const detectedPrimary = effectiveAnalysis.primaryLanguage;
+  const switchedFromPrevious =
+    Boolean(previousLanguage) &&
+    !currentAnalysis.insufficientSignal &&
+    currentAnalysis.primaryLanguage !== 'unknown' &&
+    previousLanguage !== currentAnalysis.primaryLanguage;
+
+  // Determine effective writing script preference
+  let preferredScript: 'native' | 'romanized' | 'latin' = 'latin';
+  if (prefs.writingScript === 'native') {
+    preferredScript = 'native';
+  } else if (prefs.writingScript === 'romanized') {
+    preferredScript = 'romanized';
+  } else {
+    // match_customer
+    if (effectiveAnalysis.script === 'native' || effectiveAnalysis.script === 'mixed_script') {
+      preferredScript = 'native';
+    } else if (effectiveAnalysis.script === 'romanized') {
+      preferredScript = 'romanized';
+    } else {
+      preferredScript = detectedPrimary === 'en' ? 'latin' : 'romanized';
+    }
+  }
+
+  const tone =
+    prefs.responseStyle === 'professional'
+      ? 'professional'
+      : prefs.responseStyle === 'casual_friendly'
+        ? 'casual_friendly'
+        : 'friendly';
+
+  return {
+    primary_language:
+      prefs.responseLanguage !== 'auto' ? prefs.responseLanguage : detectedPrimary,
+    detected_languages: effectiveAnalysis.detectedLanguages,
+    detected_script: currentAnalysis.script,
+    preferred_script: preferredScript,
+    preferred_response_style: prefs.responseStyle,
+    tone,
+    is_code_mixed: currentAnalysis.isCodeMixed,
+    insufficient_signal: currentAnalysis.insufficientSignal,
+    switched_from_previous: switchedFromPrevious,
+    previous_language: previousLanguage,
+    has_regional_commercial_intent: currentAnalysis.hasRegionalCommercialIntent,
+    has_non_ascii_script: currentAnalysis.hasNonAsciiScript,
+  };
+}
+
+/**
+ * Generates a concise, reusable multilingual guidance block for both Instagram
+ * Comment Automation and DM Automation prompts.
+ */
+export function buildMultilingualPromptBlock(
+  context: ConversationLanguageContext,
+  channel: 'comment' | 'dm',
+  preferences?: Partial<MultilingualPreferences> | null
+): string {
+  const prefs = normalizeMultilingualPreferences(preferences);
+  const detectedName =
+    LANGUAGE_DISPLAY_NAMES[context.primary_language] || context.primary_language;
+
+  const langDirective =
+    prefs.responseLanguage === 'auto'
+      ? context.insufficient_signal
+        ? 'Auto-detect language directly from the message and conversation context (if ambiguous/emoji-only, reply warmly in natural English).'
+        : context.primary_language === 'en'
+          ? 'Detected language: English. Reply naturally in English without forcing regional words.'
+          : `Detected language: ${detectedName} (${context.detected_languages.join(' + ') || context.primary_language})${context.is_code_mixed ? ' — code-mixed with English' : ''}.`
+      : `Owner-configured Response Language: ALWAYS respond primarily in ${LANGUAGE_DISPLAY_NAMES[prefs.responseLanguage]} (still understand the customer's original message in any language).`;
+
+  const scriptDirective =
+    prefs.writingScript === 'native'
+      ? 'Script preference: Write regional words primarily in NATIVE script (e.g. Telugu/Devanagari/Tamil/Kannada/Malayalam/Bengali). Keep common English product/tech nouns (price, delivery, order, tracking, link) natural.'
+      : prefs.writingScript === 'romanized'
+        ? 'Script preference: Write regional words in ROMANIZED script (English letters, e.g. "Ee product price ₹999", "Aapka order abhi transit mein hai").'
+        : context.detected_script === 'romanized'
+          ? 'Script preference (match customer): Customer used Romanized regional text — reply in natural Romanized regional + English.'
+          : context.detected_script === 'native' || context.detected_script === 'mixed_script'
+            ? 'Script preference (match customer): Customer used native script — match their comfort level naturally (for natural_code_mixed you may blend everyday native or clean Romanized wording with common English words like price/delivery/order).'
+            : 'Script preference (match customer): Match the exact script and language style of the customer’s latest message.';
+
+  const styleDirective = (() => {
+    switch (prefs.responseStyle) {
+      case 'simple_native':
+        return 'Response style: Use simple, everyday regional vocabulary (avoid literary or textbook phrases). Keep it warm, short, and clear.';
+      case 'professional':
+        return 'Response style: Keep the tone polite, clear, and professional while remaining natural and easy to read.';
+      case 'casual_friendly':
+        return 'Response style: Casual, warm, and friendly — like a real creator replying from their phone.';
+      case 'natural_code_mixed':
+      default:
+        return 'Response style: Natural conversational mixed-language (like real people on Instagram/WhatsApp). Do NOT do stiff word-for-word translation or literary regional phrasing. Keep familiar English terms for product, price, delivery, tracking, order, link, size, discount.';
+    }
+  })();
+
+  const switchLine = context.switched_from_previous
+    ? `\n- LANGUAGE SWITCH DETECTED: Customer switched from ${LANGUAGE_DISPLAY_NAMES[context.previous_language || 'unknown']} to ${detectedName}. Adapt immediately to their LATEST message language while keeping the conversation context intact. Never lock into the earlier language.`
+    : '';
+
+  const channelLine =
+    channel === 'comment'
+      ? 'Keep the public comment reply short (1–2 sentences, mobile-native).'
+      : 'Keep the DM reply short and conversational (1–3 sentences, mobile-native).';
+
+  return `
+═══════════════════════════════════════════════════════════
+MULTILINGUAL CONVERSATIONAL ENGINE (CRITICAL)
+═══════════════════════════════════════════════════════════
+- Understand English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, and Marathi in ALL 3 formats: native script, Romanized regional text, and code-mixed input.
+- ${langDirective}
+- ${scriptDirective}
+- ${styleDirective}
+- ${channelLine}${switchLine}
+- Do NOT mix languages unnecessarily if the customer wrote purely in a single language (e.g. pure English -> pure English).
+- NEVER translate literally or use overly formal/textbook words. Sound like a real person on Instagram/WhatsApp:
+  * Good Telugu-English: "Sure! Ee product price ₹999. Would you like to know more?" / "Thank you so much! ❤️ Ee dress price ₹1,499."
+  * Good Hindi-English: "Sorry for the delay! Aapka order abhi transit mein hai. Tracking update soon."
+  * Good Tamil-English: "Thank you! ❤️ Indha product price ₹999. Order details share pannava?"
+- NEVER invent prices, discounts, delivery timelines, tracking links, or product details. Use ONLY facts present in the provided business context/knowledge base.
+`;
+}
+
+/**
+ * Legacy helper wrapper returning a concise single-line hint for callers expecting string | null.
+ */
+export function buildCompactLanguageHint(text: string): string | null {
+  const analysis = analyzeMessageLanguage(text);
+  if (analysis.insufficientSignal || analysis.primaryLanguage === 'unknown' || analysis.primaryLanguage === 'en') {
+    return null;
+  }
+  const name = LANGUAGE_DISPLAY_NAMES[analysis.primaryLanguage];
+  if (analysis.script === 'romanized') {
+    return `${name} (Romanized${analysis.isCodeMixed ? ' + English code-mixed' : ''}) — reply naturally in casual Romanized ${name}${analysis.isCodeMixed ? '/English' : ''} without sounding translated.`;
+  }
+  if (analysis.script === 'mixed_script') {
+    return `${name} (native script + English code-mixed) — understand fully and reply naturally in conversational ${name}-English.`;
+  }
+  return `${name} (native script) — understand fully and reply naturally in everyday conversational ${name} (or natural ${name}-English without formal textbook translation).`;
+}

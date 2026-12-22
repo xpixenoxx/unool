@@ -6,6 +6,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import { getPlanContext } from '@/lib/middleware/plan-enforcement-middleware';
+import { normalizeMultilingualPreferences } from '@/lib/services/automation/multilingualEngine';
 
 
 // GET /api/instagram/automation?workspaceId=xxx
@@ -109,6 +110,9 @@ export async function GET(request: NextRequest) {
         dmDebounceSeconds: 0,
         voiceNoteTranscriptionEnabled: false,
         vipFollowerThreshold: 10000,
+        responseLanguage: 'auto',
+        responseStyle: 'natural_code_mixed',
+        writingScript: 'match_customer',
         dailyDigestEnabled: false,
         dailyDigestHour: 8,
         quietHoursStart: '22:00',
@@ -154,6 +158,9 @@ export async function GET(request: NextRequest) {
       dmDebounceSeconds: data.dm_debounce_seconds ?? 0,
       voiceNoteTranscriptionEnabled: data.voice_note_transcription_enabled ?? false,
       vipFollowerThreshold: data.vip_follower_threshold ?? 10000,
+      responseLanguage: data.response_language || 'auto',
+      responseStyle: data.response_style || 'natural_code_mixed',
+      writingScript: data.writing_script || 'match_customer',
       dailyDigestEnabled: data.daily_digest_enabled ?? false,
       dailyDigestHour: data.daily_digest_hour ?? 8,
       quietHoursStart: data.quiet_hours_start || '22:00',
@@ -297,6 +304,20 @@ export async function PUT(request: NextRequest) {
       ...(rest.dmDebounceSeconds !== undefined ? { dm_debounce_seconds: Math.max(0, Math.min(15, Number(rest.dmDebounceSeconds) || 0)) } : {}),
       ...(rest.voiceNoteTranscriptionEnabled !== undefined ? { voice_note_transcription_enabled: Boolean(rest.voiceNoteTranscriptionEnabled) } : {}),
       ...(rest.vipFollowerThreshold !== undefined ? { vip_follower_threshold: Math.max(100, Number(rest.vipFollowerThreshold) || 10000) } : {}),
+      ...(rest.responseLanguage !== undefined || rest.responseStyle !== undefined || rest.writingScript !== undefined
+        ? (() => {
+            const prefs = normalizeMultilingualPreferences({
+              responseLanguage: rest.responseLanguage,
+              responseStyle: rest.responseStyle,
+              writingScript: rest.writingScript,
+            });
+            return {
+              ...(rest.responseLanguage !== undefined ? { response_language: prefs.responseLanguage } : {}),
+              ...(rest.responseStyle !== undefined ? { response_style: prefs.responseStyle } : {}),
+              ...(rest.writingScript !== undefined ? { writing_script: prefs.writingScript } : {}),
+            };
+          })()
+        : {}),
       ...(rest.dailyDigestEnabled !== undefined ? { daily_digest_enabled: Boolean(rest.dailyDigestEnabled) } : {}),
       ...(rest.dailyDigestHour !== undefined ? { daily_digest_hour: Math.max(0, Math.min(23, Number(rest.dailyDigestHour) || 8)) } : {}),
       ...(typeof rest.quietHoursStart === 'string' ? { quiet_hours_start: rest.quietHoursStart } : {}),
@@ -304,11 +325,31 @@ export async function PUT(request: NextRequest) {
       updated_at: new Date().toISOString(),
     };
 
-    const { data, error } = await supabaseAdmin
+    let { data, error } = await supabaseAdmin
       .from('instagram_automation_config')
       .upsert(upsertData, { onConflict: 'workspace_id' })
       .select()
       .single();
+
+    // Backward-compatible retry if the additive multilingual columns migration hasn't been applied yet
+    if (
+      error &&
+      (error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        /response_language|response_style|writing_script/.test(String(error.message || '')))
+    ) {
+      const safeUpsert: Record<string, unknown> = { ...upsertData };
+      delete safeUpsert.response_language;
+      delete safeUpsert.response_style;
+      delete safeUpsert.writing_script;
+      const retry = await supabaseAdmin
+        .from('instagram_automation_config')
+        .upsert(safeUpsert, { onConflict: 'workspace_id' })
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       logger.error('Failed to upsert automation config', { error, workspaceId });

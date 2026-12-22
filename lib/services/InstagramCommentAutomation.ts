@@ -1,14 +1,21 @@
 import { z } from 'zod';
 import { logger } from '@/lib/logger';
-import { GroqProvider } from '@/lib/ai/providers/GroqProvider';
+import { GroqProvider, resolveGroqModel } from '@/lib/ai/providers/GroqProvider';
 import { fetchWithRetry } from '@/lib/utils/retry';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import { config } from '@/lib/config/schema';
 import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
 import {
-  detectMessageLanguageHint,
   evaluateAiReplyQuality,
 } from '@/lib/services/automation/aiReplyQuality';
+import {
+  buildMultilingualPromptBlock,
+  deriveConversationLanguageContext,
+  normalizeMultilingualPreferences,
+  type MultilingualResponseStyle,
+  type MultilingualWritingScript,
+  type SupportedResponseLanguage,
+} from '@/lib/services/automation/multilingualEngine';
 import { recordAutomatedOutboundMid } from '@/lib/services/automation/echoTracker';
 import { classifyStoryEmojiReaction } from '@/lib/stories/storyEngagement';
 
@@ -63,6 +70,9 @@ export interface ClassifiedComment {
   qualityIssues?: string[];
   stoppedByQualityGate?: boolean;
   stopReason?: string | null;
+  detectedLanguage?: string;
+  detectedScript?: string;
+  isCodeMixed?: boolean;
 }
 
 export interface ClassifiedDM {
@@ -77,6 +87,9 @@ export interface ClassifiedDM {
   qualityIssues?: string[];
   stoppedByQualityGate?: boolean;
   stopReason?: string | null;
+  detectedLanguage?: string;
+  detectedScript?: string;
+  isCodeMixed?: boolean;
 }
 
 export interface CommentEvent {
@@ -145,6 +158,10 @@ export interface AutomationConfig {
   dmDebounceSeconds?: number;
   voiceNoteTranscriptionEnabled?: boolean;
   vipFollowerThreshold?: number;
+  // Multilingual conversational preferences
+  responseLanguage?: SupportedResponseLanguage;
+  responseStyle?: MultilingualResponseStyle;
+  writingScript?: MultilingualWritingScript;
 }
 
 export interface MessagingUserProfile {
@@ -357,7 +374,10 @@ export class InstagramCommentAutomation {
   private fetchedUsernames = new Map<string, string>();
 
   constructor(groqApiKey: string, model?: string) {
-    this.groq = new GroqProvider(groqApiKey, model || (config as any).AI_GROQ_MODEL || 'openai/gpt-oss-120b');
+    this.groq = new GroqProvider(
+      groqApiKey,
+      resolveGroqModel(model || (config as any).GROQ_MODEL || (config as any).AI_GROQ_MODEL)
+    );
   }
 
   /**
@@ -378,7 +398,13 @@ export class InstagramCommentAutomation {
       : config.linkUrl
       ? `The link/resource URL to DM is: ${config.linkUrl}`
       : 'No link URL configured — do not promise to send a link.';
-    const languageHint = detectMessageLanguageHint(comment.text);
+    const multilingualPrefs = normalizeMultilingualPreferences({
+      responseLanguage: config.responseLanguage,
+      responseStyle: config.responseStyle,
+      writingScript: config.writingScript,
+    });
+    const langCtx = deriveConversationLanguageContext(comment.text, [], multilingualPrefs);
+    const multilingualBlock = buildMultilingualPromptBlock(langCtx, 'comment', multilingualPrefs);
     const adaptiveContextBlock = config.creatorVoiceContext?.trim()
       ? `\n${config.creatorVoiceContext.trim()}\n`
       : '';
@@ -398,8 +424,7 @@ ${threadsContextLine}
 ${threadsInboundLabel} by @${comment.username}: "${comment.text}"
 ${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
-${languageHint ? `Language & Register Mirror: ${languageHint}` : ''}
-${linkInstruction}${adaptiveContextBlock}
+${linkInstruction}${adaptiveContextBlock}${multilingualBlock}
 Recent replies already sent (DO NOT repeat these patterns):
 ${recentReplies.slice(-10).map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)'}
 
@@ -466,8 +491,7 @@ Post caption: "${postCaption}"
 Comment by @${comment.username}: "${comment.text}"
 ${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
-${languageHint ? `Language & Register Mirror: ${languageHint}` : ''}
-${linkInstruction}${adaptiveContextBlock}
+${linkInstruction}${adaptiveContextBlock}${multilingualBlock}
 Recent replies already sent (DO NOT repeat these patterns):
 ${recentReplies.slice(-10).map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)'}
 
@@ -547,6 +571,9 @@ Return ONLY valid JSON (no markdown, no explanation):
 }`;
 
     const isSimpleShortIntent =
+      langCtx.primary_language === 'en' &&
+      !langCtx.has_non_ascii_script &&
+      !langCtx.has_regional_commercial_intent &&
       comment.text.trim().length <= 36 &&
       !comment.text.includes('?') &&
       !/\b(price|cost|size|shipping|cod|refund|when|where|how|why)\b/i.test(comment.text);
@@ -570,11 +597,19 @@ Return ONLY valid JSON (no markdown, no explanation):
         shouldSendDM: false,
         shouldFlagForReview: true,
         reasoning: `Classification failed: ${result.error.message}`,
+        detectedLanguage: langCtx.primary_language,
+        detectedScript: langCtx.detected_script,
+        isCodeMixed: langCtx.is_code_mixed,
       };
     }
 
     // Apply auto-reply flags based on automation config
-    const classified: ClassifiedComment = { ...result.value };
+    const classified: ClassifiedComment = {
+      ...result.value,
+      detectedLanguage: langCtx.primary_language,
+      detectedScript: langCtx.detected_script,
+      isCodeMixed: langCtx.is_code_mixed,
+    };
     const allowedSources = [
       config.linkUrl,
       config.customInstructions,
@@ -719,7 +754,13 @@ Return ONLY valid JSON (no markdown, no explanation):
     const dmTemplateInstruction = templateText
       ? `TEMPLATE FOR FIRST MESSAGE (Turn 1): If this is the very first message (Turn 1), you MUST start your reply with this exact template text then continue naturally: "${templateText}"`
       : '';
-    const dmLanguageHint = detectMessageLanguageHint(dm.text);
+    const multilingualPrefs = normalizeMultilingualPreferences({
+      responseLanguage: config.responseLanguage,
+      responseStyle: config.responseStyle,
+      writingScript: config.writingScript,
+    });
+    const dmLangCtx = deriveConversationLanguageContext(dm.text, conversationHistory, multilingualPrefs);
+    const dmMultilingualBlock = buildMultilingualPromptBlock(dmLangCtx, 'dm', multilingualPrefs);
     const adaptiveDmContext = config.creatorVoiceContext?.trim()
       ? `\n${config.creatorVoiceContext.trim()}\n`
       : '';
@@ -737,9 +778,8 @@ Brand / Account: ${brandName}
 Follower Relationship: ${isFollowing ? 'Confirmed Follower (follows our account)' : 'Visitor (not yet following)'}
 ${hasLink ? `Creator's product link (share this when asked): ${targetLink}` : 'NO PRODUCT LINK CONFIGURED — do NOT share any URL. If asked for a link, ask a clarifying question instead (e.g. "which one are you looking for?" or "tell me more about what you need!").'}
 ${config.customInstructions ? `Owner's personal instructions: "${config.customInstructions}"` : ''}
-${dmLanguageHint ? `Language & Register Mirror: ${dmLanguageHint}` : ''}
 ${dmWelcomeInstruction ? dmWelcomeInstruction : ''}
-${dmTemplateInstruction ? dmTemplateInstruction : ''}${adaptiveDmContext}
+${dmTemplateInstruction ? dmTemplateInstruction : ''}${adaptiveDmContext}${dmMultilingualBlock}
 
 Recent Conversation History:
 ${formattedHistory}
@@ -855,10 +895,18 @@ Return ONLY valid JSON:
         shouldAutoReply: false,
         shouldEscalate: config.dmEscalationEnabled ?? true,
         reasoning: `DM classification failed: ${result.error.message}`,
+        detectedLanguage: dmLangCtx.primary_language,
+        detectedScript: dmLangCtx.detected_script,
+        isCodeMixed: dmLangCtx.is_code_mixed,
       };
     }
 
-    const classifiedDm: ClassifiedDM = { ...result.value };
+    const classifiedDm: ClassifiedDM = {
+      ...result.value,
+      detectedLanguage: dmLangCtx.primary_language,
+      detectedScript: dmLangCtx.detected_script,
+      isCodeMixed: dmLangCtx.is_code_mixed,
+    };
     const allowedDmSources = [
       targetLink,
       config.customInstructions,

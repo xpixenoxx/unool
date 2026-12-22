@@ -40,6 +40,9 @@ export interface AutomationConfig {
   dmDebounceSeconds?: number;
   voiceNoteTranscriptionEnabled?: boolean;
   vipFollowerThreshold?: number;
+  responseLanguage?: 'auto' | 'en' | 'te' | 'hi' | 'ta' | 'kn' | 'ml' | 'bn' | 'mr';
+  responseStyle?: 'natural_code_mixed' | 'simple_native' | 'professional' | 'casual_friendly';
+  writingScript?: 'match_customer' | 'native' | 'romanized';
   dailyDigestEnabled?: boolean;
   dailyDigestHour?: number;
   quietHoursStart?: string | null;
