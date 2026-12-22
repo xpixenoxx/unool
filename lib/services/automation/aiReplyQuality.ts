@@ -51,6 +51,11 @@ export interface ReplyQualityEvaluation {
 
 const GENERIC_AI_PHRASES: Array<{ pattern: RegExp; label: string; penalty: number }> = [
   { pattern: /\bthank(?:s| you)\s+for\s+reaching\s+out\b/i, label: 'generic corporate greeting', penalty: 28 },
+  { pattern: /\bthank\s+you\s+for\s+sharing\s+your\s+thoughts\b/i, label: 'robotic "thank you for sharing your thoughts"', penalty: 26 },
+  { pattern: /\bwe\s+truly\s+appreciate\s+your\s+valuable\s+feedback\b/i, label: 'corporate "valuable feedback" template', penalty: 28 },
+  { pattern: /\bthank\s+you\s+for\s+your\s+kind\s+words\b/i, label: 'template "kind words" reply', penalty: 20 },
+  { pattern: /\bthank\s+you\s+for\s+your\s+wonderful\s+comment\b/i, label: 'template "wonderful comment" reply', penalty: 22 },
+  { pattern: /\bwe\s+appreciate\s+your\s+(?:support|engagement)\b/i, label: 'corporate "appreciate your support" template', penalty: 20 },
   { pattern: /\b(?:great|awesome|wonderful|fantastic)\s+question[!.]?/i, label: 'cliche "great question"', penalty: 18 },
   { pattern: /\bi['’]?d\s+be\s+(?:more\s+than\s+)?happy\s+to\s+(?:help|assist)\b/i, label: 'robotic "happy to help"', penalty: 25 },
   { pattern: /\b(?:feel\s+free|don['’]?t\s+hesitate)\s+to\s+(?:reach\s+out|ask|let\s+me\s+know)\b/i, label: 'generic closer', penalty: 18 },

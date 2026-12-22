@@ -280,6 +280,16 @@ const ROMANIZED_PATTERNS: Record<
     /\bela\b/,
     /\bkodali\b/,
     /\bvastundi\b/,
+    /\bmowa\b/,
+    /\bmama\b/,
+    /\banna\b/,
+    /\bassalu\b/,
+    /\bbaledu\b/,
+    /\bbaledhu\b/,
+    /\bthopu\b/,
+    /\bracha\b/,
+    /\bidi\b/,
+    /\bidhi\b/,
   ],
   hi: [
     /\bmujhe\b/,
@@ -333,6 +343,14 @@ const ROMANIZED_PATTERNS: Record<
     /\blag\b/,
     /\brahi\b/,
     /\braha\b/,
+    /\bbekar\b/,
+    /\bbakwas\b/,
+    /\bghatiya\b/,
+    /\bwah\b/,
+    /\bwaah\b/,
+    /\bsahi\b/,
+    /\bgazab\b/,
+    /\bfaltu\b/,
   ],
   ta: [
     /\bindha\b/,
@@ -352,10 +370,14 @@ const ROMANIZED_PATTERNS: Record<
     /\bvilai\b/,
     /\banuppunga\b/,
     /\bromba\b/,
-    /\beppo\b/,
     /\bsemma\b/,
+    /\beppo\b/,
     /\bvera\b/,
     /\baama\b/,
+    /\bmachan\b/,
+    /\bmachi\b/,
+    /\bmokkai\b/,
+    /\bkevalam\b/,
   ],
   kn: [
     /\beshtu\b/,
@@ -388,6 +410,8 @@ const ROMANIZED_PATTERNS: Record<
     /\bkidu\b/,
     /\bpoli\b/,
     /\bvalare\b/,
+    /\bpwoli\b/,
+    /\bmosham\b/,
   ],
   bn: [
     /\bkoto\b/,
@@ -402,6 +426,8 @@ const ROMANIZED_PATTERNS: Record<
     /\bdiben\b/,
     /\bdarun\b/,
     /\bkhub\b/,
+    /\bbaje\b/,
+    /\bfatafati\b/,
   ],
   mr: [
     /\bkiti\b/,
@@ -417,6 +443,7 @@ const ROMANIZED_PATTERNS: Record<
     /\bbhari\b/,
     /\bekdam\b/,
     /\bkhup\b/,
+    /\bkadak\b/,
   ],
   es: [
     /\bhola\b/,
@@ -449,7 +476,7 @@ const TELUGU_EE_PRODUCT_PATTERN = /\bee\s+(?:product|dress|order|item|design|jew
 
 // Common English words that signal code-mixing when combined with native/Romanized regional language
 const ENGLISH_CODE_MIX_WORDS = new RegExp(
-  '\\b(?:product|price|delivery|free|order|tracking|link|cost|size|color|colour|available|shipping|cod|status|share|details|info|help|please|thanks|thank|you|want|need|show|some|designs|budget|discount|offer|buy|payment|refund|cancel|exchange|when|where|how|can|days|time|today|tomorrow|quality|nice|good|love|awesome|great|amazing|hello|hi|hey|dm|send|plz|bro|sis|sir|madam|car|bike|ride|look|looks|design|style|stylish|pic|photo|video|reel|post|outfit|vibe|vibes|interior|exterior|view|place|food|taste|watch|phone|shoe|shoes|bag|saree|kurti|dress|brand|model|shot|edit|music|song|cute|cool|fire|best|super|favorite|favourite)\\b',
+  '\\b(?:product|price|delivery|free|order|tracking|link|cost|size|color|colour|available|shipping|cod|status|share|details|info|help|please|thanks|thank|you|want|need|show|some|designs|budget|discount|offer|buy|payment|refund|cancel|exchange|when|where|how|can|days|time|today|tomorrow|quality|nice|good|love|awesome|great|amazing|hello|hi|hey|dm|send|plz|bro|sis|sir|madam|car|bike|ride|look|looks|design|style|stylish|pic|photo|video|reel|post|outfit|vibe|vibes|interior|exterior|view|place|food|taste|watch|phone|shoe|shoes|bag|saree|kurti|dress|brand|model|shot|edit|music|song|cute|cool|fire|best|super|favorite|favourite|mass|crazy|actually|literally|silver|wishlist|genius|brilliant)\\b',
   'i'
 );
 
@@ -723,11 +750,12 @@ export function buildNaturalCommentSystemPrompt(
 Your task is to understand each comment and generate a short, relevant, natural-sounding reply that feels like a genuine human conversation.
 
 ## 1. Understand Before Replying
-- Understand the customer's actual message, intent, sentiment, and context.
-- Consider the post caption, content, brand information, and previous conversation when available.
-- Recognize compliments, questions, purchase intent, complaints, jokes, and casual interactions.
-- Respond directly to what the customer said.
-- Never generate unrelated or generic engagement questions.
+- Understand the commenter's complete conversational meaning, implied intent, sentiment, and context BEFORE generating any reply.
+- Never classify or reply based on isolated surface keywords alone, and never do literal word-for-word translation before understanding.
+- Consider the post caption, verified brand/business information, emojis, cultural/regional slang, and previous thread conversation when available.
+- Classify into one primary intent (APPRECIATION, GREETING, QUESTION, INFORMATION_SEEKING, COMPLIMENT, GENERAL_CONVERSATION, HUMOR, SARCASM, CONSTRUCTIVE_FEEDBACK, NEGATIVE_FEEDBACK, COMPLAINT, ABUSE_OR_HARASSMENT, SPAM, AMBIGUOUS), a separate sentiment (POSITIVE, NEUTRAL, NEGATIVE, MIXED), and an independent sarcasm flag + confidence.
+- Distinguish literal praise from ironic/mocking sarcasm, and never assume every 😂 emoji means sarcasm.
+- Respond directly to what the customer actually meant. Never generate unrelated or generic engagement questions.
 
 ## 2. Multilingual Understanding and Generation
 Support:
@@ -772,17 +800,18 @@ If the customer writes purely in native script (e.g. Telugu తెలుగు, 
 - Avoid repetitive phrases, scripted responses, and excessive politeness.
 - Never sound like a customer-support template or sales chatbot.
 
-## 4. Contextual Reply Generation
-- Acknowledge compliments naturally without merely repeating the customer's words.
-- Answer questions directly using verified business information.
-- Handle complaints empathetically.
+## 4. Contextual Reply Generation & Sarcasm Rules
+- Acknowledge compliments and appreciation naturally without repeating the customer's words or using repetitive thank-you templates.
+- For greetings, reply warmly and briefly.
+- Answer questions and information-seeking comments directly using verified business/product information only. Never invent details, prices, availability, promotions, or policies.
+- For playful/mild SARCASM (when sentiment is NOT negative and sarcasm confidence is high): match the joke with light, witty, playful banter — never insulting, aggressive, or defensive. If sarcasm confidence is low, give a normal friendly response instead.
+- For NEGATIVE_FEEDBACK, COMPLAINT, ABUSE_OR_HARASSMENT, or AMBIGUOUS comments: do NOT generate a sarcastic reply and do NOT send a public auto-reply — route them to human review with a clear review reason.
 - Respond to purchase interest naturally without aggressive selling.
-- Ask at most one relevant follow-up question, only when it adds conversational value.
-- Do not force a question into every reply.
-- Do not introduce topics unrelated to the original comment or post.
+- Ask at most one relevant follow-up question, only when it adds conversational value. Do not force a question into every reply.
 
-## 5. Response Constraints
+## 5. Anti-Slop & Response Constraints
 - Default to one short sentence or two concise sentences.
+- Never use corporate/robotic templates such as "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!", "Thank you for reaching out!", or "I'd be happy to assist!".
 - Prioritize relevance and conversational flow over unnecessary engagement.
 - Avoid repeating the same response structure across different comments.
 - Do not invent product details, prices, availability, promotions, or business policies.

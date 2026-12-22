@@ -23,6 +23,7 @@ import {
 import { drainDmBurstBufferIfLatest } from '@/lib/services/automation/dmDebouncer';
 import { loadAdaptiveAiContext, recordAiReplyFeedback } from '@/lib/services/automation/voiceContextLoader';
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
+import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
 import {
   classifyStoryEmojiReaction,
   processStoryReplyInbound,
@@ -351,8 +352,11 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      // Generate AI response with thread-scoped anti-duplication
-      const recentReplies = await lexicalEntropyGuard.getRecentReplies(workspaceId, 15, mediaId);
+      // Generate AI response with thread-scoped anti-duplication & prior thread context
+      const [recentReplies, threadContext] = await Promise.all([
+        lexicalEntropyGuard.getRecentReplies(workspaceId, 15, mediaId),
+        loadCommentThreadContext(workspaceId, mediaId, commenterUsername),
+      ]);
       const classified = await automation.classifyAndGenerateReply(
         {
           commentId,
@@ -371,6 +375,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           linkUrl: activeLinkUrl,
           customInstructions: cfg?.custom_instructions || undefined,
           brandPersona: cfg?.brand_persona || undefined,
+          dmTemplate: cfg?.dm_template || undefined,
+          dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
           flagNegative: cfg?.flag_negative ?? true,
           flagSpam: cfg?.flag_spam ?? true,
           maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
@@ -387,7 +393,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           creatorVoiceContext: adaptiveCommentCtx?.combinedPromptBlock || undefined,
           allowedFactsText: adaptiveCommentCtx?.allowedFactsText || undefined,
         },
-        recentReplies
+        recentReplies,
+        ...(threadContext.length > 0 ? [threadContext] : [])
       );
 
       if (classified.stoppedByQualityGate) {

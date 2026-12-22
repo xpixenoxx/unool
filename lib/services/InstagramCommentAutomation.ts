@@ -18,6 +18,20 @@ import {
   type MultilingualWritingScript,
   type SupportedResponseLanguage,
 } from '@/lib/services/automation/multilingualEngine';
+import {
+  COMMENT_ACTIONS,
+  COMMENT_INTENTS,
+  COMMENT_RESPONSE_STRATEGIES,
+  COMMENT_SENTIMENTS,
+  StructuredCommentDecisionSchema,
+  resolveCommentDecision,
+  runDeSlopHumanizationLayer,
+  type CommentDecisionAction,
+  type CommentIntent,
+  type CommentResponseStrategy,
+  type CommentSentiment,
+  type StructuredCommentDecision,
+} from '@/lib/services/automation/commentIntentEngine';
 import { recordAutomatedOutboundMid } from '@/lib/services/automation/echoTracker';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { classifyStoryEmojiReaction } from '@/lib/stories/storyEngagement';
@@ -76,6 +90,18 @@ export interface ClassifiedComment {
   detectedLanguage?: string;
   detectedScript?: string;
   isCodeMixed?: boolean;
+  intent?: CommentIntent;
+  sentiment?: CommentSentiment;
+  isSarcastic?: boolean;
+  sarcasmConfidence?: number;
+  responseStrategy?: CommentResponseStrategy;
+  action?: CommentDecisionAction;
+  requiresHumanReview?: boolean;
+  reviewReason?: string | null;
+  translatedInterpretation?: string | null;
+  deSlopApplied?: boolean;
+  deSlopReasons?: string[];
+  structuredOutput?: StructuredCommentDecision;
 }
 
 export interface ClassifiedDM {
@@ -93,6 +119,18 @@ export interface ClassifiedDM {
   detectedLanguage?: string;
   detectedScript?: string;
   isCodeMixed?: boolean;
+  intent?: CommentIntent;
+  sentiment?: CommentSentiment;
+  isSarcastic?: boolean;
+  sarcasmConfidence?: number;
+  responseStrategy?: CommentResponseStrategy;
+  action?: CommentDecisionAction;
+  requiresHumanReview?: boolean;
+  reviewReason?: string | null;
+  translatedInterpretation?: string | null;
+  deSlopApplied?: boolean;
+  deSlopReasons?: string[];
+  structuredOutput?: StructuredCommentDecision;
 }
 
 export interface CommentEvent {
@@ -165,6 +203,10 @@ export interface AutomationConfig {
   responseLanguage?: SupportedResponseLanguage;
   responseStyle?: MultilingualResponseStyle;
   writingScript?: MultilingualWritingScript;
+  // Configurable intent & confidence thresholds (0..1)
+  autoConfidenceMin?: number;
+  contextualConfidenceMin?: number;
+  sarcasmReplyMinConfidence?: number;
 }
 
 export interface MessagingUserProfile {
@@ -270,6 +312,15 @@ const classificationSchema = z.object({
   shouldSendDM: z.boolean(),
   shouldFlagForReview: z.boolean(),
   reasoning: z.string(),
+  intent: z.enum(COMMENT_INTENTS).optional(),
+  sentiment: z.enum(COMMENT_SENTIMENTS).optional(),
+  is_sarcastic: z.boolean().optional(),
+  sarcasm_confidence: z.number().min(0).max(1).optional(),
+  response_strategy: z.enum(COMMENT_RESPONSE_STRATEGIES).optional(),
+  action: z.enum(COMMENT_ACTIONS).optional(),
+  requires_human_review: z.boolean().optional(),
+  review_reason: z.string().nullable().optional(),
+  translated_interpretation: z.string().nullable().optional(),
 });
 
 const dmClassificationSchema = z.object({
@@ -410,7 +461,8 @@ export class InstagramCommentAutomation {
     comment: CommentEvent,
     postCaption: string,
     config: AutomationConfig,
-    recentReplies: string[] = []
+    recentReplies: string[] = [],
+    threadContext: ConversationMessage[] = []
   ): Promise<ClassifiedComment> {
     const isThreads = config.platform === 'threads';
     const linkInstruction = isThreads
@@ -425,11 +477,24 @@ export class InstagramCommentAutomation {
       responseStyle: config.responseStyle,
       writingScript: config.writingScript,
     });
-    const langCtx = deriveConversationLanguageContext(comment.text, [], multilingualPrefs);
+    const langCtx = deriveConversationLanguageContext(comment.text, threadContext, multilingualPrefs);
     const multilingualBlock = buildMultilingualPromptBlock(langCtx, 'comment', multilingualPrefs);
     const adaptiveContextBlock = config.creatorVoiceContext?.trim()
       ? `\n${config.creatorVoiceContext.trim()}\n`
       : '';
+    const verifiedBusinessInfo = [config.dmKnowledgeBase?.trim(), config.allowedFactsText?.trim()]
+      .filter(Boolean)
+      .join('\n');
+    const businessInfoBlock = verifiedBusinessInfo
+      ? `\nVerified business / product info (use ONLY these facts for questions/pricing/availability — never invent):\n${verifiedBusinessInfo}\n`
+      : '';
+    const threadContextBlock =
+      threadContext && threadContext.length > 0
+        ? `\nPrevious conversation in this thread (oldest to newest — use for context, never leak private info):\n${threadContext
+            .slice(-6)
+            .map((m) => `  ${m.role === 'user' ? 'Commenter' : 'Brand'}: "${m.text}"`)
+            .join('\n')}\n`
+        : '';
 
     const threadsContextLine = postCaption.trim()
       ? `Thread / Parent Post context:\n${postCaption.trim()}`
@@ -442,6 +507,29 @@ export class InstagramCommentAutomation {
       newestRecentReplies.map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)';
     const systemPrompt = buildNaturalCommentSystemPrompt(config.platform);
 
+    const intentAnalysisBlock = `═══════════════════════════════════════════════════════════
+INTENT, SENTIMENT & SARCASM ANALYSIS (UNDERSTAND FIRST, REPLY SECOND)
+═══════════════════════════════════════════════════════════
+Do NOT rely on surface keywords or literal word-for-word translation. Understand the complete meaning, implied intent, emojis, slang, cultural expressions, and thread context first.
+1. "intent" (ONE primary intent):
+   APPRECIATION | GREETING | QUESTION | INFORMATION_SEEKING | COMPLIMENT | GENERAL_CONVERSATION | HUMOR | SARCASM | CONSTRUCTIVE_FEEDBACK | NEGATIVE_FEEDBACK | COMPLAINT | ABUSE_OR_HARASSMENT | SPAM | AMBIGUOUS
+2. "sentiment" (separate from intent):
+   POSITIVE | NEUTRAL | NEGATIVE | MIXED
+3. "is_sarcastic" (boolean) & "sarcasm_confidence" (0.0–1.0) — independent of sentiment:
+   - Evaluate contradiction between literal words and context, exaggerated praise, irony, mocking tone, emoji combinations, regional sarcasm, and prior thread turns.
+   - Do NOT assume every 😂 emoji means sarcasm.
+   - Do NOT mistake genuine complaints ("worst experience", "never buying again", "scam", "refund") for sarcasm.
+4. "response_strategy":
+   - APPRECIATION / COMPLIMENT → THANK_AND_ACKNOWLEDGE (warm, natural, varied — no repetitive templates)
+   - GREETING → WARM_GREETING (short, friendly)
+   - QUESTION → DIRECT_ANSWER (answer directly from verified context; never invent)
+   - INFORMATION_SEEKING → PROVIDE_INFO (or LINK_OR_BUYER_ASSIST for link/buying asks; concise & verified)
+   - SARCASM (non-negative, high confidence) → PLAYFUL_WITTY_SARCASM (mild, intelligent, playful banter — never insulting, aggressive, or defensive; if sarcasm confidence is low, use NATURAL_ACKNOWLEDGE)
+   - HUMOR → NATURAL_ACKNOWLEDGE (or PLAYFUL_WITTY_SARCASM only if clearly sarcastic & non-negative)
+   - GENERAL_CONVERSATION / neutral → NATURAL_ACKNOWLEDGE (acknowledge naturally; don't force thanks or hype)
+   - NEGATIVE_FEEDBACK / COMPLAINT / ABUSE_OR_HARASSMENT / AMBIGUOUS → HUMAN_REVIEW (NO public auto-reply, NO sarcasm, set requires_human_review=true and explain review_reason clearly)
+   - SPAM → SKIP (flag for review)`;
+
     const prompt = isThreads
       ? `You are an autonomous Meta Threads public engagement engine for a brand account.
 
@@ -452,24 +540,25 @@ ${threadsContextLine}
 ${threadsInboundLabel} by @${comment.username}: "${comment.text}"
 ${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
-${linkInstruction}${adaptiveContextBlock}${multilingualBlock}
+${linkInstruction}${businessInfoBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
 Conversational vibe for THIS reply (for freshness): ${replyAngle}
 
 Recent replies already sent (newest first — DO NOT repeat openings, structure, or 3-word phrases):
 ${recentRepliesBlock}
 
+${intentAnalysisBlock}
+
 ═══════════════════════════════════════════════════════════
-CLASSIFICATION RULES
+LEGACY CLASSIFICATION MAPPING (for backward compatibility)
 ═══════════════════════════════════════════════════════════
-Classify into ONE category:
-- "positive": Friendly greetings (e.g. "Hi", "Hey", "Hello", "GM"), compliments, praise, friendly reactions, emoji reactions (❤️🔥👏)
+- "positive": Friendly greetings, compliments, appreciation, humor, playful sarcasm, general conversation
 - "question": Genuine questions about the thread, content, product, or process
-- "link_request": ANY form of asking for a link, resource, template, file — even implicit ones like "Where can I get this?", "Send it to me", "Need this"
-- "purchase_intent": Price inquiries, buying signals ("How much?", "Need this for my agency")
-- "negative": Criticism, complaints, anger, disappointment
+- "link_request": ANY form of asking for a link, resource, template, file
+- "purchase_intent": Price inquiries, buying signals ("How much?", "Price entha?")
+- "negative": Criticism, complaints, negative feedback, anger, disappointment
 - "spam": Bot comments, self-promotion, crypto/forex scams, irrelevant links
-- "harmful": Terrorism, hate speech, doxxing, CSAM references, threats
-- "unrelated": Comments that don't fit any category
+- "harmful": Abuse, harassment, hate speech, doxxing, threats
+- "unrelated": Ambiguous comments where meaning is unclear
 
 ═══════════════════════════════════════════════════════════
 THREADS REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
@@ -478,15 +567,15 @@ RULE 1 (PUBLIC ONLY — NO DMs): Meta Threads has NO direct messaging (DM) API. 
 
 RULE 2 (GROUNDED IN POST CONTEXT): Read the Thread / Parent Post context above carefully and answer directly based on what that post/comment is actually about and what @${comment.username} wrote.
 - If the Thread / Parent Post context IS available: directly address the specific topic, detail, or question from that parent post.
-- If the Thread / Parent Post context is UNAVAILABLE: DO NOT guess, invent, or hallucinate what the post/product/workflow is about (do not make up triggers, walkthroughs, or features). Acknowledge what they asked naturally and ask a brief, specific clarifying question.
+- If the Thread / Parent Post context is UNAVAILABLE: DO NOT guess, invent, or hallucinate what the post/product/workflow is about. Acknowledge what they asked naturally and ask a brief, specific clarifying question.
 
 RULE 3 (LINKS): If the user asks for a link or resource ("link_request" or "purchase_intent") AND a link URL is configured above, include that URL directly in the public reply. Otherwise, never promise to send a link.
 
-RULE 4 (LENGTH & HUMAN TONE): Default to 1 short sentence or 2 concise sentences (strictly under 500 characters). Write like a real human running the account — match the customer's tone and energy, avoid repeating recent reply openings/structures, avoid parroting the customer's comment verbatim, use emojis sparingly (max 2), and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative").
+RULE 4 (LENGTH & HUMAN TONE): Default to 1 short sentence or 2 concise sentences (strictly under 500 characters). Write like a real human running the account — match the customer's tone and energy, avoid repeating recent reply openings/structures, avoid parroting the customer's comment verbatim, use emojis sparingly (max 2), and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
 
-RULE 5 (OPTIONAL FOLLOW-UP): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply and never ask generic questions like "What else in this post interests you?". Set threadHook to ONLY that question portion if included, otherwise null.
+RULE 5 (OPTIONAL FOLLOW-UP): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply. Set threadHook to ONLY that question portion if included, otherwise null.
 
-RULE 6 (MODERATION): For "negative" — set shouldFlagForReview to true and write a calm, empathetic, non-defensive public reply without asking them to DM. For "spam" or "harmful" — set suggestedReply to "SKIP", threadHook to null, and shouldFlagForReview to true.
+RULE 6 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT send public auto-reply), and provide review_reason. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
 
 RULE 7 (CLEAN REPLY & NO HALLUCINATION): Never invent product details, prices, availability, promotions, or policies. Inside "suggestedReply", return ONLY the final reply text with no surrounding quotes, explanations, translations, or language labels. Never mention being an AI.
 
@@ -502,14 +591,23 @@ OUTPUT FORMAT
 Return ONLY valid JSON (no markdown, no explanation):
 {
   "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
-  "confidence": 0.0-1.0,
-  "suggestedReply": "the public Threads reply text (under 500 chars, no DM mentions, or SKIP)",
+  "intent": "APPRECIATION|GREETING|QUESTION|INFORMATION_SEEKING|COMPLIMENT|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|ABUSE_OR_HARASSMENT|SPAM|AMBIGUOUS",
+  "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
+  "is_sarcastic": false,
+  "sarcasm_confidence": 0.0,
+  "confidence": 0.0,
+  "response_strategy": "THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP",
+  "action": "AUTO_REPLY|FLAG|SKIP",
+  "requires_human_review": false,
+  "review_reason": null,
+  "translated_interpretation": "short English meaning if non-English, else null",
+  "suggestedReply": "the public Threads reply text (under 500 chars, no DM mentions, empty string if flagged, or SKIP)",
   "suggestedDM": null,
   "threadHook": "the conversational question embedded in the reply, or null",
-  "leadScore": 0-3,
-  "shouldAutoReply": true/false,
+  "leadScore": 0,
+  "shouldAutoReply": true,
   "shouldSendDM": false,
-  "shouldFlagForReview": true/false,
+  "shouldFlagForReview": false,
   "reasoning": "1-sentence explanation"
 }`
       : `You are an autonomous Instagram engagement engine for a brand account.
@@ -521,40 +619,41 @@ Post caption: "${postCaption}"
 Comment by @${comment.username}: "${comment.text}"
 ${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
-${linkInstruction}${adaptiveContextBlock}${multilingualBlock}
+${linkInstruction}${businessInfoBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
 Conversational vibe for THIS reply (for freshness): ${replyAngle}
 
 Recent replies already sent (newest first — DO NOT repeat openings, structure, or 3-word phrases):
 ${recentRepliesBlock}
 
+${intentAnalysisBlock}
+
 ═══════════════════════════════════════════════════════════
-CLASSIFICATION RULES
+LEGACY CLASSIFICATION MAPPING (for backward compatibility)
 ═══════════════════════════════════════════════════════════
-Classify into ONE category:
-- "positive": Friendly greetings (e.g. "Hi", "Hey", "Hello", "GM"), compliments, praise, friendly reactions, emoji reactions (❤️🔥👏)
+- "positive": Friendly greetings, compliments, appreciation, humor, playful sarcasm, general conversation
 - "question": Genuine questions about the content, product, process
 - "link_request": ANY form of asking for a link, resource, template, file — even implicit ones like "Where can I get this?", "Send it to me", "Need this"
-- "purchase_intent": Price inquiries, buying signals ("How much?", "Shut up and take my money", "Need this for my agency")
-- "negative": Criticism, complaints, anger, disappointment
+- "purchase_intent": Price inquiries, buying signals ("How much?", "Price entha?", "Need this for my agency")
+- "negative": Criticism, complaints, negative feedback, anger, disappointment
 - "spam": Bot comments, self-promotion, crypto/forex scams, irrelevant links
-- "harmful": Terrorism, hate speech, doxxing, CSAM references, threats
-- "unrelated": Comments that don't fit any category
+- "harmful": Abuse, harassment, hate speech, doxxing, threats
+- "unrelated": Ambiguous comments where meaning is unclear
 
 ═══════════════════════════════════════════════════════════
 REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
 ═══════════════════════════════════════════════════════════
 
-RULE 1 (UNDERSTAND & RESPOND DIRECTLY): Respond directly to what the customer actually said using the post caption and brand context. Acknowledge compliments naturally WITHOUT repeating/parroting the customer's words verbatim and WITHOUT literal word-for-word translation or textbook regional wording.
+RULE 1 (UNDERSTAND & RESPOND DIRECTLY): Respond directly to what the customer actually meant using the post caption, verified business info, and thread context. Acknowledge compliments naturally WITHOUT repeating/parroting the customer's words verbatim and WITHOUT literal word-for-word translation or textbook regional wording.
 
 RULE 2 (NO FORCED QUESTIONS): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply. NEVER ask unrelated or generic engagement questions (e.g., "What else in this post interests you?" or "Ee post lo inka ye vishayam meeku interest untundi?"). Set threadHook to ONLY the question portion if you include one, otherwise null.
 
 RULE 3 (HUMAN-LIKE & VARIED): Default to 1 short sentence or 2 concise sentences. Match the customer's tone, script, language mix, and enthusiasm. Never start with the same opening word or repeat the structure of any recent reply listed above. Use everyday conversational expressions — never sound like a customer-support template or sales chatbot.
 
-RULE 4 (MODERATION): For "negative" — set shouldFlagForReview to true, and write a calm, empathetic, non-defensive suggestedReply acknowledging frustration and offering to resolve in DMs. Never argue. For "spam" or "harmful" — set suggestedReply to "SKIP", threadHook to null, and shouldFlagForReview to true.
+RULE 4 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT auto-reply publicly), and provide a concise review_reason. Never argue or be sarcastic on a genuine complaint. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
 
 RULE 5 (LINK & PURCHASE INTENT): For "link_request" or "purchase_intent" — respond naturally without aggressive selling; if a link URL is configured, NEVER tell the user to "DM us link", "DM us 'link'", or "message us for the link" in "suggestedReply". Keep "suggestedReply" short telling them to check their DM (e.g. "Check your DM! Just sent it over 📩") and provide a separate natural "suggestedDM" with the link. If no link URL is configured, do not promise a link.
 
-RULE 6 (FACTUAL HONESTY & NO AI SLOP): Never invent product details, prices, availability, promotions, or business policies. If information is unavailable, respond honestly without guessing. Strip ALL AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative").
+RULE 6 (FACTUAL HONESTY & NO AI SLOP): Never invent product details, prices, availability, promotions, or business policies. If information is unavailable, respond honestly without guessing. Strip ALL AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
 
 RULE 7 (EMOJIS & CLEAN OUTPUT): Use emojis sparingly (max 2, only when appropriate). Inside "suggestedReply", include ONLY the final comment reply text — no surrounding quotation marks, explanations, translations, language labels, or multiple alternatives. Never mention being an AI.
 
@@ -570,14 +669,23 @@ OUTPUT FORMAT
 Return ONLY valid JSON (no markdown, no explanation):
 {
   "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
-  "confidence": 0.0-1.0,
-  "suggestedReply": "the public comment reply text (or SKIP)",
+  "intent": "APPRECIATION|GREETING|QUESTION|INFORMATION_SEEKING|COMPLIMENT|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|ABUSE_OR_HARASSMENT|SPAM|AMBIGUOUS",
+  "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
+  "is_sarcastic": false,
+  "sarcasm_confidence": 0.0,
+  "confidence": 0.0,
+  "response_strategy": "THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP",
+  "action": "AUTO_REPLY|FLAG|SKIP",
+  "requires_human_review": false,
+  "review_reason": null,
+  "translated_interpretation": "short English meaning if non-English, else null",
+  "suggestedReply": "the public comment reply text (empty string if flagged, or SKIP)",
   "suggestedDM": "the private DM text or null",
   "threadHook": "the conversational question embedded in the reply, or null",
-  "leadScore": 0-3,
-  "shouldAutoReply": true/false,
-  "shouldSendDM": true/false,
-  "shouldFlagForReview": true/false,
+  "leadScore": 0,
+  "shouldAutoReply": true,
+  "shouldSendDM": false,
+  "shouldFlagForReview": false,
   "reasoning": "1-sentence explanation"
 }`;
 
@@ -588,51 +696,24 @@ Return ONLY valid JSON (no markdown, no explanation):
       skipCache: true,
     });
 
-    // Single targeted rewrite retry if draft overlaps recent replies, parrots the commenter,
-    // or opens with an awkward dismissive regional/English filler ("Sare", "Sari", "Theek hai", "Okay").
-    if (
-      result.ok &&
-      result.value.suggestedReply &&
-      result.value.suggestedReply !== 'SKIP'
-    ) {
-      const isDuplicate =
-        newestRecentReplies.length > 0 &&
-        lexicalEntropyGuard.isTooSimilar(result.value.suggestedReply, newestRecentReplies);
-      const naturalnessIssues = detectReplyNaturalnessIssues(
-        result.value.suggestedReply,
-        comment.text,
-        result.value.classification
-      );
-
-      if (isDuplicate || naturalnessIssues.length > 0) {
-        const defectReasons = [
-          ...(isDuplicate ? ['too close in wording, opening, or phrasing to a recent reply'] : []),
-          ...naturalnessIssues,
-        ].join('; ');
-        const retryPrompt = `${prompt}
-
-═══════════════════════════════════════════════════════════
-NATURALNESS & ANTI-DUPLICATION RETRY (REQUIRED)
-═══════════════════════════════════════════════════════════
-Your previous draft "${result.value.suggestedReply}" was rejected because: ${defectReasons}.
-Write a COMPLETELY FRESH, genuine creator-perspective reply in the same target language and script.
-- Speak as the creator/brand warmly appreciating the commenter — do NOT echo/parrot "${comment.text}".
-- Do NOT start with "Sare", "Sari", "Theek hai", "Okay", or stiff textbook phrases.
-- Use a different opening word, sentence structure, and avoid reusing any 3-word phrase from the previous draft or recent replies.`;
-        const retryResult = await this.groq.generateObject(retryPrompt, classificationSchema, {
-          systemPrompt,
-          temperature: 0.85,
-          maxTokens: 2000,
-          skipCache: true,
-        });
-        if (retryResult.ok && retryResult.value.suggestedReply?.trim()) {
-          result = retryResult;
-        }
-      }
-    }
-
     if (!result.ok) {
       logger.error('Comment classification failed', { error: result.error instanceof Error ? result.error : new Error(result.error?.message || String(result.error)), commentId: comment.commentId });
+      const fallbackDecision = resolveCommentDecision({
+        commentText: comment.text,
+        legacyClassification: 'unrelated',
+        intent: 'AMBIGUOUS',
+        sentiment: 'NEUTRAL',
+        confidence: 0,
+        suggestedReply: '',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        reviewReason: `Classification failed: ${result.error.message}`,
+        reasoning: `Classification failed: ${result.error.message}`,
+        languageCode: langCtx.primary_language,
+        detectedScript: langCtx.detected_script,
+        config,
+        isFinalEvaluation: true,
+      });
       return {
         classification: 'unrelated',
         confidence: 0,
@@ -647,59 +728,177 @@ Write a COMPLETELY FRESH, genuine creator-perspective reply in the same target l
         detectedLanguage: langCtx.primary_language,
         detectedScript: langCtx.detected_script,
         isCodeMixed: langCtx.is_code_mixed,
+        intent: fallbackDecision.intent,
+        sentiment: fallbackDecision.sentiment,
+        isSarcastic: false,
+        sarcasmConfidence: 0,
+        responseStrategy: fallbackDecision.responseStrategy,
+        action: fallbackDecision.action,
+        requiresHumanReview: true,
+        reviewReason: fallbackDecision.reviewReason,
+        structuredOutput: fallbackDecision.structuredOutput,
       };
     }
 
-    // Apply auto-reply flags based on automation config
-    const classified: ClassifiedComment = {
-      ...result.value,
-      detectedLanguage: langCtx.primary_language,
+    // ── Response Decision Engine (Initial Evaluation) ──────────────────────
+    let raw = result.value;
+    let decision = resolveCommentDecision({
+      commentText: comment.text,
+      legacyClassification: raw.classification,
+      intent: raw.intent,
+      sentiment: raw.sentiment,
+      isSarcastic: raw.is_sarcastic,
+      sarcasmConfidence: raw.sarcasm_confidence,
+      confidence: raw.confidence,
+      suggestedReply: raw.suggestedReply,
+      shouldAutoReplyModel: raw.shouldAutoReply,
+      shouldFlagForReviewModel: raw.shouldFlagForReview,
+      reviewReason: raw.review_reason ?? null,
+      reasoning: raw.reasoning,
+      languageCode: langCtx.primary_language,
       detectedScript: langCtx.detected_script,
-      isCodeMixed: langCtx.is_code_mixed,
-    };
+      config,
+      isFinalEvaluation: false,
+    });
+
+    // ── Moderate Confidence (0.65–0.84): 1 Contextual Re-Evaluation Pass ───
+    if (decision.needsContextualEvaluation) {
+      const reEvalPrompt = `${prompt}
+
+═══════════════════════════════════════════════════════════
+CONTEXTUAL DISAMBIGUATION PASS (REQUIRED — MODERATE CONFIDENCE)
+═══════════════════════════════════════════════════════════
+Your previous classification had moderate confidence (${Math.round(raw.confidence * 100)}%, intent=${decision.intent}, sentiment=${decision.sentiment}, sarcastic=${decision.isSarcastic}).
+Carefully re-read the post caption, verified business info, emojis, cultural/regional phrasing, and thread history.
+- If the meaning is genuinely unclear or risky, set intent="AMBIGUOUS", action="FLAG", shouldAutoReply=false, requires_human_review=true.
+- If the comment is clearly safe and unambiguous, provide the exact intent, calibrated confidence, and best natural reply.
+- If sarcasm confidence is low, treat it playfully/neutrally rather than risking a sarcastic misfire.`;
+      const reEvalResult = await this.groq.generateObject(reEvalPrompt, classificationSchema, {
+        systemPrompt,
+        temperature: 0.4,
+        maxTokens: 2000,
+        skipCache: true,
+      });
+      if (reEvalResult.ok) {
+        raw = reEvalResult.value;
+        result = reEvalResult;
+      }
+      decision = resolveCommentDecision({
+        commentText: comment.text,
+        legacyClassification: raw.classification,
+        intent: raw.intent,
+        sentiment: raw.sentiment,
+        isSarcastic: raw.is_sarcastic,
+        sarcasmConfidence: raw.sarcasm_confidence,
+        confidence: raw.confidence,
+        suggestedReply: raw.suggestedReply,
+        shouldAutoReplyModel: raw.shouldAutoReply,
+        shouldFlagForReviewModel: raw.shouldFlagForReview,
+        reviewReason: raw.review_reason ?? null,
+        reasoning: raw.reasoning,
+        languageCode: langCtx.primary_language,
+        detectedScript: langCtx.detected_script,
+        config,
+        isFinalEvaluation: true,
+      });
+    }
+
+    // ── Outbound Link Sanitizer (Prompt-Injection Defense) ─────────────────
     const allowedSources = [
       config.linkUrl,
       config.customInstructions,
       config.dmTemplate,
       config.dmKnowledgeBase,
     ];
-    classified.suggestedReply = sanitizeOutboundLinks(
-      classified.suggestedReply,
+    let sanitizedReply = sanitizeOutboundLinks(
+      decision.suggestedReply,
       allowedSources,
       config.linkUrl
     );
-    if (classified.suggestedDM) {
-      classified.suggestedDM = sanitizeOutboundLinks(
-        classified.suggestedDM,
-        allowedSources,
-        config.linkUrl
-      );
+    const sanitizedDM = raw.suggestedDM
+      ? sanitizeOutboundLinks(raw.suggestedDM, allowedSources, config.linkUrl)
+      : null;
+
+    // ── De-Slop Humanization Layer (0 extra LLM calls when already natural) ─
+    const allowedFactsCombined = [
+      postCaption,
+      config.allowedFactsText,
+      config.dmKnowledgeBase,
+      config.customInstructions,
+      config.linkUrl,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    let deSlopApplied = false;
+    let deSlopReasons: string[] = [];
+
+    if (
+      decision.action === 'AUTO_REPLY' &&
+      sanitizedReply &&
+      sanitizedReply !== 'SKIP'
+    ) {
+      const deSlopRes = await runDeSlopHumanizationLayer({
+        groq: this.groq,
+        replyText: sanitizedReply,
+        commentText: comment.text,
+        intent: decision.intent,
+        sentiment: decision.sentiment,
+        responseStrategy: decision.responseStrategy,
+        languageCode: langCtx.primary_language,
+        detectedScript: langCtx.detected_script,
+        allowedFactsText: allowedFactsCombined,
+        recentReplies: newestRecentReplies,
+        legacyClassification: decision.classification,
+        sanitizeLinks: (text) => sanitizeOutboundLinks(text, allowedSources, config.linkUrl),
+      });
+      sanitizedReply = deSlopRes.replyText;
+      deSlopApplied = deSlopRes.deSlopApplied;
+      deSlopReasons = deSlopRes.deSlopReasons;
     }
-    classified.shouldAutoReply = this.resolveAutoReplyFlag(classified, config);
+
+    // Apply auto-reply & review flags deterministically
+    const classified: ClassifiedComment = {
+      ...raw,
+      classification: decision.classification,
+      confidence: decision.confidence,
+      suggestedReply: sanitizedReply,
+      suggestedDM: sanitizedDM,
+      shouldAutoReply: decision.shouldAutoReply,
+      shouldSendDM: isThreads
+        ? false
+        : decision.action === 'AUTO_REPLY' && Boolean(raw.shouldSendDM) && Boolean(config.linkUrl),
+      shouldFlagForReview: decision.shouldFlagForReview,
+      detectedLanguage: langCtx.primary_language,
+      detectedScript: langCtx.detected_script,
+      isCodeMixed: langCtx.is_code_mixed,
+      intent: decision.intent,
+      sentiment: decision.sentiment,
+      isSarcastic: decision.isSarcastic,
+      sarcasmConfidence: decision.sarcasmConfidence,
+      responseStrategy: decision.responseStrategy,
+      action: decision.action,
+      requiresHumanReview: decision.requiresHumanReview,
+      reviewReason: decision.reviewReason,
+      translatedInterpretation: raw.translated_interpretation ?? null,
+      deSlopApplied,
+      deSlopReasons,
+    };
+
     classified.shouldFlagForReview = resolveCommentReviewFlag(classified, config);
     if (isThreads) {
       classified.shouldSendDM = false;
       classified.suggestedDM = null;
-    } else {
-      classified.shouldSendDM = classified.shouldSendDM && !!config.linkUrl;
     }
 
-    // Intelligent Quality-Stop Gate: score every candidate reply & stop if not good enough
+    // ── Final Quality & Safety Validation Gate ─────────────────────────────
     if (classified.suggestedReply && classified.suggestedReply !== 'SKIP') {
       const qualityEval = evaluateAiReplyQuality({
         replyText: classified.suggestedReply,
         inboundText: comment.text,
         channel: 'comment',
         modelConfidence: classified.confidence,
-        allowedFactsText: [
-          postCaption,
-          config.allowedFactsText,
-          config.dmKnowledgeBase,
-          config.customInstructions,
-          config.linkUrl,
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        allowedFactsText: allowedFactsCombined,
         recentReplies,
         minConfidencePct: config.aiConfidenceThreshold ?? 0,
         enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
@@ -709,12 +908,35 @@ Write a COMPLETELY FRESH, genuine creator-perspective reply in the same target l
       classified.suggestedReply = qualityEval.cleanedReply;
       if (qualityEval.shouldStop && classified.shouldAutoReply) {
         classified.shouldAutoReply = false;
+        classified.shouldSendDM = false;
         classified.shouldFlagForReview = true;
+        classified.requiresHumanReview = true;
+        classified.action = 'FLAG';
+        classified.responseStrategy = 'HUMAN_REVIEW';
+        classified.reviewReason = qualityEval.stopReason;
         classified.stoppedByQualityGate = true;
         classified.stopReason = qualityEval.stopReason;
         classified.reasoning = `${classified.reasoning} [AI Quality Gate Stopped: ${qualityEval.stopReason}]`;
       }
     }
+
+    const structuredCandidate: StructuredCommentDecision = {
+      ...decision.structuredOutput,
+      response_strategy: classified.responseStrategy || decision.responseStrategy,
+      action: classified.action || decision.action,
+      reply:
+        classified.action === 'AUTO_REPLY' &&
+        classified.suggestedReply &&
+        classified.suggestedReply !== 'SKIP'
+          ? classified.suggestedReply
+          : null,
+      requires_human_review: Boolean(classified.requiresHumanReview || classified.shouldFlagForReview),
+      review_reason: classified.reviewReason ?? decision.reviewReason ?? null,
+    };
+    const parsedStructured = StructuredCommentDecisionSchema.safeParse(structuredCandidate);
+    classified.structuredOutput = parsedStructured.success
+      ? parsedStructured.data
+      : decision.structuredOutput;
 
     return classified;
   }

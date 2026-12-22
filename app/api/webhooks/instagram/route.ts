@@ -23,6 +23,7 @@ import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { humanizedSleep } from '@/lib/services/automation/jitter';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
+import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
 import { handleFollowWebhookEvent } from '@/lib/follow-gate/service';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { resolveInstagramConnection } from '@/lib/platforms/instagram/identityResolver';
@@ -822,8 +823,11 @@ async function processCommentEvent(
     }
   }
 
-  // ── Fetch recent replies for thread-scoped anti-duplication ─────────────
-  const recentReplies = await lexicalEntropyGuard.getRecentReplies(connection.workspace_id, 15, commentEvent.mediaId);
+  // ── Fetch recent replies & prior thread turns for context awareness ─────
+  const [recentReplies, threadContext] = await Promise.all([
+    lexicalEntropyGuard.getRecentReplies(connection.workspace_id, 15, commentEvent.mediaId),
+    loadCommentThreadContext(connection.workspace_id, commentEvent.mediaId, commentEvent.username),
+  ]);
 
   // ── Load Adaptive Creator Voice & Brand Materials Context (opt-in) ──────
   if (automationConfig.adaptiveVoiceEnabled) {
@@ -838,7 +842,13 @@ async function processCommentEvent(
   const automation = new InstagramCommentAutomation(groqApiKey);
   let result: ClassifiedComment;
   try {
-    result = await automation.classifyAndGenerateReply(commentEvent, postCaption, automationConfig, recentReplies);
+    result = await automation.classifyAndGenerateReply(
+      commentEvent,
+      postCaption,
+      automationConfig,
+      recentReplies,
+      ...(threadContext.length > 0 ? [threadContext] : [])
+    );
   } catch (aiErr) {
     const err = aiErr instanceof Error ? aiErr : new Error(String(aiErr));
     logger.error('Error during AI comment classification', { error: err, commentId: commentEvent.commentId });

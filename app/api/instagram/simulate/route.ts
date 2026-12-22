@@ -227,7 +227,8 @@ export async function POST(request: NextRequest) {
       mockComment,
       postCaption || '',
       automationConfig,
-      [] // No recent replies in simulation
+      [], // No recent replies in simulation
+      conversationHistory || []
     );
 
     void trackServerFunnelEvent(user.id, 'intent_lab_previewed', {
@@ -253,6 +254,17 @@ export async function POST(request: NextRequest) {
       detectedLanguage: result.detectedLanguage,
       detectedScript: result.detectedScript,
       isCodeMixed: result.isCodeMixed,
+      intent: result.intent,
+      sentiment: result.sentiment,
+      isSarcastic: result.isSarcastic,
+      sarcasmConfidence: result.sarcasmConfidence,
+      responseStrategy: result.responseStrategy,
+      action: result.action,
+      requiresHumanReview: result.requiresHumanReview,
+      reviewReason: result.reviewReason,
+      deSlopApplied: result.deSlopApplied,
+      deSlopReasons: result.deSlopReasons,
+      structuredOutput: result.structuredOutput,
       adaptiveExemplarsUsed: adaptiveCtx.exemplarCount,
       matchedCampaign: matchedCampaign ? { id: matchedCampaign.campaign.id, name: matchedCampaign.campaign.name, matchType: matchedCampaign.matchType } : null,
       reasoning: result.reasoning,

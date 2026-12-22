@@ -291,16 +291,8 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
         .mockResolvedValueOnce({
           ok: true,
           value: {
-            classification: 'positive',
-            confidence: 0.95,
-            suggestedReply: '"Haha appreciate that! Aa matte finish vibe vere level."',
-            suggestedDM: null,
-            threadHook: null,
-            leadScore: 0,
-            shouldAutoReply: true,
-            shouldSendDM: false,
-            shouldFlagForReview: false,
-            reasoning: 'Fresh varied Telugu-English compliment reply',
+            refinedReply: '"Haha appreciate that! Aa matte finish vibe vere level."',
+            preservedMeaning: true,
           },
         });
 
@@ -351,15 +343,17 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(firstPrompt).not.toContain('Dropped oldest reply 11');
 
       const [retryPrompt, , retryOpts] = mockGenerateObject.mock.calls[1];
-      expect(retryPrompt).toContain('NATURALNESS & ANTI-DUPLICATION RETRY');
-      expect(retryOpts?.temperature).toBe(0.85);
+      expect(retryPrompt).toContain('Refine this social media comment reply');
+      expect(retryPrompt).toContain('too similar to recent replies');
+      expect(retryOpts?.temperature).toBe(0.78);
       expect(retryOpts?.skipCache).toBe(true);
 
       expect(res.detectedLanguage).toBe('te');
       expect(res.detectedScript).toBe('romanized');
       expect(res.isCodeMixed).toBe(true);
-      // Outer quotation marks stripped by aiReplyQuality
+      // Outer quotation marks stripped by De-Slop / aiReplyQuality
       expect(res.suggestedReply).toBe('Haha appreciate that! Aa matte finish vibe vere level.');
+      expect(res.deSlopApplied).toBe(true);
       expect(res.threadHook).toBeNull();
 
       // Verify robotic literal-translated reply is penalized
@@ -422,16 +416,8 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
         .mockResolvedValueOnce({
           ok: true,
           value: {
-            classification: 'positive',
-            confidence: 0.96,
-            suggestedReply: 'Thanks a lot! Meeku nachinanduku chala happy ga undi 😊',
-            suggestedDM: null,
-            threadHook: null,
-            leadScore: 0,
-            shouldAutoReply: true,
-            shouldSendDM: false,
-            shouldFlagForReview: false,
-            reasoning: 'Natural creator gratitude reply',
+            refinedReply: 'Thanks a lot! Meeku nachinanduku chala happy ga undi 😊',
+            preservedMeaning: true,
           },
         });
 
