@@ -998,7 +998,7 @@ async function processCommentEvent(
     // ── Send link DM ONLY when not blocked by follow-gate ───────────────
     if (isLinkRequestWithUrl && !shouldAskToFollow) {
       const dmText = result.suggestedDM
-        ? (automationConfig.linkUrl && activeLinkUrl !== automationConfig.linkUrl
+        ? (automationConfig.linkUrl && activeLinkUrl && activeLinkUrl !== automationConfig.linkUrl
           ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
           : result.suggestedDM)
         : `Hey @${commentEvent.username}! Here's the link you asked for: ${activeLinkUrl}`;

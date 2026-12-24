@@ -381,7 +381,8 @@ describe('Instagram Webhook Story Reactions & Context-Aware Replies', () => {
       'ig_biz_999',
       'viewer_42',
       'mid_story_pos_1',
-      '🙌'
+      '🙌',
+      { allowDmFallback: true }
     );
     expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
     expect(supabaseUpserts.some((u) => u.table === 'instagram_flagged_dms')).toBe(false);
@@ -481,7 +482,8 @@ describe('Instagram Webhook Story Reactions & Context-Aware Replies', () => {
       'ig_biz_999',
       'viewer_42',
       'react_ig_story_777_viewer_42',
-      '❤️'
+      '❤️',
+      { allowDmFallback: true }
     );
   });
 
@@ -531,7 +533,8 @@ describe('Instagram Webhook Story Reactions & Context-Aware Replies', () => {
       'ig_biz_999',
       'viewer_42',
       'mid_story_loc_1',
-      '❤️'
+      '❤️',
+      { allowDmFallback: true }
     );
     expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
   });
