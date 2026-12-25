@@ -614,6 +614,7 @@ describe('Pricing, Subscription Tier Entitlements & Audit Verification Suite', (
 
       expect(getPlatformCapability('instagram')?.channelBucket).toBe('core');
       expect(getPlatformCapability('instagram')?.publishMode).toBe('native');
+      expect(getPlatformCapability('discord')?.channelBucket).toBe('core');
       expect(getPlatformCapability('x')?.channelBucket).toBe('addon');
       expect(getPlatformCapability('bluesky')?.channelBucket).toBe('labs');
     });

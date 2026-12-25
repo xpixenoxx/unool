@@ -16,10 +16,10 @@ describe('Broadcast Network Overview - Platform Sorting and Display', () => {
       'facebook',
       'youtube',
       'pinterest',
+      'discord',
       'x',
       'bluesky',
       'telegram',
-      'discord',
       'reddit',
       'mastodon',
       'hashnode',
@@ -41,8 +41,8 @@ describe('Broadcast Network Overview - Platform Sorting and Display', () => {
       'facebook',
       'youtube',
       'pinterest',
+      'discord',
       'x',
-      'bluesky',
     ]);
   });
 
@@ -54,8 +54,8 @@ describe('Broadcast Network Overview - Platform Sorting and Display', () => {
       facebook: { status: 'connected' },
       youtube: { status: 'connected' },
       pinterest: { status: 'connected' },
-      x: { status: 'connected' },
-      bluesky: { status: 'not_connected' },
+      discord: { status: 'connected' },
+      x: { status: 'not_connected' },
       reddit: { status: 'not_connected' },
     };
 
@@ -70,16 +70,16 @@ describe('Broadcast Network Overview - Platform Sorting and Display', () => {
       'facebook',
       'youtube',
       'pinterest',
-      'x',
+      'discord',
     ]);
-    expect(result[7].id).toBe('bluesky');
+    expect(result[7].id).toBe('x');
     expect(result[7].connected).toBe(false);
   });
 
-  it('promotes any connected platform from the 15 active platforms into the top 8 (e.g. YouTube & Discord)', () => {
+  it('promotes any connected platform from the 15 active platforms into the top 8 (e.g. YouTube & Reddit)', () => {
     const connections = {
       youtube: { status: 'connected' },
-      discord: { status: 'connected' },
+      reddit: { status: 'connected' },
     };
 
     const result = getSortedBroadcastPlatforms(connections);
@@ -87,7 +87,7 @@ describe('Broadcast Network Overview - Platform Sorting and Display', () => {
     expect(result).toHaveLength(8);
     expect(result[0].id).toBe('youtube');
     expect(result[0].connected).toBe(true);
-    expect(result[1].id).toBe('discord');
+    expect(result[1].id).toBe('reddit');
     expect(result[1].connected).toBe(true);
 
     expect(result.slice(2)).toHaveLength(6);
@@ -98,7 +98,7 @@ describe('Broadcast Network Overview - Platform Sorting and Display', () => {
       'threads',
       'facebook',
       'pinterest',
-      'x',
+      'discord',
     ]);
   });
 
@@ -111,10 +111,10 @@ describe('Broadcast Network Overview - Platform Sorting and Display', () => {
       'facebook',
       'youtube',
       'pinterest',
+      'discord',
       'x',
       'bluesky',
       'telegram',
-      'discord',
       'reddit',
       'mastodon',
     ];

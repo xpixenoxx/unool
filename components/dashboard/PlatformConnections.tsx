@@ -29,11 +29,11 @@ export const SUPPORTED_PLATFORMS = [
   'threads',
   'facebook',
   'youtube',
+  'pinterest',
+  'discord',
   'x',
   'bluesky',
-  'pinterest',
   'telegram',
-  'discord',
   'reddit',
   'mastodon',
   'hashnode',
@@ -206,7 +206,7 @@ export const PLATFORM_CONFIG: Record<
     description: 'Server channels & messages',
     audience: 'Communities & creators',
     available: true,
-    tier: 'labs',
+    tier: 'core',
   },
   reddit: {
     icon: PlatformSVGs.reddit,
@@ -1518,7 +1518,7 @@ export function PlatformConnections({
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Sparkles className="h-3.5 w-3.5 text-primary/70" />
                 <span>
-                  Creator Labs includes {hiddenLabsCount} additional beta publishing channels (Bluesky, Telegram, Discord, Reddit, Mastodon, Hashnode, Dev.to).
+                  Creator Labs includes {hiddenLabsCount} additional beta publishing channels (Bluesky, Telegram, Reddit, Mastodon, Hashnode, Dev.to).
                 </span>
               </div>
               <Button

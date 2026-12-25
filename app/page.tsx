@@ -991,7 +991,7 @@ export default function HomePage() {
           </h2>
           <p className="sub rv" style={{ margin: '24px auto 0' }}>
             Unool adapts your content to each platform’s native format, tone, and limits across Core 4,
-            YouTube, Pinterest, X (Metered), and 7 Creator Labs channels.
+            YouTube, Pinterest, Discord, X (Metered), and 6 Creator Labs channels.
           </p>
 
           {/* Interactive Flow Step Switcher */}

@@ -27,6 +27,7 @@ const PLATFORM_BADGE_COLORS: Record<string, string> = {
   instagram: '#E4405F',
   youtube: '#FF0000',
   pinterest: '#E60023',
+  discord: '#5865F2',
 };
 
 function ConnectPageContent() {

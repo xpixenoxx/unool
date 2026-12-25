@@ -9,9 +9,11 @@ import {
   Facebook, 
   Linkedin, 
   MessageCircle, // for Threads
+  MessageSquare, // for Discord
   Loader2,
   Pin // for Pinterest
 } from 'lucide-react';
+
 import { getAccessToken } from '@/lib/supabase/browser';
 
 const accounts = [
@@ -21,6 +23,7 @@ const accounts = [
   { id: 'facebook', name: 'Facebook', icon: Facebook },
   { id: 'youtube', name: 'YouTube', icon: Youtube },
   { id: 'pinterest', name: 'Pinterest', icon: Pin },
+  { id: 'discord', name: 'Discord', icon: MessageSquare },
   { id: 'x', name: 'X (Metered Add-On)', icon: Twitter },
 ];
 

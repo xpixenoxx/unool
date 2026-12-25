@@ -612,7 +612,7 @@ const CANONICAL_FEATURE_BULLETS: Record<PlanId, string[]> = {
     'Basic DM Concierge & 90-day analytics',
   ],
   pro: [
-    'All Core channels (incl. Pinterest & YouTube) + 7 Creator Labs beta channels',
+    'All Core channels (incl. Pinterest, YouTube & Discord) + 6 Creator Labs beta channels',
     '300 scheduled posts/month + 7-Day FlightPlan AI',
     'Unlimited keyword DMs + Humanized Anti-"Check DM" openers',
     '2,500 Human-Grade AI replies + 150 voice-note turns/mo',
