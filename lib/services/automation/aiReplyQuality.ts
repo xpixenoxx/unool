@@ -52,7 +52,12 @@ export interface ReplyQualityEvaluation {
 const GENERIC_AI_PHRASES: Array<{ pattern: RegExp; label: string; penalty: number }> = [
   { pattern: /\bthank(?:s| you)\s+for\s+reaching\s+out\b/i, label: 'generic corporate greeting', penalty: 28 },
   { pattern: /\bthank\s+you\s+for\s+sharing\s+your\s+thoughts\b/i, label: 'robotic "thank you for sharing your thoughts"', penalty: 26 },
-  { pattern: /\bwe\s+truly\s+appreciate\s+your\s+valuable\s+feedback\b/i, label: 'corporate "valuable feedback" template', penalty: 28 },
+  { pattern: /\bwe\s+truly\s+appreciate\s+your\s+(?:valuable\s+)?feedback\b/i, label: 'corporate "truly appreciate your feedback" template', penalty: 28 },
+  { pattern: /\bwe(?:'re|\s+are)\s+delighted\s+to\s+hear\s+that\b/i, label: 'corporate "delighted to hear that" template', penalty: 24 },
+  { pattern: /\bwe\s+understand\s+your\s+concern\b/i, label: 'canned "we understand your concern" template', penalty: 22 },
+  { pattern: /\bwe\s+value\s+your\s+support\b/i, label: 'corporate "we value your support" template', penalty: 22 },
+  { pattern: /\bfor\s+further\s+assistance\b/i, label: 'support-bot "for further assistance" closer', penalty: 24 },
+  { pattern: /\bthank\s+you\s+for\s+your\s+interest\s+in\s+our\s+product\b/i, label: 'corporate "interest in our product" template', penalty: 26 },
   { pattern: /\bthank\s+you\s+for\s+your\s+kind\s+words\b/i, label: 'template "kind words" reply', penalty: 20 },
   { pattern: /\bthank\s+you\s+for\s+your\s+wonderful\s+comment\b/i, label: 'template "wonderful comment" reply', penalty: 22 },
   { pattern: /\bwe\s+appreciate\s+your\s+(?:support|engagement)\b/i, label: 'corporate "appreciate your support" template', penalty: 20 },
@@ -243,6 +248,59 @@ function findUnverifiedFactClaims(replyText: string, allowedFactsText: string): 
 
 // ─── Token Overlap & Markdown Cleanup ────────────────────────────────────────
 
+const INTERNAL_ANALYSIS_JSON_KEYS = [
+  'intent',
+  'secondary_intent',
+  'response_strategy',
+  'sentiment',
+  'sarcasm_confidence',
+  'requires_human_review',
+  'suggestedReply',
+  'classification',
+  'confidence',
+  'customer_expectation',
+  'sarcasm_meaning',
+];
+
+const RAW_ANALYSIS_KEY_LEAK_REGEX =
+  /"(?:intent|secondary_intent|response_strategy|sarcasm_confidence|requires_human_review|suggestedReply|customer_expectation|sarcasm_meaning)"\s*:/i;
+
+/**
+ * Deterministic safe-output guard (Engineering Spec Section 6):
+ * Prevents raw structured analysis JSON or internal key leaks from ever
+ * being published as a social media comment or DM.
+ */
+export function isRawJsonOrAnalysisLeak(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return false;
+
+  if (RAW_ANALYSIS_KEY_LEAK_REGEX.test(trimmed)) {
+    return true;
+  }
+
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const keys = Object.keys(parsed);
+        if (keys.some((k) => INTERNAL_ANALYSIS_JSON_KEYS.includes(k))) {
+          return true;
+        }
+      }
+    } catch {
+      if (
+        INTERNAL_ANALYSIS_JSON_KEYS.some((key) =>
+          new RegExp(`["']?${key}["']?\\s*:`, 'i').test(trimmed)
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 function stripRoboticMarkdown(text: string): string {
   const cleaned = text
     .replace(/\*\*([^*]+)\*\*/g, '$1')
@@ -397,6 +455,13 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   let score = 100;
   const issues: string[] = [];
 
+  // 0. Raw JSON / internal analysis leak check (never publish analysis JSON)
+  const hasRawJsonLeak = isRawJsonOrAnalysisLeak(cleanedReply);
+  if (hasRawJsonLeak) {
+    score -= 70;
+    issues.push('raw analysis JSON leaked into reply');
+  }
+
   // 1. Cliché / AI slop check
   for (const rule of GENERIC_AI_PHRASES) {
     if (rule.pattern.test(cleanedReply)) {
@@ -486,13 +551,28 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
 
   // Determine hard stop conditions
   const hasIdentityLeak = /\bas\s+an\s+ai\b|\blanguage\s+model\b|\bi\s+am\s+a\s+bot\b/i.test(cleanedReply);
+  const publicEmailMatch = channel === 'comment'
+    ? cleanedReply.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/)
+    : null;
+  const publicPhoneMatch = channel === 'comment'
+    ? cleanedReply.match(/(?:\+?\d[\s\-().]?){10,15}/)
+    : null;
+  const allowedLowerForPii = (allowedFactsText || '').toLowerCase();
+  const hasPublicPiiLeak = Boolean(
+    (publicEmailMatch && !allowedLowerForPii.includes(publicEmailMatch[0].toLowerCase())) ||
+    (publicPhoneMatch && !allowedLowerForPii.includes(publicPhoneMatch[0].replace(/\D/g, '')))
+  );
   const failedConfidenceThreshold = minConfidencePct > 0 && confidencePct < minConfidencePct;
   const failedQualityThreshold = enforceStopOnLowQuality && clampedScore < minQualityScore;
   const failedHallucinationGuard = enforceStopOnLowQuality && hallucinatedFacts.length > 0;
 
   let stopReason: string | null = null;
-  if (hasIdentityLeak) {
+  if (hasRawJsonLeak) {
+    stopReason = 'Raw JSON or internal analysis leaked into reply — stopped before sending.';
+  } else if (hasIdentityLeak) {
     stopReason = 'AI identity leak detected — stopped before sending.';
+  } else if (hasPublicPiiLeak) {
+    stopReason = 'Potential private customer information detected in public reply — stopped before sending.';
   } else if (failedHallucinationGuard) {
     stopReason = hallucinatedFacts[0];
   } else if (failedConfidenceThreshold) {

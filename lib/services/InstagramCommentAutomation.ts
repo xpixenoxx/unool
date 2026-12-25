@@ -24,12 +24,16 @@ import {
   COMMENT_RESPONSE_STRATEGIES,
   COMMENT_SENTIMENTS,
   StructuredCommentDecisionSchema,
+  buildCommentAutomationTelemetry,
+  classifyCommentRootCause,
+  isSensitiveOrDisputeMessage,
   mapLanguageNameToCode,
   resolveCommentDecision,
   runDeSlopHumanizationLayer,
   type CommentDecisionAction,
   type CommentIntent,
   type CommentResponseStrategy,
+  type CommentRootCauseCategory,
   type CommentSentiment,
   type StructuredCommentDecision,
 } from '@/lib/services/automation/commentIntentEngine';
@@ -92,6 +96,14 @@ export interface ClassifiedComment {
   detectedScript?: string;
   isCodeMixed?: boolean;
   intent?: CommentIntent;
+  secondaryIntent?: CommentIntent | null;
+  interpretation?: string | null;
+  emotion?: string | null;
+  humorDetected?: boolean;
+  humorType?: string | null;
+  sarcasmMeaning?: string | null;
+  customerExpectation?: string | null;
+  recommendedTone?: string | null;
   sentiment?: CommentSentiment;
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
@@ -102,6 +114,9 @@ export interface ClassifiedComment {
   translatedInterpretation?: string | null;
   deSlopApplied?: boolean;
   deSlopReasons?: string[];
+  regenerationCount?: number;
+  apiLatencyMs?: number;
+  rootCauseCategory?: CommentRootCauseCategory;
   structuredOutput?: StructuredCommentDecision;
 }
 
@@ -121,6 +136,8 @@ export interface ClassifiedDM {
   detectedScript?: string;
   isCodeMixed?: boolean;
   intent?: CommentIntent;
+  secondaryIntent?: CommentIntent | null;
+  interpretation?: string | null;
   sentiment?: CommentSentiment;
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
@@ -316,6 +333,14 @@ const classificationSchema = z.object({
   language: z.string().optional(),
   script: z.string().optional(),
   intent: z.enum(COMMENT_INTENTS).optional(),
+  secondary_intent: z.enum(COMMENT_INTENTS).nullable().optional(),
+  interpretation: z.string().nullable().optional(),
+  emotion: z.string().nullable().optional(),
+  humor_detected: z.boolean().optional(),
+  humor_type: z.string().nullable().optional(),
+  sarcasm_meaning: z.string().nullable().optional(),
+  customer_expectation: z.string().nullable().optional(),
+  tone: z.string().nullable().optional(),
   sentiment: z.enum(COMMENT_SENTIMENTS).optional(),
   is_sarcastic: z.boolean().optional(),
   sarcasm_confidence: z.number().min(0).max(1).optional(),
@@ -344,6 +369,20 @@ const dmClassificationSchema = z.object({
   shouldAutoReply: z.boolean(),
   shouldEscalate: z.boolean(),
   reasoning: z.string(),
+  language: z.string().optional(),
+  script: z.string().optional(),
+  intent: z.enum(COMMENT_INTENTS).optional(),
+  secondary_intent: z.enum(COMMENT_INTENTS).nullable().optional(),
+  interpretation: z.string().nullable().optional(),
+  emotion: z.string().nullable().optional(),
+  humor_detected: z.boolean().optional(),
+  humor_type: z.string().nullable().optional(),
+  sarcasm_meaning: z.string().nullable().optional(),
+  customer_expectation: z.string().nullable().optional(),
+  tone: z.string().nullable().optional(),
+  sentiment: z.enum(COMMENT_SENTIMENTS).optional(),
+  is_sarcastic: z.boolean().optional(),
+  sarcasm_confidence: z.number().min(0).max(1).optional(),
 });
 
 // ─── Outbound Link Allowlist Sanitizer (P1-4 Prompt-Injection Defense) ──────
@@ -467,6 +506,8 @@ export class InstagramCommentAutomation {
     recentReplies: string[] = [],
     threadContext: ConversationMessage[] = []
   ): Promise<ClassifiedComment> {
+    const startMs = Date.now();
+    let regenerationCount = 0;
     const isThreads = config.platform === 'threads';
     const linkInstruction = isThreads
       ? config.linkUrl
@@ -510,27 +551,41 @@ export class InstagramCommentAutomation {
       newestRecentReplies.map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)';
     const systemPrompt = buildNaturalCommentSystemPrompt(config.platform);
 
+    const brandPersonalityBlock = config.brandPersona?.trim()
+      ? `Brand voice (never override commenter intent — stay respectful on complaints): "${config.brandPersona.trim()}"`
+      : 'Default brand voice: conversational, approachable, intelligent, natural, slightly witty when appropriate, helpful without sounding like customer support (never override commenter intent — stay respectful/escalate on complaints).';
+
     const intentAnalysisBlock = `═══════════════════════════════════════════════════════════
-INTENT, SENTIMENT & SARCASM ANALYSIS (UNDERSTAND FIRST, REPLY SECOND)
+INTENT, SENTIMENT & SARCASM ANALYSIS (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD)
 ═══════════════════════════════════════════════════════════
-Do NOT rely on surface keywords or literal word-for-word translation. Understand the complete meaning, implied intent, emojis, slang, cultural expressions, and thread context first.
+NEVER generate a reply immediately. First interpret:
+- What is the commenter actually saying? What do they expect?
+- Is the meaning literal or implied (sarcasm, irony, teasing, rhetorical)?
+- Write a concise English meaning in "interpretation" BEFORE crafting "suggestedReply".
+Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another product that doesn't work." is NEGATIVE complaint via sarcasm, NOT positive!).
 1. "intent" (ONE primary intent):
-   APPRECIATION | GREETING | QUESTION | INFORMATION_SEEKING | COMPLIMENT | GENERAL_CONVERSATION | HUMOR | SARCASM | CONSTRUCTIVE_FEEDBACK | NEGATIVE_FEEDBACK | COMPLAINT | ABUSE_OR_HARASSMENT | SPAM | AMBIGUOUS
-2. "sentiment" (separate from intent):
+   APPRECIATION | COMPLIMENT | QUESTION | PRODUCT_INQUIRY | PRICE_INQUIRY | PURCHASE_INTENT | INFORMATION_SEEKING | GREETING | GENERAL_OBSERVATION | GENERAL_CONVERSATION | HUMOR | SARCASM | CONSTRUCTIVE_FEEDBACK | NEGATIVE_FEEDBACK | COMPLAINT | FRUSTRATION | PROVOCATION | SPAM | ABUSE_OR_HARASSMENT | SENSITIVE_ISSUE | AMBIGUOUS
+2. "secondary_intent": optional secondary intent from the same list (e.g. compliment + price ask → primary=COMPLIMENT, secondary=PRICE_INQUIRY), else null.
+3. "emotion": concise primary emotion (e.g. "excited", "grateful", "curious", "amused", "skeptical", "frustrated", "neutral").
+4. "humor_detected" (boolean) & "humor_type" (string or null, e.g. "playful_exaggeration", "wordplay", "teasing", null).
+5. "sarcasm_meaning": if sarcastic, write the real intended meaning in plain English; else null.
+6. "customer_expectation": what the commenter expects back (e.g. "warm acknowledgment", "price info", "availability check", "human help", "no reply needed").
+7. "tone": recommended reply tone (e.g. "warm", "playful", "helpful", "empathetic", "concise", "neutral").
+8. "sentiment" (separate from intent):
    POSITIVE | NEUTRAL | NEGATIVE | MIXED
-3. "is_sarcastic" (boolean) & "sarcasm_confidence" (0.0–1.0) — independent of sentiment:
+9. "is_sarcastic" (boolean) & "sarcasm_confidence" (0.0–1.0) — independent of sentiment:
    - Evaluate contradiction between literal words and context, exaggerated praise, irony, mocking tone, emoji combinations, regional sarcasm, and prior thread turns.
+   - Distinguish playful humor ("Bro invented perfection 😂") from pricing sarcasm ("Yeah right, this is totally affordable.") and from sarcastic complaints ("Wow, only took you three months to deliver 😂").
    - Do NOT assume every 😂 emoji means sarcasm.
-   - Do NOT mistake genuine complaints ("worst experience", "never buying again", "scam", "refund") for sarcasm.
-4. "response_strategy":
+10. "response_strategy":
    - APPRECIATION / COMPLIMENT → THANK_AND_ACKNOWLEDGE (warm, natural, varied — no repetitive templates)
    - GREETING → WARM_GREETING (short, friendly)
-   - QUESTION → DIRECT_ANSWER (answer directly from verified context; never invent)
-   - INFORMATION_SEEKING → PROVIDE_INFO (or LINK_OR_BUYER_ASSIST for link/buying asks; concise & verified)
+   - QUESTION / PRODUCT_INQUIRY / PRICE_INQUIRY / INFORMATION_SEEKING → DIRECT_ANSWER / PROVIDE_INFO (or LINK_OR_BUYER_ASSIST for link/buying asks; resolve "this"/"it" from post caption; NEVER invent durability/material/warranty/price claims)
+   - PURCHASE_INTENT → LINK_OR_BUYER_ASSIST
    - SARCASM (non-negative, high confidence) → PLAYFUL_WITTY_SARCASM (mild, intelligent, playful banter — never insulting, aggressive, or defensive; if sarcasm confidence is low, use NATURAL_ACKNOWLEDGE)
    - HUMOR → NATURAL_ACKNOWLEDGE (or PLAYFUL_WITTY_SARCASM only if clearly sarcastic & non-negative)
-   - GENERAL_CONVERSATION / neutral → NATURAL_ACKNOWLEDGE (acknowledge naturally; don't force thanks or hype)
-   - NEGATIVE_FEEDBACK / COMPLAINT / ABUSE_OR_HARASSMENT / AMBIGUOUS → HUMAN_REVIEW (NO public auto-reply, NO sarcasm, set requires_human_review=true and explain review_reason clearly)
+   - GENERAL_OBSERVATION / GENERAL_CONVERSATION → NATURAL_ACKNOWLEDGE (acknowledge contextually; don't force thanks or hype)
+   - NEGATIVE_FEEDBACK / COMPLAINT / FRUSTRATION / PROVOCATION / ABUSE_OR_HARASSMENT / SENSITIVE_ISSUE / AMBIGUOUS → HUMAN_REVIEW (NO public auto-reply, NO sarcasm, set requires_human_review=true and explain review_reason clearly)
    - SPAM → SKIP (flag for review)`;
 
     const prompt = isThreads
@@ -541,7 +596,7 @@ CONTEXT
 ═══════════════════════════════════════════════════════════
 ${threadsContextLine}
 ${threadsInboundLabel} by @${comment.username}: "${comment.text}"
-${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
+${brandPersonalityBlock}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
 ${linkInstruction}${businessInfoBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
 Conversational vibe for THIS reply (for freshness): ${replyAngle}
@@ -591,12 +646,20 @@ LEAD SCORING:
 ═══════════════════════════════════════════════════════════
 OUTPUT FORMAT
 ═══════════════════════════════════════════════════════════
-Return ONLY valid JSON (no markdown, no explanation):
+Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis JSON inside "suggestedReply" — "suggestedReply" must contain ONLY the natural final reply text:
 {
   "language": "English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi|...",
   "script": "Latin|Romanized|Native|Mixed",
   "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
-  "intent": "APPRECIATION|GREETING|QUESTION|INFORMATION_SEEKING|COMPLIMENT|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|ABUSE_OR_HARASSMENT|SPAM|AMBIGUOUS",
+  "intent": "APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS",
+  "secondary_intent": null,
+  "interpretation": "concise meaning of what the commenter actually intends",
+  "emotion": "curious|excited|grateful|amused|skeptical|frustrated|neutral",
+  "humor_detected": false,
+  "humor_type": null,
+  "sarcasm_meaning": null,
+  "customer_expectation": "concise expectation of the commenter",
+  "tone": "warm|playful|helpful|empathetic|concise|neutral",
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
@@ -622,7 +685,7 @@ CONTEXT
 ═══════════════════════════════════════════════════════════
 Post caption: "${postCaption}"
 Comment by @${comment.username}: "${comment.text}"
-${config.brandPersona ? `Brand voice: "${config.brandPersona}"` : ''}
+${brandPersonalityBlock}
 ${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
 ${linkInstruction}${businessInfoBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
 Conversational vibe for THIS reply (for freshness): ${replyAngle}
@@ -671,12 +734,20 @@ LEAD SCORING:
 ═══════════════════════════════════════════════════════════
 OUTPUT FORMAT
 ═══════════════════════════════════════════════════════════
-Return ONLY valid JSON (no markdown, no explanation):
+Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis JSON inside "suggestedReply" — "suggestedReply" must contain ONLY the natural final reply text:
 {
   "language": "English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi|...",
   "script": "Latin|Romanized|Native|Mixed",
   "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
-  "intent": "APPRECIATION|GREETING|QUESTION|INFORMATION_SEEKING|COMPLIMENT|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|ABUSE_OR_HARASSMENT|SPAM|AMBIGUOUS",
+  "intent": "APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS",
+  "secondary_intent": null,
+  "interpretation": "concise meaning of what the commenter actually intends",
+  "emotion": "curious|excited|grateful|amused|skeptical|frustrated|neutral",
+  "humor_detected": false,
+  "humor_type": null,
+  "sarcasm_meaning": null,
+  "customer_expectation": "concise expectation of the commenter",
+  "tone": "warm|playful|helpful|empathetic|concise|neutral",
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
@@ -704,6 +775,8 @@ Return ONLY valid JSON (no markdown, no explanation):
     });
 
     if (!result.ok) {
+      const apiLatencyMs = Date.now() - startMs;
+      const failureReason = `Classification failed: ${result.error.message}`;
       logger.error('Comment classification failed', { error: result.error instanceof Error ? result.error : new Error(result.error?.message || String(result.error)), commentId: comment.commentId });
       const fallbackDecision = resolveCommentDecision({
         commentText: comment.text,
@@ -714,13 +787,35 @@ Return ONLY valid JSON (no markdown, no explanation):
         suggestedReply: '',
         shouldAutoReplyModel: false,
         shouldFlagForReviewModel: true,
-        reviewReason: `Classification failed: ${result.error.message}`,
-        reasoning: `Classification failed: ${result.error.message}`,
+        reviewReason: failureReason,
+        reasoning: failureReason,
         languageCode: langCtx.primary_language,
         detectedScript: langCtx.detected_script,
         config,
         isFinalEvaluation: true,
       });
+      logger.info(
+        'Comment automation pipeline completed',
+        buildCommentAutomationTelemetry({
+          commentId: comment.commentId,
+          platform: config.platform || 'instagram',
+          detectedLanguage: langCtx.primary_language,
+          detectedScript: langCtx.detected_script,
+          isCodeMixed: langCtx.is_code_mixed,
+          detectedIntent: fallbackDecision.intent,
+          secondaryIntent: null,
+          emotion: null,
+          sarcasmConfidence: 0,
+          responseStrategy: fallbackDecision.responseStrategy,
+          action: fallbackDecision.action,
+          validationPassed: false,
+          validationIssues: [failureReason],
+          regenerationCount: 0,
+          apiLatencyMs,
+          failureReason,
+          rootCauseCategory: 'api_error',
+        })
+      );
       return {
         classification: 'unrelated',
         confidence: 0,
@@ -731,7 +826,7 @@ Return ONLY valid JSON (no markdown, no explanation):
         shouldAutoReply: false,
         shouldSendDM: false,
         shouldFlagForReview: true,
-        reasoning: `Classification failed: ${result.error.message}`,
+        reasoning: failureReason,
         detectedLanguage: langCtx.primary_language,
         detectedScript: langCtx.detected_script,
         isCodeMixed: langCtx.is_code_mixed,
@@ -743,6 +838,9 @@ Return ONLY valid JSON (no markdown, no explanation):
         action: fallbackDecision.action,
         requiresHumanReview: true,
         reviewReason: fallbackDecision.reviewReason,
+        regenerationCount: 0,
+        apiLatencyMs,
+        rootCauseCategory: 'api_error',
         structuredOutput: fallbackDecision.structuredOutput,
       };
     }
@@ -772,6 +870,14 @@ Return ONLY valid JSON (no markdown, no explanation):
       commentText: comment.text,
       legacyClassification: raw.classification,
       intent: raw.intent,
+      secondaryIntent: raw.secondary_intent ?? null,
+      interpretation: raw.interpretation ?? raw.translated_interpretation ?? null,
+      emotion: raw.emotion ?? null,
+      humorDetected: raw.humor_detected ?? false,
+      humorType: raw.humor_type ?? null,
+      sarcasmMeaning: raw.sarcasm_meaning ?? null,
+      customerExpectation: raw.customer_expectation ?? null,
+      recommendedTone: raw.tone ?? null,
       sentiment: raw.sentiment,
       isSarcastic: raw.is_sarcastic,
       sarcasmConfidence: raw.sarcasm_confidence,
@@ -789,6 +895,7 @@ Return ONLY valid JSON (no markdown, no explanation):
 
     // ── Moderate Confidence (0.65–0.84): 1 Contextual Re-Evaluation Pass ───
     if (decision.needsContextualEvaluation) {
+      regenerationCount += 1;
       const reEvalPrompt = `${prompt}
 
 ═══════════════════════════════════════════════════════════
@@ -827,6 +934,14 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         commentText: comment.text,
         legacyClassification: raw.classification,
         intent: raw.intent,
+        secondaryIntent: raw.secondary_intent ?? null,
+        interpretation: raw.interpretation ?? raw.translated_interpretation ?? null,
+        emotion: raw.emotion ?? null,
+        humorDetected: raw.humor_detected ?? false,
+        humorType: raw.humor_type ?? null,
+        sarcasmMeaning: raw.sarcasm_meaning ?? null,
+        customerExpectation: raw.customer_expectation ?? null,
+        recommendedTone: raw.tone ?? null,
         sentiment: raw.sentiment,
         isSarcastic: raw.is_sarcastic,
         sarcasmConfidence: raw.sarcasm_confidence,
@@ -895,6 +1010,9 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       sanitizedReply = deSlopRes.replyText;
       deSlopApplied = deSlopRes.deSlopApplied;
       deSlopReasons = deSlopRes.deSlopReasons;
+      if (deSlopRes.llmCalled) {
+        regenerationCount += 1;
+      }
     }
 
     // Apply auto-reply & review flags deterministically
@@ -913,6 +1031,14 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       detectedScript: effectiveScript,
       isCodeMixed: effectiveIsCodeMixed,
       intent: decision.intent,
+      secondaryIntent: decision.secondaryIntent,
+      interpretation: decision.interpretation,
+      emotion: decision.emotion,
+      humorDetected: decision.humorDetected,
+      humorType: decision.humorType,
+      sarcasmMeaning: decision.sarcasmMeaning,
+      customerExpectation: decision.customerExpectation,
+      recommendedTone: decision.recommendedTone,
       sentiment: decision.sentiment,
       isSarcastic: decision.isSarcastic,
       sarcasmConfidence: decision.sarcasmConfidence,
@@ -923,6 +1049,7 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       translatedInterpretation: raw.translated_interpretation ?? null,
       deSlopApplied,
       deSlopReasons,
+      regenerationCount,
     };
 
     classified.shouldFlagForReview = resolveCommentReviewFlag(classified, config);
@@ -977,6 +1104,41 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
     classified.structuredOutput = parsedStructured.success
       ? parsedStructured.data
       : decision.structuredOutput;
+
+    const apiLatencyMs = Date.now() - startMs;
+    const rootCauseCategory = classifyCommentRootCause({
+      stoppedByQualityGate: classified.stoppedByQualityGate,
+      validationIssues: classified.qualityIssues,
+      deSlopReasons: classified.deSlopReasons,
+      intent: classified.intent,
+      postCaptionAvailable: Boolean(postCaption && postCaption.trim()),
+      failureReason: classified.stopReason ?? classified.reviewReason ?? null,
+    });
+    classified.apiLatencyMs = apiLatencyMs;
+    classified.rootCauseCategory = rootCauseCategory;
+
+    logger.info(
+      'Comment automation pipeline completed',
+      buildCommentAutomationTelemetry({
+        commentId: comment.commentId,
+        platform: config.platform || 'instagram',
+        detectedLanguage: effectiveLanguageCode,
+        detectedScript: effectiveScript,
+        isCodeMixed: effectiveIsCodeMixed,
+        detectedIntent: classified.intent || decision.intent,
+        secondaryIntent: classified.secondaryIntent ?? null,
+        emotion: classified.emotion ?? null,
+        sarcasmConfidence: classified.sarcasmConfidence ?? 0,
+        responseStrategy: classified.responseStrategy || decision.responseStrategy,
+        action: classified.action || decision.action,
+        validationPassed: !classified.stoppedByQualityGate,
+        validationIssues: classified.qualityIssues || [],
+        regenerationCount,
+        apiLatencyMs,
+        failureReason: classified.stopReason ?? null,
+        rootCauseCategory,
+      })
+    );
 
     return classified;
   }
@@ -1101,12 +1263,13 @@ ${productKnowledge}
 ═══════════════════════════════════════════════════════════
 HOW TO WRITE (CRITICAL — READ CAREFULLY)
 ═══════════════════════════════════════════════════════════
-1. SOUND LIKE A REAL PERSON:
-   - Casual, warm, direct — like a founder or creator who genuinely cares.
-   - Short and mobile-native: 1 to 3 sentences max.
-   - 1 or 2 natural emojis max. No emoji walls.
-   - ZERO corporate boilerplate: never say "Thank you for reaching out", "I hope this helps", "I'm here to assist you".
+1. SOUND LIKE A REAL PERSON (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD):
+   - First interpret what the sender actually meant (literal vs implied meaning, sarcasm, frustration, primary & secondary intent) before replying.
+   - Casual, warm, intelligent, slightly witty when appropriate — like a founder or creator typing from their phone. Never let brand personality override intent (stay empathetic/escalate on real complaints, refund/payment/delivery disputes, threats, or medical/legal/financial issues).
+   - Short and mobile-native: 1 to 3 sentences max. 1 or 2 natural emojis max. No emoji walls.
+   - ZERO corporate boilerplate: never say "Thank you for reaching out", "Thank you for sharing your thoughts!", "We truly appreciate your feedback.", "We're delighted to hear that!", "That's a great question!", "We understand your concern.", "We value your support.", "I hope this helps", "Feel free to reach out for further assistance", or "I'm here to assist you".
    - Strip all AI slop: "delve", "leverage", "seamlessly", "game-changer", "robust", "transformative", "elevate", "tapestry".
+   - Never fabricate product durability, material, warranty, care claims, prices, or offers not present in Product & Brand Knowledge.
 
 2. GREETINGS — RESPOND LIKE A HUMAN:
    - If someone says "Hi", "Hey", "Hello", "What's up" or similar: reply with a warm, natural, brief greeting.
@@ -1177,7 +1340,15 @@ LEAD SCORING:
 
 Return ONLY valid JSON:
 {
+  "language": "English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi|...",
+  "script": "Latin|Romanized|Native|Mixed",
   "classification": "greeting|question|link_request|purchase_intent|support|negative|unrelated|spam|harmful",
+  "intent": "APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS",
+  "secondary_intent": null,
+  "interpretation": "concise meaning of what the sender actually intends before replying",
+  "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
+  "is_sarcastic": false,
+  "sarcasm_confidence": 0.0,
   "confidence": 0.0-1.0,
   "suggestedReply": "the DM reply text (or SKIP)",
   "leadScore": 0-3,
@@ -1211,12 +1382,50 @@ Return ONLY valid JSON:
       };
     }
 
+    const rawDm = result.value;
+    const dmLlmLangCode = mapLanguageNameToCode(rawDm.language);
+    let effectiveDmLang = dmLangCtx.primary_language;
+    let effectiveDmScript = dmLangCtx.detected_script;
+    let effectiveDmCodeMixed = dmLangCtx.is_code_mixed;
+    if (
+      multilingualPrefs.responseLanguage === 'auto' &&
+      effectiveDmLang === 'en' &&
+      dmLlmLangCode &&
+      dmLlmLangCode !== 'en' &&
+      dmLlmLangCode !== 'unknown'
+    ) {
+      effectiveDmLang = dmLlmLangCode;
+      if (effectiveDmScript === 'latin' || effectiveDmScript === 'unknown') {
+        effectiveDmScript = 'romanized';
+        effectiveDmCodeMixed = true;
+      }
+    }
+
+    const isSensitiveDm =
+      isSensitiveOrDisputeMessage(dm.text) ||
+      rawDm.intent === 'SENSITIVE_ISSUE' ||
+      rawDm.intent === 'ABUSE_OR_HARASSMENT' ||
+      rawDm.classification === 'harmful';
+
     const classifiedDm: ClassifiedDM = {
-      ...result.value,
-      detectedLanguage: dmLangCtx.primary_language,
-      detectedScript: dmLangCtx.detected_script,
-      isCodeMixed: dmLangCtx.is_code_mixed,
+      ...rawDm,
+      detectedLanguage: effectiveDmLang,
+      detectedScript: effectiveDmScript,
+      isCodeMixed: effectiveDmCodeMixed,
+      intent: isSensitiveDm && rawDm.intent !== 'ABUSE_OR_HARASSMENT' ? 'SENSITIVE_ISSUE' : rawDm.intent,
+      secondaryIntent: rawDm.secondary_intent ?? null,
+      interpretation: rawDm.interpretation ?? null,
+      sentiment: isSensitiveDm ? 'NEGATIVE' : rawDm.sentiment,
+      isSarcastic: isSensitiveDm ? false : Boolean(rawDm.is_sarcastic),
+      sarcasmConfidence: isSensitiveDm ? 0 : (rawDm.sarcasm_confidence ?? 0),
     };
+
+    if (isSensitiveDm) {
+      classifiedDm.shouldAutoReply = false;
+      classifiedDm.shouldEscalate = true;
+      classifiedDm.reasoning = `${classifiedDm.reasoning} [Safety Escalation: sensitive medical/legal/payment/refund/delivery dispute]`;
+    }
+
     const allowedDmSources = [
       targetLink,
       config.customInstructions,
@@ -1231,26 +1440,28 @@ Return ONLY valid JSON:
       targetLink
     );
 
-    // Intelligent Quality-Stop Gate for DMs
+    const dmFactsCorpus = [
+      config.dmKnowledgeBase,
+      config.allowedFactsText,
+      config.customInstructions,
+      config.dmWelcomeMessage,
+      config.dmTemplate,
+      targetLink,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const priorAiReplies = conversationHistory
+      .filter((m) => m.role === 'assistant')
+      .map((m) => m.text);
+
+    // Intelligent Quality-Stop Gate BEFORE De-Slop (stops identity leaks / hallucinated prices in 1 LLM call)
     if (classifiedDm.suggestedReply && classifiedDm.suggestedReply !== 'SKIP') {
-      const priorAiReplies = conversationHistory
-        .filter((m) => m.role === 'assistant')
-        .map((m) => m.text);
       const dmQuality = evaluateAiReplyQuality({
         replyText: classifiedDm.suggestedReply,
         inboundText: dm.text,
         channel: 'dm',
         modelConfidence: classifiedDm.confidence,
-        allowedFactsText: [
-          config.dmKnowledgeBase,
-          config.allowedFactsText,
-          config.customInstructions,
-          config.dmWelcomeMessage,
-          config.dmTemplate,
-          targetLink,
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        allowedFactsText: dmFactsCorpus,
         recentReplies: priorAiReplies,
         minConfidencePct: config.aiConfidenceThreshold ?? 0,
         enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
@@ -1265,6 +1476,36 @@ Return ONLY valid JSON:
         classifiedDm.stopReason = dmQuality.stopReason;
         classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${dmQuality.stopReason}]`;
       }
+    }
+
+    // De-Slop Humanization Layer for safe outbound DMs (0 extra LLM calls if already natural)
+    if (
+      classifiedDm.shouldAutoReply &&
+      !classifiedDm.stoppedByQualityGate &&
+      classifiedDm.suggestedReply &&
+      classifiedDm.suggestedReply !== 'SKIP'
+    ) {
+      const dmDeSlop = await runDeSlopHumanizationLayer({
+        groq: this.groq,
+        replyText: classifiedDm.suggestedReply,
+        commentText: dm.text,
+        intent: classifiedDm.intent || 'GENERAL_CONVERSATION',
+        sentiment: classifiedDm.sentiment || 'NEUTRAL',
+        responseStrategy:
+          classifiedDm.isSarcastic &&
+          classifiedDm.sentiment !== 'NEGATIVE' &&
+          (classifiedDm.sarcasmConfidence ?? 0) >= 0.72
+            ? 'PLAYFUL_WITTY_SARCASM'
+            : 'NATURAL_ACKNOWLEDGE',
+        languageCode: effectiveDmLang,
+        detectedScript: effectiveDmScript,
+        allowedFactsText: dmFactsCorpus,
+        recentReplies: priorAiReplies,
+        sanitizeLinks: (text) => sanitizeOutboundLinks(text, allowedDmSources, targetLink),
+      });
+      classifiedDm.suggestedReply = dmDeSlop.replyText;
+      classifiedDm.deSlopApplied = dmDeSlop.deSlopApplied;
+      classifiedDm.deSlopReasons = dmDeSlop.deSlopReasons;
     }
 
     return classifiedDm;

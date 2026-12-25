@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { lexicalEntropyGuard } from './lexical';
-import { detectReplyNaturalnessIssues } from './aiReplyQuality';
+import { detectReplyNaturalnessIssues, isRawJsonOrAnalysisLeak } from './aiReplyQuality';
 import {
   LANGUAGE_DISPLAY_NAMES,
   analyzeMessageLanguage,
@@ -16,16 +16,23 @@ export const COMMENT_INTENTS = [
   'APPRECIATION',
   'GREETING',
   'QUESTION',
+  'PRODUCT_INQUIRY',
+  'PRICE_INQUIRY',
+  'PURCHASE_INTENT',
   'INFORMATION_SEEKING',
   'COMPLIMENT',
+  'GENERAL_OBSERVATION',
   'GENERAL_CONVERSATION',
   'HUMOR',
   'SARCASM',
   'CONSTRUCTIVE_FEEDBACK',
   'NEGATIVE_FEEDBACK',
   'COMPLAINT',
+  'FRUSTRATION',
+  'PROVOCATION',
   'ABUSE_OR_HARASSMENT',
   'SPAM',
+  'SENSITIVE_ISSUE',
   'AMBIGUOUS',
 ] as const;
 
@@ -74,6 +81,14 @@ export const StructuredCommentDecisionSchema = z.object({
   language: z.string(),
   script: z.string(),
   intent: z.enum(COMMENT_INTENTS),
+  secondary_intent: z.enum(COMMENT_INTENTS).nullable().optional(),
+  interpretation: z.string().nullable().optional(),
+  emotion: z.string().nullable().optional(),
+  humor_detected: z.boolean().optional(),
+  humor_type: z.string().nullable().optional(),
+  sarcasm_meaning: z.string().nullable().optional(),
+  customer_expectation: z.string().nullable().optional(),
+  tone: z.string().nullable().optional(),
   sentiment: z.enum(COMMENT_SENTIMENTS),
   is_sarcastic: z.boolean(),
   sarcasm_confidence: z.number().min(0).max(1),
@@ -169,7 +184,27 @@ const HUMOR_REGEX =
   /\b(?:haha+|hahaha+|lol|lmao|rofl|dead\s+😂|joke|funny|hilarious|bro\s+really)\b/i;
 
 const GENUINE_COMPLAINT_CUE_REGEX =
-  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
+  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
+
+const AMBIGUOUS_SHORT_COMMENT_REGEX =
+  /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever|\.{2,}|\?+)\s*[.!]*\s*$/i;
+
+const MOCKING_RHETORICAL_SARCASM_REGEX =
+  /\b(?:who\s+even\s+thought\s+of\s+this|who\s+approved\s+this|what\s+a\s+genius\s+idea\s*[,.\-!]?\s*(?:who|really|seriously))\b/i;
+
+const SENSITIVE_ISSUE_REGEX =
+  /\b(?:doctor|medical|allergic|allergy|skin\s+rash|rash|side\s+effects?|pregnant|prescription|hospital|lawyer|attorney|lawsuit|legal\s+(?:action|notice)|sue\s+you|consumer\s+court|police|gdpr|delete\s+my\s+data|charged\s+twice|double\s+charged|unauthorized\s+charge|chargeback|payment\s+(?:failed|issue|problem|deducted|debited)|debited|deducted|transaction\s+failed|upi\s+failed|refund\s+(?:dispute|issue|status|delay|not\s+received)|want\s+(?:a\s+|my\s+)?refund|took\s+(?:you\s+)?(?:\d+|two|three|four|five|six|several)\s+months?\s+to\s+deliver|not\s+delivered|never\s+arrived|missing\s+package|wrong\s+item\s+delivered)\b/i;
+
+const PUBLIC_EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
+const PUBLIC_PHONE_REGEX = /(?:\+?\d[\s\-().]?){10,15}/;
+
+/**
+ * Deterministic check for sensitive medical, legal, financial, payment, refund,
+ * or severe delivery dispute issues that must NEVER receive jokes or sarcasm.
+ */
+export function isSensitiveOrDisputeMessage(text: string): boolean {
+  return SENSITIVE_ISSUE_REGEX.test((text || '').trim());
+}
 
 const ABUSE_CUE_REGEX =
   /\b(?:idiot|moron|stupid\s+(?:account|brand|people)|kill\s+yourself|fuck\s+(?:you|off)|bastard|asshole|scammer\s+bitch|die\s+you|hate\s+crime)\b/i;
@@ -234,13 +269,20 @@ export function inferSentimentFromIntent(
       return 'POSITIVE';
     case 'NEGATIVE_FEEDBACK':
     case 'COMPLAINT':
+    case 'FRUSTRATION':
+    case 'PROVOCATION':
     case 'ABUSE_OR_HARASSMENT':
+    case 'SENSITIVE_ISSUE':
       return 'NEGATIVE';
     case 'CONSTRUCTIVE_FEEDBACK':
     case 'SARCASM':
       return 'MIXED';
     case 'QUESTION':
+    case 'PRODUCT_INQUIRY':
+    case 'PRICE_INQUIRY':
+    case 'PURCHASE_INTENT':
     case 'INFORMATION_SEEKING':
+    case 'GENERAL_OBSERVATION':
     case 'GENERAL_CONVERSATION':
     case 'SPAM':
     case 'AMBIGUOUS':
@@ -255,16 +297,23 @@ export function mapIntentToLegacyClassification(
 ): LegacyCommentClassification {
   switch (intent) {
     case 'ABUSE_OR_HARASSMENT':
+    case 'SENSITIVE_ISSUE':
       return 'harmful';
     case 'SPAM':
       return 'spam';
     case 'NEGATIVE_FEEDBACK':
     case 'COMPLAINT':
+    case 'FRUSTRATION':
+    case 'PROVOCATION':
       return 'negative';
+    case 'PURCHASE_INTENT':
+      return 'purchase_intent';
     case 'QUESTION':
+    case 'PRODUCT_INQUIRY':
       return legacyClassification === 'link_request' || legacyClassification === 'purchase_intent'
         ? legacyClassification
         : 'question';
+    case 'PRICE_INQUIRY':
     case 'INFORMATION_SEEKING':
       return legacyClassification === 'link_request' || legacyClassification === 'purchase_intent'
         ? legacyClassification
@@ -274,6 +323,7 @@ export function mapIntentToLegacyClassification(
     case 'GREETING':
     case 'HUMOR':
     case 'SARCASM':
+    case 'GENERAL_OBSERVATION':
     case 'GENERAL_CONVERSATION':
       return 'positive';
     case 'CONSTRUCTIVE_FEEDBACK':
@@ -290,6 +340,14 @@ export interface CommentDecisionInput {
   commentText: string;
   legacyClassification: LegacyCommentClassification;
   intent?: CommentIntent;
+  secondaryIntent?: CommentIntent | null;
+  interpretation?: string | null;
+  emotion?: string | null;
+  humorDetected?: boolean;
+  humorType?: string | null;
+  sarcasmMeaning?: string | null;
+  customerExpectation?: string | null;
+  recommendedTone?: string | null;
   sentiment?: CommentSentiment;
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
@@ -319,6 +377,14 @@ export interface CommentDecisionInput {
 export interface ResolvedCommentDecision {
   classification: LegacyCommentClassification;
   intent: CommentIntent;
+  secondaryIntent: CommentIntent | null;
+  interpretation: string | null;
+  emotion: string | null;
+  humorDetected: boolean;
+  humorType: string | null;
+  sarcasmMeaning: string | null;
+  customerExpectation: string | null;
+  recommendedTone: string | null;
   sentiment: CommentSentiment;
   isSarcastic: boolean;
   sarcasmConfidence: number;
@@ -398,12 +464,30 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   const flagNegative = input.config.flagNegative !== false;
   const flagSpam = input.config.flagSpam !== false;
   const hasGenuineComplaintCue = GENUINE_COMPLAINT_CUE_REGEX.test(text);
+  const hasSensitiveIssueCue = isSensitiveOrDisputeMessage(text);
   const hasAbuseCue = ABUSE_CUE_REGEX.test(text);
   const hasPlayfulConsumerSarcasm = SARCASM_PLAYFUL_CONSUMER_REGEX.test(text);
+  const hasMockingRhetoricalSarcasm = MOCKING_RHETORICAL_SARCASM_REGEX.test(text);
+  const isAmbiguousShort = AMBIGUOUS_SHORT_COMMENT_REGEX.test(text);
+  const secondaryIntent = input.secondaryIntent ?? null;
+  const interpretation = input.interpretation ?? null;
+  const stageB = {
+    emotion: input.emotion ?? null,
+    humorDetected: Boolean(input.humorDetected),
+    humorType: input.humorType ?? null,
+    sarcasmMeaning: input.sarcasmMeaning ?? null,
+    customerExpectation: input.customerExpectation ?? null,
+    recommendedTone: input.recommendedTone ?? null,
+  };
 
-  // Safeguard 1: Never allow genuine complaint/abuse cues to be misclassified as playful sarcasm
+  // Safeguard 1: Never allow sensitive issues, abuse, mocking sarcastic criticism, or genuine complaint cues to be treated as praise/jokes
   if (hasAbuseCue && intent !== 'ABUSE_OR_HARASSMENT') {
     intent = 'ABUSE_OR_HARASSMENT';
+    sentiment = 'NEGATIVE';
+    isSarcastic = false;
+    sarcasmConfidence = 0;
+  } else if (hasSensitiveIssueCue && intent !== 'ABUSE_OR_HARASSMENT') {
+    intent = 'SENSITIVE_ISSUE';
     sentiment = 'NEGATIVE';
     isSarcastic = false;
     sarcasmConfidence = 0;
@@ -412,22 +496,74 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     !hasPlayfulConsumerSarcasm &&
     (intent === 'SARCASM' || intent === 'HUMOR' || sentiment === 'NEGATIVE')
   ) {
-    intent = /\b(?:order|refund|delivery|charged|broken|damaged|experience|never\s+buying)\b/i.test(text)
+    intent = /\b(?:order|waiting\s+for\s+(?:my\s+)?order|refund|delivery|charged|broken|damaged|experience|never\s+buying|doesn'?t\s+work|not\s+working)\b/i.test(text)
       ? 'COMPLAINT'
       : 'NEGATIVE_FEEDBACK';
     sentiment = 'NEGATIVE';
+    isSarcastic = false;
+    sarcasmConfidence = 0;
+  } else if (
+    hasMockingRhetoricalSarcasm &&
+    intent !== 'ABUSE_OR_HARASSMENT' &&
+    intent !== 'SENSITIVE_ISSUE' &&
+    intent !== 'COMPLAINT'
+  ) {
+    intent = 'SARCASM';
+    sentiment = 'NEGATIVE';
+    isSarcastic = true;
+    sarcasmConfidence = Math.max(sarcasmConfidence, 0.85);
+  } else if (
+    isAmbiguousShort &&
+    intent !== 'ABUSE_OR_HARASSMENT' &&
+    intent !== 'SENSITIVE_ISSUE' &&
+    intent !== 'COMPLAINT' &&
+    intent !== 'SPAM'
+  ) {
+    intent = 'AMBIGUOUS';
+    sentiment = 'NEUTRAL';
     isSarcastic = false;
     sarcasmConfidence = 0;
   }
 
   let classification = mapIntentToLegacyClassification(intent, input.legacyClassification);
 
-  // Safeguard 2: Abuse / Harassment — always flag immediately, never reply (confidence never overrides)
+  // Safeguard 2: Abuse / Harassment & Sensitive Issues (medical, legal, payment/refund/delivery disputes)
+  if (intent === 'SENSITIVE_ISSUE') {
+    const reason =
+      input.reviewReason ||
+      'Sensitive medical, legal, payment, refund, or delivery dispute detected — escalated for human review.';
+    return buildResolved({
+      classification: 'harmful',
+      intent: 'SENSITIVE_ISSUE',
+      secondaryIntent,
+      interpretation,
+      sentiment: 'NEGATIVE',
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: rawConfidence,
+      responseStrategy: 'HUMAN_REVIEW',
+      action: 'FLAG',
+      shouldAutoReply: false,
+      shouldFlagForReview: true,
+      requiresHumanReview: true,
+      reviewReason: reason,
+      suggestedReply: '',
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
+
   if (intent === 'ABUSE_OR_HARASSMENT' || input.legacyClassification === 'harmful') {
     const reason = input.reviewReason || 'Abusive or harmful comment — flagged immediately for human review.';
     return buildResolved({
       classification: 'harmful',
       intent: 'ABUSE_OR_HARASSMENT',
+      secondaryIntent,
+      interpretation,
       sentiment: 'NEGATIVE',
       isSarcastic: false,
       sarcasmConfidence: 0,
@@ -444,6 +580,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       thresholds,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      ...stageB,
     });
   }
 
@@ -453,6 +590,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     return buildResolved({
       classification: 'spam',
       intent: 'SPAM',
+      secondaryIntent,
+      interpretation,
       sentiment: 'NEUTRAL',
       isSarcastic: false,
       sarcasmConfidence: 0,
@@ -469,25 +608,39 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       thresholds,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      ...stageB,
     });
   }
 
-  // Safeguard 4: Negative feedback & complaints — NEVER auto-reply publicly, NEVER sarcastic
+  // Safeguard 4: Negative feedback, complaints, frustration & provocation — NEVER auto-reply publicly, NEVER sarcastic
   if (
     intent === 'COMPLAINT' ||
     intent === 'NEGATIVE_FEEDBACK' ||
+    intent === 'FRUSTRATION' ||
+    intent === 'PROVOCATION' ||
     (input.legacyClassification === 'negative' && !(intent === 'SARCASM' && sentiment !== 'NEGATIVE'))
   ) {
     const resolvedNegativeIntent: CommentIntent =
-      intent === 'COMPLAINT' || intent === 'NEGATIVE_FEEDBACK' ? intent : 'NEGATIVE_FEEDBACK';
+      intent === 'COMPLAINT' ||
+      intent === 'NEGATIVE_FEEDBACK' ||
+      intent === 'FRUSTRATION' ||
+      intent === 'PROVOCATION'
+        ? intent
+        : 'NEGATIVE_FEEDBACK';
     const reason =
       input.reviewReason ||
       (resolvedNegativeIntent === 'COMPLAINT'
         ? 'Customer expressing dissatisfaction or raising a complaint.'
-        : 'Negative feedback requires owner review before responding.');
+        : resolvedNegativeIntent === 'FRUSTRATION'
+          ? 'Frustrated customer — routed for empathetic human review.'
+          : resolvedNegativeIntent === 'PROVOCATION'
+            ? 'Provocative comment — avoiding argument and routing for human review.'
+            : 'Negative feedback requires owner review before responding.');
     return buildResolved({
       classification: 'negative',
       intent: resolvedNegativeIntent,
+      secondaryIntent,
+      interpretation,
       sentiment: 'NEGATIVE',
       isSarcastic: false,
       sarcasmConfidence: 0,
@@ -504,6 +657,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       thresholds,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      ...stageB,
     });
   }
 
@@ -512,6 +666,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     return buildResolved({
       classification: 'negative',
       intent: 'CONSTRUCTIVE_FEEDBACK',
+      secondaryIntent,
+      interpretation,
       sentiment: 'NEGATIVE',
       isSarcastic: false,
       sarcasmConfidence: 0,
@@ -529,6 +685,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       thresholds,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      ...stageB,
     });
   }
 
@@ -537,6 +694,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     return buildResolved({
       classification: 'unrelated',
       intent: 'AMBIGUOUS',
+      secondaryIntent,
+      interpretation,
       sentiment,
       isSarcastic: false,
       sarcasmConfidence,
@@ -554,6 +713,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       thresholds,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      ...stageB,
     });
   }
 
@@ -565,6 +725,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       return buildResolved({
         classification: 'negative',
         intent: 'SARCASM',
+        secondaryIntent,
+        interpretation,
         sentiment: 'NEGATIVE',
         isSarcastic: true,
         sarcasmConfidence,
@@ -582,6 +744,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         thresholds,
         languageCode: input.languageCode,
         detectedScript: input.detectedScript,
+        ...stageB,
       });
     }
     responseStrategy =
@@ -604,7 +767,13 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       classification === 'link_request' || classification === 'purchase_intent'
         ? 'LINK_OR_BUYER_ASSIST'
         : 'DIRECT_ANSWER';
-  } else if (intent === 'INFORMATION_SEEKING') {
+  } else if (intent === 'PURCHASE_INTENT') {
+    responseStrategy = 'LINK_OR_BUYER_ASSIST';
+  } else if (
+    intent === 'PRODUCT_INQUIRY' ||
+    intent === 'PRICE_INQUIRY' ||
+    intent === 'INFORMATION_SEEKING'
+  ) {
     responseStrategy =
       classification === 'link_request' || classification === 'purchase_intent'
         ? 'LINK_OR_BUYER_ASSIST'
@@ -618,6 +787,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     return buildResolved({
       classification,
       intent,
+      secondaryIntent,
+      interpretation,
       sentiment,
       isSarcastic,
       sarcasmConfidence,
@@ -636,6 +807,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       thresholds,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      ...stageB,
     });
   }
 
@@ -644,6 +816,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       return buildResolved({
         classification,
         intent,
+        secondaryIntent,
+        interpretation,
         sentiment,
         isSarcastic,
         sarcasmConfidence,
@@ -662,11 +836,14 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         thresholds,
         languageCode: input.languageCode,
         detectedScript: input.detectedScript,
+        ...stageB,
       });
     }
     return buildResolved({
       classification,
       intent,
+      secondaryIntent,
+      interpretation,
       sentiment,
       isSarcastic,
       sarcasmConfidence,
@@ -685,6 +862,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       thresholds,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      ...stageB,
     });
   }
 
@@ -707,6 +885,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   return buildResolved({
     classification,
     intent,
+    secondaryIntent,
+    interpretation,
     sentiment,
     isSarcastic,
     sarcasmConfidence,
@@ -723,12 +903,21 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     thresholds,
     languageCode: input.languageCode,
     detectedScript: input.detectedScript,
+    ...stageB,
   });
 }
 
 function buildResolved(args: {
   classification: LegacyCommentClassification;
   intent: CommentIntent;
+  secondaryIntent: CommentIntent | null;
+  interpretation: string | null;
+  emotion: string | null;
+  humorDetected: boolean;
+  humorType: string | null;
+  sarcasmMeaning: string | null;
+  customerExpectation: string | null;
+  recommendedTone: string | null;
   sentiment: CommentSentiment;
   isSarcastic: boolean;
   sarcasmConfidence: number;
@@ -750,6 +939,14 @@ function buildResolved(args: {
     language: formatLanguageLabel(args.languageCode),
     script: formatScriptLabel(args.detectedScript),
     intent: args.intent,
+    secondary_intent: args.secondaryIntent,
+    interpretation: args.interpretation,
+    emotion: args.emotion,
+    humor_detected: args.humorDetected,
+    humor_type: args.humorType,
+    sarcasm_meaning: args.sarcasmMeaning,
+    customer_expectation: args.customerExpectation,
+    tone: args.recommendedTone,
     sentiment: args.sentiment,
     is_sarcastic: args.isSarcastic,
     sarcasm_confidence: Number(args.sarcasmConfidence.toFixed(2)),
@@ -764,6 +961,14 @@ function buildResolved(args: {
   return {
     classification: args.classification,
     intent: args.intent,
+    secondaryIntent: args.secondaryIntent,
+    interpretation: args.interpretation,
+    emotion: args.emotion,
+    humorDetected: args.humorDetected,
+    humorType: args.humorType,
+    sarcasmMeaning: args.sarcasmMeaning,
+    customerExpectation: args.customerExpectation,
+    recommendedTone: args.recommendedTone,
     sentiment: args.sentiment,
     isSarcastic: args.isSarcastic,
     sarcasmConfidence: args.sarcasmConfidence,
@@ -830,7 +1035,14 @@ export function mapLanguageNameToCode(raw?: string | null): DetectedLanguageCode
 
 const SLOP_CORPORATE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\bthank\s+you\s+for\s+sharing\s+your\s+thoughts\b/i, reason: 'robotic phrase "thank you for sharing your thoughts"' },
-  { pattern: /\bwe\s+truly\s+appreciate\s+your\s+valuable\s+feedback\b/i, reason: 'corporate phrase "we truly appreciate your valuable feedback"' },
+  { pattern: /\bwe\s+truly\s+appreciate\s+your\s+(?:valuable\s+)?feedback\b/i, reason: 'corporate phrase "we truly appreciate your valuable feedback"' },
+  { pattern: /\bwe(?:'re|\s+are)\s+delighted\s+to\s+hear\s+that\b/i, reason: 'corporate phrase "we are delighted to hear that"' },
+  { pattern: /\bwe\s+understand\s+your\s+concern\b/i, reason: 'canned phrase "we understand your concern"' },
+  { pattern: /\bwe\s+value\s+your\s+support\b/i, reason: 'corporate phrase "we value your support"' },
+  { pattern: /\bfor\s+further\s+assistance\b/i, reason: 'support-bot phrase "for further assistance"' },
+  { pattern: /\bthat(?:'s|\s+is)\s+a\s+great\s+question\b/i, reason: 'cliche phrase "that is a great question"' },
+  { pattern: /\bthank\s+you\s+for\s+your\s+interest\s+in\s+our\s+product\b/i, reason: 'corporate phrase "thank you for your interest in our product"' },
+  { pattern: /\bthank\s+you\s+so\s+much\s+for\s+your\s+wonderful\s+feedback\b/i, reason: 'template phrase "wonderful feedback"' },
   { pattern: /\bthank\s+you\s+for\s+your\s+kind\s+words\b/i, reason: 'template phrase "thank you for your kind words"' },
   { pattern: /\bthank\s+you\s+for\s+your\s+wonderful\s+comment\b/i, reason: 'template phrase "thank you for your wonderful comment"' },
   { pattern: /\bwe\s+appreciate\s+your\s+(?:support|engagement|feedback)\b/i, reason: 'corporate template "we appreciate your support/feedback"' },
@@ -912,6 +1124,10 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
   if (!reply || reply === 'SKIP') return [];
   const reasons: string[] = [];
 
+  if (isRawJsonOrAnalysisLeak(reply)) {
+    reasons.push('raw analysis JSON leaked into reply');
+  }
+
   for (const rule of SLOP_CORPORATE_PATTERNS) {
     if (rule.pattern.test(reply)) {
       reasons.push(rule.reason);
@@ -987,6 +1203,11 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
     reasons.push('aggressive or insulting wording inside sarcastic reply');
   }
 
+  // Never disclose private customer information publicly
+  if (PUBLIC_EMAIL_REGEX.test(reply) || PUBLIC_PHONE_REGEX.test(reply)) {
+    reasons.push('potential private customer information (email/phone) in public reply');
+  }
+
   return Array.from(new Set(reasons));
 }
 
@@ -1017,11 +1238,18 @@ export function validateDeSlopPreservation(input: ValidateDeSlopInput): {
   if (refined.length > 320) {
     return { valid: false, reason: 'refined reply exceeds mobile length' };
   }
+  if (isRawJsonOrAnalysisLeak(refined)) {
+    return { valid: false, reason: 'refined reply leaked raw analysis JSON' };
+  }
   if (/\bas\s+an\s+ai\b|\blanguage\s+model\b|\bi\s+am\s+a\s+bot\b/i.test(refined)) {
     return { valid: false, reason: 'AI identity leak in refined reply' };
   }
   if (AGGRESSIVE_INSULT_IN_REPLY_REGEX.test(refined)) {
     return { valid: false, reason: 'aggressive or insulting tone introduced by refinement' };
+  }
+  const origHadPii = PUBLIC_EMAIL_REGEX.test(input.originalReply) || PUBLIC_PHONE_REGEX.test(input.originalReply);
+  if (!origHadPii && (PUBLIC_EMAIL_REGEX.test(refined) || PUBLIC_PHONE_REGEX.test(refined))) {
+    return { valid: false, reason: 'refined reply introduced private customer information' };
   }
 
   // Must preserve every currency/price figure from original reply
@@ -1117,6 +1345,7 @@ export interface DeSlopRunResult {
   replyText: string;
   deSlopApplied: boolean;
   deSlopReasons: string[];
+  llmCalled: boolean;
 }
 
 /**
@@ -1130,7 +1359,7 @@ export async function runDeSlopHumanizationLayer(
 ): Promise<DeSlopRunResult> {
   const original = (input.replyText || '').trim();
   if (!original || original === 'SKIP') {
-    return { replyText: original, deSlopApplied: false, deSlopReasons: [] };
+    return { replyText: original, deSlopApplied: false, deSlopReasons: [], llmCalled: false };
   }
 
   const reasons = analyzeReplySlop({
@@ -1145,7 +1374,7 @@ export async function runDeSlopHumanizationLayer(
   });
 
   if (reasons.length === 0) {
-    return { replyText: original, deSlopApplied: false, deSlopReasons: [] };
+    return { replyText: original, deSlopApplied: false, deSlopReasons: [], llmCalled: false };
   }
 
   const fallbackCleaned = stripOuterQuotesAndMarkdown(original);
@@ -1190,11 +1419,11 @@ RULES:
       logger.debug('De-Slop refinement call failed — keeping original validated reply', {
         error: refineRes.error.message,
       });
-      return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons };
+      return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons, llmCalled: true };
     }
 
     if (refineRes.value.preservedMeaning === false) {
-      return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons };
+      return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons, llmCalled: true };
     }
 
     let refined = stripOuterQuotesAndMarkdown(refineRes.value.refinedReply || '');
@@ -1219,20 +1448,139 @@ RULES:
       logger.debug('De-Slop refinement rejected by preservation guard', {
         reason: validation.reason,
       });
-      return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons };
+      return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons, llmCalled: true };
     }
 
     return {
       replyText: refined,
       deSlopApplied: refined !== original,
       deSlopReasons: reasons,
+      llmCalled: true,
     };
   } catch (err) {
     logger.debug('De-Slop layer caught error — keeping original validated reply', {
       error: err instanceof Error ? err.message : String(err),
     });
-    return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons };
+    return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons, llmCalled: true };
   }
+}
+
+// ─── Structured Observability & Root-Cause Attribution (Doc 2 Section 10) ──
+
+export type CommentRootCauseCategory =
+  | 'intent_classification'
+  | 'language_mismatch'
+  | 'missing_context'
+  | 'response_generation'
+  | 'brand_config'
+  | 'validation_failure'
+  | 'api_error'
+  | null;
+
+export interface CommentAutomationTelemetry {
+  commentId: string;
+  platform: string;
+  detectedLanguage: string;
+  detectedScript: string;
+  isCodeMixed: boolean;
+  detectedIntent: CommentIntent;
+  secondaryIntent: CommentIntent | null;
+  emotion: string | null;
+  sarcasmConfidence: number;
+  responseStrategy: CommentResponseStrategy;
+  action: CommentDecisionAction;
+  validationPassed: boolean;
+  validationIssues: string[];
+  regenerationCount: number;
+  apiLatencyMs: number;
+  failureReason: string | null;
+  rootCauseCategory: CommentRootCauseCategory;
+}
+
+export function classifyCommentRootCause(input: {
+  apiError?: boolean;
+  stoppedByQualityGate?: boolean;
+  validationIssues?: string[];
+  deSlopReasons?: string[];
+  intent?: CommentIntent;
+  postCaptionAvailable?: boolean;
+  failureReason?: string | null;
+}): CommentRootCauseCategory {
+  if (input.apiError) return 'api_error';
+  const issuesJoined = [
+    ...(input.validationIssues || []),
+    ...(input.deSlopReasons || []),
+    input.failureReason || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (input.stoppedByQualityGate) {
+    if (issuesJoined.includes('language mismatch') || issuesJoined.includes('script mismatch')) {
+      return 'language_mismatch';
+    }
+    return 'validation_failure';
+  }
+  if (issuesJoined.includes('language mismatch') || issuesJoined.includes('script mismatch')) {
+    return 'language_mismatch';
+  }
+  if (input.intent === 'AMBIGUOUS' && input.postCaptionAvailable === false) {
+    return 'missing_context';
+  }
+  if (issuesJoined.includes('confidence') && issuesJoined.includes('below')) {
+    return 'intent_classification';
+  }
+  if (issuesJoined.includes('slop') || issuesJoined.includes('corporate') || issuesJoined.includes('parrot')) {
+    return 'response_generation';
+  }
+  if (input.validationIssues && input.validationIssues.length > 0) {
+    return 'validation_failure';
+  }
+  return null;
+}
+
+/**
+ * Builds PII-free structured telemetry for internal logging (Doc 2 Section 10).
+ * Never includes username, email, phone, or raw customer message text.
+ */
+export function buildCommentAutomationTelemetry(input: {
+  commentId: string;
+  platform?: string;
+  detectedLanguage: string;
+  detectedScript: string;
+  isCodeMixed?: boolean;
+  detectedIntent: CommentIntent;
+  secondaryIntent?: CommentIntent | null;
+  emotion?: string | null;
+  sarcasmConfidence?: number;
+  responseStrategy: CommentResponseStrategy;
+  action: CommentDecisionAction;
+  validationPassed: boolean;
+  validationIssues?: string[];
+  regenerationCount?: number;
+  apiLatencyMs?: number;
+  failureReason?: string | null;
+  rootCauseCategory?: CommentRootCauseCategory;
+}): CommentAutomationTelemetry {
+  return {
+    commentId: input.commentId,
+    platform: input.platform || 'instagram',
+    detectedLanguage: input.detectedLanguage,
+    detectedScript: input.detectedScript,
+    isCodeMixed: Boolean(input.isCodeMixed),
+    detectedIntent: input.detectedIntent,
+    secondaryIntent: input.secondaryIntent ?? null,
+    emotion: input.emotion ?? null,
+    sarcasmConfidence: Number((input.sarcasmConfidence ?? 0).toFixed(2)),
+    responseStrategy: input.responseStrategy,
+    action: input.action,
+    validationPassed: input.validationPassed,
+    validationIssues: [...(input.validationIssues || [])],
+    regenerationCount: Math.max(0, Math.floor(input.regenerationCount ?? 0)),
+    apiLatencyMs: Math.max(0, Math.round(input.apiLatencyMs ?? 0)),
+    failureReason: input.failureReason ?? null,
+    rootCauseCategory: input.rootCauseCategory ?? null,
+  };
 }
 
 // ─── Thread Context Loader (Spec Section 11) ────────────────────────────────

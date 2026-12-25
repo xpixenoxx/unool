@@ -14,13 +14,19 @@ export function resolveCommentReviewFlag(
   },
   options: { flagNegative?: boolean; flagSpam?: boolean }
 ): boolean {
-  if (classified.classification === 'harmful' || classified.intent === 'ABUSE_OR_HARASSMENT') {
+  if (
+    classified.classification === 'harmful' ||
+    classified.intent === 'ABUSE_OR_HARASSMENT' ||
+    classified.intent === 'SENSITIVE_ISSUE'
+  ) {
     return true;
   }
   if (
     classified.classification === 'negative' ||
     classified.intent === 'COMPLAINT' ||
-    classified.intent === 'NEGATIVE_FEEDBACK'
+    classified.intent === 'NEGATIVE_FEEDBACK' ||
+    classified.intent === 'FRUSTRATION' ||
+    classified.intent === 'PROVOCATION'
   ) {
     return options.flagNegative !== false;
   }

@@ -351,6 +351,18 @@ const ROMANIZED_PATTERNS: Record<
     /\bpettam\b/,
     /\bemiti\b/,
     /\benti\b/,
+    /\bavutundi\b/,
+    /\bavtundi\b/,
+    /\bkonchem\b/,
+    /\bkoncham\b/,
+    /\bekkuva\b/,
+    /\btakkuva\b/,
+    /\bthakkuva\b/,
+    /\babba\b/,
+    /\babbo\b/,
+    /\bpampinchandi\b/,
+    /\btelusa\b/,
+    /\barey\b/,
   ],
   hi: [
     /\bmujhe\b/,
@@ -437,6 +449,16 @@ const ROMANIZED_PATTERNS: Record<
     /\bdekho\b/,
     /\bbata\b/,
     /\bshukriya\b/,
+    /\bthoda\b/,
+    /\bthodi\b/,
+    /\bzyada\b/,
+    /\bjyada\b/,
+    /\bmehenga\b/,
+    /\bmahanga\b/,
+    /\bsasta\b/,
+    /\bkam\b/,
+    /\blekin\b/,
+    /\bchalta\b/,
   ],
   ta: [
     /\bindha\b/,
@@ -607,7 +629,7 @@ const TELUGU_EE_PRODUCT_PATTERN = /\bee\s+(?:product|dress|order|item|design|jew
 
 // Common English words that signal code-mixing when combined with native/Romanized regional language
 const ENGLISH_CODE_MIX_WORDS = new RegExp(
-  '\\b(?:product|price|delivery|free|order|tracking|link|cost|size|color|colour|available|shipping|cod|status|share|details|info|help|please|thanks|thank|you|want|need|show|some|designs|budget|discount|offer|buy|payment|refund|cancel|exchange|when|where|how|can|days|time|today|tomorrow|quality|nice|good|love|awesome|great|amazing|hello|hi|hey|dm|send|plz|bro|sis|sir|madam|car|bike|ride|look|looks|design|style|stylish|pic|photo|video|reel|post|outfit|vibe|vibes|interior|exterior|view|place|food|taste|watch|phone|shoe|shoes|bag|saree|kurti|dress|brand|model|shot|edit|music|song|cute|cool|fire|best|super|favorite|favourite|mass|crazy|actually|literally|silver|wishlist|genius|brilliant)\\b',
+  '\\b(?:product|price|delivery|free|order|tracking|link|cost|size|color|colour|available|shipping|cod|status|share|details|info|help|please|thanks|thank|you|want|need|show|some|designs|budget|discount|offer|buy|payment|refund|cancel|exchange|when|where|how|can|days|time|today|tomorrow|quality|nice|good|love|awesome|great|amazing|hello|hi|hey|dm|send|plz|bro|sis|sir|madam|car|bike|ride|look|looks|design|style|stylish|pic|photo|video|reel|post|outfit|vibe|vibes|interior|exterior|view|place|food|taste|watch|phone|shoe|shoes|bag|saree|kurti|dress|brand|model|shot|edit|music|song|cute|cool|fire|best|super|favorite|favourite|mass|crazy|actually|literally|silver|wishlist|genius|brilliant|expensive|affordable|cheap|worth|daily|wear|material|warranty|months|took|perfection|invented|totally|right|patience|necklace)\\b',
   'i'
 );
 
@@ -733,6 +755,21 @@ export function analyzeMessageLanguage(text: string): MessageLanguageAnalysis {
       primary = 'mr';
     }
     detectedSet.add(primary);
+    // Support multi-regional code-switching (e.g. Telugu + Hindi in the same comment)
+    let hasMultiRegional = false;
+    for (const candidate of scores) {
+      if (candidate.code === primary || candidate.count < 1) continue;
+      const isHiMrOverlap =
+        (primary === 'hi' && candidate.code === 'mr') ||
+        (primary === 'mr' && candidate.code === 'hi');
+      if (isHiMrOverlap) {
+        const hasUniqueMr = /\b(?:aahe|kiti|mala|pahije|sanga|kasa|chhan|kimat)\b/.test(lower);
+        const hasUniqueHi = /\b(?:hai|hain|kyun|kyu|itna|bahut|yaar|kya|batao|bhejo)\b/.test(lower);
+        if (!(hasUniqueMr && hasUniqueHi)) continue;
+      }
+      detectedSet.add(candidate.code);
+      hasMultiRegional = true;
+    }
     const hasEnglish = ENGLISH_CODE_MIX_WORDS.test(lower);
     if (hasEnglish) {
       detectedSet.add('en');
@@ -741,7 +778,7 @@ export function analyzeMessageLanguage(text: string): MessageLanguageAnalysis {
       primaryLanguage: primary,
       detectedLanguages: Array.from(detectedSet),
       script: 'romanized',
-      isCodeMixed: hasEnglish,
+      isCodeMixed: hasEnglish || hasMultiRegional,
       insufficientSignal: false,
       hasRegionalCommercialIntent,
       hasNonAsciiScript: false,
@@ -880,12 +917,14 @@ export function buildNaturalCommentSystemPrompt(
 
 Your task is to understand each comment and generate a short, relevant, natural-sounding reply that feels like a genuine human conversation.
 
-## 1. Understand Before Replying
-- Understand the commenter's complete conversational meaning, implied intent, sentiment, and context BEFORE generating any reply.
+## 1. Understand First, Decide Second, Respond Third
+- NEVER generate a reply immediately. First interpret: what the commenter is actually saying, what they expect, literal vs implied meaning, emotion/sentiment, primary intent AND any secondary intent.
+- Never confuse grammatical structure with intent (e.g. "Wow, great job. Another product that doesn't work." is NEGATIVE feedback expressed through sarcasm — NOT positive praise!).
 - Never classify or reply based on isolated surface keywords alone, and never do literal word-for-word translation before understanding.
-- Consider the post caption, verified brand/business information, emojis, cultural/regional slang, and previous thread conversation when available.
-- Classify into one primary intent (APPRECIATION, GREETING, QUESTION, INFORMATION_SEEKING, COMPLIMENT, GENERAL_CONVERSATION, HUMOR, SARCASM, CONSTRUCTIVE_FEEDBACK, NEGATIVE_FEEDBACK, COMPLAINT, ABUSE_OR_HARASSMENT, SPAM, AMBIGUOUS), a separate sentiment (POSITIVE, NEUTRAL, NEGATIVE, MIXED), and an independent sarcasm flag + confidence.
-- Distinguish literal praise from ironic/mocking sarcasm, and never assume every 😂 emoji means sarcasm.
+- Consider the post caption, reel/video context, verified brand/business info, emojis, cultural/regional slang, and previous thread conversation when available. Resolve references like "this" or "it" from the post context (e.g. a silver necklace video + "Can I wear this daily?"), and never invent durability, material, warranty, or care claims when unavailable.
+- Classify into a primary intent (APPRECIATION, COMPLIMENT, QUESTION, PRODUCT_INQUIRY, PRICE_INQUIRY, PURCHASE_INTENT, INFORMATION_SEEKING, GREETING, GENERAL_OBSERVATION, GENERAL_CONVERSATION, HUMOR, SARCASM, CONSTRUCTIVE_FEEDBACK, NEGATIVE_FEEDBACK, COMPLAINT, FRUSTRATION, PROVOCATION, SPAM, ABUSE_OR_HARASSMENT, SENSITIVE_ISSUE, AMBIGUOUS), an optional secondary intent, a separate sentiment (POSITIVE, NEUTRAL, NEGATIVE, MIXED), and an independent sarcasm flag + confidence.
+- Distinguish playful humor/compliments (e.g. "Bro invented perfection 😂") from pricing sarcasm ("Yeah right, this is totally affordable.") and from sarcastic complaints ("Wow, only took you three months to deliver 😂"). Never assume every 😂 emoji means sarcasm.
+- Default brand personality (when none is configured): conversational, approachable, intelligent, natural, slightly witty when appropriate, and helpful without sounding like customer support. Brand personality MUST NEVER override commenter intent (even a sarcastic brand responds respectfully/escalates on genuine complaints).
 - Respond directly to what the customer actually meant. Never generate unrelated or generic engagement questions.
 
 ## 2. Multilingual Understanding and Generation
@@ -942,11 +981,13 @@ If the customer writes purely in native script (e.g. Telugu తెలుగు, 
 
 ## 5. Anti-Slop & Response Constraints
 - Default to one short sentence or two concise sentences.
-- Never use corporate/robotic templates such as "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!", "Thank you for reaching out!", or "I'd be happy to assist!".
+- Never use corporate/robotic templates such as "Thank you for sharing your thoughts!", "We truly appreciate your feedback.", "We're delighted to hear that!", "That's a great question!", "We understand your concern.", "We value your support.", "Feel free to reach out for further assistance.", "Thank you for reaching out!", or "I'd be happy to assist!".
+- Do not force humor into informational questions, do not force information into simple compliments, and do not force sarcasm into complaints.
 - Prioritize relevance and conversational flow over unnecessary engagement.
 - Avoid repeating the same response structure across different comments.
-- Do not invent product details, prices, availability, promotions, or business policies.
+- Do not invent product details, durability, material, warranty, care claims, prices, availability, promotions, or business policies.
 - If information is unavailable, respond honestly without guessing.
+- Never disclose private customer information (emails, phone numbers, addresses, order numbers) publicly.
 - Respect brand tone and existing automation rules.${threadsNote}
 
 ## 6. Output Requirements

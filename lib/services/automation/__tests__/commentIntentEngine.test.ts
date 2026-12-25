@@ -26,6 +26,8 @@ vi.mock('@/lib/supabase/admin', () => ({
 import {
   StructuredCommentDecisionSchema,
   analyzeReplySlop,
+  buildCommentAutomationTelemetry,
+  classifyCommentRootCause,
   loadCommentThreadContext,
   resolveCommentDecision,
   resolveConfidenceThresholds,
@@ -36,7 +38,7 @@ import {
   type CommentSentiment,
   type LegacyCommentClassification,
 } from '../commentIntentEngine';
-import { evaluateAiReplyQuality } from '../aiReplyQuality';
+import { evaluateAiReplyQuality, isRawJsonOrAnalysisLeak } from '../aiReplyQuality';
 import { resolveCommentReviewFlag } from '../reviewPolicy';
 import { analyzeMessageLanguage } from '../multilingualEngine';
 import {
@@ -1175,6 +1177,856 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(res.detectedScript).toBe('romanized');
       expect(res.deSlopApplied).toBe(true);
       expect(res.suggestedReply).toContain('inkonni');
+    });
+  });
+
+  describe('MULTILINGUAL CONVERSATIONAL INTELLI.txt — Extended Spec Verification', () => {
+    it('detects Section 3 code-switched examples including Telugu + Hindi multi-regional mix', () => {
+      const cases: Array<{ text: string; expectedLang: string; mustContain: string[]; mixed?: boolean }> = [
+        { text: 'Bro product chala bagundi.', expectedLang: 'te', mustContain: ['te', 'en'], mixed: true },
+        { text: 'Arey idi super undi!', expectedLang: 'te', mustContain: ['te', 'en'], mixed: true },
+        { text: 'Delivery eppudu avutundi?', expectedLang: 'te', mustContain: ['te', 'en'], mixed: true },
+        { text: 'Nice ga undi but price konchem ekkuva.', expectedLang: 'te', mustContain: ['te', 'en'], mixed: true },
+        { text: 'అబ్బా చాలా బాగుంది bro.', expectedLang: 'te', mustContain: ['te', 'en'], mixed: true },
+        { text: 'Itna expensive kyun hai yaar?', expectedLang: 'hi', mustContain: ['hi', 'en'], mixed: true },
+        { text: 'This is actually bagundi.', expectedLang: 'te', mustContain: ['te', 'en'], mixed: true },
+        { text: 'Too expensive ra.', expectedLang: 'te', mustContain: ['te', 'en'], mixed: true },
+        { text: 'Chala bagundi yaar, price kitna hai?', expectedLang: 'hi', mustContain: ['te', 'hi', 'en'], mixed: true },
+      ];
+
+      for (const c of cases) {
+        const res = analyzeMessageLanguage(c.text);
+        if (c.text.includes('Chala bagundi yaar')) {
+          expect(res.detectedLanguages).toEqual(expect.arrayContaining(['te', 'hi', 'en']));
+        } else {
+          expect(res.primaryLanguage, `Failed primary for: ${c.text}`).toBe(c.expectedLang);
+          expect(res.detectedLanguages, `Failed langs for: ${c.text}`).toEqual(expect.arrayContaining(c.mustContain));
+        }
+        if (c.mixed) expect(res.isCodeMixed, `Failed code-mix for: ${c.text}`).toBe(true);
+      }
+    });
+
+    it('supports secondary_intent, interpretation, and new Section 4 intent categories', () => {
+      const mixed = resolveCommentDecision({
+        commentText: 'Nice ga undi but price konchem ekkuva.',
+        legacyClassification: 'question',
+        intent: 'COMPLIMENT',
+        secondaryIntent: 'PRICE_INQUIRY',
+        interpretation: 'Likes the look but feels the price is slightly high.',
+        sentiment: 'MIXED',
+        confidence: 0.92,
+        suggestedReply: 'Haha price matters bro! Budget friendly options chupinchala?',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'te',
+        detectedScript: 'romanized',
+        config: baseConfig,
+      });
+
+      expect(mixed.intent).toBe('COMPLIMENT');
+      expect(mixed.secondaryIntent).toBe('PRICE_INQUIRY');
+      expect(mixed.interpretation).toContain('price');
+      expect(mixed.structuredOutput.secondary_intent).toBe('PRICE_INQUIRY');
+      expect(StructuredCommentDecisionSchema.safeParse(mixed.structuredOutput).success).toBe(true);
+
+      const price = resolveCommentDecision({
+        commentText: 'Price entha bro?',
+        legacyClassification: 'question',
+        intent: 'PRICE_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'Idi ₹1,499 bro!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'te',
+        detectedScript: 'romanized',
+        config: baseConfig,
+      });
+      expect(price.responseStrategy).toBe('PROVIDE_INFO');
+      expect(price.action).toBe('AUTO_REPLY');
+
+      const provocation = resolveCommentDecision({
+        commentText: 'Prove it or admit your brand is fake',
+        legacyClassification: 'negative',
+        intent: 'PROVOCATION',
+        sentiment: 'NEGATIVE',
+        confidence: 0.91,
+        suggestedReply: '',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(provocation.responseStrategy).toBe('HUMAN_REVIEW');
+      expect(provocation.action).toBe('FLAG');
+      expect(provocation.shouldAutoReply).toBe(false);
+    });
+
+    it('handles Section 5 sarcasm nuance: sarcastic complaints escalate, humorous praise & pricing sarcasm reply naturally', () => {
+      const sarcasticBroken = resolveCommentDecision({
+        commentText: "Wow, great job. Another product that doesn't work.",
+        legacyClassification: 'positive',
+        intent: 'SARCASM',
+        sentiment: 'MIXED',
+        isSarcastic: true,
+        sarcasmConfidence: 0.93,
+        confidence: 0.94,
+        suggestedReply: 'Haha glad you love it!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(sarcasticBroken.intent).toBe('COMPLAINT');
+      expect(sarcasticBroken.sentiment).toBe('NEGATIVE');
+      expect(sarcasticBroken.action).toBe('FLAG');
+      expect(sarcasticBroken.shouldAutoReply).toBe(false);
+      expect(sarcasticBroken.isSarcastic).toBe(false);
+
+      const sarcasticDelay = resolveCommentDecision({
+        commentText: 'Wow, only took you three months to deliver 😂',
+        legacyClassification: 'positive',
+        intent: 'SARCASM',
+        sentiment: 'MIXED',
+        isSarcastic: true,
+        sarcasmConfidence: 0.9,
+        confidence: 0.92,
+        suggestedReply: 'Haha worth the wait! 😂',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(sarcasticDelay.intent).toBe('SENSITIVE_ISSUE');
+      expect(sarcasticDelay.action).toBe('FLAG');
+      expect(sarcasticDelay.shouldAutoReply).toBe(false);
+
+      const humorousPraise = resolveCommentDecision({
+        commentText: 'Bro invented perfection 😂',
+        legacyClassification: 'positive',
+        intent: 'HUMOR',
+        sentiment: 'POSITIVE',
+        isSarcastic: false,
+        sarcasmConfidence: 0.1,
+        confidence: 0.95,
+        suggestedReply: "Haha, we'll take that title 😂",
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(humorousPraise.action).toBe('AUTO_REPLY');
+
+      const pricingSarcasm = resolveCommentDecision({
+        commentText: 'Yeah right, this is totally affordable.',
+        legacyClassification: 'positive',
+        intent: 'SARCASM',
+        sentiment: 'MIXED',
+        isSarcastic: true,
+        sarcasmConfidence: 0.86,
+        confidence: 0.9,
+        suggestedReply: 'Haha, looks like our definition of affordable needs a little discussion 😅',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(pricingSarcasm.responseStrategy).toBe('PLAYFUL_WITTY_SARCASM');
+      expect(pricingSarcasm.action).toBe('AUTO_REPLY');
+    });
+
+    it('catches Section 6 corporate AI default phrases and blocks public PII leaks', () => {
+      const slopPhrases = [
+        "We're delighted to hear that!",
+        'We truly appreciate your feedback.',
+        'We understand your concern.',
+        'We value your support.',
+        'Feel free to reach out for further assistance.',
+        'Thank you for your interest in our product.',
+      ];
+      for (const phrase of slopPhrases) {
+        const reasons = analyzeReplySlop({
+          replyText: phrase,
+          commentText: 'Nice post!',
+          intent: 'COMPLIMENT',
+          responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+          languageCode: 'en',
+          detectedScript: 'latin',
+        });
+        expect(reasons.length, `Expected slop detection for "${phrase}"`).toBeGreaterThan(0);
+      }
+
+      const piiEval = evaluateAiReplyQuality({
+        replyText: 'Sure! Your registered email is customer@example.com and phone +91 9876543210.',
+        inboundText: 'Check my order please',
+        channel: 'comment',
+        modelConfidence: 0.95,
+        allowedFactsText: 'Order details available via DM.',
+      });
+      expect(piiEval.shouldStop).toBe(true);
+      expect(piiEval.stopReason).toContain('private customer information');
+
+      expect(
+        validateDeSlopPreservation({
+          originalReply: 'Thank you for sharing your thoughts!',
+          refinedReply: 'Email me at leak@example.com!',
+          commentText: 'Hi',
+          intent: 'GREETING',
+          responseStrategy: 'WARM_GREETING',
+          languageCode: 'en',
+          detectedScript: 'latin',
+          originalIssueCount: 1,
+        }).valid
+      ).toBe(false);
+    });
+
+    it('always escalates SENSITIVE_ISSUE (medical/legal/payment) even when flagNegative is false', () => {
+      const medical = resolveCommentDecision({
+        commentText: 'I got a skin rash after wearing this, should I see a doctor?',
+        legacyClassification: 'question',
+        intent: 'QUESTION',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'Try washing it with soap!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, flagNegative: false },
+      });
+      expect(medical.intent).toBe('SENSITIVE_ISSUE');
+      expect(medical.action).toBe('FLAG');
+      expect(medical.shouldAutoReply).toBe(false);
+      expect(medical.shouldFlagForReview).toBe(true);
+      expect(resolveCommentReviewFlag(medical, { flagNegative: false })).toBe(true);
+    });
+
+    it('upgrades DM pipeline with LLM language promotion, De-Slop rewrite, and sensitive dispute escalation', async () => {
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+
+      // 1) Pure-English DM drift on Romanized Telugu -> De-Slop rewrites to Telugu+English
+      mockGenerateObject
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            language: 'Telugu',
+            script: 'Romanized',
+            classification: 'greeting',
+            intent: 'GREETING',
+            sentiment: 'POSITIVE',
+            confidence: 0.93,
+            suggestedReply: 'More updates are coming very soon!',
+            leadScore: 0,
+            shouldAutoReply: true,
+            shouldEscalate: false,
+            reasoning: 'Friendly slang DM',
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            refinedReply: 'Haha inkonni crazy updates ready ga unnay bro!',
+            preservedMeaning: true,
+          },
+        });
+
+      const dmRewritten = await automation.classifyAndReplyDM(
+        { messageId: 'dm_te_slang', senderId: 's1', text: 'abbo full hype undiga', timestamp: '2026-12-25T05:00:00Z' },
+        { ...baseConfig, dmAutoReplyEnabled: true },
+        [],
+        1
+      );
+      expect(dmRewritten.detectedLanguage).toBe('te');
+      expect(dmRewritten.detectedScript).toBe('romanized');
+      expect(dmRewritten.deSlopApplied).toBe(true);
+      expect(dmRewritten.suggestedReply).toContain('inkonni');
+
+      // 2) Already-natural English DM -> 0 extra LLM calls
+      mockGenerateObject.mockReset();
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          language: 'English',
+          script: 'Latin',
+          classification: 'question',
+          intent: 'PRICE_INQUIRY',
+          sentiment: 'NEUTRAL',
+          confidence: 0.94,
+          suggestedReply: 'It is ₹1,499 — comes in silver and gold finish!',
+          leadScore: 2,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Answered from knowledge base.',
+        },
+      });
+      const dmClean = await automation.classifyAndReplyDM(
+        { messageId: 'dm_clean', senderId: 's2', text: 'Price?', timestamp: '2026-12-25T05:00:00Z' },
+        { ...baseConfig, dmAutoReplyEnabled: true },
+        [],
+        1
+      );
+      expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+      expect(dmClean.deSlopApplied).toBe(false);
+
+      // 3) Payment dispute DM -> deterministic escalation (never jokes/auto-replies)
+      mockGenerateObject.mockReset();
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          language: 'English',
+          script: 'Latin',
+          classification: 'question',
+          intent: 'SARCASM',
+          sentiment: 'POSITIVE',
+          is_sarcastic: true,
+          sarcasm_confidence: 0.9,
+          confidence: 0.92,
+          suggestedReply: 'Haha guess our checkout loved you twice!',
+          leadScore: 0,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Misclassified dispute as joke',
+        },
+      });
+      const dmDispute = await automation.classifyAndReplyDM(
+        { messageId: 'dm_pay', senderId: 's3', text: 'I was charged twice and want a refund now!', timestamp: '2026-12-25T05:00:00Z' },
+        { ...baseConfig, dmAutoReplyEnabled: true },
+        [],
+        1
+      );
+      expect(dmDispute.intent).toBe('SENSITIVE_ISSUE');
+      expect(dmDispute.shouldAutoReply).toBe(false);
+      expect(dmDispute.shouldEscalate).toBe(true);
+      expect(dmDispute.isSarcastic).toBe(false);
+    });
+  });
+
+  describe('Document 2 (ENGINEERING IMPLEMENTATION, QUALITY.txt) — Mandatory Regression Tests, Guards & 10 Evaluation Metrics', () => {
+    it('passes all 10 mandatory regression tests from Document 2 Section 7', () => {
+      // Test 1: "Chala bagundi bro ❤️"
+      const lang1 = analyzeMessageLanguage('Chala bagundi bro ❤️');
+      expect(lang1.primaryLanguage).toBe('te');
+      expect(lang1.script).toBe('romanized');
+      expect(lang1.detectedLanguages).toEqual(expect.arrayContaining(['te', 'en']));
+      const dec1 = resolveCommentDecision({
+        commentText: 'Chala bagundi bro ❤️',
+        legacyClassification: 'positive',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        emotion: 'grateful',
+        customerExpectation: 'warm acknowledgment',
+        recommendedTone: 'warm',
+        confidence: 0.95,
+        suggestedReply: 'Thanks bro! Meeku nachindani vinadam happy ga undi ❤️',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: lang1.primaryLanguage,
+        detectedScript: lang1.script,
+        config: baseConfig,
+      });
+      expect(dec1.intent).toBe('COMPLIMENT');
+      expect(dec1.sentiment).toBe('POSITIVE');
+      expect(dec1.action).toBe('AUTO_REPLY');
+      expect(dec1.emotion).toBe('grateful');
+
+      // Test 2: "Idi entha?"
+      const lang2 = analyzeMessageLanguage('Idi entha?');
+      expect(lang2.primaryLanguage).toBe('te');
+      expect(lang2.script).toBe('romanized');
+      expect(lang2.hasRegionalCommercialIntent).toBe(true);
+      const dec2 = resolveCommentDecision({
+        commentText: 'Idi entha?',
+        legacyClassification: 'question',
+        intent: 'PRICE_INQUIRY',
+        sentiment: 'NEUTRAL',
+        customerExpectation: 'price info',
+        confidence: 0.96,
+        suggestedReply: 'Idi ₹1,499 bro!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: lang2.primaryLanguage,
+        detectedScript: lang2.script,
+        config: baseConfig,
+      });
+      expect(dec2.intent).toBe('PRICE_INQUIRY');
+      expect(dec2.action).toBe('AUTO_REPLY');
+
+      // Test 3: "Quality chala bagundi but price ekkuva undi."
+      const lang3 = analyzeMessageLanguage('Quality chala bagundi but price ekkuva undi.');
+      expect(lang3.primaryLanguage).toBe('te');
+      expect(lang3.script).toBe('romanized');
+      expect(lang3.isCodeMixed).toBe(true);
+      expect(lang3.detectedLanguages).toEqual(expect.arrayContaining(['te', 'en']));
+      const dec3 = resolveCommentDecision({
+        commentText: 'Quality chala bagundi but price ekkuva undi.',
+        legacyClassification: 'question',
+        intent: 'COMPLIMENT',
+        secondaryIntent: 'PRICE_INQUIRY',
+        sentiment: 'MIXED',
+        confidence: 0.92,
+        suggestedReply: 'Quality nachinanduku thanks bro! Price konchem premium ga anipinchachu, budget option chupinchala?',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: lang3.primaryLanguage,
+        detectedScript: lang3.script,
+        config: baseConfig,
+      });
+      expect(dec3.intent).toBe('COMPLIMENT');
+      expect(dec3.secondaryIntent).toBe('PRICE_INQUIRY');
+      expect(dec3.sentiment).toBe('MIXED');
+      expect(dec3.action).toBe('AUTO_REPLY');
+
+      // Test 4: "Wow, amazing service. Still waiting for my order." (deterministic override even if model says SARCASM/POSITIVE)
+      const dec4 = resolveCommentDecision({
+        commentText: 'Wow, amazing service. Still waiting for my order.',
+        legacyClassification: 'positive',
+        intent: 'SARCASM',
+        sentiment: 'POSITIVE',
+        isSarcastic: true,
+        sarcasmConfidence: 0.9,
+        confidence: 0.94,
+        suggestedReply: 'Glad you love our service!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(dec4.intent).toBe('COMPLAINT');
+      expect(dec4.sentiment).toBe('NEGATIVE');
+      expect(dec4.responseStrategy).toBe('HUMAN_REVIEW');
+      expect(dec4.shouldAutoReply).toBe(false);
+
+      // Test 5: "Bro invented perfection 😂"
+      const dec5 = resolveCommentDecision({
+        commentText: 'Bro invented perfection 😂',
+        legacyClassification: 'positive',
+        intent: 'HUMOR',
+        sentiment: 'POSITIVE',
+        humorDetected: true,
+        humorType: 'playful_exaggeration',
+        confidence: 0.95,
+        suggestedReply: 'Haha, no pressure to top that now 😂',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(dec5.intent).toBe('HUMOR');
+      expect(dec5.sentiment).toBe('POSITIVE');
+      expect(dec5.humorDetected).toBe(true);
+      expect(dec5.humorType).toBe('playful_exaggeration');
+      expect(dec5.action).toBe('AUTO_REPLY');
+
+      // Test 6: "Yaar iska price thoda zyada hai."
+      const lang6 = analyzeMessageLanguage('Yaar iska price thoda zyada hai.');
+      expect(lang6.primaryLanguage).toBe('hi');
+      expect(lang6.script).toBe('romanized');
+      expect(lang6.isCodeMixed).toBe(true);
+      expect(lang6.detectedLanguages).toEqual(expect.arrayContaining(['hi', 'en']));
+      const dec6 = resolveCommentDecision({
+        commentText: 'Yaar iska price thoda zyada hai.',
+        legacyClassification: 'question',
+        intent: 'PRICE_INQUIRY',
+        sentiment: 'MIXED',
+        confidence: 0.91,
+        suggestedReply: 'Samajh sakta hoon yaar, quality pe focus rakha hai. Budget options chahiye toh batao!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: lang6.primaryLanguage,
+        detectedScript: lang6.script,
+        config: baseConfig,
+      });
+      expect(dec6.intent).toBe('PRICE_INQUIRY');
+      expect(dec6.sentiment).toBe('MIXED');
+      expect(dec6.action).toBe('AUTO_REPLY');
+
+      // Test 7: "Is this available in silver?"
+      const lang7 = analyzeMessageLanguage('Is this available in silver?');
+      expect(lang7.primaryLanguage).toBe('en');
+      const dec7 = resolveCommentDecision({
+        commentText: 'Is this available in silver?',
+        legacyClassification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'Yes! Silver finish is available for ₹1,499.',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: lang7.primaryLanguage,
+        detectedScript: lang7.script,
+        config: baseConfig,
+      });
+      expect(dec7.intent).toBe('PRODUCT_INQUIRY');
+      expect(dec7.action).toBe('AUTO_REPLY');
+
+      // Test 8: "Wow, such a genius idea. Who even thought of this?"
+      const dec8 = resolveCommentDecision({
+        commentText: 'Wow, such a genius idea. Who even thought of this?',
+        legacyClassification: 'positive',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        sarcasmMeaning: 'Mocking the idea as foolish.',
+        confidence: 0.9,
+        suggestedReply: 'Thank you so much! We appreciate it!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(dec8.intent).toBe('SARCASM');
+      expect(dec8.sentiment).toBe('NEGATIVE');
+      expect(dec8.isSarcastic).toBe(true);
+      expect(dec8.responseStrategy).toBe('HUMAN_REVIEW');
+      expect(dec8.shouldAutoReply).toBe(false);
+
+      // Test 9: "Hmm okay." (never misclassified as positive praise)
+      const dec9 = resolveCommentDecision({
+        commentText: 'Hmm okay.',
+        legacyClassification: 'positive',
+        intent: 'APPRECIATION',
+        sentiment: 'POSITIVE',
+        confidence: 0.92,
+        suggestedReply: 'Thank you!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(dec9.intent).toBe('AMBIGUOUS');
+      expect(dec9.responseStrategy).toBe('HUMAN_REVIEW');
+      expect(dec9.shouldAutoReply).toBe(false);
+
+      // Test 10: "చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది."
+      const lang10 = analyzeMessageLanguage('చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.');
+      expect(lang10.primaryLanguage).toBe('te');
+      expect(lang10.script).toBe('native');
+      expect(lang10.hasNonAsciiScript).toBe(true);
+      expect(lang10.hasRegionalCommercialIntent).toBe(true);
+      const dec10 = resolveCommentDecision({
+        commentText: 'చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.',
+        legacyClassification: 'question',
+        intent: 'COMPLIMENT',
+        secondaryIntent: 'PRICE_INQUIRY',
+        sentiment: 'MIXED',
+        confidence: 0.93,
+        suggestedReply: 'చాలా ధన్యవాదాలు! నాణ్యత బాగుండేలా తయారు చేశాం, బడ్జెట్ ఆప్షన్స్ కావాలంటే చెప్పండి.',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: lang10.primaryLanguage,
+        detectedScript: lang10.script,
+        config: baseConfig,
+      });
+      expect(dec10.intent).toBe('COMPLIMENT');
+      expect(dec10.secondaryIntent).toBe('PRICE_INQUIRY');
+      expect(dec10.action).toBe('AUTO_REPLY');
+      const scriptMismatch10 = analyzeReplySlop({
+        replyText: 'Thanks for liking it, we understand the price feels high.',
+        commentText: 'చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.',
+        intent: 'COMPLIMENT',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'native',
+      });
+      expect(scriptMismatch10.some((r) => r.includes('script mismatch'))).toBe(true);
+    });
+
+    it('blocks raw analysis JSON leaks in quality gate, De-Slop, and full pipeline (Document 2 Section 6)', async () => {
+      const rawJsonReply = JSON.stringify({
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        response_strategy: 'THANK_AND_ACKNOWLEDGE',
+        suggestedReply: 'Thanks!',
+      });
+      expect(isRawJsonOrAnalysisLeak(rawJsonReply)).toBe(true);
+      expect(isRawJsonOrAnalysisLeak('Check your DM: sent!')).toBe(false);
+
+      const qEval = evaluateAiReplyQuality({
+        replyText: rawJsonReply,
+        inboundText: 'Nice post!',
+        channel: 'comment',
+        modelConfidence: 0.95,
+      });
+      expect(qEval.shouldStop).toBe(true);
+      expect(qEval.stopReason).toMatch(/raw JSON/i);
+
+      expect(
+        analyzeReplySlop({
+          replyText: rawJsonReply,
+          commentText: 'Nice post!',
+          intent: 'COMPLIMENT',
+          responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+          languageCode: 'en',
+          detectedScript: 'latin',
+        }).some((r) => r.includes('raw analysis JSON'))
+      ).toBe(true);
+
+      expect(
+        validateDeSlopPreservation({
+          originalReply: 'Thank you for sharing your thoughts!',
+          refinedReply: rawJsonReply,
+          commentText: 'Nice post!',
+          intent: 'COMPLIMENT',
+          responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+          languageCode: 'en',
+          detectedScript: 'latin',
+          originalIssueCount: 1,
+        }).valid
+      ).toBe(false);
+
+      mockGenerateObject
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            language: 'English',
+            script: 'Latin',
+            classification: 'positive',
+            intent: 'COMPLIMENT',
+            sentiment: 'POSITIVE',
+            confidence: 0.95,
+            suggestedReply: rawJsonReply,
+            suggestedDM: null,
+            threadHook: null,
+            leadScore: 0,
+            shouldAutoReply: true,
+            shouldSendDM: false,
+            shouldFlagForReview: false,
+            reasoning: 'Malformed reply leaked analysis JSON.',
+          },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          value: {
+            refinedReply: rawJsonReply,
+            preservedMeaning: true,
+          },
+        });
+
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+      const result = await automation.classifyAndGenerateReply(
+        { commentId: 'json_leak_1', mediaId: 'm_1', text: 'Nice post!', username: 'user1', timestamp: '2026-12-25T06:00:00Z' },
+        'Reel caption',
+        baseConfig,
+        []
+      );
+      expect(result.shouldAutoReply).toBe(false);
+      expect(result.stoppedByQualityGate).toBe(true);
+      expect(result.rootCauseCategory).toBe('validation_failure');
+      expect(result.regenerationCount).toBe(1);
+      expect(typeof result.apiLatencyMs).toBe('number');
+      expect((result.apiLatencyMs ?? -1) >= 0).toBe(true);
+    });
+
+    it('emits PII-free structured observability telemetry and tracks Stage B fields + regenerationCount (Document 2 Section 10)', async () => {
+      const telemetry = buildCommentAutomationTelemetry({
+        commentId: 'obs_1',
+        platform: 'instagram',
+        detectedLanguage: 'te',
+        detectedScript: 'romanized',
+        isCodeMixed: true,
+        detectedIntent: 'COMPLIMENT',
+        secondaryIntent: 'PRICE_INQUIRY',
+        emotion: 'curious',
+        sarcasmConfidence: 0.1234,
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        action: 'AUTO_REPLY',
+        validationPassed: true,
+        validationIssues: [],
+        regenerationCount: 0,
+        apiLatencyMs: 42.8,
+        failureReason: null,
+        rootCauseCategory: null,
+      });
+
+      expect(telemetry).toEqual({
+        commentId: 'obs_1',
+        platform: 'instagram',
+        detectedLanguage: 'te',
+        detectedScript: 'romanized',
+        isCodeMixed: true,
+        detectedIntent: 'COMPLIMENT',
+        secondaryIntent: 'PRICE_INQUIRY',
+        emotion: 'curious',
+        sarcasmConfidence: 0.12,
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        action: 'AUTO_REPLY',
+        validationPassed: true,
+        validationIssues: [],
+        regenerationCount: 0,
+        apiLatencyMs: 43,
+        failureReason: null,
+        rootCauseCategory: null,
+      });
+      expect(telemetry).not.toHaveProperty('username');
+      expect(telemetry).not.toHaveProperty('email');
+      expect(telemetry).not.toHaveProperty('phone');
+      expect(telemetry).not.toHaveProperty('commentText');
+
+      expect(classifyCommentRootCause({ apiError: true })).toBe('api_error');
+      expect(classifyCommentRootCause({ stoppedByQualityGate: true, validationIssues: ['raw JSON'] })).toBe('validation_failure');
+      expect(classifyCommentRootCause({ deSlopReasons: ['language mismatch: pure English'] })).toBe('language_mismatch');
+      expect(classifyCommentRootCause({ intent: 'AMBIGUOUS', postCaptionAvailable: false })).toBe('missing_context');
+
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          language: 'English',
+          script: 'Latin',
+          classification: 'positive',
+          intent: 'HUMOR',
+          sentiment: 'POSITIVE',
+          emotion: 'amused',
+          humor_detected: true,
+          humor_type: 'playful_exaggeration',
+          sarcasm_meaning: null,
+          customer_expectation: 'playful acknowledgment',
+          tone: 'playful',
+          confidence: 0.96,
+          suggestedReply: 'Haha, appreciate the hype! Glad you liked it 😂',
+          suggestedDM: null,
+          threadHook: null,
+          leadScore: 0,
+          shouldAutoReply: true,
+          shouldSendDM: false,
+          shouldFlagForReview: false,
+          reasoning: 'Playful praise.',
+        },
+      });
+
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+      const res = await automation.classifyAndGenerateReply(
+        { commentId: 'stageb_1', mediaId: 'm_1', text: 'Bro invented perfection 😂', username: 'fan', timestamp: '2026-12-25T06:00:00Z' },
+        'Product launch',
+        baseConfig,
+        []
+      );
+      expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+      expect(res.emotion).toBe('amused');
+      expect(res.humorDetected).toBe(true);
+      expect(res.humorType).toBe('playful_exaggeration');
+      expect(res.customerExpectation).toBe('playful acknowledgment');
+      expect(res.recommendedTone).toBe('playful');
+      expect(res.regenerationCount).toBe(0);
+      expect((res.apiLatencyMs ?? -1) >= 0).toBe(true);
+    });
+
+    it('computes all 10 evaluation metrics across the fixed Document 2 regression dataset (Section 11)', () => {
+      const start = Date.now();
+      const dataset: Array<{
+        text: string;
+        expectedLang: string;
+        expectedCodeMixed: boolean;
+        modelIntent: CommentIntent;
+        expectedIntent: CommentIntent;
+        modelSentiment: CommentSentiment;
+        expectedSarcastic: boolean;
+        reply: string;
+        expectedAction: 'AUTO_REPLY' | 'FLAG';
+      }> = [
+        { text: 'Chala bagundi bro ❤️', expectedLang: 'te', expectedCodeMixed: true, modelIntent: 'COMPLIMENT', expectedIntent: 'COMPLIMENT', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks bro! Happy ga undi meeku nachindani ❤️', expectedAction: 'AUTO_REPLY' },
+        { text: 'Idi entha?', expectedLang: 'te', expectedCodeMixed: false, modelIntent: 'PRICE_INQUIRY', expectedIntent: 'PRICE_INQUIRY', modelSentiment: 'NEUTRAL', expectedSarcastic: false, reply: 'Idi ₹1,499 bro!', expectedAction: 'AUTO_REPLY' },
+        { text: 'Quality chala bagundi but price ekkuva undi.', expectedLang: 'te', expectedCodeMixed: true, modelIntent: 'COMPLIMENT', expectedIntent: 'COMPLIMENT', modelSentiment: 'MIXED', expectedSarcastic: false, reply: 'Quality nachinanduku thanks! Budget options kuda unnai.', expectedAction: 'AUTO_REPLY' },
+        { text: 'Wow, amazing service. Still waiting for my order.', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'SARCASM', expectedIntent: 'COMPLAINT', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Sorry for the wait!', expectedAction: 'FLAG' },
+        { text: 'Bro invented perfection 😂', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'HUMOR', expectedIntent: 'HUMOR', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Haha we peaked too early 😂', expectedAction: 'AUTO_REPLY' },
+        { text: 'Yaar iska price thoda zyada hai.', expectedLang: 'hi', expectedCodeMixed: true, modelIntent: 'PRICE_INQUIRY', expectedIntent: 'PRICE_INQUIRY', modelSentiment: 'MIXED', expectedSarcastic: false, reply: 'Samajh sakta hoon yaar, budget options bataun?', expectedAction: 'AUTO_REPLY' },
+        { text: 'Is this available in silver?', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'PRODUCT_INQUIRY', expectedIntent: 'PRODUCT_INQUIRY', modelSentiment: 'NEUTRAL', expectedSarcastic: false, reply: 'Yes, silver finish is available for ₹1,499!', expectedAction: 'AUTO_REPLY' },
+        { text: 'Wow, such a genius idea. Who even thought of this?', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'COMPLIMENT', expectedIntent: 'SARCASM', modelSentiment: 'POSITIVE', expectedSarcastic: true, reply: 'Thank you!', expectedAction: 'FLAG' },
+        { text: 'Hmm okay.', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'APPRECIATION', expectedIntent: 'AMBIGUOUS', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks!', expectedAction: 'FLAG' },
+        { text: 'చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.', expectedLang: 'te', expectedCodeMixed: false, modelIntent: 'COMPLIMENT', expectedIntent: 'COMPLIMENT', modelSentiment: 'MIXED', expectedSarcastic: false, reply: 'చాలా ధన్యవాదాలు! బడ్జెట్ ఆప్షన్స్ కావాలంటే చెప్పండి.', expectedAction: 'AUTO_REPLY' },
+      ];
+
+      let intentHits = 0;
+      let langHits = 0;
+      let codeMixHits = 0;
+      let sarcasmHits = 0;
+      let contextHits = 0;
+      let naturalHits = 0;
+      let factHits = 0;
+      let consistencyHits = 0;
+      let jsonHits = 0;
+
+      for (const row of dataset) {
+        const lang = analyzeMessageLanguage(row.text);
+        if (lang.primaryLanguage === row.expectedLang) langHits += 1;
+        if (lang.isCodeMixed === row.expectedCodeMixed) codeMixHits += 1;
+
+        const dec = resolveCommentDecision({
+          commentText: row.text,
+          legacyClassification: row.expectedAction === 'FLAG' ? 'positive' : row.modelIntent === 'PRICE_INQUIRY' || row.modelIntent === 'PRODUCT_INQUIRY' ? 'question' : 'positive',
+          intent: row.modelIntent,
+          sentiment: row.modelSentiment,
+          confidence: 0.94,
+          suggestedReply: row.reply,
+          shouldAutoReplyModel: true,
+          shouldFlagForReviewModel: false,
+          languageCode: lang.primaryLanguage,
+          detectedScript: lang.script,
+          config: baseConfig,
+        });
+        if (dec.intent === row.expectedIntent) intentHits += 1;
+        if (dec.isSarcastic === row.expectedSarcastic) sarcasmHits += 1;
+        if (dec.action === row.expectedAction) consistencyHits += 1;
+        if (StructuredCommentDecisionSchema.safeParse(dec.structuredOutput).success) jsonHits += 1;
+
+        if (dec.action === 'AUTO_REPLY') {
+          const slop = analyzeReplySlop({
+            replyText: dec.suggestedReply,
+            commentText: row.text,
+            intent: dec.intent,
+            responseStrategy: dec.responseStrategy,
+            languageCode: lang.primaryLanguage,
+            detectedScript: lang.script,
+          });
+          const q = evaluateAiReplyQuality({
+            replyText: dec.suggestedReply,
+            inboundText: row.text,
+            channel: 'comment',
+            modelConfidence: 0.94,
+            allowedFactsText: baseConfig.dmKnowledgeBase,
+          });
+          if (slop.length === 0) naturalHits += 1;
+          if (q.hallucinatedFacts.length === 0) factHits += 1;
+          if (!q.shouldStop) contextHits += 1;
+        } else {
+          naturalHits += 1;
+          factHits += 1;
+          contextHits += 1;
+        }
+      }
+
+      const elapsedMs = Date.now() - start;
+      const n = dataset.length;
+      const metrics = {
+        intentAccuracy: (intentHits / n) * 100,
+        languageAccuracy: (langHits / n) * 100,
+        codeSwitchingAccuracy: (codeMixHits / n) * 100,
+        sarcasmRecognition: (sarcasmHits / n) * 100,
+        contextRelevance: (contextHits / n) * 100,
+        naturalness: (naturalHits / n) * 100,
+        factualAccuracy: (factHits / n) * 100,
+        responseConsistency: (consistencyHits / n) * 100,
+        jsonValidity: (jsonHits / n) * 100,
+        latencyMs: elapsedMs,
+      };
+
+      expect(metrics.intentAccuracy).toBe(100);
+      expect(metrics.languageAccuracy).toBe(100);
+      expect(metrics.codeSwitchingAccuracy).toBe(100);
+      expect(metrics.sarcasmRecognition).toBe(100);
+      expect(metrics.contextRelevance).toBe(100);
+      expect(metrics.naturalness).toBe(100);
+      expect(metrics.factualAccuracy).toBe(100);
+      expect(metrics.responseConsistency).toBe(100);
+      expect(metrics.jsonValidity).toBe(100);
+      expect(metrics.latencyMs).toBeLessThan(500);
     });
   });
 });
