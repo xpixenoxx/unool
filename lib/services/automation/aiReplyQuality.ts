@@ -112,8 +112,53 @@ const HUMAN_REQUEST_PATTERNS = [
   /\b(?:are\s+you\s+(?:a\s+)?bot|this\s+is\s+a\s+bot|stop\s+the\s+bot|stupid\s+bot|useless\s+bot)\b/i,
 ];
 
-const TOOL_ATTRIBUTION_CHECK_REGEX =
-  /\b(?:which|what|wat|konsa|kaunsa|ye|edi|which\s+one)\b.{0,40}\b(?:tool|ai|bot|app|software|platform|automation|system|service)\b|\b(?:tool|ai|bot|software|app)\b.{0,30}\b(?:using|use|used|for\s+(?:this\s+)?automation|for\s+(?:auto[- ]?)?repl(?:y|ies)|for\s+dms?|chestunnav|use\s+kar)\b|\bhow\s+(?:are\s+you|do\s+you|r\s+u)\s+(?:auto[- ]?replying|automating|sending\s+auto)\b/i;
+const HOSTILE_BOT_OR_HUMAN_REQUEST_REGEX =
+  /\b(?:talk\s+to\s+(?:a\s+)?human|speak\s+to\s+(?:someone|a\s+human|the\s+owner|support)|real\s+person|connect\s+me\s+to\s+(?:a\s+)?human|human\s+please|agent\s+please|stop\s+the\s+bot|stupid\s+bot|useless\s+bot|annoying\s+bot|worst\s+bot|trash\s+bot|fake\s+bot|scam\s+bot|spam\s+bot|stop\s+replying|stop\s+messaging|worst\s+automation|trash\s+automation|bad\s+automation|automation\s+(?:isn'?t|is\s+not|doesn'?t|does\s+not)\s+work|not\s+working)\b/i;
+
+const UNOOL_DOMAIN_SIGNAL_REGEX =
+  /\b(?:automation|automating|automated|auto[- ]?repl(?:y|ies|ying)|auto[- ]?dms?|auto[- ]?post(?:s|ing)?|comment\s+automation|dm\s+automation|ai\s+automation|content\s+publish(?:ing|er)?|schedul(?:e|ed|er|ing)|cross[- ]?post(?:s|ing)?|multi[- ]?platform\s+(?:post|publish)(?:ing|er)?|social\s+media\s+(?:management|scheduler|scheduling|publishing|tool|platform)|link[- ]?in[- ]?bio|bio[- ]?link|unool(?:\.co)?)\b/i;
+
+const AI_MEDIA_ONLY_REGEX =
+  /\bai\s+(?:video|reel|clip|art|image|photo|pic|generated|movie|film|short|animation|edit|voice|music|song)s?\b/i;
+
+const NON_UNOOL_TOOL_CONTEXT_REGEX =
+  /\b(?:video\s+edit(?:ing|or)?|photo\s+edit(?:ing|or)?|color\s+grad(?:e|ing)|camera|lens|mic(?:rophone)?|3d|vfx|render(?:ing)?|capcut|premiere|photoshop|lightroom|davinci|after\s+effects|blender|midjourney|sora|runway|kling|veo|shipping|delivery|courier|payment|checkout|game)\b|\b(?:made|make|making|generate[ds]?|generat(?:e|ing)|creat(?:e|ed|ing)|edit(?:ed|ing)?|film(?:ed|ing)?|shoot(?:ing)?|shot)\b.{0,30}\b(?:video|reel|clip|short|image|photo|pic|art|thumbnail|music|song|voice|animation|movie)s?\b/i;
+
+const TOOL_ATTRIBUTION_EXPLICIT_REGEX =
+  /\b(?:which|what|wat|konsa|kaunsa|ye|edi|which\s+one)\b.{0,40}\b(?:ai|bot|automation|auto[- ]?repl(?:y|ies)|scheduler|publishing\s+(?:tool|app|platform|software)|posting\s+(?:tool|app|platform|software))\b|\b(?:tool|ai|bot|app|platform|software)\b.{0,30}\b(?:for\s+(?:this\s+)?automation|for\s+(?:auto[- ]?)?repl(?:y|ies)|for\s+(?:auto[- ]?)?dms?|for\s+(?:content\s+)?publish(?:ing)?|for\s+(?:auto[- ]?)?post(?:ing)?|for\s+schedul(?:ing|er)|for\s+cross[- ]?post(?:ing)?|for\s+comment\s+automation|for\s+dm\s+automation)\b|\b(?:which|what|wat|konsa|kaunsa|ye|edi)\b.{0,20}\b(?:ai|bot|automation)\b.{0,25}\b(?:using|use|used|chestunnav|use\s+kar)\b|\bhow\s+(?:are\s+you|do\s+you|r\s+u)\s+(?:auto[- ]?replying|automating|schedul(?:e|ing)\s+(?:posts?|reels?|videos?|content)|cross[- ]?posting|publish(?:ing)?\s+(?:everywhere|to\s+all\s+platforms?))\b/i;
+
+const DIRECT_AUTOMATION_INTENT_REGEX =
+  /\b(?:automation|automating|automated(?:\s+repl(?:y|ies)|(?:\s+dm)?s?)?|auto[- ]?repl(?:y|ies|ying)|auto[- ]?dms?|comment\s+automation|dm\s+automation|ai\s+automation|(?:reply|dm|comment)\s+bot)\b/i;
+
+const CONTENT_PUBLISHING_TOOL_REGEX =
+  /\b(?:content\s+publish(?:ing|er)?|auto[- ]?post(?:s|ing)?|cross[- ]?post(?:s|ing)?|multi[- ]?platform\s+(?:post|publish)(?:ing|er)?|social\s+media\s+(?:management|scheduler|scheduling|publishing|tool|platform)|(?:post|reel|video|short|content)s?\s+schedul(?:e|er|ing)|schedul(?:e|ing)\s+(?:my\s+|your\s+)?(?:posts?|reels?|videos?|shorts?|content)|link[- ]?in[- ]?bio\s+(?:tool|platform|app|site|page)|bio[- ]?link\s+(?:tool|platform|app|site|page))\b|\b(?:is\s+this|using|use|what\s+is|try|about)\s+unool(?:\.co)?\b|\bunool\.co\b/i;
+
+const CASUAL_AI_BOT_CALLOUT_REGEX =
+  /\b(?:is\s+this|this\s+is|are\s+you|r\s+u|it'?s|thats|that'?s)\s+(?:an?\s+)?(?:ai|bot|automated)\b|\b(?:ai|bot)\s+(?:right|reply|replies|dm|dms|bot|automation|tool|powered|hai\s+kya|kya|aa|na)\b|^\s*(?:ai|bot|automated)\s*[?!.]+\s*$/i;
+
+/**
+ * Single source of truth detecting questions or callouts specifically about
+ * AI automation (auto-replies, DM/comment automation, bots), content publishing /
+ * scheduling / cross-posting (Unool's domain), or Unool itself.
+ * Hostile complaints and explicit human-handoff requests return false so they still stop & escalate.
+ * AI-generated media and unrelated tool/editing/shipping questions return false.
+ */
+export function isToolAttributionQuestion(text: string): boolean {
+  const cleaned = (text || '').trim();
+  if (!cleaned) return false;
+  if (HOSTILE_BOT_OR_HUMAN_REQUEST_REGEX.test(cleaned)) return false;
+  if (!UNOOL_DOMAIN_SIGNAL_REGEX.test(cleaned)) {
+    if (AI_MEDIA_ONLY_REGEX.test(cleaned) || NON_UNOOL_TOOL_CONTEXT_REGEX.test(cleaned)) {
+      return false;
+    }
+  }
+  return (
+    DIRECT_AUTOMATION_INTENT_REGEX.test(cleaned) ||
+    CONTENT_PUBLISHING_TOOL_REGEX.test(cleaned) ||
+    TOOL_ATTRIBUTION_EXPLICIT_REGEX.test(cleaned) ||
+    CASUAL_AI_BOT_CALLOUT_REGEX.test(cleaned)
+  );
+}
 
 const BOT_FRUSTRATION_PATTERNS = [
   /\b(?:you\s+didn'?t\s+answer|that'?s\s+not\s+what\s+i\s+asked|same\s+reply|already\s+told\s+you|not\s+helpful|stop\s+repeating|you\s+keep\s+saying)\b/i,
@@ -151,8 +196,8 @@ export function detectConversationStopSignal(
     };
   }
 
-  // 2. Explicit human handoff or bot callout (skip if asking which tool/AI powers the automation)
-  if (!TOOL_ATTRIBUTION_CHECK_REGEX.test(text) && HUMAN_REQUEST_PATTERNS.some((p) => p.test(text))) {
+  // 2. Explicit human handoff or hostile bot callout (skip curious AI/automation attribution)
+  if (!isToolAttributionQuestion(text) && HUMAN_REQUEST_PATTERNS.some((p) => p.test(text))) {
     return {
       shouldStop: true,
       reason: 'human_requested',

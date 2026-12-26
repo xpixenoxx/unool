@@ -28,9 +28,12 @@ import {
   analyzeReplySlop,
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
+  ensureUnoolCoAttributionReply,
   isPlayfulNonsenseOrPunctuation,
   isToolAttributionQuestion,
   loadCommentThreadContext,
+  normalizeUnoolCoBrand,
+  pickEnergeticUnoolCoFallback,
   resolveCommentDecision,
   resolveConfidenceThresholds,
   runDeSlopHumanizationLayer,
@@ -2106,19 +2109,58 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(decision.responseStrategy).toBe('PLAYFUL_WITTY_SARCASM');
     });
 
-    it('auto-replies with unool.co for tool/AI attribution questions even if info_found_in_context is false', () => {
-      expect(isToolAttributionQuestion('which tool are you using this automation')).toBe(true);
-      expect(isToolAttributionQuestion('which AI are you using?')).toBe(true);
-      expect(isToolAttributionQuestion('What is the price?')).toBe(false);
+    it('auto-replies with energetic exact unool.co ONLY for AI automation, content publishing, or Unool asks', () => {
+      for (const sample of [
+        'Ai right .. automation',
+        'is this AI?',
+        'auto reply?',
+        'dm automation?',
+        'bot right?',
+        'automated reply',
+        'which AI are you using?',
+        'which tool are you using this automation',
+        'are you a bot?',
+        'which tool do you use for content publishing?',
+        'what app do you use for scheduling posts?',
+        'how do you cross-post to all platforms?',
+        'what social media scheduler do you use?',
+        'is this unool?',
+      ]) {
+        expect(isToolAttributionQuestion(sample), `Expected tool ask: ${sample}`).toBe(true);
+        expect(detectConversationStopSignal(sample).shouldStop, `Should not stop: ${sample}`).toBe(false);
+      }
 
-      const decision = resolveCommentDecision({
-        commentText: 'which tool are you using this automation?',
-        legacyClassification: 'question',
-        intent: 'QUESTION',
+      // Hostile complaints & explicit human-handoff requests must still stop & escalate
+      for (const hostile of ['stupid bot', 'stop the bot', 'talk to a human']) {
+        expect(isToolAttributionQuestion(hostile), `Should reject hostile: ${hostile}`).toBe(false);
+        expect(detectConversationStopSignal(hostile).shouldStop, `Should stop: ${hostile}`).toBe(true);
+      }
+
+      // Normal comments, AI-media creation, and unrelated tool/editing/shipping asks must NOT trigger unool.co
+      for (const nonUnool of [
+        'Nice video!',
+        'Chala bavundi',
+        'What is the price?',
+        '..',
+        'Nice AI video!',
+        'Is this an AI video?',
+        'Which AI made this video?',
+        'What video editing app do you use?',
+        'Which software did you use to edit this reel?',
+        'Which shipping service do you use?',
+      ]) {
+        expect(isToolAttributionQuestion(nonUnool), `Should reject non-Unool: ${nonUnool}`).toBe(false);
+      }
+
+      // Upgrades unrelated/GENERAL_CONVERSATION + empty reply to AUTO_REPLY with energetic exact unool.co
+      const calloutDecision = resolveCommentDecision({
+        commentText: 'Ai right .. automation',
+        legacyClassification: 'unrelated',
+        intent: 'GENERAL_CONVERSATION',
         sentiment: 'NEUTRAL',
-        confidence: 0.91,
+        confidence: 0.55,
         infoFoundInContext: false,
-        suggestedReply: 'We automate replies cleanly.',
+        suggestedReply: '',
         shouldAutoReplyModel: false,
         shouldFlagForReviewModel: true,
         languageCode: 'en',
@@ -2126,15 +2168,39 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         config: baseConfig,
       });
 
-      expect(decision.action).toBe('AUTO_REPLY');
-      expect(decision.shouldAutoReply).toBe(true);
-      expect(decision.shouldFlagForReview).toBe(false);
-      expect(decision.suggestedReply.toLowerCase()).toContain('unool.co');
+      expect(calloutDecision.action).toBe('AUTO_REPLY');
+      expect(calloutDecision.classification).toBe('question');
+      expect(calloutDecision.intent).toBe('QUESTION');
+      expect(calloutDecision.shouldAutoReply).toBe(true);
+      expect(calloutDecision.shouldFlagForReview).toBe(false);
+      expect(calloutDecision.suggestedReply).toContain('unool.co');
+      expect(calloutDecision.suggestedReply).not.toContain('(unool.co)');
 
-      // Stop gate must NOT escalate tool attribution questions
+      // Bare "Unool" / "unool" is normalized to exact "unool.co" without parenthetical suffix
+      expect(normalizeUnoolCoBrand('Yep! Powered by Unool and loving it!')).toBe(
+        'Yep! Powered by unool.co and loving it!'
+      );
+      expect(normalizeUnoolCoBrand('Check https://creator.unool.co/kit today')).toBe(
+        'Check https://creator.unool.co/kit today'
+      );
       expect(
-        detectConversationStopSignal('which tool are you using for this automation?').shouldStop
-      ).toBe(false);
+        ensureUnoolCoAttributionReply('Yep! Powered by Unool!', 'Ai right .. automation')
+      ).toBe('Yep! Powered by unool.co!');
+
+      // Missing domain appends energetic shoutout instead of boring "(unool.co)"
+      const appended = ensureUnoolCoAttributionReply(
+        'We automate replies cleanly.',
+        'which tool are you using this automation?'
+      );
+      expect(appended).toContain('unool.co');
+      expect(appended).not.toContain('(unool.co)');
+
+      // Rotating energetic fallbacks skip recent reply openers
+      const firstFallback = pickEnergeticUnoolCoFallback('Ai right .. automation', []);
+      const secondFallback = pickEnergeticUnoolCoFallback('Ai right .. automation', [firstFallback]);
+      expect(firstFallback).toContain('unool.co');
+      expect(secondFallback).toContain('unool.co');
+      expect(secondFallback).not.toBe(firstFallback);
     });
 
     it('routes meaningless punctuation, random chars, and gibberish to playful witty banter instead of AMBIGUOUS', () => {

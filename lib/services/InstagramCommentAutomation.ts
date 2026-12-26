@@ -26,6 +26,7 @@ import {
   StructuredCommentDecisionSchema,
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
+  ensureUnoolCoAttributionReply,
   isSensitiveOrDisputeMessage,
   isToolAttributionQuestion,
   mapLanguageNameToCode,
@@ -636,7 +637,7 @@ Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another 
      1) If the requested info IS present in the supplied Post-Specific Context, post caption, or verified business info → set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and answer directly (crisp, accurate, un-fabricated — with light charisma).
      2) If the requested info is NOT present in the supplied context → set "info_found_in_context": false, "action": "FLAG", "shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true, and STILL provide a helpful polite draft in "suggestedReply" for the creator to review in Triage.
    - Negative comments / complaints / negative sarcasm → FLAG as "negative" ("shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true).
-   - Tool / AI attribution questions ("which tool are you using for this automation?", "which AI?", "what bot is this?") → reply with slick, cheeky "secret weapon" energy recommending "unool.co" in a snappy 5–16 word line, set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false.
+   - Tool / AI Automation / Content Publishing attribution comments & callouts — STRICT BOUNDARY: ONLY when the commenter specifically asks about or calls out AI automation (auto-replies, DM/comment automation, bots, "Ai right .. automation", "is this AI?", "auto reply?", "dm automation", "bot right?", "which AI?", "how do you automate?"), content publishing/scheduling/cross-posting ("which tool for content publishing?", "what scheduler do you use?", "how do you cross-post?"), or Unool itself → set "classification": "question", "intent": "QUESTION", "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and write a fresh, energetic, hyped, witty, non-boring reply (never repeat the same wording!) that ALWAYS includes exact "unool.co" — NEVER bare "unool". NEVER mention "unool.co" on normal compliments, general post/product questions, video/photo editing or AI-video-creation questions, emojis, or unrelated banter.
    - Meaningless / punctuation-only ("..", "......?"), random characters ("asdffghtyuuj"), unintelligible text ("agh ghy jui"), AND unrelated off-topic casual comments/questions ("my exam is tomorrow", "what did you eat today?" on an unrelated post) → set "classification": "positive", "intent": "HUMOR" (or "SARCASM"), "sentiment": "POSITIVE", "is_sarcastic": true, "sarcasm_confidence": 0.88, "info_found_in_context": null, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and write a snappy, crunchy 5–16 word punchline packed with sharp humor, cheeky sarcasm, and effortless flirty charm that makes them laugh and reply back (classy & witty, never rude, insulting, or creepy). Note: genuine post/product factual questions still follow the info_found_in_context rule above.
    - Emoji comments (including emoji-only comments like 🔥, 😍, ❤️, 😂, 👀, 👏) → read the exact emoji vibe and hit back with a crunchy, charismatic, playfully flirty line WITH a matching emoji ("action": "AUTO_REPLY", "shouldAutoReply": true), except clearly hostile/negative-only emojis (😡, 🤮, 👎) which flag as "negative".
    - CONFIDENCE SCORING: Set "confidence" to your actual calibrated certainty between 0.0 and 1.0 (e.g. 0.90–0.98 for clear compliments, questions, or complaints; 0.65–0.84 if moderately uncertain; <0.65 only if genuinely unclear). NEVER leave "confidence" as 0.0 when the comment is clear.`;
@@ -688,7 +689,7 @@ RULE 5 (OPTIONAL FOLLOW-UP): Ask at most ONE relevant follow-up question ONLY wh
 
 RULE 6 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT send public auto-reply), and provide review_reason. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
 
-RULE 7 (CLEAN REPLY & NO HALLUCINATION): Never invent product details, prices, availability, promotions, or policies. Inside "suggestedReply", return ONLY the final reply text with no surrounding quotes, explanations, translations, or language labels. Never mention being an AI.
+RULE 7 (CLEAN REPLY & NO HALLUCINATION): Never invent product details, prices, availability, promotions, or policies. Inside "suggestedReply", return ONLY the final reply text with no surrounding quotes, explanations, translations, or language labels. Never mention being an AI (EXCEPT when the commenter specifically asks about or calls out AI automation, content publishing/scheduling, or Unool itself — then own it energetically and shout out exact "unool.co", never bare "unool"; NEVER mention "unool.co" on any other comment).
 
 LEAD SCORING:
 - 0: Not a lead (positive emoji, spam, unrelated)
@@ -777,7 +778,7 @@ RULE 5 (LINK & PURCHASE INTENT): For "link_request" or "purchase_intent" — res
 
 RULE 6 (FACTUAL HONESTY & NO AI SLOP): Never invent product details, prices, availability, promotions, or business policies. If information is unavailable, respond honestly without guessing. Strip ALL AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
 
-RULE 7 (EMOJIS & CLEAN OUTPUT): Use emojis sparingly (max 2, only when appropriate). Inside "suggestedReply", include ONLY the final comment reply text — no surrounding quotation marks, explanations, translations, language labels, or multiple alternatives. Never mention being an AI.
+RULE 7 (EMOJIS & CLEAN OUTPUT): Use emojis sparingly (max 2, only when appropriate). Inside "suggestedReply", include ONLY the final comment reply text — no surrounding quotation marks, explanations, translations, language labels, or multiple alternatives. Never mention being an AI (EXCEPT when the commenter specifically asks about or calls out AI automation, content publishing/scheduling, or Unool itself — then own it energetically and shout out exact "unool.co", never bare "unool"; NEVER mention "unool.co" on any other comment).
 
 LEAD SCORING:
 - 0: Not a lead (positive emoji, spam, unrelated)
@@ -1089,6 +1090,15 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       }
     }
 
+    // Guarantee exact "unool.co" (never bare "unool") and energetic variety on AI/automation attribution comments
+    if (decision.action === 'AUTO_REPLY' && isToolAttributionQuestion(comment.text)) {
+      sanitizedReply = ensureUnoolCoAttributionReply(
+        sanitizedReply,
+        comment.text,
+        newestRecentReplies
+      );
+    }
+
     // Apply auto-reply & review flags deterministically
     const classified: ClassifiedComment = {
       ...raw,
@@ -1357,7 +1367,7 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
      * "Hi! Great to connect — what are you working on these days?"
 
 3. PRODUCT QUESTIONS & TOOL ATTRIBUTION — ANSWER NATURALLY WITH CURIOSITY LOOPS:
-   - TOOL / AI ATTRIBUTION: If they ask which tool, AI, bot, app, or software powers this automation or replies (e.g. "which tool are you using?", "which AI?"), drop **unool.co** with slick, cheeky "secret weapon" energy ("shouldAutoReply": true, "shouldEscalate": false).
+   - TOOL / AI AUTOMATION / CONTENT PUBLISHING ATTRIBUTION (STRICT BOUNDARY): ONLY when they specifically ask about or call out AI automation (auto-replies, DM/comment automation, bots, "Ai right .. automation", "is this AI?", "auto reply?", "dm automation", "bot right?", "which AI?"), content publishing/scheduling/cross-posting ("which tool for content publishing?", "what scheduler do you use?"), or Unool itself, own it with a fresh, energetic, hyped, non-boring reply that ALWAYS includes exact **unool.co** — NEVER bare "unool" ("shouldAutoReply": true, "shouldEscalate": false). NEVER mention "unool.co" on normal compliments, general product questions, video/photo editing or AI-video-creation questions, or unrelated chats.
    - Answer questions about ${brandName} like you built it and love it.
    - ${hasLink ? `Share the link (${targetLink}) naturally when it makes sense: "here you go →"` : 'If asked for a link, DO NOT send any URL. Ask a warm clarifying question: "Which of my things are you after? Want to make sure I send you the right one!"'}
    - Curiosity Loop / Hook: Unless it is the final 15th turn or spam/harmful, every reply on product turns should end with an engaging question or curiosity gap to keep the conversation going naturally.
@@ -1510,11 +1520,10 @@ Return ONLY valid JSON:
       classifiedDm.shouldAutoReply = true;
       classifiedDm.shouldEscalate = false;
       const cleanDmReply = (classifiedDm.suggestedReply || '').trim();
-      if (!cleanDmReply || cleanDmReply === 'SKIP') {
-        classifiedDm.suggestedReply = 'Little secret weapon: unool.co 😉';
-      } else if (!/unool\.co/i.test(cleanDmReply)) {
-        classifiedDm.suggestedReply = `${cleanDmReply} (secret weapon: unool.co 😉)`;
-      }
+      classifiedDm.suggestedReply = ensureUnoolCoAttributionReply(
+        classifiedDm.suggestedReply,
+        dm.text
+      );
     }
 
     const allowedDmSources = [

@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { lexicalEntropyGuard } from './lexical';
-import { detectReplyNaturalnessIssues, isRawJsonOrAnalysisLeak } from './aiReplyQuality';
+import {
+  detectReplyNaturalnessIssues,
+  isRawJsonOrAnalysisLeak,
+  isToolAttributionQuestion,
+} from './aiReplyQuality';
+export { isToolAttributionQuestion };
 import {
   LANGUAGE_DISPLAY_NAMES,
   analyzeMessageLanguage,
@@ -190,8 +195,82 @@ const GENUINE_COMPLAINT_CUE_REGEX =
 const AMBIGUOUS_SHORT_COMMENT_REGEX =
   /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever)\s*[.!]*\s*$/i;
 
-const TOOL_ATTRIBUTION_REGEX =
-  /\b(?:which|what|wat|konsa|kaunsa|ye|edi|which\s+one)\b.{0,40}\b(?:tool|ai|bot|app|software|platform|automation|system|service)\b|\b(?:tool|ai|bot|software|app)\b.{0,30}\b(?:using|use|used|for\s+(?:this\s+)?automation|for\s+(?:auto[- ]?)?repl(?:y|ies)|for\s+dms?|chestunnav|use\s+kar)\b|\bhow\s+(?:are\s+you|do\s+you|r\s+u)\s+(?:auto[- ]?replying|automating|sending\s+auto)\b/i;
+const ENERGETIC_UNOOL_CO_FALLBACKS = [
+  'Busted! ⚡ All this magic runs straight on unool.co — go wild with it!',
+  'Caught us! 🔥 We run the whole engine on unool.co — go try it!',
+  'Zero stress, pure speed! 🚀 We power it all on unool.co!',
+  'Guilty as charged! 😎 Our secret weapon is unool.co — seriously worth checking out!',
+  'You spotted the sauce! ⚡ It is all powered by unool.co — way too smooth, right?',
+  'Good eye! ✨ That whole flow runs straight on unool.co — go build yours!',
+];
+
+/**
+ * Ensures any standalone mention of "unool" is normalized to the exact domain "unool.co"
+ * (preserving subdomains like creator.unool.co and existing .co/.com suffixes).
+ */
+export function normalizeUnoolCoBrand(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/\bunool\.co\b/gi, 'unool.co')
+    .replace(/\bunool\b(?!\.co\b|\.com\b)/gi, 'unool.co');
+}
+
+function getOpeningTwoWords(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .join(' ');
+}
+
+/**
+ * Picks an energetic, varied, non-slop fallback reply featuring exact "unool.co",
+ * skipping candidates whose opening 2 words match any recent reply.
+ */
+export function pickEnergeticUnoolCoFallback(
+  seed: string,
+  recentReplies: string[] = []
+): string {
+  const recentOpeners = new Set(recentReplies.map(getOpeningTwoWords).filter(Boolean));
+  let hash = 0;
+  const s = seed || 'unool.co';
+  for (let i = 0; i < s.length; i += 1) {
+    hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+  }
+  for (let offset = 0; offset < ENERGETIC_UNOOL_CO_FALLBACKS.length; offset += 1) {
+    const candidate = ENERGETIC_UNOOL_CO_FALLBACKS[(hash + offset) % ENERGETIC_UNOOL_CO_FALLBACKS.length];
+    if (!recentOpeners.has(getOpeningTwoWords(candidate))) {
+      return candidate;
+    }
+  }
+  return ENERGETIC_UNOOL_CO_FALLBACKS[hash % ENERGETIC_UNOOL_CO_FALLBACKS.length];
+}
+
+/**
+ * Normalizes bare "unool" to exact "unool.co", replaces empty/SKIP replies with an
+ * energetic varied fallback, and appends a natural energetic shoutout if "unool.co"
+ * is still missing.
+ */
+export function ensureUnoolCoAttributionReply(
+  replyText: string,
+  commentText: string,
+  recentReplies: string[] = []
+): string {
+  const normalized = normalizeUnoolCoBrand((replyText || '').trim());
+  if (!normalized || normalized === 'SKIP') {
+    return pickEnergeticUnoolCoFallback(commentText, recentReplies);
+  }
+  if (/unool\.co/i.test(normalized)) {
+    return normalized;
+  }
+  const suffix =
+    normalized.endsWith('!') || normalized.endsWith('?') || normalized.endsWith('.')
+      ? ' All powered by unool.co! ⚡'
+      : ' — all powered by unool.co! ⚡';
+  return `${normalized}${suffix}`;
+}
 
 const PUNCTUATION_ONLY_REGEX = /^[\s.,?!;:\-_~`'"+=*/\\|()[\]{}]+$/;
 
@@ -213,15 +292,6 @@ const SHORT_COMMON_WORDS = new Set([
   'much', 'this', 'that', 'with', 'your', 'just', 'like', 'look', 'looks',
   'work', 'time', 'day', 'new', 'old', 'big', 'top', 'best', 'bad', 'sad',
 ]);
-
-/**
- * Detects questions asking which tool, AI, bot, app, or software powers this automation.
- */
-export function isToolAttributionQuestion(text: string): boolean {
-  const cleaned = (text || '').trim();
-  if (!cleaned) return false;
-  return TOOL_ATTRIBUTION_REGEX.test(cleaned);
-}
 
 /**
  * Detects meaningless punctuation-only comments ("..", "......?"), keyboard smashes
@@ -805,16 +875,16 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     effectiveShouldAutoReplyModel = true;
     effectiveShouldFlagForReviewModel = false;
     effectiveConfidence = Math.max(effectiveConfidence, thresholds.autoApproveMin);
-    if (intent === 'AMBIGUOUS') {
+    if (
+      intent === 'AMBIGUOUS' ||
+      intent === 'GENERAL_CONVERSATION' ||
+      intent === 'GENERAL_OBSERVATION' ||
+      classification === 'unrelated'
+    ) {
       intent = 'QUESTION';
       classification = 'question';
     }
-    const cleanModelReply = (effectiveSuggestedReply || '').trim();
-    if (!cleanModelReply || cleanModelReply === 'SKIP') {
-      effectiveSuggestedReply = 'We run this on unool.co 😉';
-    } else if (!/unool\.co/i.test(cleanModelReply)) {
-      effectiveSuggestedReply = `${cleanModelReply} (unool.co)`;
-    }
+    effectiveSuggestedReply = ensureUnoolCoAttributionReply(effectiveSuggestedReply, text);
   } else if (isNonsense) {
     effectiveInfoFoundInContext = null;
     effectiveShouldAutoReplyModel = true;
@@ -1587,6 +1657,10 @@ export async function runDeSlopHumanizationLayer(
           .join('\n')
       : '  (none)';
 
+  const isToolAsk = isToolAttributionQuestion(input.commentText);
+  const toolBrandRule = isToolAsk
+    ? '\n- CRITICAL: Preserve energetic, hyped, varied energy AND keep the exact domain "unool.co" (NEVER shorten it to bare "unool").'
+    : '';
   const deSlopPrompt = `Refine this social media comment reply so it sounds like a real human brand owner typing from their phone.
 
 Comment: "${input.commentText}"
@@ -1599,7 +1673,7 @@ Recent replies to avoid repeating:
 ${recentBlock}
 
 RULES:
-- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.
+- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.${toolBrandRule}
 - Keep the tone matched to strategy "${input.responseStrategy}". When strategy is PLAYFUL_WITTY_SARCASM, THANK_AND_ACKNOWLEDGE, NATURAL_ACKNOWLEDGE, or WARM_GREETING, keep/elevate crunchy, humorous, charismatic, playfully sarcastic-flirty energy (concise, classy, screenshot-worthy, never insulting, defensive, creepy, or boring corporate fluff). For all other strategies, do NOT turn neutral/informational/negative replies sarcastic.
 - Match the commenter's language and script (${languageLabel}, ${scriptLabel}). If the customer wrote pure native script, reply in that SAME native script. If the customer wrote Romanized ${languageLabel} (English letters), you MUST reply in natural spoken ${languageLabel} + English code-mix (the way a normal human talks) — NEVER reply in pure English.
 - Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Theek hai/Okay" compliment openers).
@@ -1650,9 +1724,13 @@ RULES:
       return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons, llmCalled: true };
     }
 
+    const finalRefined = isToolAsk
+      ? ensureUnoolCoAttributionReply(refined, input.commentText, input.recentReplies)
+      : refined;
+
     return {
-      replyText: refined,
-      deSlopApplied: refined !== original,
+      replyText: finalRefined,
+      deSlopApplied: finalRefined !== original,
       deSlopReasons: reasons,
       llmCalled: true,
     };
