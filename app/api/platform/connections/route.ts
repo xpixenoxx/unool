@@ -344,7 +344,15 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Connection not found' }, { status: 404 });
     }
 
-    await platformRepository.disconnect(conn.id);
+    if (conn.platform === 'reddit') {
+      const { revokeAndCleanupRedditConnection } = await import('@/lib/services/reddit/cleanup');
+      await revokeAndCleanupRedditConnection({
+        connectionId: conn.id,
+        workspaceId: auth.workspaceId,
+      });
+    } else {
+      await platformRepository.disconnect(conn.id);
+    }
     invalidateOverviewCache(auth.workspaceId);
     await invalidateConnectionsCache(auth.workspaceId);
 

@@ -126,6 +126,20 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
+    // 1d. Best-effort upstream revocation for connected Reddit OAuth tokens before DB purge
+    try {
+      const { revokeRedditConnectionsForAccountDeletion } = await import('@/lib/services/reddit/cleanup');
+      await revokeRedditConnectionsForAccountDeletion({
+        userId,
+        ownedWorkspaceIds,
+      });
+    } catch (redditRevokeErr) {
+      logger.warn('Non-fatal Reddit token revocation warning during account deletion', {
+        error: redditRevokeErr instanceof Error ? redditRevokeErr.message : String(redditRevokeErr),
+        userId,
+      });
+    }
+
     // 2. Best-effort cleanup of R2 media & avatar objects
     const r2AccountId = config.CF_R2_ACCOUNT_ID || process.env.CF_R2_ACCOUNT_ID;
     const r2AccessKeyId = config.CF_R2_ACCESS_KEY_ID || process.env.CF_R2_ACCESS_KEY_ID;

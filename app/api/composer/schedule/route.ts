@@ -10,6 +10,7 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 
 const profileRepository = new SupabaseProfileRepository();
@@ -213,6 +214,10 @@ export async function POST(request: NextRequest) {
                 pf.platform === 'youtube'
                   ? sanitizeYouTubeOptions(pf.youtubeOptions ?? p.youtubeOptions)
                   : undefined,
+              redditOptions:
+                pf.platform === 'reddit'
+                  ? sanitizeRedditOptions(pf.redditOptions ?? p.redditOptions)
+                  : undefined,
             };
           }),
           arcBeat: p.arcBeat ?? '',
@@ -303,6 +308,10 @@ export async function POST(request: NextRequest) {
           youtubeOptions:
             p.platform === 'youtube'
               ? sanitizeYouTubeOptions(p.youtubeOptions ?? singlePost.youtubeOptions)
+              : undefined,
+          redditOptions:
+            p.platform === 'reddit'
+              ? sanitizeRedditOptions(p.redditOptions ?? singlePost.redditOptions)
               : undefined,
         };
       }),

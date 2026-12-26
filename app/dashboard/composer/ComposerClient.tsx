@@ -131,6 +131,11 @@ import {
   DEFAULT_YOUTUBE_PUBLISH_OPTIONS,
 } from '@/components/composer/YouTubePublishOptionsCard';
 import { YouTubePublishStatusCard } from '@/components/composer/YouTubePublishStatusCard';
+import { RedditPublishOptionsCard } from '@/components/composer/RedditPublishOptionsCard';
+import {
+  DEFAULT_REDDIT_PUBLISH_OPTIONS,
+  type RedditPublishOptions,
+} from '@/lib/platforms/reddit/options';
 import { InstagramFirstCommentCard } from '@/components/composer/InstagramFirstCommentCard';
 import { validateInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 import { optimizeImageForInstagramInBrowser } from '@/lib/media/clientImageOptimizer';
@@ -192,6 +197,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
   const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
   const [youtubeOptions, setYoutubeOptions] = useState<YouTubePublishOptions>(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+  const [redditOptions, setRedditOptions] = useState<RedditPublishOptions>(DEFAULT_REDDIT_PUBLISH_OPTIONS);
   const [instagramFirstComment, setInstagramFirstComment] = useState('');
   const [latestYouTubeStatus, setLatestYouTubeStatus] = useState<{
     postVariantId: string;
@@ -263,6 +269,14 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       selectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected') ||
       (selectedAccounts.length === 0
         ? connectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected')
+        : undefined),
+    [selectedAccounts, connectedAccounts]
+  );
+  const activeRedditAccount = useMemo(
+    () =>
+      selectedAccounts.find(a => a.platform === 'reddit' && a.status === 'connected') ||
+      (selectedAccounts.length === 0
+        ? connectedAccounts.find(a => a.platform === 'reddit' && a.status === 'connected')
         : undefined),
     [selectedAccounts, connectedAccounts]
   );
@@ -1519,6 +1533,14 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       }
     }
 
+    const redditDraft = readyDrafts.find(d => d.platform === 'reddit');
+    if (redditDraft && media.length > 0) {
+      studioToast.error(
+        'Reddit image and video uploads are currently disabled (unsupported on documented external Data API). Remove attached media to publish a text post.'
+      );
+      return;
+    }
+
     if (postId) {
       studioToast.info(`Publishing draft directly across ${readyDrafts.length} account${readyDrafts.length > 1 ? 's' : ''}...`);
     }
@@ -1540,6 +1562,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(ytDraft ? { youtubeOptions } : {}),
+          ...(redditDraft ? { redditOptions } : {}),
           ...(igDraft ? { instagramFirstComment: instagramFirstComment.trim() } : {}),
           drafts: readyDrafts.map(d => ({
             platform: d.platform,
@@ -1551,6 +1574,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               ? { videoCover: videoCoverOptions }
               : {}),
             ...(d.platform === 'youtube' ? { youtubeOptions } : {}),
+            ...(d.platform === 'reddit' ? { redditOptions } : {}),
             ...(d.platform === 'instagram'
               ? { autoFirstComment: instagramFirstComment.trim() || null }
               : {}),
@@ -1617,6 +1641,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+      setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
     } catch (err) {
@@ -1690,6 +1715,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 ? { videoCover: videoCoverOptions }
                 : {}),
               ...(d.platform === 'youtube' ? { youtubeOptions } : {}),
+              ...(d.platform === 'reddit' ? { redditOptions } : {}),
               ...(d.platform === 'instagram' && instagramFirstComment.trim()
                 ? { autoFirstComment: instagramFirstComment.trim() }
                 : {}),
@@ -1712,6 +1738,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setPostId(null);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+      setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
     } catch (err) {
@@ -1780,6 +1807,13 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       }
     }
 
+    if (platformsToUse.includes('reddit') && media.length > 0) {
+      studioToast.error(
+        'Reddit image and video uploads are currently disabled (unsupported on documented external Data API). Remove attached media to publish a text post.'
+      );
+      return;
+    }
+
     setPlanError(null);
     setBroadcastingType(useSelectedOnly ? 'selected' : 'all');
 
@@ -1807,6 +1841,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(platformsToUse.includes('youtube') ? { youtubeOptions } : {}),
+          ...(platformsToUse.includes('reddit') ? { redditOptions } : {}),
           ...(platformsToUse.includes('instagram') && instagramFirstComment.trim()
             ? { instagramFirstComment: instagramFirstComment.trim() }
             : {}),
@@ -2579,6 +2614,19 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 </div>
               )}
 
+              {/* Reddit Profile Text Post & Opt-In Draft-Only Mock Comment Demo (Quick Broadcast) */}
+              {activeRedditAccount && (
+                <div className="pt-2">
+                  <RedditPublishOptionsCard
+                    value={redditOptions}
+                    onChange={setRedditOptions}
+                    username={activeRedditAccount.username}
+                    hasAttachedMedia={media.length > 0}
+                    defaultContext={quickContent}
+                  />
+                </div>
+              )}
+
               {/* Instagram First Comment for Quick Broadcast */}
               {activeInstagramAccount && (
                 <div className="pt-2">
@@ -2886,6 +2934,19 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                     }
                   />
                 )}
+              </div>
+            )}
+
+            {/* Reddit Profile Text Post & Opt-In Draft-Only Mock Comment Demo (AI Composer) */}
+            {activeRedditAccount && (
+              <div className="pt-1">
+                <RedditPublishOptionsCard
+                  value={redditOptions}
+                  onChange={setRedditOptions}
+                  username={activeRedditAccount.username}
+                  hasAttachedMedia={media.length > 0}
+                  defaultContext={sourceContent}
+                />
               </div>
             )}
 

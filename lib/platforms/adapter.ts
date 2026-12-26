@@ -40,6 +40,8 @@ export interface VideoCoverOptions {
 
 import type { YouTubePublishOptions, YouTubeExecutionState } from './youtube/options';
 export type { YouTubePublishOptions, YouTubeExecutionState };
+import type { RedditPublishOptions } from './reddit/options';
+export type { RedditPublishOptions };
 
 export interface PublishInput {
   content: string;
@@ -56,6 +58,8 @@ export interface PublishInput {
   videoCover?: VideoCoverOptions;
   /** Optional YouTube Video / Shorts publishing options */
   youtubeOptions?: YouTubePublishOptions;
+  /** Optional Reddit publishing options (profile text posting active; subreddit gated) */
+  redditOptions?: RedditPublishOptions;
 }
 
 export interface PublishResult {
@@ -131,6 +135,7 @@ export interface PlatformAdapter {
   getUserProfile(accessToken: string): Promise<UserProfile>;
   publish(accessToken: string, input: PublishInput): Promise<PublishResult>;
   deletePost(accessToken: string, platformPostId: string): Promise<void>;
+  revokeToken?(token: string, tokenTypeHint?: 'access_token' | 'refresh_token'): Promise<void>;
   getEngagement(accessToken: string, platformPostId: string): Promise<Record<string, unknown>>;
   getAccountInsights?(
     accessToken: string,

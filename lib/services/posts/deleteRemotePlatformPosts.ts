@@ -1,7 +1,8 @@
-import { decryptToken } from '@/lib/crypto/encryption';
+import { decryptToken, encryptToken } from '@/lib/crypto/encryption';
 import { getPlatformAdapter } from '@/lib/platforms';
 import { supportsRemotePostDeletion } from '@/lib/platforms/deletionSupport';
 import { canonicalPlatformId } from '@/lib/analytics/platformCapabilities';
+import { TokenExpiredError } from '@/lib/utils/retry';
 import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
@@ -81,7 +82,7 @@ export async function deleteRemotePlatformPosts(
 
   const { data: connections, error: connError } = await supabaseAdmin
     .from('platform_connections')
-    .select('id, platform, access_token_encrypted, status')
+    .select('id, platform, access_token_encrypted, refresh_token_encrypted, status')
     .eq('workspace_id', workspaceId)
     .eq('status', 'connected');
 
@@ -92,8 +93,14 @@ export async function deleteRemotePlatformPosts(
     });
   }
 
-  const connectionById = new Map<string, { id: string; platform: string; tokenEncrypted: string }>();
-  const connectionByPlatform = new Map<string, { id: string; platform: string; tokenEncrypted: string }>();
+  const connectionById = new Map<
+    string,
+    { id: string; platform: string; tokenEncrypted: string; refreshTokenEncrypted?: string | null }
+  >();
+  const connectionByPlatform = new Map<
+    string,
+    { id: string; platform: string; tokenEncrypted: string; refreshTokenEncrypted?: string | null }
+  >();
 
   for (const conn of connections || []) {
     if (!conn.access_token_encrypted) continue;
@@ -102,6 +109,7 @@ export async function deleteRemotePlatformPosts(
       id: conn.id,
       platform: canonical,
       tokenEncrypted: conn.access_token_encrypted,
+      refreshTokenEncrypted: conn.refresh_token_encrypted ?? null,
     };
     connectionById.set(conn.id, entry);
     if (!connectionByPlatform.has(canonical)) {
@@ -137,7 +145,9 @@ export async function deleteRemotePlatformPosts(
         reason:
           platform === 'instagram'
             ? 'Instagram API does not support deleting published posts.'
-            : 'Platform does not support remote post deletion.',
+            : platform === 'reddit'
+              ? 'Reddit remote post deletion is disabled unless REDDIT_REMOTE_DELETE_ENABLED is enabled and the edit scope is granted.'
+              : 'Platform does not support remote post deletion.',
       });
       continue;
     }
@@ -194,6 +204,73 @@ export async function deleteRemotePlatformPosts(
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      const isTokenExpired = err instanceof TokenExpiredError || /token.*expired|401/i.test(msg);
+
+      // Single 401 refresh-and-retry when a refresh token is available
+      if (
+        isTokenExpired &&
+        conn.refreshTokenEncrypted &&
+        typeof adapter.refreshAccessToken === 'function'
+      ) {
+        try {
+          const refreshToken = await decryptToken(conn.refreshTokenEncrypted);
+          const refreshed = await adapter.refreshAccessToken(refreshToken);
+          const newAccessEnc = await encryptToken(refreshed.accessToken);
+          const newRefreshEnc = refreshed.refreshToken
+            ? await encryptToken(refreshed.refreshToken)
+            : conn.refreshTokenEncrypted;
+          const expiresAt = refreshed.expiresIn
+            ? new Date(Date.now() + refreshed.expiresIn * 1000).toISOString()
+            : null;
+
+          await supabaseAdmin
+            .from('platform_connections')
+            .update({
+              access_token_encrypted: newAccessEnc,
+              refresh_token_encrypted: newRefreshEnc,
+              ...(expiresAt ? { expires_at: expiresAt } : {}),
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', conn.id)
+            .eq('workspace_id', workspaceId);
+
+          decryptedTokens.set(conn.id, refreshed.accessToken);
+          conn.tokenEncrypted = newAccessEnc;
+          conn.refreshTokenEncrypted = newRefreshEnc;
+
+          await adapter.deletePost(refreshed.accessToken, platformPostId);
+          summary.deleted.push({
+            variantId: pp.post_variant_id,
+            platformPostRecordId: pp.id,
+            platform,
+            platformPostId,
+          });
+          logger.info('Deleted remote platform post after token refresh', {
+            workspaceId,
+            platform,
+            platformPostId,
+            variantId: pp.post_variant_id,
+          });
+          continue;
+        } catch (retryErr) {
+          const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          logger.warn('Remote platform post deletion failed after token refresh', {
+            workspaceId,
+            platform,
+            platformPostId,
+            variantId: pp.post_variant_id,
+            error: retryMsg,
+          });
+          summary.failed.push({
+            variantId: pp.post_variant_id,
+            platform,
+            platformPostId,
+            error: retryMsg,
+          });
+          continue;
+        }
+      }
+
       logger.warn('Remote platform post deletion failed', {
         workspaceId,
         platform,

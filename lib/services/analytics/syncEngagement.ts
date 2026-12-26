@@ -320,6 +320,19 @@ export async function syncWorkspaceEngagement(
           const rawObj = rawEngagement && typeof rawEngagement === 'object' ? rawEngagement : {};
           const nowIso = new Date().toISOString();
 
+          // Purge cached Reddit metrics and snapshots immediately when upstream deletion/removal is detected
+          if (platform === 'reddit' && rawObj._redditRemoved === true) {
+            const { purgeRedditPostOnUpstreamRemoval } = await import('@/lib/services/reddit/cleanup');
+            await purgeRedditPostOnUpstreamRemoval({
+              platformPostRecordId: pp.id,
+              workspaceId,
+              reason: typeof rawObj._removedReason === 'string' ? rawObj._removedReason : undefined,
+            });
+            result.postsEngagement[pp.id] = extractNormalizedEngagement({});
+            result.syncedCount++;
+            return;
+          }
+
           const prevNormalized = extractNormalizedEngagement(pp.engagement);
           const freshExtInitial = extractExtendedEngagement({ ...rawObj, syncedAt: nowIso });
           const prevExt = extractExtendedEngagement(pp.engagement);

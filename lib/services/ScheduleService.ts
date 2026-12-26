@@ -17,7 +17,13 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
-import type { PinterestPublishOptions, VideoCoverOptions, YouTubePublishOptions } from '@/lib/platforms/adapter';
+import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
+import type {
+  PinterestPublishOptions,
+  VideoCoverOptions,
+  YouTubePublishOptions,
+  RedditPublishOptions,
+} from '@/lib/platforms/adapter';
 
 const postRepository = new SupabasePostRepository();
 const workspaceRepository = new SupabaseWorkspaceRepository();
@@ -41,6 +47,7 @@ export interface SchedulePostInput {
     pinterestOptions?: PinterestPublishOptions;
     videoCover?: VideoCoverOptions;
     youtubeOptions?: YouTubePublishOptions;
+    redditOptions?: RedditPublishOptions;
   }>;
   arcId?: string;            // Link post to a content arc
   arcBeat?: string;          // Narrative beat label (e.g. "Hook", "Proof")
@@ -232,10 +239,15 @@ export class ScheduleService {
           platformInput.platform === 'youtube'
             ? sanitizeYouTubeOptions(platformInput.youtubeOptions)
             : undefined;
+        const redditOptions =
+          platformInput.platform === 'reddit'
+            ? sanitizeRedditOptions(platformInput.redditOptions)
+            : undefined;
         const platformMetadata: Record<string, unknown> = {
           ...(pinterestOptions ? { pinterest: pinterestOptions } : {}),
           ...(videoCover ? { videoCover } : {}),
           ...(youtubeOptions ? { youtube: youtubeOptions } : {}),
+          ...(redditOptions ? { reddit: redditOptions } : {}),
         };
 
         return {

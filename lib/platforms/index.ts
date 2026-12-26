@@ -178,7 +178,7 @@ export const PLATFORM_CAPABILITIES: Record<SupportedPlatform, PlatformCapability
     tier: 'labs',
     channelBucket: 'labs',
     supportsDirectPublish: true,
-    description: 'Native Reddit OAuth subreddit submission (Creator Labs)',
+    description: 'Native Reddit OAuth profile text posting (Creator Labs; subreddit & media publishing disabled pending commercial approval)',
   },
   mastodon: {
     platform: 'mastodon',

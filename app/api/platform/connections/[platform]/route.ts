@@ -47,7 +47,15 @@ export async function DELETE(
     }
 
     for (const conn of matchingConns) {
-      await platformRepository.disconnect(conn.id);
+      if (conn.platform === 'reddit') {
+        const { revokeAndCleanupRedditConnection } = await import('@/lib/services/reddit/cleanup');
+        await revokeAndCleanupRedditConnection({
+          connectionId: conn.id,
+          workspaceId: auth.workspaceId,
+        });
+      } else {
+        await platformRepository.disconnect(conn.id);
+      }
     }
 
     try {

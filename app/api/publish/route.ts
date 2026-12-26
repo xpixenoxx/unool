@@ -10,6 +10,7 @@ import { config } from '@/lib/config/schema';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 
 export const maxDuration = 300; // 5 minutes (max allowed on Vercel Pro/Hobby for long-running publish tasks)
@@ -25,10 +26,11 @@ export async function POST(request: NextRequest) {
       }
 
       const body = await request.json();
-      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover, youtubeOptions, instagramFirstComment } = body;
+      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
       const defaultPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const defaultVideoCover = sanitizeVideoCoverOptions(videoCover);
       const defaultYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
+      const defaultRedditOptions = sanitizeRedditOptions(redditOptions);
       const hasIgFirstCommentField = instagramFirstComment !== undefined;
       const defaultIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
 
@@ -171,6 +173,10 @@ export async function POST(request: NextRequest) {
             d.platform === 'youtube'
               ? sanitizeYouTubeOptions(d.youtubeOptions) ?? defaultYouTubeOptions
               : undefined;
+          const draftRedditOptions =
+            d.platform === 'reddit'
+              ? sanitizeRedditOptions(d.redditOptions) ?? defaultRedditOptions
+              : undefined;
           const draftIgAutoFirstComment =
             d.platform === 'instagram'
               ? d.autoFirstComment !== undefined
@@ -183,12 +189,13 @@ export async function POST(request: NextRequest) {
           if (targetVariant) {
             matchedVariantIds.add(targetVariant.id);
             const mergedMetadata =
-              draftPinterestOptions || draftVideoCover || draftYouTubeOptions
+              draftPinterestOptions || draftVideoCover || draftYouTubeOptions || draftRedditOptions
                 ? {
                     ...(targetVariant.platformMetadata || {}),
                     ...(draftPinterestOptions ? { pinterest: draftPinterestOptions } : {}),
                     ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
                     ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
+                    ...(draftRedditOptions ? { reddit: draftRedditOptions } : {}),
                   }
                 : undefined;
             await postRepository.updateVariant(targetVariant.id, {
@@ -207,6 +214,7 @@ export async function POST(request: NextRequest) {
               ...(draftPinterestOptions ? { pinterest: draftPinterestOptions } : {}),
               ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
               ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
+              ...(draftRedditOptions ? { reddit: draftRedditOptions } : {}),
             };
             await postRepository.createVariant({
               postId,
@@ -244,8 +252,12 @@ export async function POST(request: NextRequest) {
             v.platform === 'youtube' && defaultYouTubeOptions
               ? defaultYouTubeOptions
               : undefined;
+          const variantRedditOptions =
+            v.platform === 'reddit' && defaultRedditOptions
+              ? defaultRedditOptions
+              : undefined;
           const mergedMetadata =
-            (v.platform === 'pinterest' && defaultPinterestOptions) || variantVideoCover || variantYouTubeOptions
+            (v.platform === 'pinterest' && defaultPinterestOptions) || variantVideoCover || variantYouTubeOptions || variantRedditOptions
               ? {
                   ...(v.platformMetadata || {}),
                   ...(v.platform === 'pinterest' && defaultPinterestOptions
@@ -253,6 +265,7 @@ export async function POST(request: NextRequest) {
                     : {}),
                   ...(variantVideoCover ? { videoCover: variantVideoCover } : {}),
                   ...(variantYouTubeOptions ? { youtube: variantYouTubeOptions } : {}),
+                  ...(variantRedditOptions ? { reddit: variantRedditOptions } : {}),
                 }
               : undefined;
           await postRepository.updateVariant(v.id, {

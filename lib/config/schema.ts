@@ -92,6 +92,11 @@ const configSchema = z.object({
   REDDIT_CLIENT_ID: z.string().optional(),
   REDDIT_CLIENT_SECRET: z.string().optional(),
   REDDIT_REDIRECT_URI: z.string().url().optional(),
+  REDDIT_USER_AGENT: z.string().optional(),
+  REDDIT_SUBREDDIT_PUBLISHING_ENABLED: z.coerce.boolean().default(false),
+  REDDIT_REMOTE_DELETE_ENABLED: z.coerce.boolean().default(false),
+  REDDIT_REPOST_ENABLED: z.coerce.boolean().default(false),
+  REDDIT_AI_ANALYSIS_PERMITTED: z.coerce.boolean().default(false),
 
   // Discord OAuth
   DISCORD_CLIENT_ID: z.string().optional(),

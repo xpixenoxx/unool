@@ -214,8 +214,8 @@ export const PLATFORM_CONFIG: Record<
     shortName: 'Reddit',
     color: 'bg-[#FF4500]',
     hoverBorder: 'hover:border-[#FF4500]/30',
-    description: 'Communities & discussions',
-    audience: 'Subreddits & members',
+    description: 'Profile text posts (beta)',
+    audience: 'Own profile (u/username)',
     available: true,
     tier: 'labs',
   },
@@ -412,6 +412,10 @@ export function PlatformConnections({
     scheduledPosts: number;
   } | null>(null);
   const [addAccountTarget, setAddAccountTarget] = useState<Platform | null>(null);
+  const [redditConsentTarget, setRedditConsentTarget] = useState<{
+    addAccount?: boolean;
+    reconnectConnectionId?: string;
+  } | null>(null);
   const [hashnodeDialogOpen, setHashnodeDialogOpen] = useState(false);
   const [devtoDialogOpen, setDevtoDialogOpen] = useState(false);
   const [userId, setUserId] = useState<string | null>(initialUserId || null);
@@ -541,6 +545,22 @@ export function PlatformConnections({
     [workspaceId, loadConnections, router]
   );
 
+  const proceedToOAuthRedirect = useCallback((platform: Platform, options?: { addAccount?: boolean; reconnectConnectionId?: string }) => {
+    // Show spinner immediately — gives instant visual feedback before the redirect
+    setConnecting(platform);
+    const effectiveUserId = userId || initialUserId;
+    const params = new URLSearchParams({ platform, workspaceId });
+    if (effectiveUserId) params.set('userId', effectiveUserId);
+    if (options?.addAccount) params.set('addAccount', 'true');
+    if (options?.reconnectConnectionId) params.set('reconnectConnectionId', options.reconnectConnectionId);
+    if (typeof window !== 'undefined') {
+      const currentReturnUrl = `${window.location.pathname || '/dashboard'}${window.location.search || ''}`;
+      params.set('returnUrl', currentReturnUrl);
+    }
+    // Use window.location for the OAuth redirect (router.push doesn't handle external URLs)
+    window.location.href = `/api/auth/platform/connect?${params.toString()}`;
+  }, [workspaceId, userId, initialUserId]);
+
   const handleConnect = useCallback((platform: Platform, options?: { addAccount?: boolean; reconnectConnectionId?: string }) => {
     const cfg = PLATFORM_CONFIG[platform];
     if (readOnly) {
@@ -575,20 +595,13 @@ export function PlatformConnections({
       toast.error(`${cfg?.name || platform} OAuth is not configured on this environment yet.`);
       return;
     }
-    // Show spinner immediately — gives instant visual feedback before the redirect
-    setConnecting(platform);
-    const effectiveUserId = userId || initialUserId;
-    const params = new URLSearchParams({ platform, workspaceId });
-    if (effectiveUserId) params.set('userId', effectiveUserId);
-    if (options?.addAccount) params.set('addAccount', 'true');
-    if (options?.reconnectConnectionId) params.set('reconnectConnectionId', options.reconnectConnectionId);
-    if (typeof window !== 'undefined') {
-      const currentReturnUrl = `${window.location.pathname || '/dashboard'}${window.location.search || ''}`;
-      params.set('returnUrl', currentReturnUrl);
+    // Require explicit pre-connect consent disclosure before redirecting to Reddit OAuth
+    if (platform === 'reddit') {
+      setRedditConsentTarget(options || {});
+      return;
     }
-    // Use window.location for the OAuth redirect (router.push doesn't handle external URLs)
-    window.location.href = `/api/auth/platform/connect?${params.toString()}`;
-  }, [workspaceId, userId, initialUserId, readOnly, configuredPlatforms]);
+    proceedToOAuthRedirect(platform, options);
+  }, [readOnly, configuredPlatforms, proceedToOAuthRedirect]);
 
   useEffect(() => {
     if (!initialConnectPlatform || readOnly) return;
@@ -1038,6 +1051,85 @@ export function PlatformConnections({
               ) : (
                 'Disconnect Channel'
               )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={Boolean(redditConsentTarget)}
+        onOpenChange={(o) => !o && setRedditConsentTarget(null)}
+      >
+        <DialogContent className="sm:max-w-lg bg-white dark:bg-[#1F1A16] border-[#E4D9C8] dark:border-[#382F27]">
+          <DialogHeader>
+            <DialogTitle className="text-[#3D2B1F] dark:text-[#F5EFE6]">
+              Connect Reddit — Permissions &amp; Data Disclosure
+            </DialogTitle>
+            <DialogDescription className="text-[#6E5A48] dark:text-[#B8A896]">
+              Review what Unool requests and what is currently enabled before redirecting to Reddit.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-xs text-[#4B3A2C] dark:text-[#DCD0C2] leading-relaxed">
+            <div className="rounded-xl border border-[#E4D9C8] dark:border-[#382F27] bg-[#FAF6F0] dark:bg-[#171310] p-3 space-y-1.5">
+              <p className="font-semibold text-[#3D2B1F] dark:text-[#F5EFE6]">
+                Least-privilege OAuth scopes requested
+              </p>
+              <ul className="list-disc list-inside space-y-1">
+                <li>
+                  <span className="font-mono">identity</span>: read your Reddit user ID, username, display title, and icon.
+                </li>
+                <li>
+                  <span className="font-mono">submit</span>: publish text posts you explicitly approve to your Reddit profile (<span className="font-mono">u/&lt;username&gt;</span>).
+                </li>
+                <li>
+                  <span className="font-mono">read</span>: fetch basic upvote and comment counts for posts published through Unool.
+                </li>
+              </ul>
+              <p className="text-[11px] text-[#6E5A48] dark:text-[#B8A896] pt-1">
+                Optional <span className="font-mono">mysubreddits</span> and <span className="font-mono">edit</span> scopes are only requested when subreddit publishing or remote post deletion are explicitly approved and enabled.
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#E4D9C8] dark:border-[#382F27] p-3 space-y-1.5">
+              <p className="font-semibold text-[#3D2B1F] dark:text-[#F5EFE6]">
+                Current status &amp; privacy guarantees
+              </p>
+              <ul className="list-disc list-inside space-y-1">
+                <li>
+                  <strong>Active now:</strong> text-only self posts to your own Reddit profile.
+                </li>
+                <li>
+                  <strong>Disabled:</strong> subreddit selection, native image/video uploads, reposting (crossposting), and live/automated commenting remain disabled pending Reddit commercial approval or documented external API support.
+                </li>
+                <li>
+                  <strong>Revocation &amp; deletion:</strong> OAuth tokens are encrypted at rest. Disconnecting revokes your Reddit tokens upstream via Reddit&apos;s <span className="font-mono">/api/v1/revoke_token</span> endpoint and clears cached Reddit profile metadata and metrics. Posts deleted or removed on Reddit are purged during sync.
+                </li>
+                <li>
+                  <strong>AI boundary:</strong> Reddit-derived content and metrics are excluded from external AI providers unless expressly permitted and verified.
+                </li>
+              </ul>
+            </div>
+            <p className="text-[11px] text-[#6E5A48] dark:text-[#B8A896]">
+              By continuing, you agree to our{' '}
+              <a href="/privacy" className="underline text-[#C84B31]">Privacy Policy</a> and{' '}
+              <a href="/terms" className="underline text-[#C84B31]">Terms of Service</a>.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRedditConsentTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                const target = redditConsentTarget || {};
+                setRedditConsentTarget(null);
+                proceedToOAuthRedirect('reddit', target);
+              }}
+            >
+              I Understand — Continue to Reddit
             </Button>
           </div>
         </DialogContent>

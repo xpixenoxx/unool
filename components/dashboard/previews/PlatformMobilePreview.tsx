@@ -1151,12 +1151,31 @@ function SlackMobile({ content, isEmpty, media, profileName, initials, avatarUrl
 /* ─────────────────────────────────────────────────────────────
    14. Reddit
    ───────────────────────────────────────────────────────────── */
-function RedditMobile({ content, isEmpty, media, profileName, initials, avatarUrl }: MobilePreviewProps) {
+function RedditMobile({ content, isEmpty, media, profileName }: MobilePreviewProps) {
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
   const [score, setScore] = useState(482);
-  const [joined, setJoined] = useState(false);
 
-  const imageUrl = media.find(m => m.type === 'image')?.url;
+  const hasMedia = media.length > 0;
+  const cleanHandle = (profileName || 'your_profile')
+    .trim()
+    .replace(/^\/?u\//i, '')
+    .replace(/^@/, '')
+    .replace(/\s+/g, '_') || 'your_profile';
+  const lines = (content || '').replace(/\r\n/g, '\n').split('\n');
+  const firstNonEmptyIdx = lines.findIndex((line) => line.trim().length > 0);
+  const derivedTitle =
+    firstNonEmptyIdx >= 0
+      ? lines[firstNonEmptyIdx].trim().slice(0, 300)
+      : isEmpty
+        ? 'Title of your Reddit profile post...'
+        : 'Post Title';
+  const derivedBody =
+    firstNonEmptyIdx >= 0
+      ? lines
+          .slice(firstNonEmptyIdx + 1)
+          .join('\n')
+          .trim()
+      : '';
 
   const handleUp = () => {
     if (vote === 'up') {
@@ -1181,36 +1200,30 @@ function RedditMobile({ content, isEmpty, media, profileName, initials, avatarUr
   return (
     <div style={{ background: '#0E1113', color: '#D7DADC', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }}>
       <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#1A1A1B] border-b border-[#343536]">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <PlatformBrandLogo platform="reddit" size={22} />
-          <span className="text-xs font-bold text-white">r/technology</span>
-          <span className="text-[10px] text-[#818384]">· 2h</span>
+          <span className="text-xs font-bold text-white truncate">u/{cleanHandle}</span>
+          <span className="text-[10px] text-[#818384] flex-shrink-0">· just now</span>
         </div>
-        <button
-          type="button"
-          onClick={() => setJoined(!joined)}
-          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full transition-colors cursor-pointer ${
-            joined ? 'bg-[#343536] text-[#D7DADC]' : 'bg-[#0079D3] text-white'
-          }`}
-        >
-          {joined ? 'Joined' : 'Join'}
-        </button>
+        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#272729] text-[#D7DADC] border border-[#343536] flex-shrink-0">
+          Profile · Text only
+        </span>
       </div>
 
       <div className="p-3">
-        <h3 className="font-bold text-sm text-white mb-1.5">
-          {content.split('\n')[0] || (isEmpty ? 'Title of your Reddit post...' : 'Post Title')}
+        <h3 className="font-bold text-sm text-white mb-1.5 break-words">
+          {derivedTitle}
         </h3>
 
-        {content.split('\n').length > 1 && (
-          <p className="text-xs text-[#D7DADC] leading-relaxed line-clamp-3">
-            {content.split('\n').slice(1).join('\n')}
+        {derivedBody && (
+          <p className="text-xs text-[#D7DADC] leading-relaxed line-clamp-3 whitespace-pre-line">
+            {derivedBody}
           </p>
         )}
 
-        {imageUrl && (
-          <div className="mt-2 rounded-lg overflow-hidden border border-[#343536]">
-            <img src={imageUrl} alt="" className="w-full max-h-[180px] object-cover" />
+        {hasMedia && (
+          <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-950/40 px-2.5 py-2 text-[11px] text-amber-200 leading-snug">
+            Reddit image and video uploads are currently disabled. Remove attached media to publish a text post to your Reddit profile.
           </div>
         )}
 
@@ -1236,7 +1249,7 @@ function RedditMobile({ content, isEmpty, media, profileName, initials, avatarUr
           </div>
           <button type="button" className="bg-[#1A1A1B] hover:bg-[#272729] rounded-full px-2.5 py-1 text-[11px] flex items-center gap-1 cursor-pointer text-[#818384]">
             <MessageSquare className="w-3.5 h-3.5" />
-            <span>64</span>
+            <span>0</span>
           </button>
           <button type="button" className="bg-[#1A1A1B] hover:bg-[#272729] rounded-full px-2.5 py-1 text-[11px] flex items-center gap-1 cursor-pointer text-[#818384]">
             <Share2 className="w-3.5 h-3.5" />

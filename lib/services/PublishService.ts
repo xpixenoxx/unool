@@ -21,6 +21,7 @@ import {
   createInitialYouTubeExecution,
   type YouTubeExecutionState,
 } from '@/lib/platforms/youtube/options';
+import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { runYouTubePostUploadTasks } from '@/lib/platforms/youtube/postUploadOrchestrator';
 
 const platformRepository = new SupabasePlatformRepository();
@@ -192,6 +193,11 @@ export class PublishService {
         ? sanitizeYouTubeOptions((variant.platformMetadata as Record<string, unknown> | null)?.youtube)
         : undefined;
 
+    const redditOptions =
+      input.platform === 'reddit'
+        ? sanitizeRedditOptions((variant.platformMetadata as Record<string, unknown> | null)?.reddit)
+        : undefined;
+
     const existingYoutubeExecution =
       input.platform === 'youtube'
         ? ((variant.platformMetadata as Record<string, unknown> | null)?.youtubeExecution as
@@ -214,6 +220,7 @@ export class PublishService {
       ...(pinterestOptions ? { pinterestOptions } : {}),
       ...(videoCover ? { videoCover } : {}),
       ...(youtubeOptions ? { youtubeOptions } : {}),
+      ...(redditOptions ? { redditOptions } : {}),
     };
 
     logger.info('PublishService: prepared publish input', {

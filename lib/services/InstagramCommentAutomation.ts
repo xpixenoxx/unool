@@ -796,25 +796,27 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
       });
       logger.info(
         'Comment automation pipeline completed',
-        buildCommentAutomationTelemetry({
-          commentId: comment.commentId,
-          platform: config.platform || 'instagram',
-          detectedLanguage: langCtx.primary_language,
-          detectedScript: langCtx.detected_script,
-          isCodeMixed: langCtx.is_code_mixed,
-          detectedIntent: fallbackDecision.intent,
-          secondaryIntent: null,
-          emotion: null,
-          sarcasmConfidence: 0,
-          responseStrategy: fallbackDecision.responseStrategy,
-          action: fallbackDecision.action,
-          validationPassed: false,
-          validationIssues: [failureReason],
-          regenerationCount: 0,
-          apiLatencyMs,
-          failureReason,
-          rootCauseCategory: 'api_error',
-        })
+        {
+          ...buildCommentAutomationTelemetry({
+            commentId: comment.commentId,
+            platform: config.platform || 'instagram',
+            detectedLanguage: langCtx.primary_language,
+            detectedScript: langCtx.detected_script,
+            isCodeMixed: langCtx.is_code_mixed,
+            detectedIntent: fallbackDecision.intent,
+            secondaryIntent: null,
+            emotion: null,
+            sarcasmConfidence: 0,
+            responseStrategy: fallbackDecision.responseStrategy,
+            action: fallbackDecision.action,
+            validationPassed: false,
+            validationIssues: [failureReason],
+            regenerationCount: 0,
+            apiLatencyMs,
+            failureReason,
+            rootCauseCategory: 'api_error',
+          }),
+        }
       );
       return {
         classification: 'unrelated',
@@ -1119,25 +1121,27 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
 
     logger.info(
       'Comment automation pipeline completed',
-      buildCommentAutomationTelemetry({
-        commentId: comment.commentId,
-        platform: config.platform || 'instagram',
-        detectedLanguage: effectiveLanguageCode,
-        detectedScript: effectiveScript,
-        isCodeMixed: effectiveIsCodeMixed,
-        detectedIntent: classified.intent || decision.intent,
-        secondaryIntent: classified.secondaryIntent ?? null,
-        emotion: classified.emotion ?? null,
-        sarcasmConfidence: classified.sarcasmConfidence ?? 0,
-        responseStrategy: classified.responseStrategy || decision.responseStrategy,
-        action: classified.action || decision.action,
-        validationPassed: !classified.stoppedByQualityGate,
-        validationIssues: classified.qualityIssues || [],
-        regenerationCount,
-        apiLatencyMs,
-        failureReason: classified.stopReason ?? null,
-        rootCauseCategory,
-      })
+      {
+        ...buildCommentAutomationTelemetry({
+          commentId: comment.commentId,
+          platform: config.platform || 'instagram',
+          detectedLanguage: effectiveLanguageCode,
+          detectedScript: effectiveScript,
+          isCodeMixed: effectiveIsCodeMixed,
+          detectedIntent: classified.intent || decision.intent,
+          secondaryIntent: classified.secondaryIntent ?? null,
+          emotion: classified.emotion ?? null,
+          sarcasmConfidence: classified.sarcasmConfidence ?? 0,
+          responseStrategy: classified.responseStrategy || decision.responseStrategy,
+          action: classified.action || decision.action,
+          validationPassed: !classified.stoppedByQualityGate,
+          validationIssues: classified.qualityIssues || [],
+          regenerationCount,
+          apiLatencyMs,
+          failureReason: classified.stopReason ?? null,
+          rootCauseCategory,
+        }),
+      }
     );
 
     return classified;

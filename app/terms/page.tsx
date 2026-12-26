@@ -152,6 +152,9 @@ export default function TermsOfServicePage() {
                   <strong>Limitation of Liability:</strong> Under no legal theory shall {LEGAL_ENTITY_DUAL}, its directors, employees, or partners be liable for indirect, incidental, punitive, or consequential damages resulting from your use of the platform. Total liability is capped at the total amount paid by you to {LEGAL_ENTITY_DUAL} for Unool during the three (3) months preceding the event giving rise to liability.
                 </p>
                 <p>
+                  <strong>Third-Party Integrations &amp; Reddit Compliance:</strong> Connections to third-party platforms (including Meta, LinkedIn, YouTube, Pinterest, and Reddit) remain subject to each platform&apos;s respective Developer Terms, Data API Terms, and community rules. For Reddit, Unool currently supports user-approved text-only profile posts (<span className="font-mono">u/&lt;username&gt;</span>) under least-privilege scopes; capabilities lacking documented external commercial API support or written approval (including subreddit publishing, native image/video uploads, crosspost reposting, external AI analysis of Reddit-derived data, and live or automated commenting/messaging) remain disabled. Bulk or automated spam and rule-violating reposts are strictly prohibited.
+                </p>
+                <p>
                   <strong>Commercial Invoicing &amp; GST Status:</strong> {GST_EXEMPTION_NOTE} Electronic Commercial Invoices / Bills of Supply (or statutory GST Tax Invoices once GST-registered) are issued upon transaction settlement.
                 </p>
                 <p>

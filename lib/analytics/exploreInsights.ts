@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { generateWithFallback } from '@/lib/ai/provider';
 import type { SignalAnalyticsPayload } from '@/lib/analytics/signalEngine';
+import { isRedditExternalAiPermitted } from '@/lib/platforms/reddit/capabilities';
 import { logger } from '@/lib/logger';
 
 export const ExploreInsightsResponseSchema = z.object({
@@ -135,8 +136,61 @@ export function computeAnalyticsDataHash(analytics: SignalAnalyticsPayload): str
   return crypto.createHash('sha256').update(key).digest('hex').slice(0, 24);
 }
 
-function buildCompactDigest(analytics: SignalAnalyticsPayload) {
-  const published = analytics.posts
+function isRedditPost(post: SignalAnalyticsPayload['posts'][number]): boolean {
+  return post.variants.some((v) => {
+    const canon = String(v.canonicalPlatform || '').toLowerCase();
+    const raw = String((v as { platform?: string }).platform || '').toLowerCase();
+    return canon === 'reddit' || raw === 'reddit';
+  });
+}
+
+/**
+ * Enforces the Reddit external AI boundary: removes Reddit-derived posts and
+ * linked follower spikes unless REDDIT_AI_ANALYSIS_PERMITTED is explicitly enabled.
+ */
+export function filterAnalyticsForExternalAi(analytics: SignalAnalyticsPayload): {
+  analytics: SignalAnalyticsPayload;
+  excludedRedditPosts: number;
+} {
+  if (isRedditExternalAiPermitted()) {
+    return { analytics, excludedRedditPosts: 0 };
+  }
+
+  const excludedIds = new Set<string>();
+  const keptPosts = analytics.posts.filter((p) => {
+    if (isRedditPost(p)) {
+      excludedIds.add(p.id);
+      return false;
+    }
+    return true;
+  });
+
+  if (excludedIds.size === 0) {
+    return { analytics, excludedRedditPosts: 0 };
+  }
+
+  const filteredAudienceGrowth = analytics.audienceGrowth
+    ? {
+        ...analytics.audienceGrowth,
+        postFollowerSpikes: analytics.audienceGrowth.postFollowerSpikes.filter(
+          (s) => !excludedIds.has(s.postId)
+        ),
+      }
+    : analytics.audienceGrowth;
+
+  return {
+    analytics: {
+      ...analytics,
+      posts: keptPosts,
+      audienceGrowth: filteredAudienceGrowth,
+    },
+    excludedRedditPosts: excludedIds.size,
+  };
+}
+
+export function buildCompactDigest(analytics: SignalAnalyticsPayload) {
+  const { analytics: safeAnalytics } = filterAnalyticsForExternalAi(analytics);
+  const published = safeAnalytics.posts
     .filter((p) => p.effectiveStatus === 'published')
     .sort((a, b) => b.scopedEngagement.totalEngagements - a.scopedEngagement.totalEngagements)
     .slice(0, 8)
@@ -160,32 +214,32 @@ function buildCompactDigest(analytics: SignalAnalyticsPayload) {
     }));
 
   return {
-    range: analytics.meta.effectiveRange,
-    timezone: analytics.meta.timezone,
+    range: safeAnalytics.meta.effectiveRange,
+    timezone: safeAnalytics.meta.timezone,
     kpis: {
-      views: analytics.kpis.views,
-      totalEngagements: analytics.kpis.totalEngagements,
-      avgEngagementsPerPost: analytics.kpis.avgEngagementsPerPost,
-      weightedEngagementRatePct: analytics.kpis.weightedEngagementRate.value,
-      publishedCount: analytics.kpis.publishedCount,
-      momentumPct: analytics.kpis.momentumPct.value,
+      views: safeAnalytics.kpis.views,
+      totalEngagements: safeAnalytics.kpis.totalEngagements,
+      avgEngagementsPerPost: safeAnalytics.kpis.avgEngagementsPerPost,
+      weightedEngagementRatePct: safeAnalytics.kpis.weightedEngagementRate.value,
+      publishedCount: safeAnalytics.kpis.publishedCount,
+      momentumPct: safeAnalytics.kpis.momentumPct.value,
     },
-    audienceGrowth: analytics.audienceGrowth
+    audienceGrowth: safeAnalytics.audienceGrowth
       ? {
-          totalFollowers: analytics.audienceGrowth.totalFollowers,
-          gained: analytics.audienceGrowth.followersGained,
-          lost: analytics.audienceGrowth.followersLost,
-          net: analytics.audienceGrowth.netFollowers,
-          priorNet: analytics.audienceGrowth.priorNetFollowers,
-          hasSnapshotHistory: analytics.audienceGrowth.hasSnapshotHistory,
-          thresholdLimitedCount: analytics.audienceGrowth.thresholdLimitedAccounts.length,
-          postFollowerSpikes: analytics.audienceGrowth.postFollowerSpikes.slice(0, 4),
+          totalFollowers: safeAnalytics.audienceGrowth.totalFollowers,
+          gained: safeAnalytics.audienceGrowth.followersGained,
+          lost: safeAnalytics.audienceGrowth.followersLost,
+          net: safeAnalytics.audienceGrowth.netFollowers,
+          priorNet: safeAnalytics.audienceGrowth.priorNetFollowers,
+          hasSnapshotHistory: safeAnalytics.audienceGrowth.hasSnapshotHistory,
+          thresholdLimitedCount: safeAnalytics.audienceGrowth.thresholdLimitedAccounts.length,
+          postFollowerSpikes: safeAnalytics.audienceGrowth.postFollowerSpikes.slice(0, 4),
         }
       : null,
-    topHooks: analytics.hookBreakdown.slice(0, 5),
-    recurringPatterns: (analytics.recurringPatterns || []).slice(0, 5),
-    bestSlots: analytics.timing.bestSlots.slice(0, 3),
-    fullLoopFunnel: analytics.fullLoopFunnel?.stages || [],
+    topHooks: safeAnalytics.hookBreakdown.slice(0, 5),
+    recurringPatterns: (safeAnalytics.recurringPatterns || []).slice(0, 5),
+    bestSlots: safeAnalytics.timing.bestSlots.slice(0, 3),
+    fullLoopFunnel: safeAnalytics.fullLoopFunnel?.stages || [],
     topPosts: published,
   };
 }
@@ -335,16 +389,22 @@ export function buildDeterministicExploreInsights(
 export async function generateExploreInsights(
   analytics: SignalAnalyticsPayload
 ): Promise<{ analysis: ExploreInsightsAnalysis; source: 'ai' | 'deterministic'; model: string | null }> {
-  const publishedCount = analytics.posts.filter((p) => p.effectiveStatus === 'published').length;
-  if (publishedCount === 0 && !analytics.audienceGrowth?.hasSnapshotHistory) {
+  const { analytics: safeAnalytics, excludedRedditPosts } = filterAnalyticsForExternalAi(analytics);
+  const publishedCount = safeAnalytics.posts.filter((p) => p.effectiveStatus === 'published').length;
+  if (publishedCount === 0 && !safeAnalytics.audienceGrowth?.hasSnapshotHistory) {
+    const det = buildDeterministicExploreInsights(safeAnalytics);
+    if (excludedRedditPosts > 0) {
+      det.executiveSummary =
+        'Reddit-derived posts and metrics are excluded from external AI analysis unless expressly permitted and verified.';
+    }
     return {
-      analysis: buildDeterministicExploreInsights(analytics),
+      analysis: det,
       source: 'deterministic',
       model: null,
     };
   }
 
-  const digest = buildCompactDigest(analytics);
+  const digest = buildCompactDigest(safeAnalytics);
   const systemPrompt = [
     'You are Unool Signal Explore Insights, a senior social growth analyst.',
     'Analyze ONLY the exact verified JSON analytics digest provided.',
@@ -394,7 +454,21 @@ export async function answerSignalQuestion(
   analytics: SignalAnalyticsPayload,
   question: string
 ): Promise<{ answer: AskSignalAnswer; source: 'ai' | 'deterministic' }> {
-  const digest = buildCompactDigest(analytics);
+  const { analytics: safeAnalytics, excludedRedditPosts } = filterAnalyticsForExternalAi(analytics);
+  const safePublishedCount = safeAnalytics.posts.filter((p) => p.effectiveStatus === 'published').length;
+  if (safePublishedCount === 0 && excludedRedditPosts > 0) {
+    return {
+      answer: {
+        answer:
+          'Reddit-derived posts and metrics are excluded from external AI analysis unless expressly permitted and verified. Local summary metrics remain available in Signal.',
+        citations: [],
+        suggestedActions: [{ label: 'Open Signal Analytics', href: '/dashboard/signal' }],
+        followUpPrompts: ['When is my best time to post this week?'],
+      },
+      source: 'deterministic',
+    };
+  }
+  const digest = buildCompactDigest(safeAnalytics);
   const safeQuestion = question.replace(/[<>]/g, '').trim().slice(0, 400);
 
   const systemPrompt = [

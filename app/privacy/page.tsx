@@ -467,6 +467,18 @@ export default function PrivacyPolicyPage() {
                     <td className="py-3 px-3">Publish approved updates to your verified LinkedIn Company Page and display Page performance metrics.</td>
                     <td className="py-3 pl-2">Retained strictly within LinkedIn limits; deleted immediately upon account disconnection.</td>
                   </tr>
+                  <tr>
+                    <td className="py-3 pr-2 font-medium text-white/90">
+                      <strong>Reddit (Profile Text Posting)</strong>
+                      <br />
+                      <span className="text-[11px] font-mono text-[#D4B896]">identity, submit, read</span>
+                      <br />
+                      <span className="text-[10px] text-white/45">(optional <span className="font-mono">mysubreddits</span> / <span className="font-mono">edit</span> only if approved &amp; enabled)</span>
+                    </td>
+                    <td className="py-3 px-3">Reddit user ID, username, profile display title/icon, user-approved profile text submissions (<span className="font-mono">u/&lt;username&gt;</span>), and basic upvote/comment counts on posts published via Unool. Subreddit selection, native image/video uploads, reposting (crossposting), and live comment automation remain disabled by default.</td>
+                    <td className="py-3 px-3">Connect your Reddit account, publish user-approved text posts to your own Reddit profile, and display basic post metrics.</td>
+                    <td className="py-3 pl-2">Retained while connected; Reddit OAuth tokens are revoked upstream and cached Reddit profile metadata and engagement metrics are purged upon disconnection, account deletion, or detected Reddit-side post removal.</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -520,6 +532,13 @@ export default function PrivacyPolicyPage() {
                 <strong>LinkedIn Member Data Protection:</strong> In compliance with LinkedIn&apos;s Developer AI Policy, we
                 never feed LinkedIn member data or comments from third-party members into AI models, except for content you have
                 personally authored.
+              </p>
+              <p>
+                <strong>Reddit User Content &amp; External AI Boundary:</strong> Reddit-derived posts, captions, and engagement
+                metrics are excluded from external AI providers (such as Anthropic, OpenAI, Google Gemini, or Groq) unless
+                expressly permitted and verified. Any opt-in draft-only mock Reddit comment workflow runs purely locally on
+                user-provided context without calling external AI providers, reading live Reddit threads, or sending replies or
+                private messages.
               </p>
               <p>
                 <strong>Human-in-the-Loop Principle:</strong> AI drafts are suggestions. Nothing publishes to any connected social
@@ -658,8 +677,8 @@ export default function PrivacyPolicyPage() {
                 <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/5 space-y-2">
                   <h4 className="font-semibold text-white/90 text-xs uppercase tracking-wider">Platform-Side Revocation</h4>
                   <p className="text-xs text-white/60">
-                    You can revoke access directly in Meta settings (Instagram &gt; Settings &gt; Apps and Websites) or LinkedIn (Settings &gt; Data Privacy &gt; Permitted Services).
-                    Doing so automatically invalidates our tokens.
+                    You can revoke access directly in Meta settings (Instagram &gt; Settings &gt; Apps and Websites), LinkedIn (Settings &gt; Data Privacy &gt; Permitted Services), or Reddit (reddit.com/prefs/apps).
+                    Doing so invalidates our tokens. For Reddit, in-app Disconnect also calls Reddit&apos;s <span className="font-mono">/api/v1/revoke_token</span> endpoint and purges cached Reddit profile metadata and engagement metrics; posts deleted or removed on Reddit are purged during sync.
                   </p>
                 </div>
               </div>
@@ -881,7 +900,7 @@ export default function PrivacyPolicyPage() {
           <div className="p-6 rounded-2xl bg-white/[0.01] border border-white/5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-white/50">
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#C84B31]" />
-              <span>Unool operates under the strict developer guidelines of Meta and LinkedIn.</span>
+              <span>Unool operates under applicable platform developer guidelines, including Meta, LinkedIn, and Reddit policies.</span>
             </div>
             <div className="flex items-center gap-4">
               <Link href="/terms" className="hover:text-white transition-colors">Terms of Service</Link>

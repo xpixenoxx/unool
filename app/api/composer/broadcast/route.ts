@@ -13,6 +13,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 
 const postRepository = new SupabasePostRepository();
@@ -35,10 +36,11 @@ export async function POST(request: NextRequest) {
       const { userId, workspaceId } = auth;
 
       const body = await request.json();
-      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions, videoCover, youtubeOptions, instagramFirstComment } = body;
+      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
       const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
       const sanitizedYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
+      const sanitizedRedditOptions = sanitizeRedditOptions(redditOptions);
       const sanitizedIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
 
       if (!content || typeof content !== 'string' || !content.trim()) {
@@ -215,6 +217,13 @@ export async function POST(request: NextRequest) {
         } else if (platform === 'dribbble' && !hasImage) {
           status = 'failed';
           errorObj = { code: 'MEDIA_REQUIRED', message: 'Dribbble requires an image to publish a Shot.' };
+        } else if (platform === 'reddit' && (hasImage || hasVideo)) {
+          status = 'failed';
+          errorObj = {
+            code: 'UNSUPPORTED_MEDIA',
+            message:
+              'Reddit image and video uploads are currently disabled because Reddit does not publish a documented external commercial Data API upload endpoint for organic posts.',
+          };
         }
         
         const finalMedia = await optimizeMediaForPlatform(normalizedMedia, platform);
@@ -237,7 +246,9 @@ export async function POST(request: NextRequest) {
               ? { platformMetadata: { videoCover: sanitizedVideoCover } }
               : platform === 'youtube' && sanitizedYouTubeOptions
                 ? { platformMetadata: { youtube: sanitizedYouTubeOptions } }
-                : {}),
+                : platform === 'reddit' && sanitizedRedditOptions
+                  ? { platformMetadata: { reddit: sanitizedRedditOptions } }
+                  : {}),
         });
       }
 
