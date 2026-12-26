@@ -1,29 +1,35 @@
-# 11 — End-User Experience Review, Local Automated Evidence & Pending Human Validation (`PROMPT12`)
+# 11 — End-User Experience Review, Local Automated Evidence & Pending Human Validation (`PROMPT14`)
 
-> **Strict Evidence Separation:** This document separates **(A) Automated Browser/Load Checks** executed locally on `http://localhost:3000`, **(B) Independent Agent Code/UI Walkthrough** (`0393b3a6-803d-479e-bc94-e6cef17c15d4`, who did NOT implement the flows), and **(C) Pending Real-Human Validation** (0 real participant sessions or ₹99 cohorts executed yet — zero fabricated quotes).
+> **Strict Evidence Separation:** This document separates **(A) Production-Mode Automated Browser/Load Checks** executed locally on `http://localhost:3000` (`next build && next start`), **(B) Independent Agent Code/UI Walkthrough** (`0393b3a6-803d-479e-bc94-e6cef17c15d4` from `PROMPT12`, re-verified against `PROMPT14` fixes at `016a313`), and **(C) Pending Real-Human Validation** (`0` real participant sessions or `₹99` cohorts executed yet — zero fabricated quotes).
 
 ---
 
-## 1. Automated Local Checks (Executed on Branch `council/2026-12-26-audit-and-fixes` @ `7ca2184`)
+## 1. Automated Local Checks — Current `PROMPT14` (`e4118ce` / `016a313`, Production Mode)
 
 ### A. Playwright + `@axe-core/playwright` (`e2e/public-smoke.spec.ts`, Chromium Desktop + Mobile 390×844)
-- **Browser binary:** Installed to `D:\unool\.cache\ms-playwright` (preserving `C:` disk space).
-- **Target:** Local `npm run dev` (`http://localhost:3000`) — **never production `unool.co`**.
-- **Result: `8/9` PASSED, `1/9` FAILED (Real Soft-404 Finding)**
-  - `PASS` `/`, `/pricing`, `/privacy`, `/terms`, `/signin`, `/templates`: all returned HTTP `200`, distinct `<title>`, visible `h1`/`main`, **0 uncaught `pageerror`s**, **0 `5xx` responses**.
+- **Target:** Local **production-mode** server (`npm run build && npm run start` on `http://localhost:3000`) — **never production `unool.co`**.
+- **Result: `9/9` PASSED (`5.5s`, `PLAYWRIGHT_EXIT=0`)**
+  - `PASS` `/`, `/pricing`, `/privacy`, `/terms`, `/signin`, `/templates`: all HTTP `200`, distinct `<title>`, visible `h1`/`main`, **0 `pageerror`s**, **0 `5xx`**.
   - `PASS` Mobile 390×844 overflow check (`/`, `/pricing`, `/signin`): **0 horizontal overflow**.
-  - `PASS` `@axe-core/playwright` WCAG 2.0 A/AA scan (`/pricing`, `/signin`, `/terms`): **0 critical violations**. *(Note: automated axe checks catch ~30–40% of a11y issues; manual keyboard/screen-reader passes remain pending.)*
-  - `FAIL` `/u/nonexistent-smoke-profile-xyz-2026`: Expected HTTP `404`, received **HTTP `200`** while rendering `"Profile Not Found"` (`app/u/[subdomain]/not-found.tsx`).
-    - **Root Cause Confirmed:** `app/u/[subdomain]/loading.tsx` + `app/loading.tsx` trigger Next.js 15 streaming Suspense, committing HTTP `200` headers before `notFound()` executes inside `app/u/[subdomain]/page.tsx`.
-    - **Impact:** Soft-404 for search crawlers / SEO hygiene; human users still see `"Profile Not Found"` with `noindex` metadata (`CQ-01`). **Disposition:** Kept test honest (not weakened); queued for dedicated SSR streaming fix.
+  - `PASS` `@axe-core/playwright` WCAG 2.0 A/AA (`/pricing`, `/signin`, `/terms`): **0 critical violations** *(manual keyboard/screen-reader AT walkthrough still pending)*.
+  - `PASS` **`/u/nonexistent-smoke-profile-xyz-2026`:** Returned true **`HTTP/1.1 404 Not Found`**, **`Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate`** (NO `public` cache header!), `HAS_NOINDEX=True` on all `meta[name="robots"]` tags, and `HAS_HOME_SKELETON=False`!
+    - *Root causes fixed in `e4118ce`:* removed both `app/u/[subdomain]/loading.tsx` AND root `app/loading.tsx` (which forced root streaming HTTP `200`), and removed blanket `/u/:path*` `Cache-Control: public, max-age=300, s-maxage=600` from `next.config.js` (privacy fix preventing CDN caching of private profiles).
 
-### B. `k6/local-smoke.js` (`http://localhost:3000`, 2 VUs, 12s — Dev Mode)
+### B. `k6/local-smoke.js` (`http://localhost:3000`, `2 VUs, 12s` — Production Mode vs. Prior Dev Mode)
 | Run | Checks Passed | Error Rate | Avg | Min | Median | p90 | p95 | Max | Threshold (`p95 < 1500ms`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Cold compile (1st hit) | `10/10` (`100%`) | `0.00%` | `3.23s` | `598.66ms` | `2.80s` | `6.61s` | `6.62s` | `6.63s` | Crossed (lazy Next dev compile) |
-| Warm routes (2nd run) | `20/20` (`100%`) | `0.00%` | `1.16s` | `685.54ms` | `972.74ms` | `1.65s` | `2.23s` | `2.24s` | Crossed (dev server, NOT prod edge) |
+| **Prod Cold (`e4118ce`)** | **`120/120` (`100%`)** | **`0.00%`** | `5.79ms` | `2.25ms` | `4.98ms` | `9.35ms` | **`10.00ms`** | `17.79ms` | **`PASS` (`EXIT 0`)** |
+| **Prod Warm (`e4118ce`)** | **`120/120` (`100%`)** | **`0.00%`** | `5.16ms` | `505.8µs` | `4.44ms` | `9.05ms` | **`9.97ms`** | `18.84ms` | **`PASS` (`EXIT 0`)** |
+| *Historical Dev Cold (`7ca2184`)* | `10/10` (`100%`) | `0.00%` | `3.23s` | `598.66ms` | `2.80s` | `6.61s` | `6.62s` | `6.63s` | Crossed (lazy `next dev` compile) |
+| *Historical Dev Warm (`7ca2184`)* | `20/20` (`100%`) | `0.00%` | `1.16s` | `685.54ms` | `972.74ms` | `1.65s` | `2.23s` | `2.24s` | Crossed (lazy `next dev` compile) |
 
-*Note: Machine timings on local `next dev` cannot represent Cloudflare Workers edge production latency or human participant task times.*
+*Mystery resolved:* The `PROMPT12` `2.23s` warm p95 was strictly Next.js dev-server compilation overhead; per-route production curl timings (3 samples each) were `3.4ms–25.2ms` across `/`, `/pricing`, `/privacy`, `/terms`, `/templates`, `/switch-from-zorcha`, `/switch-from-linktree`. *(Local Node timings still do not replace live Cloudflare Workers edge latency.)*
+
+### C. `PROMPT14` Journey Fixes Closed Since `cd0ce71` (`e4118ce` & `016a313`)
+- **Journey #1 (Mobile buyer):** Pricing→Signup passes `cycle` & `currency`, `unool_signup_intent` consumed once on Billing mount, `/signin` displays safe JSX `role="status"` OAuth error banner.
+- **Journey #2 (Creator IG enquiries):** Closed `QSTASH-01` & `QSTASH-02` + reservation leak + sync webhook fail-closed parity; `aiReplyQuality.ts` hard-stops unverified COD/stock/shipping strictly from `allowedFactsText` regardless of `autoStopOnLowQuality`; **`followGatePolicy.ts` & `campaignMatcher.ts` replaced `"Check your DM"` with natural inbox copy** (matching `followGatePolicy.test.ts` `7/7` updated expectations!); `AutomationClient.tsx` shows live `role="status"` AI/voice quota meter.
+- **Journey #4 (Returning publisher):** `PostInspectorDrawer.tsx` surfaces inline `retryError` (`role="alert"`) **scoped strictly to the failed `variantId`** and cleared on post switch (`016a313`); `ComposerClient.tsx` locks `'published'` variants and shows explicit browser IANA timezone. *(Autosave/`beforeunload` & `'published'` tab badge remain backlog.)*
+- **Journey #5 (Buyer managing plan):** `INR`/`USD` toggle wired to `create-order`; `/api/billing/plans` exposes boolean `subscriptionsEnabled`; checkout modal renders **`'7-Day One-Time Trial Pass'`** & non-AutoPay copy when `!subscriptionsEnabled` (`016a313`). *(Gate remaining unconditional AutoPay wording in `PricingPageClient.tsx:70,74,137` & `BillingClient.tsx:1519-1520`.)*
 
 ---
 

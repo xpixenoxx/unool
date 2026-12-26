@@ -1,95 +1,49 @@
-# 07 — Visible 5-Shark SharkTank Investment Session (`PROMPT12`)
+# 07 — Visible 5-Shark SharkTank Investment Session (`PROMPT14` + Historical `PROMPT12`)
 
 > **Source Personas:** Installed & SkillSpector-scanned (`0/100 LOW SAFE`) upstream `voyager67/SharkTank` (`main @ 1f6a5db94d7b`, MIT) skills under `.agents/skills/`: `mint-revenue-shark`, `magnet-customer-shark`, `ledger-numbers-shark`, `razor-competition-shark`, `forge-founder-shark`, orchestrated under `the-sharks`.  
-> **Execution Independence:** **5 separate read-only `research` subagents** launched in parallel (`5 ≤ 7` investment worker cap). Round 1 opening verdicts were saved **before** revealing any other Shark's response. Round 2 cross-examination was relayed via `send_message` to the exact same 5 subagent conversation IDs.  
-> **Simulation Notice:** All verdicts and illustrative terms below are simulated investor practice exercises — **NOT** real investment advice or binding offers. The **Investment Gate** is strictly separate from the **Launch Gate** (`09-launch-readiness.md`).
+> **Execution Independence (`PROMPT14` Wave 2):** **5 fresh, separate read-only `research` subagents** launched in parallel (`5 ≤ 7` investment worker cap) strictly *after* Wave 1 Technical Verifier (`f209f5fd`) completed. Round 1 opening verdicts were saved **before** sharing any Shark's view with another. Round 2 cross-examination was dispatched via `send_message` to the exact same 5 subagent conversation IDs.  
+> **Simulation Notice:** All verdicts are simulated investor practice exercises — **NOT** real investment advice or binding offers. The **Investment Gate** is strictly separate from the **Launch Gate** (`09-launch-readiness.md`).
 
 ---
 
-## 1. Scoreboard Summary (`DEAL METER`)
+## Current Run — `PROMPT14` (`council/2026-12-26-audit-and-fixes` @ `016a313`)
 
-| Shark | Real Subagent Conversation ID | Round 1 Opening *(Independent)* | Round 2 Final *(Post-Debate)* | Direction |
-| --- | --- | --- | --- | --- |
-| **MINT** (Revenue) | `4e99ce32-022d-43d7-b64e-9cb5a91c3fc4` | **`PASS`** (3/10) | **`PASS`** (3/10) | Held |
-| **MAGNET** (Customers) | `158f1758-a652-4a89-9c7b-b65a56e02362` | **`PASS`** (2/10) | **`PASS`** (2/10) | Held |
-| **LEDGER** (Numbers) | `aae7140f-3762-416d-87e5-b837e0f66777` | **`CONDITIONAL`** (4/10) | **`PASS`** (3/10) | **Flipped ↓** *(Zorcha-parity math)* |
-| **RAZOR** (Competition) | `0013a2b5-f8e5-4f3c-9a01-f258a82941ce` | **`PASS`** (8/10 to pass) | **`PASS`** (7/10 to pass) | Held *(softened slightly vs ManyChat)* |
-| **FORGE** (Execution) | `530374c5-b6f2-4e9c-b52a-c07efd8c5438` | **`CONDITIONAL`** (4/10) | **`PASS`** (7/10 to pass) | **Flipped ↓** *(corrected `₹15Cr→₹1.5Cr` & branch vs prod)* |
+### 1. Scoreboard Summary (`DEAL METER`) & Deltas vs. `PROMPT12`
 
-- **Round 1 Opening Vote Count:** **`0 INVEST · 2 CONDITIONAL · 3 PASS`**
+| Shark | `PROMPT14` Subagent ID | `PROMPT12` Final (`cd0ce71`) | `PROMPT14` R1 *(Indep.)* | `PROMPT14` R2 Final | Delta vs. `PROMPT12` |
+| --- | --- | --- | --- | --- | --- |
+| **MINT** (Revenue) | `35170eba-f8e0-4372-b08d-dcd923187e87` | `PASS` (`3/10`) | `PASS` (`4/10`) | **`PASS` (`4/10`)** | **`+1 pt`**, verdict held |
+| **MAGNET** (Customers) | `bf4a3616-6080-4436-8eb7-35e62451549e` | `PASS` (`2/10`) | `PASS` (`3/10`) | **`PASS` (`3/10`)** | **`+1 pt`**, verdict held |
+| **LEDGER** (Numbers) | `06ff8ede-4859-4368-8ede-6b57a814abcf` | `PASS` (`3/10`) | `PASS` (`3/10`) | **`PASS` (`3/10`)** | **`0`**, verdict held |
+| **RAZOR** (Competition) | `e7cfbd0d-b164-4aeb-9c8e-61768afbcc0b` | `PASS` (`7/10` to pass) | `PASS` (`6/10` to pass) | **`PASS` (`6/10` to pass)** | **`−1 pt` conviction to pass**, verdict held |
+| **FORGE** (Execution) | `bd054fdc-ebcf-4028-855a-c0baf4cd131d` | `PASS` (`7/10` to pass) | `PASS` (`6/10` to pass) | **`PASS` (`7/10` to pass)** | **`0`** *(R2 flipped `6→7` back up!)* |
+
+- **Round 1 Opening Vote Count:** **`0 INVEST · 0 CONDITIONAL · 5 PASS`**
 - **Round 2 Final Vote Count:** **`0 INVEST · 0 CONDITIONAL · 5 PASS`** (`DEAL METER: 0/5`)
-- **KILL SHOT (Single Unproven Assumption Most Likely to Kill Unool):** Monetizing an India Instagram DM-automation wedge at `₹999/mo` annual (`+25%` vs Meta-approved Zorcha Pro `₹799/mo`) while **`instagram_business_manage_messages` is NOT approved** (Dec 18 screenshot), `CASHFREE_SUBSCRIPTIONS_ENABLED` defaults `false`, live prod serves drifted `All 27` / ghost tiles, and **`0` human interviews or ₹99 cohorts exist**.
+- **KILL SHOT:** Shipping cleaner local branches (`e4118ce`, `016a313`) cannot substitute for **Meta `instagram_business_manage_messages` approval**, **clean production deployment** (`unool.co` still drifted `All 27`), **live AutoPay (`CASHFREE_SUBSCRIPTIONS_ENABLED=false`)**, **measured all-in `₹/reply` COGS (incl. retries & blocked drafts)**, and **real paying Indian IG seller cohorts (`0` interviews / `0` `₹99` trials)**.
+
+### 2. Round 1 Key Findings (Independent — Saved Before Sharing)
+- **MINT (`35170eba`, `PASS 4/10`):** Credits margin/checkout integrity & `₹11,988/yr < ₹15k` UPI AutoPay cap; flags residual unconditional AutoPay wording (`PricingPageClient.tsx:70,74,137`, `BillingClient.tsx:1519-1520`) and `+25%` premium over Zorcha `₹799/mo`. *Hardest Q:* Which exact paying persona picks Unool at `₹999/mo` over Zorcha `₹799/mo` today and stays in Month 3?
+- **MAGNET (`bf4a3616`, `PASS 3/10`):** Credits cleaner onboarding/checkout continuity & `10ms` prod speed; flags zero named prospects, `1,000` free Starter comments cannibalization, and zero Sheets/CRM sync. *Hardest Q:* Name the exact 25 Indian IG seller accounts you'll DM this week and unassisted minutes to first real reply.
+- **LEDGER (`06ff8ede`, `PASS 3/10`):** Verified reconciled `03` §2 table math **and caught 6 errors/omissions** (now applied to `03-economics-distribution.md`!): GM vs CM label conflation (`68.2%` CM / `81.3%` GM; `83.7%` CM / `89.8%` GM; downside `−₹2.39`), missing post-GST payback/BE (`26→36` Growth, `48→79` Zorcha), free-tier drag (`₹81.32/paying user` @ 5% conv → Growth BE `36→45`, Zorcha BE `79→138`, Zorcha @ 2% = `−₹18.96`), earlier GST cliff (`140` monthly / `155` blended / `167` annual), `₹99` trial headroom (`₹18.53`), and unmetered retry/blocked-draft tokens.
+- **RAZOR (`e7cfbd0d`, `PASS 6/10` to pass):** Credits anti-slop/commercial-safety integrity & stack-consolidation math vs global SaaS; flags **Zorcha Free (`₹0` unlimited DMs, Meta-Verified Partner)**, fast-follow copy risk, and `"0% cut"` fulfillment parity nuance. *Hardest Q:* What do your first 20 sellers actually pay for today?
+- **FORGE (`bd054fdc`, `PASS 6/10` to pass):** Credits verification speed (`016a313` `READY TO MERGE`); flags builder's loop outrunning live deploy & undisclosed founder/team hours, bus factor, runway, and support SLA.
+
+### 3. Round 2 Cross-Examination Highlights & Verdict Shifts
+- **MINT (`PASS 4/10` held):** Concedes Starter drag & earlier GST cliffs (`140`/`155`); rejects `₹799/mo` or `₹499–₹699` tier. **Single move:** Hold Growth `₹999/mo` yr / `₹1,199/mo` mo, slash Starter (`≤200` comments, `10` AI, `0` voice), pass 18% GST *on top* post-`₹20L` (`₹14,145.84/yr < ₹15k` cap).
+- **MAGNET (`PASS 3/10` held):** Concedes Indian sellers sit on Zorcha Free/Meta Business Suite (not Buffer+Linktree+ManyChat). **Single Day-1 outreach bet:** Telugu/Hinglish ethnic-wear & thrift sellers triggered by voice-note + `"PP?"`/`"COD?"` triage (Sheets/CRM is a Week-2+ retention gap, not Day-1 pitch).
+- **LEDGER (`PASS 3/10` held):** Computed Starter-cut (`100` comments, `5` AI, `0` voice) @ `₹0.12/reply`: drag falls `−86.5%` (`₹84.17 → ₹11.40/paying user`), leaving blended Growth `₹1,079` post-GST at **`₹397.01` CM (`43.4%`, BE `38`)** and annual-only `₹999` at **`₹331.63` CM (`39.2%`, BE `46`)** — survives on paper once retries/blocked drafts are metered!
+- **RAZOR (`PASS 6/10` to pass held):** Concedes 6–12 mo counter-positioning window vs ManyChat/Buffer, holds firm that Zorcha copies Indic voice/anti-slop inside 30–90 days because higher DM conversion grows Zorcha's `8%/5%/3%` take-rate.
+- **FORGE (`PASS 7/10` to pass — flipped `+1` back up!):** Concedes rapid local-only perfectionism without deploying `unool.co` or talking to 1 seller is an execution red flag. Issues **7-day feature-freeze mandate**: D1 gate 4 AutoPay lines & deploy `016a313`; D2 Meta status + 1 live `₹99` cycle; D3–D7 contact 15 named sellers (`₹0` ads), run ≥5 live pilots logging cost/reply, disclose hours/runway/SLA.
+
+### 4. Unresolved Dissent Preserved
+1. **Should code hygiene move investor score before telemetry?** `MINT`/`MAGNET` moved `+1` (and `RAZOR` `−1` to pass); `LEDGER` (`0`) & `FORGE` (reverted `6→7` to pass) argue zero score movement before live COGS/deploy/customer contact.
+2. **Day-1 outreach hook vs. Sheets/CRM sync:** `MAGNET` bets on regional voice-note + COD/stock triage first; `RAZOR` warns Zorcha Free + missing Sheets/CRM sync blocks switching.
+3. **GST post-`₹20L`:** `MINT` favors passing +18% GST on top (`₹14,145.84/yr`); `LEDGER` stress-tests GST-absorbed prices (`₹914.41`/`₹677.12` net) pending WTP proof.
+4. **`"0% cut"` comparison:** `RAZOR` flags apples-to-oranges risk vs Zorcha's `8%/5%/3%` digital-product fee until Unool's native fulfillment parity is verified.
 
 ---
 
-## 2. Explicit 7-Lens Investment Committee Mapping
-
-| Committee Lens | Primary Owner / Source | Run Type |
-| --- | --- | --- |
-| 1. Market & Timing | `Rival Research Challenger` (`ce404fe8-1638-42f6-8be1-62add77cad71`) + `RAZOR` + Coordinator | Independent + 1-model synthesis |
-| 2. Customer & Retention | **`MAGNET`** (`158f1758-a652-4a89-9c7b-b65a56e02362`) | Independent subagent |
-| 3. Product & Experience | **`Independent End-User UX Reviewer`** (`0393b3a6-803d-479e-bc94-e6cef17c15d4`) | Independent subagent |
-| 4. Revenue & Pricing | **`MINT`** (`4e99ce32-022d-43d7-b64e-9cb5a91c3fc4`) | Independent subagent |
-| 5. Finance & Risk | **`LEDGER`** (`aae7140f-3762-416d-87e5-b837e0f66777`) | Independent subagent |
-| 6. Competition & Defensibility | **`RAZOR`** (`0013a2b5-f8e5-4f3c-9a01-f258a82941ce`) | Independent subagent |
-| 7. Distribution & Execution | **`FORGE`** (`530374c5-b6f2-4e9c-b52a-c07efd8c5438`) | Independent subagent |
-
----
-
-## 3. Shared Evidence-Backed Pitch Packet Provided Identically to All 5 Sharks
-
-- **Entity & Tax Status:** Pixenox Solutions Private Limited (India; GST-exempt `< ₹20L` FY under Notification No. 10/2017; 0% GST today).
-- **Pricing (`lib/billing/plans.ts`):** Starter `₹0` (1,000 IG comments, 30 AI replies, 5 voice notes, 2 ch, 15 posts) · Growth `₹1,199/mo` / `₹999/mo` yr (`₹11,988/yr < ₹15k` UPI AutoPay cap; `₹99` / `$1` 7-day trial; 2,500 AI replies, 150 voice notes, 300 posts, 12 ch, 0% cut) · Agency `₹4,999/mo` / `₹3,999/mo` yr (`₹47,988/yr`) · X optional pack (`₹499`/`₹999`, unwired).
-- **Engineering Fixes Verified (`2fda84e`, `7ca2184`, `cd0ce71`):** CQ-01..CQ-11 + 3 UX reopen fixes; `tsc --noEmit` exit 0; `next lint` exit 0; Vitest `12/12` (`95/95`) + UX retest `3/3` (`42/42`); Trivy `0 CRITICAL / 0 HIGH` (`axios >= 1.21.0`); TruffleHog `0` secrets; Playwright+axe local `8/9` (`0` overflow, `0` critical WCAG; `1/9` `/u/<missing>` soft-404 HTTP 200 due to `loading.tsx`); warm `k6` `20/20` (`0.00%` err, avg `1.16s`, p95 `2.23s` dev mode).
-- **UX Evidence (`11-end-user-experience.md`):** Journeys 1/2/5 reopened (`cd0ce71` patched Journey 2 COD/stock/default-stop/empty-audio + Journey 5 trial label `for 7 days` & `support@unool.co`/`/refund`); Journeys 3/4/6 `PASS WITH FRICTION`; `0` human interviews / `0` paid trials.
-- **Market Evidence (`12-research-review.md`):** Zorcha (`₹0` / `₹799/mo` yr, Meta partner, 4.0–4.6★), ManyChat (`$29/mo` yr + overages, G2 `4.5★` vs TP `2.1–2.2★`), Meta Business Suite (native free limits), Linktree India (`~₹500–₹740/mo`), Buffer (`$5–$6/ch/mo`).
-- **Hard Blockers:** Dec 18 Meta screenshot (`instagram_business_manage_messages` & `pages_manage_engagement` = **NOT APPROVED**), live `unool.co/dashboard` deploy drift (`All 27 | Connected 1`), zero cohort/CAC/retention data, Pinterest sandbox, Reddit pending, `CASHFREE_SUBSCRIPTIONS_ENABLED=false`.
-
----
-
-## 4. Round 1 Opening Critiques & Toughest Questions *(Saved Independently Before Debate)*
-
-1. **MINT (`4e99ce32`, `PASS`, 3/10):** Strongest observation = `₹11,988/yr` fits UPI AutoPay + `cd0ce71` fixed `₹99 for 7 days` + `/refund`. *Toughest Question:* *"Why will an Indian Instagram seller pay ₹200/mo more annually for Unool (`₹999/mo`) than Meta-approved Zorcha Pro (`₹799/mo`) when Unool cannot yet legally send their core automated DMs?"*
-2. **MAGNET (`158f1758`, `PASS`, 2/10):** Strongest observation = rapid trust fixes (`"Check DM"` guard, COD/stock, OG/XSS, skip published variant on retry). *Toughest Question:* *"Name the first 25 Indian IG accounts you can reach this week, the one pain making them choose Unool over Zorcha's ₹0/₹799 plan, and exact signup→first-live-reply time without founder hand-holding?"*
-3. **LEDGER (`aae7140f`, `CONDITIONAL`, 4/10):** Formula check @ Growth (`ASSUMPTION` 2.36% Cashfree, `₹135–₹600/mo` Groq/Whisper @ cap): Annual pre-infra CM = **`₹375.42–₹840.42/mo` (37.6%–84.1%)**; Monthly = **`₹570.70–₹1,035.70/mo` (47.6%–86.4%)**; post-₹20L GST-incl Annual = `₹223.03–₹688.03/mo`. *Toughest Question:* *"What is your actual measured ₹ cost per delivered Human AI reply (including reasoning tokens + retries) and total fixed monthly cash burn?"*
-4. **RAZOR (`0013a2b5`, `PASS`, 8/10 to pass):** Strongest observation = flat quotas beat ManyChat overages + Journey 2/3 trust rigor. Flags live `All 27` drift & `followGatePolicy.ts` contradiction. *Toughest Question:* *"Once Meta approves DMs, why will an Indian seller leave Zorcha's ₹0/₹799 official-partner product (or manual WhatsApp) to pay +25% more without Sheets/CRM sync?"*
-5. **FORGE (`530374c5`, `CONDITIONAL`, 4/10):** Strongest observation = fast, honest remediation speed (`CQ-01..CQ-11` + `cd0ce71`). *Toughest Question:* *"What exact 14-day sequence clears Meta review, ships the clean wedge to prod, and puts 10 paying Indian IG sellers live—without touching a secondary feature?"* *(Note: Round 1 illustrative offer contained a 10× math error `₹15L / 10% = ₹15Cr`, explicitly corrected to **`₹1.5Cr` post-money** in Round 2!)*
-
----
-
-## 5. Round 2 Cross-Examination Debate & Verdict Changes
-
-- **MINT → Holds `PASS` (3/10):** Pushes back on RAZOR (`₹799/mo` cut collapses GST-inclusive CM at high AI cost to `~₹53/mo` pre-infra/CAC) and LEDGER (spreadsheet CM means nothing with 0 renewals & `CASHFREE_SUBSCRIPTIONS_ENABLED=false`).
-- **MAGNET → Holds `PASS` (2/10):** Sticks with **IG thrift/ethnic-wear sellers** over agencies (`₹3,999/mo`) for Round 1 outreach because agencies won't risk 5 brands on `7 "Needs reconnect"` tiles & swallowed Journey 4 retry errors. Rejects noisy split-price testing before proving single-offer switching demand.
-- **LEDGER → Flips `CONDITIONAL` → `PASS` (3/10):** Recomputed **Zorcha-parity `₹799/mo` annual (`₹9,588/yr`)**:
-
-  | Scenario (`₹799/mo`, Cashfree `₹18.86`, AI+Voice `₹135–₹600`) | Before Free Drag | After 5% Free Drag (`19:1`, `₹38–₹152`) |
-  | --- | --- | --- |
-  | **0% GST (`₹799`)** | `₹180.14–₹645.14` (`22.5%–80.7%`) | `₹28.14–₹607.14` (`3.5%–76.0%`) |
-  | **18% GST-incl (`₹677.12` net)** | `₹58.26–₹523.26` (`8.6%–77.3%`) | **`−₹93.74` to `₹485.26`** |
-
-  At 2% paid conversion (`49:1` drag `₹98–₹392`), even 0% GST goes **`−₹211.86/mo`**. Free Starter AI/voice leaves zero margin buffer at `₹799`.
-- **RAZOR → Holds `PASS` (7/10 to pass):** Credits LEDGER that flat quotas + UPI AutoPay `< ₹15k` beat **ManyChat**'s overage anger — **rebuts** that in India the binding rival is **Zorcha**, Whisper voice notes are copyable in weeks, and Sheets/CRM parity + age-restricted Reel UX are Zorcha's verified buyer complaints.
-- **FORGE → Flips `CONDITIONAL` → `PASS` (7/10 to pass):** Explicitly corrects **`₹15L ÷ 10% = ₹1.5Cr` post-money** (not `₹15Cr`). Agrees local commits ≠ execution in front of paying customers while Meta is unapproved, prod is drifted, AutoPay is off, and team/runway are undisclosed.
-
-### Unresolved Dissent Preserved
-1. **Price Strategy:** `MINT` warns against cutting to `₹799/mo` before measuring real AI cost/reply; `RAZOR` insists `+25%` over Zorcha fails without Sheets/CRM sync or switching proof.
-2. **Primary Wedge Hook:** `MAGNET` favors testing Hinglish `"PP?"`/`"COD?"` thrift/ethnic-wear sellers; `RAZOR` argues Sheets/CRM sync beats voice-note tone as the real switching trigger.
-
----
-
-## 6. Prioritized Re-Pitch Fix List (Linked to Implementation Ledger)
-
-- [x] `CQ-06` Billing verify replay, amount/currency match, `ACTIVE`-only sub, role check *(fixed `7ca2184`)*
-- [x] `CQ-07` Runtime AI/voice quotas + Groq `max_tokens ≤ 4000` cap *(fixed `7ca2184`)*
-- [x] `CQ-08` XSS brand materials, honest partial publish/atomic claim, IG webhook HMAC-first & 500 *(fixed `7ca2184`)*
-- [x] `CQ-09` Single-source `24` templates, `14+` channels, ghost `platformLimits`, removed fake testimonials, `axios >= 1.21.0` (`Trivy 0/0`) *(fixed `7ca2184`)*
-- [x] `CQ-10` Documented `PINTEREST_USE_SANDBOX: "true"` pin *(fixed `7ca2184`)*
-- [x] `CQ-11` Blocked `"Check DM"` / `"link in DM"` / `"sent you a DM"` in `campaignExecutor.ts` *(fixed `7ca2184`)*
-- [x] `UX-Reopen` `autoStopOnLowQuality` default `true`, COD/stock hallucination checks, empty-audio message, trial label `for 7 days`, `support@unool.co` + `/refund` *(fixed `cd0ce71`)*
-- [ ] **External Blocker:** Obtain Meta App Review approval for `instagram_business_manage_messages` & `pages_manage_engagement` (and verify `instagram_business_manage_comments` / `pages_read_engagement`)
-- [ ] **Deploy Drift:** Deploy clean 15-adapter build to `unool.co` (remove `All 27`, 7 reconnects, ghost `Dribbble`/`Whop`)
-- [ ] **Billing/Onboarding:** Fix Pricing→Signup currency/cycle handoff, `/signin` OAuth error banner, USD checkout, and enable `CASHFREE_SUBSCRIPTIONS_ENABLED=true` after live test
-- [ ] **Policy Alignment:** Resolve `followGatePolicy.ts` `"Check your DM!"` vs `BANNED_ROBOTIC_PHRASES` conflict
-- [ ] **SEO/UX Polish:** Fix `/u/<missing>` streaming soft-404 (`loading.tsx`), `PostInspectorDrawer` retry error toast, Composer autosave/TZ label, and add Sheets/CRM export
-- [ ] **Real-World Proof (Pass/Fail Gates):** Log 10,000 real replies (`≤ ₹0.10/reply`), recruit 20–50 real IG sellers (`₹0` ads), achieve `≥ 20%–30%` `₹99`→paid conversion & `D30/D60` retention, and disclose founder/team/burn before re-pitching (`PITCH AGAIN`).
+## Historical Run — `PROMPT12` (`cd0ce71`, 2026-12-26)
+- Subagent IDs: `MINT` `4e99ce32`, `MAGNET` `158f1758`, `LEDGER` `aae7140f`, `RAZOR` `0013a2b5`, `FORGE` `530374c5`.
+- Round 1: `0 INVEST · 2 CONDITIONAL · 3 PASS`. Round 2 Final: **`0 INVEST · 0 CONDITIONAL · 5 PASS`** (`MINT 3/10`, `MAGNET 2/10`, `LEDGER 3/10`, `RAZOR 7/10 to pass`, `FORGE 7/10 to pass` — corrected `₹15Cr → ₹1.5Cr` post-money).

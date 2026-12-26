@@ -1,4 +1,4 @@
-# 09 — Cross-Functional Launch Readiness, Domain Roster & Release Gate (`PROMPT12`)
+# 09 — Cross-Functional Launch Readiness, Domain Roster & Release Gate (`PROMPT14`)
 
 > **Two Separate Gates Principle:** Release readiness (**Launch Gate**) and investor conviction (**Investment Gate**, see `07-sharktank-session.md`) are strictly separated. Even 5/5 `INVEST` votes cannot override an open release blocker.
 
@@ -7,12 +7,13 @@
 ## 1. Launch Gate Verdict
 
 - **Status:** **`BLOCKED`** *(for public production launch & paid Meta ad traffic of the IG DM automation wedge)*
-- **Release Candidate Commit (Isolated Local Branch):** `council/2026-12-26-audit-and-fixes` @ **`cd0ce71`** *(base `main @ 9cf3775`; **NOT pushed, NOT deployed**)*
-- **What IS Ready Inside the Release Candidate:** Billing verify hardening (`CQ-06`), runtime AI/voice quota guards + Groq `max_tokens <= 4000` cap (`CQ-07`), brand-materials XSS sanitization + honest partial-failure/atomic claim + IG webhook HMAC/500 hardening (`CQ-08`), single-source copy/pricing alignment + `axios >= 1.21.0` (`Trivy 0 CRITICAL / 0 HIGH`) (`CQ-09`), Pinterest sandbox documentation (`CQ-10`), `"Check DM"` campaign guard (`CQ-11`), and 3 UX-reopen safety fixes (`cd0ce71`: ungrounded COD/stock check, `autoStopOnLowQuality` default `true`, trial label `for 7 days`, `support@unool.co`/`/refund`, empty-audio message).
+- **Release Candidate Commit (Isolated Local Branch):** `council/2026-12-26-audit-and-fixes` @ **`016a313`** *(atop `e4118ce`, `6beda28`, `cd0ce71`, `7ca2184`, `2fda84e`; base `main @ 9cf3775`; **NOT pushed, NOT deployed**)*
+- **Independent Technical Verifier (`f209f5fd-b6c1-40aa-8c99-02ae9cb2930d`):** Branch `016a313` = **`READY TO MERGE`**; Production Launch Gate = **`BLOCKED`** externally.
+- **What IS Ready Inside the Release Candidate:** `CQ-01`..`CQ-11`, UX-reopen fixes (`cd0ce71`), QStash/sync fail-closed quota & quality parity (`e4118ce`, `016a313`), unconditional commercial hallucination hard-stops, `"Check your DM"` removed from `followGatePolicy.ts` & `campaignMatcher.ts`, Pricing→Signup `cycle`/`currency` handoff, `INR`/`USD` toggle, truthful `'7-Day One-Time Trial Pass'` copy when `!subscriptionsEnabled`, `/signin` OAuth banner, `AutomationClient` quota meter, variant-scoped `PostInspectorDrawer` retry error, `ComposerClient` `'published'` lock & IANA TZ, true HTTP `404` (`app/loading.tsx` & `app/u/[subdomain]/loading.tsx` removed), `/u/:path*` public cache privacy fix (`next.config.js`), Playwright+axe **`9/9`** (`5.5s`), prod `k6` cold **`p95=10ms`** / warm **`p95=9.97ms`** (`120/120`, `0.00%` err), Vitest **`16/16` (`126/126`)**, Trivy **`0/0`**, TruffleHog **`0` secrets**.
 - **Exact External & Prod Blockers Holding Launch Gate at `BLOCKED`:**
   1. **Meta App Review (`E-33` / Dec 18, 2026 screenshot):** `instagram_business_manage_messages` and `pages_manage_engagement` = **NOT APPROVED**. Status of `instagram_business_manage_comments` & `pages_read_engagement` unconfirmed (cropped out of screenshot).
   2. **Production Deploy Drift (live `unool.co/dashboard` screenshot):** Live prod still displays `Broadcast Network: All 27 | Connected 1 | Not connected 26` with 7 `"Needs reconnect"` & ghost tiles (`Dribbble`, `Whop`) instead of the clean 15-adapter branch build.
-  3. **Open UX / Checkout Gaps (`11-end-user-experience.md`):** Pricing→Signup drops currency/cycle; OAuth errors bounced to `/signin` swallowed; `BillingClient.tsx` hardcodes `INR`; `CASHFREE_SUBSCRIPTIONS_ENABLED` defaults `false` (`lib/config/schema.ts:187`); `followGatePolicy.ts` conflicts with `BANNED_ROBOTIC_PHRASES`; soft-404 HTTP `200` on `/u/<missing>` (`loading.tsx` streaming).
+  3. **Live AutoPay & Residual Copy Leftovers:** `CASHFREE_SUBSCRIPTIONS_ENABLED` defaults `false` (`lib/config/schema.ts:187`); unconditional AutoPay wording remains in `PricingPageClient.tsx` (`L70`, `L74`, `L137` — note `L127` is GST) and `BillingClient.tsx` (`L1519-1520`).
   4. **Zero Live Human Validation & Telemetry:** `0` real ₹99 trial cohorts, `0` real user interviews, `0` live Groq/Whisper token-cost logs per 1,000 comments.
   5. **Pending Platform Approvals (Shadowed):** Pinterest (`PINTEREST_USE_SANDBOX: "true"` in `cloudflare.config.ts:45`), Reddit commercial Data Access Request pending.
 
@@ -84,4 +85,46 @@
 2. **"Why did my voice note go to manual review?"** → Check (a) `voice_note_transcription_enabled` setting, (b) `voice_notes_per_month` quota (`5` Starter / `150` Growth / `750` Agency), (c) empty/background-noise audio where Whisper returned no transcript.
 3. **"One platform published, another failed."** → Explain honest status: parent shows `failed` when ANY destination fails, while successful destinations keep `published` receipts. Click retry on the failed destination only — already-published destinations are automatically skipped (no duplicates).
 4. **"I was charged ₹99 — when is my next charge and how do I cancel?"** → Explain 7-day trial terms (`₹99 for 7 days`, then `₹1,199/mo` or `₹11,988/yr` if recurring mandate active; 0% GST Commercial Invoice today). Direct to **Dashboard → Billing → Cancel** (1 click, owner-only) or `support@unool.co` + `/refund`.
-5. **"How do I export or delete my account/data?"** → Direct to **Dashboard → Settings → Account → Export Data / Delete Account** (requires typing `DELETE`; multi-member workspaces must transfer ownership first).
+
+---
+
+## 6. Per-Capability Decision Matrix (`READY` / `LIMITED PREVIEW` / `BLOCKED`)
+
+| Capability | Decision | Evidence / Dependency Basis |
+| --- | --- | --- |
+| **Public Site, Pricing, Legal, Signup/Signin** | **`LIMITED PREVIEW`** | `tsc`/`lint`/Playwright+axe **`9/9`** (`5.5s`, `0` overflow, `0` critical WCAG), prod `k6` cold `p95=10ms` / warm `p95=9.97ms`; Pricing→Signup `cycle`/`currency` intent & `/signin` OAuth banner fixed; prod deploy sync & residual AutoPay wording gate pending |
+| **Public Profiles, Templates & Brand Materials (`/u/[subdomain]`)** | **`LIMITED PREVIEW`** | OG/canonical/`noindex`, private slug guard, R2 masking & XSS sanitizer verified; **true `HTTP/1.1 404 Not Found` + `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate`** verified in prod build (`016a313`) |
+| **Multi-Channel Publishing (Core: IG, Threads, FB, LinkedIn, YouTube, Discord)** | **`LIMITED PREVIEW`** | Partial-failure honest parent `'failed'`, atomic variant claim, **variant-scoped** retry error alert (`016a313`), published-variant lock & explicit IANA TZ fixed; **prod deploy drift (`All 27` vs `15`)** + LinkedIn org tier & Facebook `pages_manage_engagement` pending |
+| **Instagram Comment → DM / Voice-Note Automation** | **`BLOCKED`** | Code parity fixed (`aiQuotaGuard` fail-closed + UTC + QStash reservation leak closed in `016a313`, COD/stock always hard-stopped, natural inbox follow-gate & campaign copy; narrow sync hold-window follow-up noted); **BLOCKED externally by Meta `instagram_business_manage_messages` = NOT APPROVED** (`Dec 18` screenshot) |
+| **Pinterest Publishing** | **`LIMITED PREVIEW` (Sandbox Only)** | Intentionally pinned `PINTEREST_USE_SANDBOX: "true"` (`cloudflare.config.ts:45`) pending Standard Access |
+| **Reddit Publishing & Comment Draft Demo** | **`BLOCKED`** | Profile text-only & feature-gated pending written Reddit commercial Data Access approval |
+| **X (Twitter) Metered Add-On** | **`BLOCKED`** | Base plans include `0` X posts; optional metered pack checkout not wired |
+| **Billing, Trials & Recurring Subscriptions (Cashfree)** | **`LIMITED PREVIEW` (One-Time INR/USD)** / **`BLOCKED` (AutoPay)** | `CQ-06` verify hardening + `INR`/`USD` toggle + truthful `for 7 days` / no-AutoPay copy fixed; **`CASHFREE_SUBSCRIPTIONS_ENABLED` defaults `false`** — no live AutoPay mandates yet |
+| **Data Export & Account Deletion (DPDP)** | **`LIMITED PREVIEW`** | Active `AccountTab` flow works w/ `DELETE` confirmation & multi-member `409`; verify FK cascades cover 5 newer automation tables |
+
+---
+
+## 7. Meta Capability Matrix — Instagram Login vs. Facebook Login (`PROMPT14 §6`)
+
+> *Note: December 18, 2026 screenshot is historical; live portal verification is founder-only (no agent portal access).*
+
+| Login Flow | Endpoint / Feature | Requested Permission(s) | Dec 18 Portal State | Test Account vs. Public Availability |
+| --- | --- | --- | --- | --- |
+| **Instagram Login** (`graph.instagram.com`) | Profile read & OAuth identity | `instagram_business_basic` | **Approved** | Available |
+| **Instagram Login** | Publish Reels / images / carousels | `instagram_business_content_publish` | **Approved** | Available |
+| **Instagram Login** | Analytics / Explore Insights | `instagram_business_manage_insights` | **Approved** | Available |
+| **Instagram Login** | Public comment read/reply | `instagram_business_manage_comments` | **Unconfirmed** *(cropped out of Dec 18 image)* | Verify in Meta Portal before public claim |
+| **Instagram Login** | Comment→DM private reply & DM AI | `instagram_business_manage_messages` | **NOT APPROVED** | **Blocked publicly** — tester/admin roles only |
+| **Facebook Login** (`graph.facebook.com`) | Page discovery & metadata | `pages_show_list`, `pages_manage_metadata` | **Approved** *(note `pages_show_list` also showed in older pending image)* | Available |
+| **Facebook Login** | Publish Page posts | `pages_manage_posts`, `pages_read_user_content` | **Approved** | Available |
+| **Facebook Login** | Page Messenger DMs | `pages_messaging` | **Approved** | Available (subject to 24h window) |
+| **Facebook Login** | Page comments / engagement | `pages_manage_engagement` | **NOT APPROVED** | **Blocked publicly** |
+| **Facebook Login** | Page Insights / Engagement read | `read_insights` *(pending image)*, `pages_read_engagement` *(cropped)* | **Pending / Unconfirmed** | Verify in Meta Portal |
+| **Threads API** | Insights & replies / delete | `threads_manage_insights`, `threads_manage_replies` (**Approved**); `threads_delete` (**Pending**) | Mixed | Replies/insights available; delete pending |
+
+**Minimum App Review Recording Script (Before Resubmitting — Do NOT Submit Without Founder Approval):**
+1. Show login via Instagram Business Login granting `instagram_business_manage_messages` (clear consent screen).
+2. Trigger 1 real comment (`"PP?"` / `"price?"`) from a test buyer account on a public test Reel.
+3. Show Unool receiving the webhook, checking brand facts (`allowedFactsText`), blocking invented claims, and sending 1 private reply DM within the 24h window.
+4. Show the recipient receiving the DM and typing `"STOP"` → show immediate opt-out respecting consent.
+5. Show Disconnect + DPDP Account Deletion (`/dashboard/settings` → Account → Delete) and link to `/privacy`, `/terms`, and Meta data-deletion callback.

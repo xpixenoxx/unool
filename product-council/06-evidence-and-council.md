@@ -1,5 +1,7 @@
 # 06 — Evidence Register, 20-Repo Shortlist & Investment Council Record
 
+> **`PROMPT14` Sync Note (2026-12-26):** Updated executable inventory (`55` pages, `198` APIs, `156` tests, `78` migrations, `7` crons, `10` webhooks, `26` admin APIs) recorded in [`coverage-matrix.json`](./coverage-matrix.json). Historical `E-17`..`E-22` gaps were resolved in `7ca2184` → `cd0ce71` → `e4118ce` → **`016a313`** (Verifier `f209f5fd`: `READY TO MERGE`). Current 5-Shark panel (`0/5 PASS`, deltas recorded) lives in [`07-sharktank-session.md`](./07-sharktank-session.md).
+
 ---
 
 ## 1. Shared Evidence Register
