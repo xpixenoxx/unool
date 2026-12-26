@@ -1797,7 +1797,18 @@ export default function AutomationClient({
                                 </span>
                               </td>
                               <td style={{ maxWidth: 220, color: '#8B7355', fontSize: 12 }}>
-                                {c.suggested_reply || '—'}
+                                {c.suggested_reply ? (
+                                  c.suggested_reply
+                                ) : c.delivery_status === 'skipped' ? (
+                                  <span
+                                    title={c.reasoning || ''}
+                                    style={{ color: '#B45309', fontStyle: 'italic' }}
+                                  >
+                                    Skipped — post context missing
+                                  </span>
+                                ) : (
+                                  '—'
+                                )}
                               </td>
                               <td>
                                 <span style={{ fontSize: 11, fontWeight: 700, color: lead.text, background: lead.bg, border: `1px solid ${lead.border}`, padding: '2px 8px', borderRadius: 10 }}>
@@ -1843,7 +1854,15 @@ export default function AutomationClient({
                                           Quarantined
                                         </span>
                                       )}
-                                      {c.delivery_status !== 'queued' && c.delivery_status !== 'processing' && c.delivery_status !== 'needs_review' && !c.flagged_for_review && c.delivery_status !== 'failed' && c.classification !== 'harmful' && c.classification !== 'spam' && (
+                                      {c.delivery_status === 'skipped' && (
+                                        <span
+                                          title={c.reasoning || ''}
+                                          style={{ fontSize: 10.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}
+                                        >
+                                          Context Missing
+                                        </span>
+                                      )}
+                                      {c.delivery_status !== 'queued' && c.delivery_status !== 'processing' && c.delivery_status !== 'needs_review' && !c.flagged_for_review && c.delivery_status !== 'failed' && c.delivery_status !== 'skipped' && c.classification !== 'harmful' && c.classification !== 'spam' && (
                                         <span style={{ fontSize: 10.5, fontWeight: 600, background: '#F1F5F9', color: '#64748B', border: '1px solid #CBD5E1', padding: '2px 7px', borderRadius: 8 }}>
                                           Logged
                                         </span>

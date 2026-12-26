@@ -84,7 +84,9 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
     setLoading(true);
     try {
       const [postsRes, ctxRes] = await Promise.all([
-        fetch(`/api/instagram/posts?workspaceId=${encodeURIComponent(workspaceId)}`),
+        fetch(`/api/instagram/posts?workspaceId=${encodeURIComponent(workspaceId)}`, {
+          cache: 'no-store',
+        }),
         fetch(`/api/instagram/post-contexts?workspaceId=${encodeURIComponent(workspaceId)}`, {
           cache: 'no-store',
         }),
@@ -264,21 +266,32 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
           </div>
           <span>Post-Specific Context Intelligence</span>
         </div>
-        <span
-          style={{
-            fontSize: 11,
-            fontWeight: 700,
-            color: configuredActiveCount > 0 ? '#047857' : '#B45309',
-            background: configuredActiveCount > 0 ? '#ECFDF5' : '#FEF3C7',
-            border: `1px solid ${configuredActiveCount > 0 ? '#A7F3D0' : '#FDE68A'}`,
-            padding: '3px 9px',
-            borderRadius: 999,
-          }}
-        >
-          {configuredActiveCount > 0
-            ? `${configuredActiveCount} post${configuredActiveCount === 1 ? '' : 's'} active`
-            : 'Required before AI replies'}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              color: configuredActiveCount > 0 ? '#047857' : '#B45309',
+              background: configuredActiveCount > 0 ? '#ECFDF5' : '#FEF3C7',
+              border: `1px solid ${configuredActiveCount > 0 ? '#A7F3D0' : '#FDE68A'}`,
+              padding: '3px 9px',
+              borderRadius: 999,
+            }}
+          >
+            {configuredActiveCount > 0
+              ? `${configuredActiveCount} post${configuredActiveCount === 1 ? '' : 's'} active`
+              : 'Required before AI replies'}
+          </span>
+          <button
+            type="button"
+            className="un-btn un-btn-secondary"
+            onClick={() => void loadData()}
+            disabled={loading}
+            style={{ fontSize: 11.5, padding: '4px 10px' }}
+          >
+            {loading ? 'Refreshing…' : 'Refresh Posts'}
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -370,7 +383,19 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
                         >
                           {post.caption?.trim() || `Media ${post.id.slice(-6)}`}
                         </div>
-                        <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                          <span
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background: '#F5EFE2',
+                              color: '#6E5A47',
+                            }}
+                          >
+                            {post.media_type === 'VIDEO' ? 'REEL' : 'POST'}
+                          </span>
                           <span
                             style={{
                               fontSize: 10,
@@ -383,6 +408,16 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
                           >
                             {isActive ? 'Active' : hasDraftText ? 'Paused' : 'Context Required'}
                           </span>
+                          {post.timestamp && (
+                            <span style={{ fontSize: 10, color: '#8B7355' }}>
+                              {new Date(post.timestamp).toLocaleString(undefined, {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </button>
@@ -408,6 +443,104 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
                   hydrateEditorForMedia(nextId.trim(), contextsByMedia);
                 }}
               />
+            </div>
+          )}
+
+          {/* Selected Post Confirmation Banner */}
+          {activeMediaId && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 12,
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: '#FAF6EE',
+                border: '1px solid #E8DFCE',
+              }}
+            >
+              {(selectedPost?.thumbnail_url || selectedPost?.media_url) && (
+                <img
+                  src={selectedPost.thumbnail_url || selectedPost.media_url}
+                  alt={selectedPost.caption || 'Selected Instagram post'}
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 8,
+                    objectFit: 'cover',
+                    flexShrink: 0,
+                    background: '#EFE7DA',
+                  }}
+                />
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                  <span
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.04em',
+                      color: '#B45309',
+                    }}
+                  >
+                    Configuring Post
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: 700,
+                      padding: '1px 6px',
+                      borderRadius: 4,
+                      background: '#EFE7DA',
+                      color: '#5D4330',
+                    }}
+                  >
+                    {selectedPost?.media_type === 'VIDEO' ? 'REEL' : 'POST'}
+                  </span>
+                  {selectedPost?.timestamp && (
+                    <span style={{ fontSize: 11, color: '#8B7355' }}>
+                      {new Date(selectedPost.timestamp).toLocaleString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  )}
+                  <span style={{ fontSize: 10.5, color: '#8B7355', fontFamily: 'monospace' }}>
+                    ID: {activeMediaId}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: '#3D2B1F',
+                    lineHeight: 1.4,
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {selectedPost?.caption?.trim() || `Media ${activeMediaId}`}
+                </div>
+              </div>
+              {selectedPost?.permalink && (
+                <a
+                  href={selectedPost.permalink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    color: '#B45309',
+                    textDecoration: 'none',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  View on Instagram ↗
+                </a>
+              )}
             </div>
           )}
 

@@ -641,7 +641,10 @@ export async function POST(request: NextRequest) {
           const isPendingOrRetryable =
             row.classification === 'pending' ||
             row.delivery_status === 'queued' ||
-            row.delivery_status === 'failed';
+            row.delivery_status === 'failed' ||
+            (row.delivery_status === 'skipped' &&
+              row.classification !== 'harmful' &&
+              row.classification !== 'spam');
           if (row.auto_replied === true || !isPendingOrRetryable) {
             continue; // Already processed and logged
           }

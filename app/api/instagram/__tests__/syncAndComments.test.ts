@@ -432,4 +432,78 @@ describe('Dispatch Ledger: /api/instagram/comments & /api/instagram/sync', () =>
 
     vi.unstubAllGlobals();
   });
+
+  it('POST /api/instagram/sync retries previously skipped missing-context comments once post context is enabled', async () => {
+    supabaseState.existingByCommentId = {
+      cmt_skipped_ctx: [
+        {
+          id: 'log_skipped_1',
+          workspace_id: 'ws_1',
+          auto_replied: false,
+          classification: 'unrelated',
+          delivery_status: 'skipped',
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/me?fields=')) {
+        return new Response(
+          JSON.stringify({ id: 'ig_brand_1', username: 'avadika_senakkay', account_type: 'BUSINESS' }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/subscribed_apps')) {
+        return new Response(JSON.stringify({ data: [{ subscribed_fields: ['comments', 'messages'] }] }), {
+          status: 200,
+        });
+      }
+      if (url.includes('/me/media')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'media_1',
+                caption: 'checkout this video',
+                comments_count: 1,
+                comments: {
+                  data: [
+                    {
+                      id: 'cmt_skipped_ctx',
+                      text: 'What is this video about?',
+                      from: { id: 'u_swiha', username: 'swiha_sri' },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new NextRequest('https://unool.co/api/instagram/sync', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws_1' }),
+    });
+    const res = await syncComments(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.newCommentsProcessed).toBe(1);
+    expect(json.repliesPosted).toBe(1);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledTimes(1);
+    expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+    expect(
+      supabaseState.updatedCommentLogs.some(
+        (u) => u.commentId === 'cmt_skipped_ctx' && u.payload.auto_replied === true
+      )
+    ).toBe(true);
+
+    vi.unstubAllGlobals();
+  });
 });

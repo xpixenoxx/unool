@@ -157,7 +157,7 @@ export async function GET(request: NextRequest) {
           return {
             id: p.platform_post_id || p.id,
             caption: variant?.adapted_content || variant?.content || '',
-            media_type: 'IMAGE',
+            media_type: p.platform_url?.includes('/reel/') ? 'VIDEO' : 'IMAGE',
             media_url: mediaUrls[0] || undefined,
             thumbnail_url: mediaUrls[0] || undefined,
             permalink: p.platform_url || undefined,
@@ -190,13 +190,26 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({
-      success: true,
-      connected: isConnected,
-      username,
-      posts: combinedPosts,
-      totalCount: combinedPosts.length,
+    combinedPosts.sort((a, b) => {
+      const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+      const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
     });
+
+    return NextResponse.json(
+      {
+        success: true,
+        connected: isConnected,
+        username,
+        posts: combinedPosts,
+        totalCount: combinedPosts.length,
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        },
+      }
+    );
   } catch (error) {
     logger.error('Error in GET /api/instagram/posts', { error: error instanceof Error ? error : new Error(String(error)) });
     return NextResponse.json({ error: 'Failed to fetch Instagram posts' }, { status: 500 });

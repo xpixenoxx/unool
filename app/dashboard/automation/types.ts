@@ -52,6 +52,7 @@ export interface AutomationConfig {
 export interface CommentLog {
   id: string;
   comment_id: string;
+  media_id?: string;
   comment_text: string;
   commenter_username: string;
   classification: string;
