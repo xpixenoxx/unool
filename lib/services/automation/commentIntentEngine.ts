@@ -93,6 +93,7 @@ export const StructuredCommentDecisionSchema = z.object({
   is_sarcastic: z.boolean(),
   sarcasm_confidence: z.number().min(0).max(1),
   confidence: z.number().min(0).max(1),
+  info_found_in_context: z.boolean().nullable().optional(),
   response_strategy: z.enum(COMMENT_RESPONSE_STRATEGIES),
   action: z.enum(COMMENT_ACTIONS),
   reply: z.string().nullable(),
@@ -352,6 +353,7 @@ export interface CommentDecisionInput {
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
   confidence: number;
+  infoFoundInContext?: boolean | null;
   suggestedReply: string;
   shouldAutoReplyModel: boolean;
   shouldFlagForReviewModel: boolean;
@@ -389,6 +391,7 @@ export interface ResolvedCommentDecision {
   isSarcastic: boolean;
   sarcasmConfidence: number;
   confidence: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy: CommentResponseStrategy;
   action: CommentDecisionAction;
   shouldAutoReply: boolean;
@@ -700,6 +703,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       isSarcastic: false,
       sarcasmConfidence,
       confidence: rawConfidence,
+      infoFoundInContext: input.infoFoundInContext ?? null,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
       shouldAutoReply: false,
@@ -708,6 +712,53 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       reviewReason:
         input.reviewReason || 'Comment meaning is ambiguous — escalated to avoid an inappropriate reply.',
       suggestedReply: '',
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
+
+  // Safeguard 7: Info-based question whose answer is NOT present in the supplied context
+  // → flag for owner review while preserving the suggested draft reply.
+  const isInfoQuestionIntent =
+    intent === 'QUESTION' ||
+    intent === 'PRODUCT_INQUIRY' ||
+    intent === 'PRICE_INQUIRY' ||
+    intent === 'INFORMATION_SEEKING' ||
+    (classification === 'question' &&
+      intent !== 'APPRECIATION' &&
+      intent !== 'COMPLIMENT' &&
+      intent !== 'GREETING' &&
+      intent !== 'HUMOR' &&
+      intent !== 'SARCASM');
+
+  if (isInfoQuestionIntent && input.infoFoundInContext === false) {
+    const questionClassification: LegacyCommentClassification =
+      intent === 'PRICE_INQUIRY' || input.legacyClassification === 'purchase_intent'
+        ? 'purchase_intent'
+        : 'question';
+    return buildResolved({
+      classification: questionClassification,
+      intent,
+      secondaryIntent,
+      interpretation,
+      sentiment,
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: rawConfidence,
+      infoFoundInContext: false,
+      responseStrategy: 'HUMAN_REVIEW',
+      action: 'FLAG',
+      shouldAutoReply: false,
+      shouldFlagForReview: true,
+      requiresHumanReview: true,
+      reviewReason:
+        input.reviewReason ||
+        'Question asks for information not present in the post context — flagged with a suggested reply for your review.',
+      suggestedReply: (input.suggestedReply || '').trim(),
       structuredReply: null,
       needsContextualEvaluation: false,
       thresholds,
@@ -759,7 +810,12 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         ? 'PLAYFUL_WITTY_SARCASM'
         : 'NATURAL_ACKNOWLEDGE';
   } else if (intent === 'APPRECIATION' || intent === 'COMPLIMENT') {
-    responseStrategy = 'THANK_AND_ACKNOWLEDGE';
+    responseStrategy =
+      isSarcastic &&
+      sentiment !== 'NEGATIVE' &&
+      sarcasmConfidence >= thresholds.sarcasmReplyMinConfidence
+        ? 'PLAYFUL_WITTY_SARCASM'
+        : 'THANK_AND_ACKNOWLEDGE';
   } else if (intent === 'GREETING') {
     responseStrategy = 'WARM_GREETING';
   } else if (intent === 'QUESTION') {
@@ -891,6 +947,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     isSarcastic,
     sarcasmConfidence,
     confidence: rawConfidence,
+    infoFoundInContext: input.infoFoundInContext ?? null,
     responseStrategy,
     action,
     shouldAutoReply: canAutoReply,
@@ -922,6 +979,7 @@ function buildResolved(args: {
   isSarcastic: boolean;
   sarcasmConfidence: number;
   confidence: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy: CommentResponseStrategy;
   action: CommentDecisionAction;
   shouldAutoReply: boolean;
@@ -951,6 +1009,7 @@ function buildResolved(args: {
     is_sarcastic: args.isSarcastic,
     sarcasm_confidence: Number(args.sarcasmConfidence.toFixed(2)),
     confidence: Number(args.confidence.toFixed(2)),
+    info_found_in_context: args.infoFoundInContext ?? null,
     response_strategy: args.responseStrategy,
     action: args.action,
     reply: args.structuredReply,
@@ -973,6 +1032,7 @@ function buildResolved(args: {
     isSarcastic: args.isSarcastic,
     sarcasmConfidence: args.sarcasmConfidence,
     confidence: args.confidence,
+    infoFoundInContext: args.infoFoundInContext ?? null,
     responseStrategy: args.responseStrategy,
     action: args.action,
     shouldAutoReply: args.shouldAutoReply,

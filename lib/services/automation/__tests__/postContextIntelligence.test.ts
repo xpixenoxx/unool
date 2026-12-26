@@ -559,4 +559,117 @@ describe('IMPLEMENTATION SPECIFICATION POST-S.txt — Post-Specific Context Inte
     });
     expect(lookupFromB.ok).toBe(false);
   });
+
+  it('auto-replies to positive comments even if Groq returns placeholder confidence 0', async () => {
+    mockGenerateObject.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        language: 'English',
+        script: 'Latin',
+        classification: 'positive',
+        intent: 'APPRECIATION',
+        sentiment: 'POSITIVE',
+        is_sarcastic: false,
+        sarcasm_confidence: 0,
+        confidence: 0,
+        suggestedReply: 'So glad it landed! More clips like this on the way.',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Simple appreciation reply matching tone.',
+      },
+    });
+
+    const engine = new InstagramCommentAutomation('gsk_test_key');
+    const res = await engine.classifyAndGenerateReply(
+      { commentId: 't_pos_0', mediaId: 'media_reel', text: 'Nice video', username: 'swiha_sri', timestamp: '2026-12-26T06:36:00Z' },
+      'checkout this video',
+      { ...baseConfig, postContext: 'An AI video showing a forest inside a water drop.' },
+      []
+    );
+
+    expect(res.confidence).toBe(0.88);
+    expect(res.action).toBe('AUTO_REPLY');
+    expect(res.shouldAutoReply).toBe(true);
+    expect(res.shouldFlagForReview).toBe(false);
+  });
+
+  it('routes info questions present in context to AUTO_REPLY and missing info questions to FLAG with suggested draft preserved', async () => {
+    const engine = new InstagramCommentAutomation('gsk_test_key');
+
+    // Case 1: info present in context -> auto-reply directly
+    mockGenerateObject.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        language: 'English',
+        script: 'Latin',
+        classification: 'question',
+        intent: 'QUESTION',
+        sentiment: 'NEUTRAL',
+        is_sarcastic: false,
+        sarcasm_confidence: 0,
+        confidence: 0.95,
+        info_found_in_context: true,
+        suggestedReply: 'It is an AI video showing a whole forest inside a single water drop!',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Directly answered from post context.',
+      },
+    });
+
+    const found = await engine.classifyAndGenerateReply(
+      { commentId: 't_q_found', mediaId: 'media_reel', text: 'What is this video about?', username: 'swiha_sri', timestamp: '2026-12-26T06:12:00Z' },
+      'checkout this video',
+      { ...baseConfig, postContext: 'An AI video showing a forest inside a water drop.' },
+      []
+    );
+    expect(found.infoFoundInContext).toBe(true);
+    expect(found.action).toBe('AUTO_REPLY');
+    expect(found.shouldAutoReply).toBe(true);
+    expect(found.shouldFlagForReview).toBe(false);
+
+    // Case 2: info NOT present in context -> flag with suggested draft preserved
+    mockGenerateObject.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        language: 'English',
+        script: 'Latin',
+        classification: 'question',
+        intent: 'QUESTION',
+        sentiment: 'NEUTRAL',
+        is_sarcastic: false,
+        sarcasm_confidence: 0,
+        confidence: 0.94,
+        info_found_in_context: false,
+        suggestedReply: 'Let us confirm the exact setup and get back to you soon!',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Location/tool not specified in context.',
+      },
+    });
+
+    const missing = await engine.classifyAndGenerateReply(
+      { commentId: 't_q_missing', mediaId: 'media_reel', text: 'Where are you making these kind of videos?', username: 'avadika_senakkay', timestamp: '2026-12-26T06:10:00Z' },
+      'checkout this video',
+      { ...baseConfig, postContext: 'An AI video showing a forest inside a water drop.' },
+      []
+    );
+    expect(missing.infoFoundInContext).toBe(false);
+    expect(missing.action).toBe('FLAG');
+    expect(missing.shouldAutoReply).toBe(false);
+    expect(missing.shouldFlagForReview).toBe(true);
+    expect(missing.requiresHumanReview).toBe(true);
+    expect(missing.suggestedReply).toBe('Let us confirm the exact setup and get back to you soon!');
+  });
 });

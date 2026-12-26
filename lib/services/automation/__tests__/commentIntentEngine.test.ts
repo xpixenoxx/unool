@@ -2029,4 +2029,75 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(metrics.latencyMs).toBeLessThan(500);
     });
   });
+
+  describe('User Routing Rules: Info Context Check, Negative Flag & Positive Sarcasm', () => {
+    it('flags info-based questions missing from context while preserving suggestedReply draft', () => {
+      const decision = resolveCommentDecision({
+        commentText: 'Where are you making these kind of videos?',
+        legacyClassification: 'question',
+        intent: 'QUESTION',
+        sentiment: 'NEUTRAL',
+        confidence: 0.94,
+        infoFoundInContext: false,
+        suggestedReply: 'Happy to confirm the exact workflow and get back to you!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(decision.action).toBe('FLAG');
+      expect(decision.shouldAutoReply).toBe(false);
+      expect(decision.shouldFlagForReview).toBe(true);
+      expect(decision.requiresHumanReview).toBe(true);
+      expect(decision.infoFoundInContext).toBe(false);
+      expect(decision.suggestedReply).toBe('Happy to confirm the exact workflow and get back to you!');
+      expect(decision.structuredOutput.info_found_in_context).toBe(false);
+    });
+
+    it('flags negative comments as negative without auto-reply', () => {
+      const decision = resolveCommentDecision({
+        commentText: 'Honestly this looks terrible and disappointing',
+        legacyClassification: 'negative',
+        intent: 'NEGATIVE_FEEDBACK',
+        sentiment: 'NEGATIVE',
+        confidence: 0.93,
+        suggestedReply: '',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(decision.classification).toBe('negative');
+      expect(decision.action).toBe('FLAG');
+      expect(decision.shouldAutoReply).toBe(false);
+      expect(decision.shouldFlagForReview).toBe(true);
+    });
+
+    it('auto-replies in a playful witty sarcastic way for positive sarcastic compliments', () => {
+      const decision = resolveCommentDecision({
+        commentText: 'Yeah sure, terrible editing as always 😂',
+        legacyClassification: 'positive',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        isSarcastic: true,
+        sarcasmConfidence: 0.88,
+        confidence: 0.92,
+        suggestedReply: 'We try our best to keep expectations impossibly low! 😂',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(decision.action).toBe('AUTO_REPLY');
+      expect(decision.shouldAutoReply).toBe(true);
+      expect(decision.shouldFlagForReview).toBe(false);
+      expect(decision.responseStrategy).toBe('PLAYFUL_WITTY_SARCASM');
+    });
+  });
 });

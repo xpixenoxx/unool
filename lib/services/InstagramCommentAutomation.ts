@@ -107,6 +107,7 @@ export interface ClassifiedComment {
   sentiment?: CommentSentiment;
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy?: CommentResponseStrategy;
   action?: CommentDecisionAction;
   requiresHumanReview?: boolean;
@@ -141,6 +142,7 @@ export interface ClassifiedDM {
   sentiment?: CommentSentiment;
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy?: CommentResponseStrategy;
   action?: CommentDecisionAction;
   requiresHumanReview?: boolean;
@@ -325,6 +327,7 @@ const classificationSchema = z.object({
     'unrelated',
   ]),
   confidence: z.number().min(0).max(1),
+  info_found_in_context: z.boolean().nullable().optional(),
   suggestedReply: z.string(),
   suggestedDM: z.string().nullable().default(null),
   threadHook: z.string().nullable().default(null),
@@ -624,7 +627,15 @@ Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another 
    - HUMOR → NATURAL_ACKNOWLEDGE (or PLAYFUL_WITTY_SARCASM only if clearly sarcastic & non-negative)
    - GENERAL_OBSERVATION / GENERAL_CONVERSATION → NATURAL_ACKNOWLEDGE (acknowledge contextually; don't force thanks or hype)
    - NEGATIVE_FEEDBACK / COMPLAINT / FRUSTRATION / PROVOCATION / ABUSE_OR_HARASSMENT / SENSITIVE_ISSUE / AMBIGUOUS → HUMAN_REVIEW (NO public auto-reply, NO sarcasm, set requires_human_review=true and explain review_reason clearly)
-   - SPAM → SKIP (flag for review)`;
+   - SPAM → SKIP (flag for review)
+11. ROUTING & CONFIDENCE SCORING (CRITICAL):
+   - Clear positive comments / compliments / appreciation → AUTO_REPLY automatically ("shouldAutoReply": true, "shouldFlagForReview": false).
+   - Positive & sarcastic comments (playful teasing, witty exaggeration, positive/mixed sarcasm) → set "sentiment": "POSITIVE" (or "MIXED"), "is_sarcastic": true, "sarcasm_confidence": 0.80–0.95, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, and reply in a light, playful, witty sarcastic way.
+   - Info-based questions (QUESTION / PRODUCT_INQUIRY / PRICE_INQUIRY / INFORMATION_SEEKING):
+     1) If the requested info IS present in the supplied Post-Specific Context, post caption, or verified business info → set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and answer directly.
+     2) If the requested info is NOT present in the supplied context → set "info_found_in_context": false, "action": "FLAG", "shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true, and STILL provide a helpful polite draft in "suggestedReply" for the creator to review in Triage.
+   - Negative comments / complaints / negative sarcasm → FLAG as "negative" ("shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true).
+   - CONFIDENCE SCORING: Set "confidence" to your actual calibrated certainty between 0.0 and 1.0 (e.g. 0.90–0.98 for clear compliments, questions, or complaints; 0.65–0.84 if moderately uncertain; <0.65 only if genuinely unclear). NEVER leave "confidence" as 0.0 when the comment is clear.`;
 
     const prompt = isThreads
       ? `You are an autonomous Meta Threads public engagement engine for a brand account.
@@ -701,7 +712,8 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
-  "confidence": 0.0,
+  "confidence": 0.94,
+  "info_found_in_context": null,
   "response_strategy": "THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP",
   "action": "AUTO_REPLY|FLAG|SKIP",
   "requires_human_review": false,
@@ -789,7 +801,8 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
-  "confidence": 0.0,
+  "confidence": 0.94,
+  "info_found_in_context": null,
   "response_strategy": "THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP",
   "action": "AUTO_REPLY|FLAG|SKIP",
   "requires_human_review": false,
@@ -906,6 +919,20 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
       }
     }
 
+    const normalizePlaceholderConfidence = (r: z.infer<typeof classificationSchema>): number => {
+      if (
+        r.confidence === 0 &&
+        r.shouldAutoReply === true &&
+        r.classification !== 'unrelated' &&
+        r.intent !== 'AMBIGUOUS' &&
+        Boolean((r.suggestedReply || '').trim()) &&
+        (r.suggestedReply || '').trim() !== 'SKIP'
+      ) {
+        return 0.88;
+      }
+      return r.confidence;
+    };
+
     let decision = resolveCommentDecision({
       commentText: comment.text,
       legacyClassification: raw.classification,
@@ -921,7 +948,8 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
       sentiment: raw.sentiment,
       isSarcastic: raw.is_sarcastic,
       sarcasmConfidence: raw.sarcasm_confidence,
-      confidence: raw.confidence,
+      confidence: normalizePlaceholderConfidence(raw),
+      infoFoundInContext: raw.info_found_in_context ?? null,
       suggestedReply: raw.suggestedReply,
       shouldAutoReplyModel: raw.shouldAutoReply,
       shouldFlagForReviewModel: raw.shouldFlagForReview,
@@ -985,7 +1013,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         sentiment: raw.sentiment,
         isSarcastic: raw.is_sarcastic,
         sarcasmConfidence: raw.sarcasm_confidence,
-        confidence: raw.confidence,
+        confidence: normalizePlaceholderConfidence(raw),
+        infoFoundInContext: raw.info_found_in_context ?? null,
         suggestedReply: raw.suggestedReply,
         shouldAutoReplyModel: raw.shouldAutoReply,
         shouldFlagForReviewModel: raw.shouldFlagForReview,
@@ -1083,6 +1112,7 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       sentiment: decision.sentiment,
       isSarcastic: decision.isSarcastic,
       sarcasmConfidence: decision.sarcasmConfidence,
+      infoFoundInContext: decision.infoFoundInContext ?? null,
       responseStrategy: decision.responseStrategy,
       action: decision.action,
       requiresHumanReview: decision.requiresHumanReview,

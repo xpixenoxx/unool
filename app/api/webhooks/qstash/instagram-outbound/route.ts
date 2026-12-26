@@ -447,8 +447,9 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
         logger.info('AI classified comment as not needing auto-reply', { commentId, classification: classified.classification });
+        const effectiveReasoning = classified.reviewReason || classified.reasoning;
         if (classified.shouldFlagForReview) {
-          await flagCommentForDeadLetter(workspaceId, params, classified.reasoning, classified.suggestedReply);
+          await flagCommentForDeadLetter(workspaceId, params, effectiveReasoning, classified.suggestedReply);
         }
         await persistCommentLog({
           workspaceId,
@@ -463,7 +464,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
             delivery_status: classified.shouldFlagForReview ? 'needs_review' : 'sent',
             flagged_for_review: classified.shouldFlagForReview,
             suggested_reply: classified.suggestedReply || '',
-            reasoning: classified.reasoning,
+            reasoning: effectiveReasoning,
             lead_score: classified.leadScore ?? 0,
             thread_hook: classified.threadHook ?? null,
           },
