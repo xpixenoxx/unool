@@ -1,10 +1,10 @@
 export const POST_CONTEXT_REQUIRED_ERROR =
   'Context is required for reliable AI-generated replies. Please provide post context before enabling automation.';
 
-export const POST_CONTEXT_LABEL = 'Post Context *';
+export const POST_CONTEXT_LABEL = 'Post Context (Optional)';
 
 export const POST_CONTEXT_DESCRIPTION =
-  'Describe what this post or Reel is about. Include relevant product details, features, services, announcements, or any information that the AI should understand before responding to comments.';
+  'Optional: describe what this post or Reel is about (product details, features, services, pricing, or announcements). When provided, the AI refers to this context first when replying; if left blank, comment automation works normally using the post caption and your brand settings.';
 
 export const POST_CONTEXT_PLACEHOLDER =
   'Example: This Reel demonstrates our electric juicer. It supports apples, oranges, and carrots. It features cold-press technology, a separate pulp container, and easy cleaning. Our product is priced at ₹3,499 and comes with a one-year warranty.';

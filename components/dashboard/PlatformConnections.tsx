@@ -10,7 +10,7 @@ import {
   Loader2,
   AlertCircle, Unlink2, Lock, Globe2,
   ArrowRight, Wifi, WifiOff, RefreshCw, Plus, X,
-  Search, Users, Sparkles, ChevronDown, ChevronUp
+  Search, Users, Sparkles, ChevronDown, ChevronUp, ExternalLink, Pencil
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -50,6 +50,11 @@ export interface ConnectedAccountItem {
   username?: string;
   displayName?: string;
   avatarUrl?: string;
+  guildId?: string;
+  guildName?: string;
+  channelId?: string;
+  channelName?: string;
+  channelUrl?: string;
   status: 'connected' | 'expired' | 'not_connected' | 'error';
   connectedAt?: string;
   expiresAt?: string;
@@ -412,6 +417,10 @@ export function PlatformConnections({
     scheduledPosts: number;
   } | null>(null);
   const [addAccountTarget, setAddAccountTarget] = useState<Platform | null>(null);
+  const [renamingDiscordId, setRenamingDiscordId] = useState<string | null>(null);
+  const [renameChannelName, setRenameChannelName] = useState('');
+  const [renameServerName, setRenameServerName] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
   const [redditConsentTarget, setRedditConsentTarget] = useState<{
     addAccount?: boolean;
     reconnectConnectionId?: string;
@@ -816,7 +825,11 @@ export function PlatformConnections({
                   <ul className="text-xs space-y-0.5">
                     {connections[addAccountTarget]!.accounts!.map((a) => (
                       <li key={a.id} className="truncate">
-                        {a.username ? `@${a.username.replace(/^@/, '')}` : a.displayName || 'Account'}
+                        {addAccountTarget === 'discord'
+                          ? a.username || a.displayName || 'Discord channel'
+                          : a.username
+                            ? `@${a.username.replace(/^@/, '')}`
+                            : a.displayName || 'Account'}
                         {a.status !== 'connected' ? ' — needs reconnect' : ''}
                       </li>
                     ))}
@@ -891,15 +904,22 @@ export function PlatformConnections({
                   ) : (
                     mAccounts.map((acct) => {
                       const acctActive = acct.status === 'connected' && !acct.needsReconnect;
-                      const label = acct.username
-                        ? `@${acct.username.replace(/^@/, '')}`
-                        : acct.displayName || mCfg.name;
+                      const label =
+                        manageAccountsTarget === 'discord'
+                          ? acct.channelName
+                            ? `#${acct.channelName}${acct.guildName ? ` · ${acct.guildName}` : ''}`
+                            : acct.username || acct.displayName || 'Discord'
+                          : acct.username
+                            ? `@${acct.username.replace(/^@/, '')}`
+                            : acct.displayName || mCfg.name;
                       const busyId = mHasRealIds ? acct.id : manageAccountsTarget;
+                      const isRenaming = manageAccountsTarget === 'discord' && renamingDiscordId === acct.id;
                       return (
                         <div
                           key={acct.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-[#E4D9C8] dark:border-[#382F27] px-3 py-2.5 bg-[#FAF7F2] dark:bg-[#28211C]"
+                          className="rounded-xl border border-[#E4D9C8] dark:border-[#382F27] px-3 py-2.5 bg-[#FAF7F2] dark:bg-[#28211C] space-y-2"
                         >
+                        <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">
                                   {acct.avatarUrl ? (
@@ -941,8 +961,40 @@ export function PlatformConnections({
                                 {acct.displayName}
                               </p>
                             )}
+                            {manageAccountsTarget === 'discord' && acct.channelUrl && (
+                              <a
+                                href={acct.channelUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5865F2] hover:underline pl-4 mt-0.5"
+                              >
+                                <span>Open</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
                           </div>
                           <div className="flex items-center gap-1.5 flex-shrink-0">
+                            {manageAccountsTarget === 'discord' && mHasRealIds && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={readOnly}
+                                onClick={() => {
+                                  if (isRenaming) {
+                                    setRenamingDiscordId(null);
+                                  } else {
+                                    setRenamingDiscordId(acct.id);
+                                    setRenameChannelName(acct.channelName || '');
+                                    setRenameServerName(acct.guildName || '');
+                                  }
+                                }}
+                                className="h-8 text-xs px-2.5"
+                              >
+                                <Pencil className="h-3 w-3 mr-1" />
+                                Rename
+                              </Button>
+                            )}
                             <Button
                               type="button"
                               size="sm"
@@ -983,6 +1035,74 @@ export function PlatformConnections({
                               )}
                             </Button>
                           </div>
+                        </div>
+                        {isRenaming && (
+                          <div className="pt-2 border-t border-[#E4D9C8] dark:border-[#382F27] flex flex-col gap-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <Input
+                                value={renameChannelName}
+                                onChange={(e) => setRenameChannelName(e.target.value)}
+                                placeholder="Channel name (e.g. announcements)"
+                                maxLength={60}
+                                className="h-8 text-xs"
+                              />
+                              <Input
+                                value={renameServerName}
+                                onChange={(e) => setRenameServerName(e.target.value)}
+                                placeholder="Server name (optional)"
+                                maxLength={80}
+                                className="h-8 text-xs"
+                              />
+                            </div>
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setRenamingDiscordId(null)}
+                                disabled={savingRename}
+                                className="h-7 text-xs px-2.5"
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={savingRename || !renameChannelName.trim()}
+                                onClick={async () => {
+                                  setSavingRename(true);
+                                  try {
+                                    const res = await fetch('/api/platform/connections', {
+                                      method: 'PATCH',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      credentials: 'include',
+                                      body: JSON.stringify({
+                                        connectionId: acct.id,
+                                        channelName: renameChannelName.trim(),
+                                        serverName: renameServerName.trim(),
+                                      }),
+                                    });
+                                    const data = await res.json().catch(() => ({}));
+                                    if (!res.ok) {
+                                      toast.error(data?.error || 'Failed to rename Discord channel');
+                                      return;
+                                    }
+                                    setRenamingDiscordId(null);
+                                    await loadConnections({ fresh: true });
+                                    toast.success(`Channel renamed to ${data.username || `#${renameChannelName.trim()}`}`);
+                                  } catch {
+                                    toast.error('Network error while renaming channel');
+                                  } finally {
+                                    setSavingRename(false);
+                                  }
+                                }}
+                                className="h-7 text-xs px-2.5"
+                              >
+                                {savingRename ? 'Saving…' : 'Save'}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                         </div>
                       );
                     })
@@ -1371,10 +1491,18 @@ export function PlatformConnections({
                           const acctConnected = acct.status === 'connected';
                           const acctExpired = acct.status === 'expired' || acct.status === 'error';
                           const label = acct.needsReconnect
-                            ? `${acct.username ? `@${acct.username}` : acct.displayName || cfg.name} · reconnect required`
-                            : acct.username
-                              ? `@${acct.username}`
-                              : acct.displayName || (acctConnected ? 'Connected' : 'Reconnect');
+                            ? `${
+                                platform === 'discord'
+                                  ? acct.username || acct.displayName || cfg.name
+                                  : acct.username
+                                    ? `@${acct.username}`
+                                    : acct.displayName || cfg.name
+                              } · reconnect required`
+                            : platform === 'discord'
+                              ? acct.username || acct.displayName || (acctConnected ? 'Connected' : 'Reconnect')
+                              : acct.username
+                                ? `@${acct.username}`
+                                : acct.displayName || (acctConnected ? 'Connected' : 'Reconnect');
                           const busyId = hasRealAccountIds ? acct.id : platform;
                           return (
                             <div

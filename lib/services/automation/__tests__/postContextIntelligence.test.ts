@@ -672,4 +672,44 @@ describe('IMPLEMENTATION SPECIFICATION POST-S.txt — Post-Specific Context Inte
     expect(missing.requiresHumanReview).toBe(true);
     expect(missing.suggestedReply).toBe('Let us confirm the exact setup and get back to you soon!');
   });
+
+  it('optional mode: replies normally using caption and brand settings when post context is omitted', async () => {
+    mockGenerateObject.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        language: 'English',
+        script: 'Latin',
+        classification: 'positive',
+        intent: 'APPRECIATION',
+        sentiment: 'POSITIVE',
+        is_sarcastic: false,
+        sarcasm_confidence: 0,
+        confidence: 0.95,
+        suggestedReply: 'Thanks so much — really glad you enjoyed the reel!',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Standard positive reply without post-specific context.',
+      },
+    });
+
+    const engine = new InstagramCommentAutomation('gsk_test_key');
+    const res = await engine.classifyAndGenerateReply(
+      { commentId: 't_opt_1', mediaId: 'media_no_ctx', text: 'Nice video!', username: 'maya', timestamp: '2026-12-26T10:00:00Z' },
+      'Behind the scenes reel',
+      { ...baseConfig, requirePostContext: false, postContext: undefined },
+      []
+    );
+
+    expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+    const [promptArg, , optionsArg] = mockGenerateObject.mock.calls[0];
+    expect(optionsArg.systemPrompt).not.toContain('Post-Specific Context Rules (MANDATORY');
+    expect(promptArg).not.toContain('POST-SPECIFIC CONTEXT');
+    expect(res.shouldAutoReply).toBe(true);
+    expect(res.action).toBe('AUTO_REPLY');
+    expect(res.shouldFlagForReview).toBe(false);
+  });
 });

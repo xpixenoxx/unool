@@ -5,6 +5,9 @@ import { logger } from '@/lib/logger';
 import { getPlatformAdapter, SUPPORTED_PLATFORMS } from '@/lib/platforms';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { refreshPlatformConnectionToken } from '@/lib/services/automation/tokenRefresh';
+import { config } from '@/lib/config/schema';
+import { decryptToken } from '@/lib/crypto/encryption';
+import { formatDiscordConnectionLabels } from '@/lib/platforms/DiscordAdapter';
 import {
   getCachedConnectionsPayload,
   setCachedConnectionsPayload,
@@ -117,6 +120,11 @@ export async function GET(request: NextRequest) {
       accountType?: string;
       pageId?: string;
       pageName?: string;
+      guildId?: string;
+      guildName?: string;
+      channelId?: string;
+      channelName?: string;
+      channelUrl?: string;
       scopes?: string[];
     }
 
@@ -184,12 +192,121 @@ export async function GET(request: NextRequest) {
         let streamConfigured: boolean | undefined = undefined;
 
         const rowMeta = (row.metadata as Record<string, unknown> | null) || {};
+        let discordGuildId = typeof rowMeta.guild_id === 'string' ? rowMeta.guild_id : undefined;
+        let discordChannelId = typeof rowMeta.channel_id === 'string' ? rowMeta.channel_id : undefined;
+        let discordGuildName = typeof rowMeta.guild_name === 'string' ? rowMeta.guild_name : undefined;
+        let discordChannelName =
+          typeof rowMeta.channel_name === 'string' ? rowMeta.channel_name : undefined;
+        let hydratedUsername = row.username || undefined;
+        let hydratedDisplayName = (row.display_name as string | null) || undefined;
+
+        if (normalizedPlatform === 'discord') {
+          const puid = typeof row.platform_user_id === 'string' ? row.platform_user_id : '';
+          if ((!discordGuildId || !discordChannelId) && puid.includes(':')) {
+            const [gPart, cPart] = puid.split(':');
+            if (gPart === 'channel' && cPart) {
+              discordChannelId = discordChannelId || cPart;
+            } else if (gPart && cPart) {
+              discordGuildId = discordGuildId || gPart;
+              discordChannelId = discordChannelId || cPart;
+            }
+          }
+          if ((!discordGuildId || !discordChannelId) && row.access_token_encrypted) {
+            try {
+              const dec = await decryptToken(row.access_token_encrypted as string);
+              const parsed = JSON.parse(dec) as { guildId?: string; channelId?: string; guildName?: string };
+              if (parsed.guildId) discordGuildId = discordGuildId || parsed.guildId;
+              if (parsed.channelId) discordChannelId = discordChannelId || parsed.channelId;
+              if (parsed.guildName) discordGuildName = discordGuildName || parsed.guildName;
+            } catch {
+              // Non-fatal
+            }
+          }
+          if (!discordGuildName && typeof row.username === 'string') {
+            const chMatch = row.username.match(/^#[^·]+ · (.+)$/);
+            const suffixMatch = puid.includes(':') ? row.username.match(/^(.*?) \(#\d{4}\)$/) : null;
+            if (chMatch?.[1]) {
+              discordGuildName = chMatch[1].trim();
+            } else if (suffixMatch?.[1]) {
+              discordGuildName = suffixMatch[1].trim();
+            }
+          }
+
+          if (!discordChannelName && discordChannelId) {
+            const botToken = (config.DISCORD_BOT_TOKEN || process.env.DISCORD_BOT_TOKEN || '').trim();
+            if (botToken) {
+              try {
+                const chRes = await fetch(
+                  `https://discord.com/api/v10/channels/${encodeURIComponent(discordChannelId)}`,
+                  {
+                    headers: { Authorization: `Bot ${botToken}` },
+                    signal: AbortSignal.timeout(2500),
+                  }
+                );
+                if (chRes.ok) {
+                  const chData = (await chRes.json()) as { name?: string };
+                  if (typeof chData?.name === 'string' && chData.name.trim()) {
+                    discordChannelName = chData.name.trim();
+                  }
+                }
+                if (!discordGuildName && discordGuildId) {
+                  const gRes = await fetch(
+                    `https://discord.com/api/v10/guilds/${encodeURIComponent(discordGuildId)}`,
+                    {
+                      headers: { Authorization: `Bot ${botToken}` },
+                      signal: AbortSignal.timeout(2500),
+                    }
+                  );
+                  if (gRes.ok) {
+                    const gData = (await gRes.json()) as { name?: string };
+                    if (typeof gData?.name === 'string' && gData.name.trim()) {
+                      discordGuildName = gData.name.trim();
+                    }
+                  }
+                }
+                if (discordChannelName) {
+                  const formatted = formatDiscordConnectionLabels({
+                    guildName: discordGuildName,
+                    channelName: discordChannelName,
+                    channelId: discordChannelId,
+                  });
+                  hydratedUsername = formatted.username;
+                  hydratedDisplayName = formatted.displayName;
+                  const nextMeta: Record<string, unknown> = {
+                    ...rowMeta,
+                    channel_name: discordChannelName,
+                    ...(discordGuildName ? { guild_name: discordGuildName } : {}),
+                    ...(discordGuildId ? { guild_id: discordGuildId } : {}),
+                    ...(discordChannelId ? { channel_id: discordChannelId } : {}),
+                  };
+                  await supabaseAdmin
+                    .from('platform_connections')
+                    .update({
+                      username: formatted.username,
+                      display_name: formatted.displayName,
+                      metadata: nextMeta,
+                      updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', row.id as string)
+                    .eq('workspace_id', auth.workspaceId);
+                }
+              } catch {
+                // Non-fatal: bot may not be in this server yet
+              }
+            }
+          }
+        }
+        const discordChannelUrl =
+          normalizedPlatform === 'discord' && discordGuildId && discordChannelId
+            ? `https://discord.com/channels/${discordGuildId}/${discordChannelId}`
+            : undefined;
+
         const accountEntry: ConnectedAccountEntry = {
           id: row.id as string,
           platform: row.platform,
           platformUserId: (row.platform_user_id as string | null) || undefined,
-          username: row.username || undefined,
-          displayName: (row.display_name as string | null) || undefined,
+          username: hydratedUsername,
+          displayName: hydratedDisplayName,
           avatarUrl: (row.avatar_url as string | null) || undefined,
           status,
           connectedAt: row.created_at,
@@ -200,6 +317,11 @@ export async function GET(request: NextRequest) {
           accountType: typeof rowMeta.account_type === 'string' ? rowMeta.account_type : undefined,
           pageId: typeof rowMeta.page_id === 'string' ? rowMeta.page_id : undefined,
           pageName: typeof rowMeta.page_name === 'string' ? rowMeta.page_name : undefined,
+          guildId: discordGuildId,
+          guildName: discordGuildName,
+          channelId: discordChannelId,
+          channelName: discordChannelName,
+          channelUrl: discordChannelUrl,
           scopes: Array.isArray(row.scopes) ? (row.scopes as string[]) : undefined,
         };
 
@@ -368,5 +490,178 @@ export async function DELETE(request: NextRequest) {
     const err = error instanceof Error ? error : new Error(String(error));
     logger.error('Failed to disconnect platform account', { traceId, connectionId, error: err });
     return NextResponse.json({ error: 'Failed to disconnect account' }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  const traceId = crypto.randomUUID();
+  try {
+    const auth = await getCurrentAuth(request);
+    if (!auth) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const roleCheck = await requireWorkspaceRole(auth.userId, auth.workspaceId, [
+      'owner',
+      'admin',
+      'editor',
+    ]);
+    if (!roleCheck.allowed) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only owners, admins, or editors can rename channels.' },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+    }
+
+    const { connectionId, channelName, serverName } = body as {
+      connectionId?: string;
+      channelName?: string;
+      serverName?: string;
+    };
+
+    const cleanConnectionId = typeof connectionId === 'string' ? connectionId.trim() : '';
+    const cleanChannelName =
+      typeof channelName === 'string' ? channelName.trim().replace(/^#+/, '').trim() : '';
+    const cleanServerName = typeof serverName === 'string' ? serverName.trim() : '';
+
+    if (!cleanConnectionId) {
+      return NextResponse.json({ error: 'connectionId is required' }, { status: 400 });
+    }
+    if (!cleanChannelName) {
+      return NextResponse.json({ error: 'Channel name is required' }, { status: 400 });
+    }
+    if (cleanChannelName.length > 60) {
+      return NextResponse.json({ error: 'Channel name must be 60 characters or fewer' }, { status: 400 });
+    }
+    if (cleanServerName.length > 80) {
+      return NextResponse.json({ error: 'Server name must be 80 characters or fewer' }, { status: 400 });
+    }
+
+    const { data: row, error: fetchErr } = await supabaseAdmin
+      .from('platform_connections')
+      .select('*')
+      .eq('id', cleanConnectionId)
+      .eq('workspace_id', auth.workspaceId)
+      .maybeSingle();
+
+    if (fetchErr || !row) {
+      return NextResponse.json({ error: 'Connection not found' }, { status: 404 });
+    }
+    if (row.platform !== 'discord') {
+      return NextResponse.json(
+        { error: 'Channel renaming is only supported for Discord connections' },
+        { status: 400 }
+      );
+    }
+
+    const existingMeta = (row.metadata as Record<string, unknown> | null) || {};
+    let guildId = typeof existingMeta.guild_id === 'string' ? existingMeta.guild_id : undefined;
+    let channelId = typeof existingMeta.channel_id === 'string' ? existingMeta.channel_id : undefined;
+    const puid = typeof row.platform_user_id === 'string' ? row.platform_user_id : '';
+    if ((!guildId || !channelId) && puid.includes(':')) {
+      const [gPart, cPart] = puid.split(':');
+      if (gPart === 'channel' && cPart) {
+        channelId = channelId || cPart;
+      } else if (gPart && cPart) {
+        guildId = guildId || gPart;
+        channelId = channelId || cPart;
+      }
+    }
+    if ((!guildId || !channelId) && row.access_token_encrypted) {
+      try {
+        const dec = await decryptToken(row.access_token_encrypted as string);
+        const parsed = JSON.parse(dec) as { guildId?: string; channelId?: string };
+        if (parsed.guildId) guildId = guildId || parsed.guildId;
+        if (parsed.channelId) channelId = channelId || parsed.channelId;
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const resolvedGuildName =
+      cleanServerName || (typeof existingMeta.guild_name === 'string' ? existingMeta.guild_name.trim() : '');
+    const { username, displayName } = formatDiscordConnectionLabels({
+      guildName: resolvedGuildName,
+      channelName: cleanChannelName,
+      channelId,
+    });
+
+    const nextMeta: Record<string, unknown> = {
+      ...existingMeta,
+      channel_name: cleanChannelName,
+      ...(resolvedGuildName ? { guild_name: resolvedGuildName } : {}),
+      ...(guildId ? { guild_id: guildId } : {}),
+      ...(channelId ? { channel_id: channelId } : {}),
+    };
+
+    const updatePayload: Record<string, unknown> = {
+      username,
+      display_name: displayName,
+      metadata: nextMeta,
+      updated_at: new Date().toISOString(),
+    };
+
+    let result = await supabaseAdmin
+      .from('platform_connections')
+      .update(updatePayload)
+      .eq('id', cleanConnectionId)
+      .eq('workspace_id', auth.workspaceId)
+      .select('id, username, display_name')
+      .single();
+
+    if (
+      result.error &&
+      (result.error.code === '42703' ||
+        result.error.code === 'PGRST204' ||
+        result.error.message?.includes('column'))
+    ) {
+      for (const col of ['metadata', 'display_name'] as const) {
+        if (result.error && col in updatePayload) {
+          delete updatePayload[col];
+          result = await supabaseAdmin
+            .from('platform_connections')
+            .update(updatePayload)
+            .eq('id', cleanConnectionId)
+            .eq('workspace_id', auth.workspaceId)
+            .select('id, username, display_name')
+            .single();
+        }
+      }
+    }
+
+    if (result.error) {
+      logger.error('Failed to rename Discord channel connection', {
+        traceId,
+        connectionId: cleanConnectionId,
+        error: result.error,
+      });
+      return NextResponse.json({ error: 'Failed to save Discord channel label' }, { status: 500 });
+    }
+
+    const { invalidateOverviewCache } = await import('@/lib/cache/overviewCache');
+    invalidateOverviewCache(auth.workspaceId);
+    await invalidateConnectionsCache(auth.workspaceId);
+
+    const channelUrl =
+      guildId && channelId ? `https://discord.com/channels/${guildId}/${channelId}` : undefined;
+
+    return NextResponse.json({
+      success: true,
+      connectionId: cleanConnectionId,
+      username,
+      displayName,
+      channelName: cleanChannelName,
+      guildName: resolvedGuildName || undefined,
+      channelUrl,
+    });
+  } catch (error) {
+    const err = error instanceof Error ? error : new Error(String(error));
+    logger.error('PATCH /api/platform/connections error', { traceId, error: err });
+    return NextResponse.json({ error: 'Failed to update channel label' }, { status: 500 });
   }
 }

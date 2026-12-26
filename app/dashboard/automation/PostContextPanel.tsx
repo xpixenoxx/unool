@@ -160,14 +160,22 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
   };
 
   const handleContextChange = (value: string) => {
+    const trimmed = value.trim();
+    let nextEnabled = automationEnabled;
+    if (trimmed.length === 0) {
+      nextEnabled = false;
+    } else if (!automationEnabled && !savedRecord?.post_context?.trim()) {
+      nextEnabled = true;
+    }
     setPostContext(value);
+    setAutomationEnabled(nextEnabled);
     if (activeMediaId) {
       draftsByWorkspaceAndMedia.set(draftKey(workspaceId, activeMediaId), {
         postContext: value,
-        automationEnabled,
+        automationEnabled: nextEnabled,
       });
     }
-    if (validationError && value.trim().length > 0) {
+    if (validationError && trimmed.length > 0) {
       setValidationError(null);
     }
   };
@@ -235,9 +243,11 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
       setAutomationEnabled(saved.automation_enabled);
       setSelectedMediaId(saved.platform_media_id);
       onToast(
-        saved.automation_enabled
-          ? 'Post context saved and comment automation enabled for this post.'
-          : 'Post context saved (automation paused for this post).'
+        saved.automation_enabled && saved.post_context
+          ? 'Post context saved — AI will refer to it when replying to this post.'
+          : !saved.post_context
+            ? 'Post context cleared — this post will use default comment automation.'
+            : 'Post context saved (paused — this post will use default comment automation).'
       );
     } catch {
       onToast('Network error while saving post context', 'error');
@@ -271,16 +281,16 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
             style={{
               fontSize: 11,
               fontWeight: 700,
-              color: configuredActiveCount > 0 ? '#047857' : '#B45309',
-              background: configuredActiveCount > 0 ? '#ECFDF5' : '#FEF3C7',
-              border: `1px solid ${configuredActiveCount > 0 ? '#A7F3D0' : '#FDE68A'}`,
+              color: configuredActiveCount > 0 ? '#047857' : '#6E5A47',
+              background: configuredActiveCount > 0 ? '#ECFDF5' : '#FAF6EE',
+              border: `1px solid ${configuredActiveCount > 0 ? '#A7F3D0' : '#E8DFCE'}`,
               padding: '3px 9px',
               borderRadius: 999,
             }}
           >
             {configuredActiveCount > 0
-              ? `${configuredActiveCount} post${configuredActiveCount === 1 ? '' : 's'} active`
-              : 'Required before AI replies'}
+              ? `${configuredActiveCount} post${configuredActiveCount === 1 ? '' : 's'} with context`
+              : 'Optional — enhances AI replies'}
           </span>
           <button
             type="button"
@@ -402,11 +412,11 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
                               fontWeight: 700,
                               padding: '1px 6px',
                               borderRadius: 999,
-                              background: isActive ? '#ECFDF5' : hasDraftText ? '#F1F5F9' : '#FEF2F2',
-                              color: isActive ? '#047857' : hasDraftText ? '#475569' : '#B91C1C',
+                              background: isActive ? '#ECFDF5' : hasDraftText ? '#F1F5F9' : '#F1F5F9',
+                              color: isActive ? '#047857' : hasDraftText ? '#475569' : '#64748B',
                             }}
                           >
-                            {isActive ? 'Active' : hasDraftText ? 'Paused' : 'Context Required'}
+                            {isActive ? 'Context Active' : hasDraftText ? 'Context Paused' : 'Default AI'}
                           </span>
                           {post.timestamp && (
                             <span style={{ fontSize: 10, color: '#8B7355' }}>
@@ -622,7 +632,7 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
                 style={{ width: 16, height: 16, accentColor: '#047857', cursor: 'pointer' }}
               />
               <span>
-                Enable comment automation for {selectedPost ? 'this post' : 'this media ID'}
+                Use this post context when replying to {selectedPost ? 'this post' : 'this media ID'}
               </span>
             </label>
 

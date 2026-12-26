@@ -553,22 +553,9 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      // Mandatory Post-Specific Context Gate (fetched once per post and reused across all comments)
+      // Optional Post-Specific Context lookup (fetched once per post and reused across all comments)
       const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId: media.id });
-      if (!postCtxResult.ok) {
-        logger.warn('Instagram sync skipped AI replies for post: missing or disabled post context', {
-          workspaceId,
-          mediaId: media.id,
-          reason: postCtxResult.reason,
-        });
-        diagnostics.push({
-          step: `post_context_${media.id}`,
-          status: 'skipped_missing_post_context',
-          detail: `Skipped AI comment replies for media ${media.id} (${postCtxResult.reason})`,
-          mediaId: media.id,
-        });
-        continue;
-      }
+      const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
 
       const recentReplies = await lexicalEntropyGuard.getRecentReplies(workspaceId, 15, media.id);
       const mediaLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
@@ -579,8 +566,8 @@ export async function POST(request: NextRequest) {
       const effectiveMediaConfig: AutomationConfig = {
         ...automationConfig,
         linkUrl: mediaLinkUrl,
-        postContext: postCtxResult.postContext,
-        requirePostContext: true,
+        postContext: optionalPostContext,
+        requirePostContext: false,
       };
 
       for (const item of rawComments) {

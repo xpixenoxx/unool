@@ -8,7 +8,7 @@ vi.mock('@/lib/utils/url-validation', () => ({
   validateUrlForFetch: mockValidateUrlForFetch,
 }));
 
-import { DiscordAdapter } from '../DiscordAdapter';
+import { DiscordAdapter, formatDiscordConnectionLabels } from '../DiscordAdapter';
 
 const TOKEN_DATA = JSON.stringify({
   accessToken: 'discord_access_token',
@@ -264,8 +264,34 @@ describe('DiscordAdapter multi-server & multi-channel connections', () => {
     vi.restoreAllMocks();
   });
 
-  it('requests identify, guilds, and webhook.incoming scopes', () => {
-    expect(adapter.authConfig.scopes).toEqual(['identify', 'guilds', 'webhook.incoming']);
+  it('requests identify, guilds, and webhook.incoming scopes without bot token', () => {
+    const prevToken = process.env.DISCORD_BOT_TOKEN;
+    delete process.env.DISCORD_BOT_TOKEN;
+    try {
+      expect(adapter.authConfig.scopes).toEqual(['identify', 'guilds', 'webhook.incoming']);
+      const url = new URL(adapter.getAuthUrl('state_1', 'https://unool.co/api/auth/platform/callback'));
+      expect(url.searchParams.get('scope')).toBe('identify guilds webhook.incoming');
+      expect(url.searchParams.get('permissions')).toBeNull();
+    } finally {
+      if (prevToken !== undefined) process.env.DISCORD_BOT_TOKEN = prevToken;
+    }
+  });
+
+  it('adds read-only bot scope and permissions=1024 when DISCORD_BOT_TOKEN is configured', () => {
+    const prevToken = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      expect(adapter.authConfig.scopes).toEqual(['identify', 'guilds', 'bot', 'webhook.incoming']);
+      const url = new URL(adapter.getAuthUrl('state_1', 'https://unool.co/api/auth/platform/callback'));
+      expect(url.searchParams.get('scope')).toBe('identify guilds bot webhook.incoming');
+      expect(url.searchParams.get('permissions')).toBe('1024');
+    } finally {
+      if (prevToken === undefined) {
+        delete process.env.DISCORD_BOT_TOKEN;
+      } else {
+        process.env.DISCORD_BOT_TOKEN = prevToken;
+      }
+    }
   });
 
   it('exchangeCodeForToken stores webhook metadata alongside channel and guild IDs', async () => {
@@ -402,5 +428,72 @@ describe('DiscordAdapter multi-server & multi-channel connections', () => {
       webhookName: 'Unool Announcements',
       guildName: 'Main Server',
     });
+  });
+
+  it('formatDiscordConnectionLabels puts #channel-name first without @ and handles fallback', () => {
+    expect(
+      formatDiscordConnectionLabels({
+        guildName: "Usha's server",
+        channelName: '#announcements',
+        channelId: '1000003912',
+      })
+    ).toEqual({
+      username: "#announcements · Usha's server",
+      displayName: "Usha's server · #announcements",
+    });
+
+    expect(
+      formatDiscordConnectionLabels({
+        guildName: "Usha's server",
+        channelId: '1000003912',
+        fallbackUsername: 'usha',
+        userDisplayName: 'Usha',
+      })
+    ).toEqual({
+      username: "Usha's server (#3912)",
+      displayName: "Usha · Usha's server (#3912)",
+    });
+  });
+
+  it('getUserProfile resolves #channel-name and guild fallback via Bot token when DISCORD_BOT_TOKEN is set', async () => {
+    const prevToken = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      global.fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ id: 'user_42', username: 'creator', global_name: 'Creator', avatar: 'usr_av' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(new Response('Forbidden', { status: 403 }))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ id: '1000003912', name: 'announcements' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ id: 'guild_1', name: "Usha's server", icon: 'icon_1' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        ) as unknown as typeof fetch;
+
+      const profile = await adapter.getUserProfile(
+        JSON.stringify({ accessToken: 't', webhookUrl: 'u1', guildId: 'guild_1', channelId: '1000003912' })
+      );
+
+      expect(profile.username).toBe("#announcements · Usha's server");
+      expect(profile.displayName).toBe("Usha's server · #announcements");
+      expect(profile.avatarUrl).toBe('https://cdn.discordapp.com/icons/guild_1/icon_1.png');
+    } finally {
+      if (prevToken === undefined) {
+        delete process.env.DISCORD_BOT_TOKEN;
+      } else {
+        process.env.DISCORD_BOT_TOKEN = prevToken;
+      }
+    }
   });
 });

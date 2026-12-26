@@ -102,6 +102,7 @@ const configSchema = z.object({
   DISCORD_CLIENT_ID: z.string().optional(),
   DISCORD_CLIENT_SECRET: z.string().optional(),
   DISCORD_REDIRECT_URI: z.string().url().optional(),
+  DISCORD_BOT_TOKEN: z.string().optional(),
 
   // Dribbble OAuth
   DRIBBBLE_CLIENT_ID: z.string().optional(),

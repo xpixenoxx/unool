@@ -77,10 +77,51 @@ function resolveAttachmentFilename(
   return `${isVideo ? 'video' : 'image'}-${index + 1}.${ext}`;
 }
 
+export function formatDiscordConnectionLabels(input: {
+  guildName?: string;
+  channelName?: string;
+  channelId?: string;
+  fallbackUsername?: string;
+  userDisplayName?: string;
+}): { username: string; displayName: string } {
+  const cleanChannelName = (input.channelName || '').trim().replace(/^#+/, '').trim();
+  const cleanGuildName = (input.guildName || '').trim();
+  const fallbackUser = (input.fallbackUsername || '').trim() || 'discord';
+  const userDisplay = (input.userDisplayName || '').trim() || fallbackUser;
+
+  if (cleanChannelName) {
+    return {
+      username: cleanGuildName ? `#${cleanChannelName} · ${cleanGuildName}` : `#${cleanChannelName}`,
+      displayName: cleanGuildName ? `${cleanGuildName} · #${cleanChannelName}` : `#${cleanChannelName}`,
+    };
+  }
+
+  const channelSuffix = input.channelId ? `#${input.channelId.slice(-4)}` : '';
+  return {
+    username: cleanGuildName
+      ? channelSuffix
+        ? `${cleanGuildName} (${channelSuffix})`
+        : cleanGuildName
+      : channelSuffix
+        ? `${fallbackUser} (${channelSuffix})`
+        : fallbackUser,
+    displayName: cleanGuildName
+      ? `${userDisplay} · ${cleanGuildName}${channelSuffix ? ` (${channelSuffix})` : ''}`
+      : channelSuffix
+        ? `${userDisplay} (Channel ${channelSuffix})`
+        : userDisplay,
+  };
+}
+
 export class DiscordAdapter implements PlatformAdapter {
   readonly platform = 'discord' as const;
 
+  private getBotToken(): string {
+    return (config.DISCORD_BOT_TOKEN || process.env.DISCORD_BOT_TOKEN || '').trim();
+  }
+
   get authConfig(): PlatformAuthConfig {
+    const hasBotToken = Boolean(this.getBotToken());
     return {
       clientId: config.DISCORD_CLIENT_ID || process.env.DISCORD_CLIENT_ID || '',
       clientSecret: config.DISCORD_CLIENT_SECRET || process.env.DISCORD_CLIENT_SECRET || '',
@@ -88,7 +129,9 @@ export class DiscordAdapter implements PlatformAdapter {
         config.DISCORD_REDIRECT_URI ||
         process.env.DISCORD_REDIRECT_URI ||
         `${(config.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '')}/api/auth/platform/callback`,
-      scopes: ['identify', 'guilds', 'webhook.incoming'],
+      scopes: hasBotToken
+        ? ['identify', 'guilds', 'bot', 'webhook.incoming']
+        : ['identify', 'guilds', 'webhook.incoming'],
     };
   }
 
@@ -101,6 +144,10 @@ export class DiscordAdapter implements PlatformAdapter {
       state,
       scope: this.authConfig.scopes.join(' '),
     });
+    if (this.getBotToken()) {
+      // VIEW_CHANNEL (read-only) so Unool can resolve channel names automatically
+      params.set('permissions', '1024');
+    }
     return `https://discord.com/api/oauth2/authorize?${params.toString()}`;
   }
 
@@ -263,6 +310,47 @@ export class DiscordAdapter implements PlatformAdapter {
         }
       }
 
+      const botToken = this.getBotToken();
+      let channelName = '';
+      if (channelId && botToken) {
+        try {
+          const chRes = await fetchWithRetry(`https://discord.com/api/v10/channels/${channelId}`, {
+            headers: {
+              Authorization: `Bot ${botToken}`,
+            },
+          });
+          if (chRes.ok) {
+            const chData = (await chRes.json()) as { name?: string };
+            if (typeof chData?.name === 'string' && chData.name.trim()) {
+              channelName = chData.name.trim();
+            }
+          }
+        } catch {
+          // Non-fatal: bot token may not have access to this channel
+        }
+      }
+
+      if (!guildName && !storedGuildName && botToken && guildId) {
+        try {
+          const guildRes = await fetchWithRetry(`https://discord.com/api/v10/guilds/${guildId}`, {
+            headers: {
+              Authorization: `Bot ${botToken}`,
+            },
+          });
+          if (guildRes.ok) {
+            const guildData = (await guildRes.json()) as { name?: string; icon?: string | null };
+            if (typeof guildData?.name === 'string' && guildData.name.trim()) {
+              guildName = guildData.name.trim();
+            }
+            if (typeof guildData?.icon === 'string' && guildData.icon.trim()) {
+              guildIcon = guildData.icon.trim();
+            }
+          }
+        } catch {
+          // Non-fatal: bot token may not have access to this guild
+        }
+      }
+
       const platformUserId =
         guildId && channelId
           ? `${guildId}:${channelId}`
@@ -270,20 +358,15 @@ export class DiscordAdapter implements PlatformAdapter {
             ? `channel:${channelId}`
             : id;
 
-      const channelSuffix = channelId ? `#${channelId.slice(-4)}` : '';
       const resolvedGuildName = guildName || storedGuildName || '';
-      const channelUsername = resolvedGuildName
-        ? channelSuffix
-          ? `${resolvedGuildName} (${channelSuffix})`
-          : resolvedGuildName
-        : channelSuffix
-          ? `${username} (${channelSuffix})`
-          : username;
-      const channelDisplayName = resolvedGuildName
-        ? `${userDisplayName} · ${resolvedGuildName}${channelSuffix ? ` (${channelSuffix})` : ''}`
-        : channelSuffix
-          ? `${userDisplayName} (Channel ${channelSuffix})`
-          : userDisplayName;
+      const { username: channelUsername, displayName: channelDisplayName } =
+        formatDiscordConnectionLabels({
+          guildName: resolvedGuildName,
+          channelName,
+          channelId,
+          fallbackUsername: username,
+          userDisplayName,
+        });
       const avatarUrl =
         guildId && guildIcon
           ? `https://cdn.discordapp.com/icons/${guildId}/${guildIcon}.png`

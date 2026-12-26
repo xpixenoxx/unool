@@ -1242,9 +1242,12 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                     <div className="tile-accts" onClick={(e) => e.stopPropagation()}>
                       {p.accounts.map((acct) => {
                         const acctExpired = acct.status === 'expired' || acct.status === 'error';
-                        const acctLabel = acct.username
-                          ? `@${acct.username.replace(/^@/, '')}`
-                          : acct.displayName || (acctExpired ? 'Reconnect required' : 'Connected');
+                        const acctLabel =
+                          p.id === 'discord'
+                            ? acct.username || acct.displayName || (acctExpired ? 'Reconnect required' : 'Connected')
+                            : acct.username
+                              ? `@${acct.username.replace(/^@/, '')}`
+                              : acct.displayName || (acctExpired ? 'Reconnect required' : 'Connected');
                         return (
                           <span key={acct.id} className="tile-acct-pill" title={acctLabel}>
                             <span className={`tile-acct-dot ${acctExpired ? 'warn' : ''}`} />
@@ -1638,7 +1641,11 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                   <ul className="text-xs space-y-0.5">
                     {addAccountOverviewTarget.accounts.map((a) => (
                       <li key={a.id} className="truncate">
-                        {a.username ? `@${a.username.replace(/^@/, '')}` : a.displayName || 'Account'}
+                        {addAccountOverviewTarget.id === 'discord'
+                          ? a.username || a.displayName || 'Discord channel'
+                          : a.username
+                            ? `@${a.username.replace(/^@/, '')}`
+                            : a.displayName || 'Account'}
                         {a.status !== 'connected' ? ' — needs reconnect' : ''}
                       </li>
                     ))}
@@ -1712,9 +1719,12 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                 <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
                   {list.map((acct) => {
                     const expired = acct.status === 'expired' || acct.status === 'error' || acct.needsReconnect;
-                    const label = acct.username
-                      ? `@${acct.username.replace(/^@/, '')}`
-                      : acct.displayName || pName;
+                    const label =
+                      manageOverviewTarget === 'discord'
+                        ? acct.username || acct.displayName || pName
+                        : acct.username
+                          ? `@${acct.username.replace(/^@/, '')}`
+                          : acct.displayName || pName;
                     return (
                       <div
                         key={acct.id}

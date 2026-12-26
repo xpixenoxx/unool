@@ -319,38 +319,9 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, deferred: true, delaySeconds }, { status: 200 });
       }
 
-      // Mandatory Post-Specific Context Gate (Spec Section 6)
+      // Optional Post-Specific Context lookup (used as primary source of truth when provided)
       const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId });
-      if (!postCtxResult.ok) {
-        logger.warn('QStash comment_reply skipped: post-specific context unavailable', {
-          workspaceId,
-          commentId,
-          mediaId,
-          reason: postCtxResult.reason,
-        });
-        await supabaseAdmin.from('instagram_comment_logs').upsert(
-          {
-            workspace_id: workspaceId,
-            comment_id: commentId,
-            media_id: mediaId || '',
-            comment_text: commentText,
-            commenter_username: commenterUsername || '',
-            classification: 'unrelated',
-            confidence: 0,
-            suggested_reply: '',
-            auto_replied: false,
-            delivery_status: 'skipped',
-            flagged_for_review: false,
-            reasoning: 'Skipped AI reply: mandatory post-specific context is missing or disabled for this post.',
-          },
-          { onConflict: 'comment_id', ignoreDuplicates: false }
-        );
-        await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json(
-          { success: true, action: 'skipped_missing_post_context', reason: postCtxResult.reason },
-          { status: 200 }
-        );
-      }
+      const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
 
       // Resolve canonical or post-linked subdomain/slug link BEFORE classification
       const activeLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
@@ -426,8 +397,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           writingScript: cfg?.writing_script || 'match_customer',
           creatorVoiceContext: adaptiveCommentCtx?.combinedPromptBlock || undefined,
           allowedFactsText: adaptiveCommentCtx?.allowedFactsText || undefined,
-          postContext: postCtxResult.postContext,
-          requirePostContext: true,
+          postContext: optionalPostContext,
+          requirePostContext: false,
         },
         recentReplies,
         ...(threadContext.length > 0 ? [threadContext] : [])

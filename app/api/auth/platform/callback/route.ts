@@ -352,6 +352,53 @@ export async function GET(request: NextRequest) {
         if (parsedDiscord.channelId) connectionMetadata.channel_id = parsedDiscord.channelId;
         if (parsedDiscord.webhookId) connectionMetadata.webhook_id = parsedDiscord.webhookId;
         if (parsedDiscord.webhookName) connectionMetadata.webhook_name = parsedDiscord.webhookName;
+
+        let inferredChannelName = '';
+        let inferredGuildName = '';
+        const chPrefixMatch = profile.username?.match(/^#([^·]+?)(?:\s·\s(.+))?$/);
+        const suffixMatch = profile.platformUserId.includes(':')
+          ? profile.username?.match(/^(.*?) \(#\d{4}\)$/)
+          : null;
+        if (chPrefixMatch?.[1]) {
+          inferredChannelName = chPrefixMatch[1].trim();
+          inferredGuildName = chPrefixMatch[2]?.trim() || '';
+        } else if (suffixMatch?.[1]) {
+          inferredGuildName = suffixMatch[1].trim();
+        }
+        if (inferredChannelName) {
+          connectionMetadata.channel_name = inferredChannelName;
+        }
+        if (inferredGuildName) {
+          connectionMetadata.guild_name = inferredGuildName;
+        }
+
+        if (!inferredChannelName) {
+          const existingDiscordConn = await platformRepository.findByWorkspacePlatformAndUser(
+            finalWorkspaceId,
+            'discord',
+            profile.platformUserId
+          );
+          const existingMeta = existingDiscordConn?.metadata || {};
+          const savedChannelName =
+            typeof existingMeta.channel_name === 'string' ? existingMeta.channel_name.trim() : '';
+          const savedGuildName =
+            typeof existingMeta.guild_name === 'string' ? existingMeta.guild_name.trim() : '';
+          if (savedChannelName) {
+            connectionMetadata.channel_name = savedChannelName;
+            const resolvedGuild = savedGuildName || inferredGuildName;
+            if (resolvedGuild) {
+              connectionMetadata.guild_name = resolvedGuild;
+            }
+            const { formatDiscordConnectionLabels } = await import('@/lib/platforms/DiscordAdapter');
+            const formatted = formatDiscordConnectionLabels({
+              guildName: resolvedGuild,
+              channelName: savedChannelName,
+              channelId: parsedDiscord.channelId,
+            });
+            profile.username = formatted.username;
+            profile.displayName = formatted.displayName;
+          }
+        }
       } catch {
         // Non-JSON token payload
       }

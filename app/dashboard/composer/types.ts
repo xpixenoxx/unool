@@ -13,6 +13,11 @@ export interface ConnectedAccount {
   username?: string;
   displayName?: string;
   avatarUrl?: string;
+  guildId?: string;
+  guildName?: string;
+  channelId?: string;
+  channelName?: string;
+  channelUrl?: string;
   status: 'connected' | 'expired' | 'not_connected' | 'error';
 }
 
