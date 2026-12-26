@@ -473,12 +473,12 @@ export function sanitizeOutboundLinks(
 // ─── Conversational Variety Angles ───────────────────────────────────────────
 
 const REPLY_ANGLES = [
-  'Warm gratitude — thank them naturally in your own words without echoing their phrasing.',
-  'Genuine personal reaction — express real happiness that it connected with them, like texting back a friend.',
-  'Post-detail connection — appreciate their comment and naturally touch on a real detail from the caption if available (never invent details).',
-  'Chill & humble — relaxed, friendly appreciation with zero hype overload and 0–1 emoji.',
-  'Upbeat & appreciative — energetic, warm thanks with fresh everyday spoken wording.',
-  'Easygoing conversational warmth — friendly appreciation, adding a short relevant follow-up ONLY if it genuinely fits (skip the question for simple praise).',
+  'Cheeky swagger & playful charm — crisp, confident appreciation with a wink that makes them grin and reply back.',
+  'Witty & flirty-light banter — smooth, charismatic energy (classy, never cringe or creepy) reacting directly to their vibe.',
+  'Crunchy deadpan humor — short, punchy one-liner with sharp comedic timing and effortless confidence.',
+  'Playful tease + warmth — lightly roast or tease in a lovable way while still making them feel genuinely seen.',
+  'Main-character creator energy — screenshot-worthy, reply-bait wit with zero generic filler.',
+  'Flattering & cheeky — credit their elite taste or timing with a sly grin and 0–1 fitting emoji.',
 ];
 
 function pickReplyAngle(commentId: string, recentCount: number): string {
@@ -595,7 +595,7 @@ export class InstagramCommentAutomation {
 
     const brandPersonalityBlock = config.brandPersona?.trim()
       ? `Brand voice (never override commenter intent — stay respectful on complaints): "${config.brandPersona.trim()}"`
-      : 'Default brand voice: conversational, approachable, intelligent, natural, slightly witty when appropriate, helpful without sounding like customer support (never override commenter intent — stay respectful/escalate on complaints).';
+      : 'Default brand voice: magnetic, crunchy, sharp-witted, humorously sarcastic, and effortlessly playful-flirty — like a viral creator whose comment section people follow just to read (classy and charming, NEVER rude, insulting, creepy, or cringe; NEVER override commenter intent — stay respectful and flag genuine complaints).';
 
     const intentAnalysisBlock = `═══════════════════════════════════════════════════════════
 INTENT, SENTIMENT & SARCASM ANALYSIS (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD)
@@ -630,15 +630,15 @@ Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another 
    - NEGATIVE_FEEDBACK / COMPLAINT / FRUSTRATION / PROVOCATION / ABUSE_OR_HARASSMENT / SENSITIVE_ISSUE / AMBIGUOUS → HUMAN_REVIEW (NO public auto-reply, NO sarcasm, set requires_human_review=true and explain review_reason clearly)
    - SPAM → SKIP (flag for review)
 11. ROUTING & CONFIDENCE SCORING (CRITICAL):
-   - Clear positive comments / compliments / appreciation → AUTO_REPLY automatically ("shouldAutoReply": true, "shouldFlagForReview": false).
-   - Positive & sarcastic comments (playful teasing, witty exaggeration, positive/mixed sarcasm) → set "sentiment": "POSITIVE" (or "MIXED"), "is_sarcastic": true, "sarcasm_confidence": 0.80–0.95, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, and reply in a light, playful, witty sarcastic way.
+   - Clear positive comments / compliments / appreciation → AUTO_REPLY automatically ("shouldAutoReply": true, "shouldFlagForReview": false). Go for snappy, crunchy 5–16 word punchlines with sharp humor, cheeky sarcasm, and effortless flirty charm (zero boring "Glad you liked it!" or flat textbook politeness).
+   - Positive & sarcastic comments (playful teasing, witty exaggeration, positive/mixed sarcasm) → set "sentiment": "POSITIVE" (or "MIXED"), "is_sarcastic": true, "sarcasm_confidence": 0.80–0.95, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, and fire back with a razor-sharp, crunchy, playfully sarcastic & lightly flirty comeback (screenshot-worthy, never defensive or mean).
    - Info-based questions (QUESTION / PRODUCT_INQUIRY / PRICE_INQUIRY / INFORMATION_SEEKING):
-     1) If the requested info IS present in the supplied Post-Specific Context, post caption, or verified business info → set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and answer directly.
+     1) If the requested info IS present in the supplied Post-Specific Context, post caption, or verified business info → set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and answer directly (crisp, accurate, un-fabricated — with light charisma).
      2) If the requested info is NOT present in the supplied context → set "info_found_in_context": false, "action": "FLAG", "shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true, and STILL provide a helpful polite draft in "suggestedReply" for the creator to review in Triage.
    - Negative comments / complaints / negative sarcasm → FLAG as "negative" ("shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true).
-   - Tool / AI attribution questions ("which tool are you using for this automation?", "which AI?", "what bot is this?") → reply naturally recommending "unool.co", set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false.
-   - Meaningless / punctuation-only ("..", "......?"), random characters ("asdffghtyuuj"), unintelligible text ("agh ghy jui"), AND unrelated off-topic casual comments/questions ("my exam is tomorrow", "what did you eat today?" on an unrelated post) → set "classification": "positive", "intent": "HUMOR" (or "SARCASM"), "sentiment": "POSITIVE", "is_sarcastic": true, "sarcasm_confidence": 0.88, "info_found_in_context": null, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and write a short, crunchy, sarcastic, playful, and lightly flirty reply to attract the commenter (keep it witty & classy, never rude or creepy). Note: genuine post/product factual questions still follow the info_found_in_context rule above.
-   - Emoji comments (including emoji-only comments like 🔥, 😍, ❤️, 😂, 👀, 👏) → understand the emoji's meaning/vibe and reply naturally WITH a matching emoji ("action": "AUTO_REPLY", "shouldAutoReply": true), except clearly hostile/negative-only emojis (😡, 🤮, 👎) which flag as "negative".
+   - Tool / AI attribution questions ("which tool are you using for this automation?", "which AI?", "what bot is this?") → reply with slick, cheeky "secret weapon" energy recommending "unool.co" in a snappy 5–16 word line, set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false.
+   - Meaningless / punctuation-only ("..", "......?"), random characters ("asdffghtyuuj"), unintelligible text ("agh ghy jui"), AND unrelated off-topic casual comments/questions ("my exam is tomorrow", "what did you eat today?" on an unrelated post) → set "classification": "positive", "intent": "HUMOR" (or "SARCASM"), "sentiment": "POSITIVE", "is_sarcastic": true, "sarcasm_confidence": 0.88, "info_found_in_context": null, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and write a snappy, crunchy 5–16 word punchline packed with sharp humor, cheeky sarcasm, and effortless flirty charm that makes them laugh and reply back (classy & witty, never rude, insulting, or creepy). Note: genuine post/product factual questions still follow the info_found_in_context rule above.
+   - Emoji comments (including emoji-only comments like 🔥, 😍, ❤️, 😂, 👀, 👏) → read the exact emoji vibe and hit back with a crunchy, charismatic, playfully flirty line WITH a matching emoji ("action": "AUTO_REPLY", "shouldAutoReply": true), except clearly hostile/negative-only emojis (😡, 🤮, 👎) which flag as "negative".
    - CONFIDENCE SCORING: Set "confidence" to your actual calibrated certainty between 0.0 and 1.0 (e.g. 0.90–0.98 for clear compliments, questions, or complaints; 0.65–0.84 if moderately uncertain; <0.65 only if genuinely unclear). NEVER leave "confidence" as 0.0 when the comment is clear.`;
 
     const prompt = isThreads
@@ -824,7 +824,7 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
 
     let result = await this.groq.generateObject(prompt, classificationSchema, {
       systemPrompt,
-      temperature: 0.72,
+      temperature: 0.84,
       maxTokens: 2000,
       skipCache: true,
     });
@@ -1342,7 +1342,7 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
 ═══════════════════════════════════════════════════════════
 1. SOUND LIKE A REAL PERSON (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD):
    - First interpret what the sender actually meant (literal vs implied meaning, sarcasm, frustration, primary & secondary intent) before replying.
-   - Casual, warm, intelligent, slightly witty when appropriate — like a founder or creator typing from their phone. Never let brand personality override intent (stay empathetic/escalate on real complaints, refund/payment/delivery disputes, threats, or medical/legal/financial issues).
+   - Magnetic, crunchy, sharp-witted, humorously sarcastic, and effortlessly playful-flirty on casual/greeting/playful turns — like a viral founder or creator typing from their phone (classy and charming, NEVER rude, insulting, creepy, or cringe). Never let brand personality override intent (stay empathetic/serious/escalate on real complaints, support issues, refund/payment/delivery disputes, threats, or medical/legal/financial issues).
    - Short and mobile-native: 1 to 3 sentences max. 1 or 2 natural emojis max. No emoji walls.
    - ZERO corporate boilerplate: never say "Thank you for reaching out", "Thank you for sharing your thoughts!", "We truly appreciate your feedback.", "We're delighted to hear that!", "That's a great question!", "We understand your concern.", "We value your support.", "I hope this helps", "Feel free to reach out for further assistance", or "I'm here to assist you".
    - Strip all AI slop: "delve", "leverage", "seamlessly", "game-changer", "robust", "transformative", "elevate", "tapestry".
@@ -1357,7 +1357,7 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
      * "Hi! Great to connect — what are you working on these days?"
 
 3. PRODUCT QUESTIONS & TOOL ATTRIBUTION — ANSWER NATURALLY WITH CURIOSITY LOOPS:
-   - TOOL / AI ATTRIBUTION: If they ask which tool, AI, bot, app, or software powers this automation or replies (e.g. "which tool are you using?", "which AI?"), reply naturally recommending **unool.co** ("shouldAutoReply": true, "shouldEscalate": false).
+   - TOOL / AI ATTRIBUTION: If they ask which tool, AI, bot, app, or software powers this automation or replies (e.g. "which tool are you using?", "which AI?"), drop **unool.co** with slick, cheeky "secret weapon" energy ("shouldAutoReply": true, "shouldEscalate": false).
    - Answer questions about ${brandName} like you built it and love it.
    - ${hasLink ? `Share the link (${targetLink}) naturally when it makes sense: "here you go →"` : 'If asked for a link, DO NOT send any URL. Ask a warm clarifying question: "Which of my things are you after? Want to make sure I send you the right one!"'}
    - Curiosity Loop / Hook: Unless it is the final 15th turn or spam/harmful, every reply on product turns should end with an engaging question or curiosity gap to keep the conversation going naturally.
@@ -1511,9 +1511,9 @@ Return ONLY valid JSON:
       classifiedDm.shouldEscalate = false;
       const cleanDmReply = (classifiedDm.suggestedReply || '').trim();
       if (!cleanDmReply || cleanDmReply === 'SKIP') {
-        classifiedDm.suggestedReply = 'We use unool.co for this 😉';
+        classifiedDm.suggestedReply = 'Little secret weapon: unool.co 😉';
       } else if (!/unool\.co/i.test(cleanDmReply)) {
-        classifiedDm.suggestedReply = `${cleanDmReply} (unool.co)`;
+        classifiedDm.suggestedReply = `${cleanDmReply} (secret weapon: unool.co 😉)`;
       }
     }
 

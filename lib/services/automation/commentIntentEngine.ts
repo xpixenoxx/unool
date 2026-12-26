@@ -1600,7 +1600,7 @@ ${recentBlock}
 
 RULES:
 - Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.
-- Keep the tone matched to strategy "${input.responseStrategy}" (do NOT turn neutral into sarcastic, and keep sarcastic replies mild, playful, witty, never insulting or defensive).
+- Keep the tone matched to strategy "${input.responseStrategy}". When strategy is PLAYFUL_WITTY_SARCASM, THANK_AND_ACKNOWLEDGE, NATURAL_ACKNOWLEDGE, or WARM_GREETING, keep/elevate crunchy, humorous, charismatic, playfully sarcastic-flirty energy (concise, classy, screenshot-worthy, never insulting, defensive, creepy, or boring corporate fluff). For all other strategies, do NOT turn neutral/informational/negative replies sarcastic.
 - Match the commenter's language and script (${languageLabel}, ${scriptLabel}). If the customer wrote pure native script, reply in that SAME native script. If the customer wrote Romanized ${languageLabel} (English letters), you MUST reply in natural spoken ${languageLabel} + English code-mix (the way a normal human talks) — NEVER reply in pure English.
 - Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Theek hai/Okay" compliment openers).
 - Return ONLY valid JSON: { "refinedReply": "the single refined reply text", "preservedMeaning": true }`;
