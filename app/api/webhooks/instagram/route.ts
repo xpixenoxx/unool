@@ -125,20 +125,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    let payload: Record<string, unknown>;
-    try {
-      payload = JSON.parse(body);
-    } catch {
-      logger.warn('Instagram webhook: invalid JSON');
-      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
-    }
-
     if (!isValid) {
       logger.warn('Instagram webhook: HMAC signature verification failed — rejecting', {
         hasSignature: !!signature,
         secretsTriedCount: secretsToTry.length,
       });
       return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      logger.warn('Instagram webhook: invalid JSON');
+      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
     }
 
     if (payload.object !== 'instagram' && payload.object !== 'page') {
@@ -245,7 +245,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
     logger.error('Instagram webhook processing error', { error: err });
-    return NextResponse.json({ received: true });
+    return NextResponse.json({ error: 'Webhook processing failed' }, { status: 500 });
   }
 }
 
@@ -689,9 +689,10 @@ async function processCommentEvent(
     }
   }
 
-  // ── Enforce monthly ig_comments_per_month plan quota ────────────────────
+  // ── Enforce monthly ig_comments_per_month & human_ai_replies_per_month plan quotas ────
   try {
     const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
+    const { checkHumanAiReplyQuota } = await import('@/lib/services/automation/aiQuotaGuard');
     const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
     const monthlyIgLimit = planCtx?.limits?.ig_comments_per_month;
     if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
@@ -728,8 +729,35 @@ async function processCommentEvent(
         return;
       }
     }
+
+    const aiReplyQuota = await checkHumanAiReplyQuota(
+      connection.workspace_id,
+      planCtx?.limits?.human_ai_replies_per_month
+    );
+    if (!aiReplyQuota.allowed) {
+      logger.warn('Monthly Human AI reply quota reached — skipping Groq comment reply', {
+        workspaceId: connection.workspace_id,
+        commentId: commentEvent.commentId,
+        used: aiReplyQuota.used,
+        limit: aiReplyQuota.limit,
+        plan: planCtx?.plan,
+      });
+      await logCommentEvent(connection.workspace_id, commentEvent, {
+        classification: 'unrelated',
+        confidence: 0,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: true,
+        reasoning: aiReplyQuota.reason || 'Monthly Human AI reply quota reached',
+      });
+      return;
+    }
   } catch (planErr) {
-    logger.warn('Failed to check monthly IG comment quota in webhook', { error: planErr });
+    logger.warn('Failed to check monthly IG/AI comment quota in webhook', { error: planErr });
   }
 
   // ── Velocity check: enforce hourly rate limits & queue for next hour ────
@@ -1532,14 +1560,37 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
 
   // ── Multimodal DM Handling: Voice Notes (Groq Whisper) & Image Screenshots ──
   if (hasAudioAttachment && attachmentUrl) {
+    let voiceQuotaReason: string | undefined;
     if (automationConfig.voiceNoteTranscriptionEnabled && groqApiKey) {
-      const transcribed = await transcribeInstagramVoiceNote(attachmentUrl, groqApiKey);
-      if (transcribed.ok && transcribed.transcript) {
-        dmEvent.text = `[Voice Note]: ${transcribed.transcript}`;
+      try {
+        const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
+        const { checkVoiceNoteQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+        const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
+        const voiceQuota = await checkVoiceNoteQuota(
+          connection.workspace_id,
+          planCtx?.limits?.voice_notes_per_month
+        );
+        if (!voiceQuota.allowed) {
+          voiceQuotaReason = voiceQuota.reason || 'Monthly voice-note quota reached';
+          logger.warn('Monthly voice-note quota reached — skipping Whisper transcription', {
+            workspaceId: connection.workspace_id,
+            messageId: dmEvent.messageId,
+            used: voiceQuota.used,
+            limit: voiceQuota.limit,
+          });
+        } else {
+          const transcribed = await transcribeInstagramVoiceNote(attachmentUrl, groqApiKey);
+          if (transcribed.ok && transcribed.transcript) {
+            dmEvent.text = `[Voice Note]: ${transcribed.transcript}`;
+          }
+        }
+      } catch (voiceQuotaErr) {
+        logger.warn('Failed to check voice-note quota in webhook', { error: voiceQuotaErr });
       }
     }
     if (!dmEvent.text) {
       dmEvent.text = '[Voice Note attached]';
+      const fallbackReason = voiceQuotaReason || 'Inbound Voice Note — routed to Triage Queue for review';
       await logDmEvent(connection.workspace_id, dmEvent, {
         classification: 'question',
         confidence: 1,
@@ -1547,7 +1598,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         leadScore: 1,
         shouldAutoReply: false,
         shouldEscalate: true,
-        reasoning: 'Inbound Voice Note — routed to Triage Queue for review',
+        reasoning: fallbackReason,
       });
       await supabaseAdmin.from('instagram_flagged_dms').upsert(
         {
@@ -1559,7 +1610,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           classification: 'question',
           ai_suggested_reply: null,
           lead_score: 1,
-          reasoning: 'Inbound Voice Note received — enable Voice Note Transcription in settings or reply manually',
+          reasoning: voiceQuotaReason || 'Inbound Voice Note received — enable Voice Note Transcription in settings or reply manually',
           status: 'pending',
         },
         { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
@@ -2015,6 +2066,53 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       reasoning: 'Failed to decrypt or refresh access token',
     });
     return;
+  }
+
+  // ── Enforce monthly human_ai_replies_per_month plan quota before DM AI calls ──
+  try {
+    const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
+    const { checkHumanAiReplyQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+    const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
+    const aiReplyQuota = await checkHumanAiReplyQuota(
+      connection.workspace_id,
+      planCtx?.limits?.human_ai_replies_per_month
+    );
+    if (!aiReplyQuota.allowed) {
+      logger.warn('Monthly Human AI reply quota reached — skipping Groq DM reply', {
+        workspaceId: connection.workspace_id,
+        messageId: dmEvent.messageId,
+        used: aiReplyQuota.used,
+        limit: aiReplyQuota.limit,
+        plan: planCtx?.plan,
+      });
+      await logDmEvent(connection.workspace_id, dmEvent, {
+        classification: 'question',
+        confidence: 0,
+        suggestedReply: '',
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        reasoning: aiReplyQuota.reason || 'Monthly Human AI reply quota reached',
+      }, triggerSurface);
+      await supabaseAdmin.from('instagram_flagged_dms').upsert(
+        {
+          workspace_id: connection.workspace_id,
+          message_id: dmEvent.messageId,
+          sender_id: dmEvent.senderId,
+          sender_username: dmEvent.senderUsername,
+          message_text: dmEvent.text,
+          classification: 'question',
+          ai_suggested_reply: null,
+          lead_score: 0,
+          reasoning: aiReplyQuota.reason || 'Monthly Human AI reply quota reached',
+          status: 'pending',
+        },
+        { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
+      );
+      return;
+    }
+  } catch (dmQuotaErr) {
+    logger.warn('Failed to check monthly Human AI reply quota in DM webhook', { error: dmQuotaErr });
   }
 
   const automation = new InstagramCommentAutomation(groqApiKey || '');

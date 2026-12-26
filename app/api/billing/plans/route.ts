@@ -40,10 +40,20 @@ export async function GET(request: Request) {
         currency,
         monthly: plan.pricing[currency].monthly,
         annual: plan.pricing[currency].annual,
+        annualTotal: plan.pricing[currency].annual,
         annualMonthly: plan.pricing[currency].annualMonthly,
         monthlyDisplay: formatPrice(plan.pricing[currency].monthly, currency),
         annualDisplay: formatPrice(plan.pricing[currency].annual, currency),
         annualMonthlyDisplay: formatPrice(plan.pricing[currency].annualMonthly, currency),
+      },
+      pricingUsd: {
+        monthly: plan.pricing.USD.monthly,
+        annual: plan.pricing.USD.annual,
+        annualTotal: plan.pricing.USD.annual,
+        annualMonthly: plan.pricing.USD.annualMonthly,
+        monthlyDisplay: formatPrice(plan.pricing.USD.monthly, 'USD'),
+        annualDisplay: formatPrice(plan.pricing.USD.annual, 'USD'),
+        annualMonthlyDisplay: formatPrice(plan.pricing.USD.annualMonthly, 'USD'),
       },
       trial: plan.trial?.enabled && trialAmount !== null
         ? {

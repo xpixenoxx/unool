@@ -18,8 +18,8 @@ interface SwitchFromProps {
   subheadline: string;
   painPoints: PainPoint[];
   gains: Gain[];
-  testimonialQuote: string;
-  testimonialAuthor: string;
+  testimonialQuote?: string;
+  testimonialAuthor?: string;
   comparisonRows: ComparisonRow[];
 }
 
@@ -124,13 +124,15 @@ export function SwitchFromPageClient(props: SwitchFromProps) {
         </div>
       </section>
 
-      {/* Testimonial */}
-      <section className="sf-testimonial-section">
-        <blockquote className="sf-testimonial">
-          <p className="sf-testimonial-quote">"{testimonialQuote}"</p>
-          <cite className="sf-testimonial-author">— {testimonialAuthor}</cite>
-        </blockquote>
-      </section>
+      {/* Testimonial — rendered ONLY when verified customer quote is supplied */}
+      {testimonialQuote && testimonialAuthor && (
+        <section className="sf-testimonial-section">
+          <blockquote className="sf-testimonial">
+            <p className="sf-testimonial-quote">"{testimonialQuote}"</p>
+            <cite className="sf-testimonial-author">— {testimonialAuthor}</cite>
+          </blockquote>
+        </section>
+      )}
 
       {/* How to switch */}
       <section className="sf-steps-section">
@@ -138,7 +140,7 @@ export function SwitchFromPageClient(props: SwitchFromProps) {
         <div className="sf-steps">
           {[
             { num: '1', title: 'Start on Starter (₹0) or ₹99 Trial', desc: 'Create your Unool workspace in seconds with no card required on Starter, or unlock Growth for ₹99.' },
-            { num: '2', title: 'Pick from 23 Studio Templates', desc: 'Launch yourname.unool.co or connect a custom domain on Growth with 0% sales cut.' },
+            { num: '2', title: 'Pick from 24 Studio Templates', desc: 'Launch yourname.unool.co or connect a custom domain on Growth with 0% sales cut.' },
             { num: '3', title: 'Connect Instagram & Core-4', desc: 'Activate the Anti-"Check DM" human conversation engine + cross-platform scheduler in 1 click.' },
           ].map((step) => (
             <div key={step.num} className="sf-step">

@@ -4,7 +4,7 @@ import { SwitchFromPageClient } from '../_shared/SwitchFromPageClient';
 export const metadata: Metadata = {
   title: 'Switch from Linktree to Unool — 23 Studio Profiles + Human DM AI at ₹999/mo',
   description:
-    'Linktree Pro charges ₹1,250/mo for a button list with zero automation and zero publishing. Unool Growth gives you 23 interactive studio profiles + Anti-"Check DM" Instagram automation + Core-4 scheduling from ₹999/mo (7-day trial for ₹99).',
+    'Linktree Pro (India ~₹500–₹740/mo; global $14–$17/mo) is a link page without DM automation or publishing. Unool Growth gives you 24 interactive studio profiles + Anti-"Check DM" Instagram automation + Core-4 scheduling from ₹999/mo (7-day trial for ₹99).',
   keywords: [
     'linktree alternative india',
     'linktree vs unool',
@@ -27,10 +27,10 @@ export default function SwitchFromLinktreePage() {
     <SwitchFromPageClient
       from="linktree"
       fromDisplayName="Linktree"
-      fromMonthlyPrice="₹1,250"
+      fromMonthlyPrice="₹740"
       fromPlanName="Linktree Pro"
       headline="Your audience deserves more than a button list."
-      subheadline="Linktree Pro charges ₹1,250/mo for a static page with zero automation and zero scheduling. Unool Growth gives you 23 custom-built profile experiences, Anti-“Check DM” Instagram AI, and Core-4 publishing from ₹999/mo (or test 7 days for ₹99)."
+      subheadline="Linktree Pro (~₹500–₹740/mo in India) is a static link page with zero DM automation and zero scheduling. Unool Growth gives you 24 custom-built profile experiences, Anti-“Check DM” Instagram AI, and Core-4 publishing from ₹999/mo (or test 7 days for ₹99)."
       painPoints={[
         {
           icon: '🔗',
@@ -56,7 +56,7 @@ export default function SwitchFromLinktreePage() {
       gains={[
         {
           icon: '🎨',
-          title: '23 studio persona templates',
+          title: '24 studio persona templates',
           desc: 'Tactile, bento, editorial, and interactive layouts tailored to creators, founders, and agencies — with 0% sales fee.',
         },
         {
@@ -85,17 +85,15 @@ export default function SwitchFromLinktreePage() {
           desc: 'Connect your own domain cleanly on Growth at ₹999/mo annual (₹1,199/mo monthly) with a ₹99 7-day trial.',
         },
       ]}
-      testimonialQuote="I used to send traffic to a plain Linktree list while manually replying to comments at midnight. Switching to Unool gave me a showcase site AND automated human DM replies for less than Linktree + Buffer."
-      testimonialAuthor="Priya M., Lifestyle Creator, Bangalore"
       comparisonRows={[
-        { feature: '23 Interactive studio bio templates', from: 'partial', unool: true },
+        { feature: '24 Interactive studio bio templates', from: 'partial', unool: true },
         { feature: 'Custom domain + badge removal', from: true, unool: true },
         { feature: 'Anti-"Check DM" human IG automation', from: false, unool: true },
         { feature: '7-Layer AI DM closer + Voice Notes', from: false, unool: true },
         { feature: 'Core-4 multi-platform publishing', from: false, unool: true },
         { feature: 'In-DM verified Follow-to-Unlock', from: false, unool: true },
         { feature: '7-Day UPI AutoPay Trial', from: false, unool: '₹99 ($1)' },
-        { feature: 'Monthly price (India annual equiv.)', from: '₹1,250', unool: '₹999/mo' },
+        { feature: 'Monthly price (India, Dec 2026 est.)', from: '~₹500–₹740/mo', unool: '₹999/mo yr · ₹1,199 mo' },
       ]}
     />
   );

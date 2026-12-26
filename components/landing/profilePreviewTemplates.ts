@@ -55,7 +55,7 @@ export const PROFILE_PREVIEW_TEMPLATES: ProfilePreviewTemplate[] = [
     bio: '“Automated storytelling across every network you use.”',
     proofs: [
       { val: '80%', lbl: 'Faster build' },
-      { val: '30+', lbl: 'Networks' },
+      { val: '14+', lbl: 'Channels' },
       { val: '1 Link', lbl: 'Everywhere' }
     ],
     proofBg: 'rgba(200, 75, 49, 0.04)',

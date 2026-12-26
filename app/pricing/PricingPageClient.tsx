@@ -74,7 +74,7 @@ const PLANS_FALLBACK: PlanData[] = [
     trialOffer: '₹99 ($1) 7-day UPI AutoPay trial',
     r: [
       '1 · custom domain included',
-      'All 23 studio templates',
+      'All 24 studio templates',
       '12 channels (Core 4 + Creator Labs)',
       '300 / mo + FlightPlan AI',
       '150 / mo',
@@ -82,7 +82,7 @@ const PLANS_FALLBACK: PlanData[] = [
       '2,500 / mo',
       '150 / mo',
       '0–3 buyer intent scoring + CSV export',
-      '3 Brand Voice DNAs',
+      '5 Brand Voice DNAs',
       '1 year · 3 team seats',
       'Badge removed · 0% sales cut',
     ],
@@ -96,30 +96,30 @@ const PLANS_FALLBACK: PlanData[] = [
     annualTotalInr: 47988,
     r: [
       '5 client workspaces',
-      'All 23 persona themes',
-      '25 accounts (Core + Labs)',
+      'All 24 persona themes',
+      'Unlimited (Core + Labs)',
       '1,500 / mo',
       '600 / mo',
       'Unlimited',
       '12,500 / mo',
       '750 / mo',
       'Full CRM Lead Vault + Webhooks',
-      '10 Brand Voice DNAs',
-      'Lifetime · 10 seats + RBAC',
+      'Unlimited Brand Voice DNAs',
+      '1 year · 10 seats + RBAC',
       'White-label + custom domains · 0% cut',
     ],
   },
 ];
 
-const COMPETITOR_NAMES = ['Unool Growth', 'Zorcha Pro', 'LinkDM Pro', 'Buffer + Beacons'];
-const COMPETITOR_PRICES = ['₹999/mo (annual)', '₹999/mo', '₹1,699/mo', '₹3,050+/mo'];
+const COMPETITOR_NAMES = ['Unool Growth', 'Zorcha Pro', 'LinkDM Pro', 'Buffer + Linktree'];
+const COMPETITOR_PRICES = ['₹999/mo (annual)', '₹799/mo annual · ₹1,199/mo mo', '₹1,699/mo est.', '₹1,500–₹2,200+/mo est.'];
 
 const COMPARISONS: [string, string, string][] = [
   ['Anti-"Check DM 🚀" Human Openers', 'Unique contextual openers instead of flagged bot phrases', 'ynnn'],
   ['7-Layer Multi-Turn Human DM Engine', 'Handles price, COD, sizes, & objections naturally', 'yppn'],
   ['Hinglish / Regional Voice Note Triage', 'Groq Whisper auto-understands audio DMs', 'ynnn'],
   ['Core-4 Publishing + FlightPlan AI', 'IG, LinkedIn, Threads, Facebook + 8 Labs beta channels', 'ynny'],
-  ['23 Interactive Studio Bio Templates', 'Zero-percent commission on creator links & drops', 'ypnp'],
+  ['24 Interactive Studio Bio Templates', 'Zero-percent commission on creator links & drops', 'ypnp'],
   ['In-DM Verified Follow-to-Unlock', 'Delivers exclusive links only after confirmed IG follow', 'yyyn'],
   ['Under RBI ₹15k UPI AutoPay Annual', '₹11,988/yr settles cleanly on single-tap UPI AutoPay', 'yynn'],
   ['Commercial Invoice (0% GST Today)', 'No surprise 18% checkout tax while GST-exempt', 'yynn'],
@@ -713,7 +713,7 @@ export function PricingPageClient() {
                   boxShadow: 'inset 0 0 0 2px var(--n)',
                 }}
               >
-                See 23 templates
+                See 24 templates
               </Link>
             </span>
           </div>

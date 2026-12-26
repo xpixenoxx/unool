@@ -9,6 +9,8 @@ import { getUser } from '@/lib/supabase/server';
 import {
   canViewBrandMaterialsProfile,
   getBrandMaterialsRobots,
+  sanitizeBrandMaterialCtaUrl,
+  sanitizeBrandMaterialUrl,
 } from '@/lib/profile/brandMaterialsAccess';
 
 
@@ -159,15 +161,8 @@ export default async function BrandMaterialsSlugPage({ params, searchParams }: P
   // Live profile template theme (e.g. 'the-voice', 'lone', 'lover')
   const liveTemplate = (profile.theme as any)?.template || (profile.theme as any)?.preset || (pageData.theme as any)?.template || 'the-voice';
 
-  // Mask Cloudflare URLs on all materials
-  const maskUrl = (rawUrl?: string | null): string => {
-    if (!rawUrl) return '';
-    const matchR2Dev = rawUrl.match(/https?:\/\/[^/]+\.r2\.dev\/(.+)$/);
-    if (matchR2Dev) return `/api/media/${matchR2Dev[1]}`;
-    const matchR2Storage = rawUrl.match(/https?:\/\/[^/]+\.r2\.cloudflarestorage\.com\/[^/]+\/(.+)$/);
-    if (matchR2Storage) return `/api/media/${matchR2Storage[1]}`;
-    return rawUrl;
-  };
+  // Mask Cloudflare R2 URLs and strictly sanitize outbound material/CTA URLs against XSS
+  const maskUrl = (rawUrl?: string | null): string => sanitizeBrandMaterialUrl(rawUrl);
 
   const creatorProfile: CreatorProfile = {
     name: profile.name,
@@ -185,7 +180,7 @@ export default async function BrandMaterialsSlugPage({ params, searchParams }: P
     tagline: pageData.tagline,
     description: pageData.description,
     primary_cta_label: pageData.primary_cta_label,
-    primary_cta_url: pageData.primary_cta_url,
+    primary_cta_url: sanitizeBrandMaterialCtaUrl(pageData.primary_cta_url),
     materials: (pageData.materials || []).map((m: any) => ({
       ...m,
       url: maskUrl(m.url),

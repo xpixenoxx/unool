@@ -110,6 +110,7 @@
     "vitest": "^2.1.9"
   },
   "overrides": {
+    "axios": ">=1.21.0",
     "cross-spawn": "^7.1.0",
     "postcss": "$postcss"
   },

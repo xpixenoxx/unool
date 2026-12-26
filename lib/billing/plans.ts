@@ -208,7 +208,7 @@ export const PLANS_FALLBACK: Record<PlanId, PlanDefinition> = {
     sortOrder: 1,
     isFreeTier: false,
     isPubliclyListed: false,
-    templateCount: 23,
+    templateCount: 24,
   },
 
   pro: {
@@ -264,7 +264,7 @@ export const PLANS_FALLBACK: Record<PlanId, PlanDefinition> = {
     sortOrder: 2,
     isFreeTier: false,
     isPubliclyListed: true,
-    templateCount: 23,
+    templateCount: 24,
   },
 
   studio: {
@@ -313,7 +313,7 @@ export const PLANS_FALLBACK: Record<PlanId, PlanDefinition> = {
     sortOrder: 3,
     isFreeTier: false,
     isPubliclyListed: true,
-    templateCount: 23,
+    templateCount: 24,
   },
 };
 
@@ -608,7 +608,7 @@ const CANONICAL_FEATURE_BULLETS: Record<PlanId, string[]> = {
   ],
   creator: [
     'Grandfathered legacy tier',
-    '4 connected channels & 23 persona templates',
+    '4 connected channels & 24 persona templates',
     'Basic DM Concierge & 90-day analytics',
   ],
   pro: [
@@ -616,7 +616,7 @@ const CANONICAL_FEATURE_BULLETS: Record<PlanId, string[]> = {
     '300 scheduled posts/month + 7-Day FlightPlan AI',
     'Unlimited keyword DMs + Humanized Anti-"Check DM" openers',
     '2,500 Human-Grade AI replies + 150 voice-note turns/mo',
-    'All 23 signature templates + Unlimited Drops + Custom domain',
+    'All 24 signature templates + Unlimited Drops + Custom domain',
     'Audience Vault CRM, CSV export & HMAC webhooks (0% sales cut)',
   ],
   studio: [

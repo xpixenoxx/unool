@@ -4,7 +4,7 @@ import { SwitchFromPageClient } from '../_shared/SwitchFromPageClient';
 export const metadata: Metadata = {
   title: 'Switch from Zorcha to Unool — Human AI DMs + Multi-Platform Studio at ₹999/mo',
   description:
-    'Paying Zorcha ₹1,199/mo for Instagram-only "Check DM" templates? Unool Growth gives you the 7-Layer Anti-"Check DM" Human Conversation Engine, Whisper Hinglish voice triage, Core-4 publishing & 23 studio templates from ₹999/mo (or ₹99 7-day trial).',
+    'Paying Zorcha ₹799/mo (annual) or ₹1,199/mo (monthly) for Instagram-only automation? Unool Growth gives you the 7-Layer Anti-"Check DM" Human Conversation Engine, Whisper Hinglish voice triage, Core-4 publishing & 24 studio templates from ₹999/mo (or ₹99 7-day trial).',
   keywords: [
     'zorcha alternative',
     'zorcha vs unool',
@@ -30,7 +30,7 @@ export default function SwitchFromZorchaPage() {
       fromMonthlyPrice="₹1,199"
       fromPlanName="Zorcha Pro"
       headline="Stop replying “Check DM 🚀” like a bot."
-      subheadline="At ₹999/mo (annual) or ₹1,199/mo (monthly) — with a ₹99 7-day trial — Unool Growth replaces Zorcha with human-grade DM conversations, Whisper Hinglish voice triage, Core-4 publishing, and 23 interactive studio bio templates."
+      subheadline="At ₹999/mo (annual) or ₹1,199/mo (monthly) — with a ₹99 7-day trial — Unool Growth replaces Zorcha with human-grade DM conversations, Whisper Hinglish voice triage, Core-4 publishing, and 24 interactive studio bio templates."
       painPoints={[
         {
           icon: '🤖',
@@ -76,7 +76,7 @@ export default function SwitchFromZorchaPage() {
         },
         {
           icon: '🌐',
-          title: '23 Studio Persona Templates',
+          title: '24 Studio Persona Templates',
           desc: 'Custom domain included on Growth with tactile editorial, bento, and minimalist templates.',
         },
         {
@@ -85,17 +85,15 @@ export default function SwitchFromZorchaPage() {
           desc: 'Test full Growth for ₹99 via Cashfree UPI AutoPay. Annual ₹11,988/yr clears single-tap RBI ₹15k mandates cleanly.',
         },
       ]}
-      testimonialQuote="Buyers actually think I am replying to every comment personally. Moving from Zorcha gave us multi-turn DM closing AND scheduled Threads + LinkedIn posts under one bill."
-      testimonialAuthor="Rahul S., Creator Commerce Founder, Hyderabad"
       comparisonRows={[
         { feature: 'Anti-"Check DM" human comment openers', from: false, unool: true },
         { feature: '7-Layer multi-turn DM closer + Intent Lab', from: 'partial', unool: true },
         { feature: 'Whisper Hinglish / regional audio DMs', from: false, unool: true },
         { feature: 'Core-4 publishing & FlightPlan AI', from: false, unool: true },
-        { feature: '23 Interactive studio bio templates', from: 'partial', unool: true },
+        { feature: '24 Interactive studio bio templates', from: 'partial', unool: true },
         { feature: 'In-DM verified Follow-to-Unlock', from: true, unool: true },
         { feature: '7-Day UPI AutoPay Trial', from: false, unool: '₹99 ($1)' },
-        { feature: 'Monthly price (India annual equiv.)', from: '₹999–₹1,199', unool: '₹999/mo' },
+        { feature: 'Monthly price (India, Dec 2026 est.)', from: '₹799/mo yr · ₹1,199 mo', unool: '₹999/mo yr · ₹1,199 mo' },
       ]}
     />
   );

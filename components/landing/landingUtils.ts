@@ -813,7 +813,7 @@ export function renderPhoneMockups(root: HTMLElement, rawText: string) {
     : '#Leadership #Innovation #Growth #Strategy';
 
   const xHook = text.length > 140 ? mainSentence : text;
-  const xInsight = rest.length > 0 ? rest[0] : '1 thought → adapted natively for 30+ platforms in 0.8s.';
+  const xInsight = rest.length > 0 ? rest[0] : '1 thought → adapted natively for 14+ channels.';
 
   const thText = (text || 'something exciting is in the works').toLowerCase();
 

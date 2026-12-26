@@ -46,7 +46,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('appends concrete "content" schema when prompt lacks explicit keys and enforces max_tokens >= 6000 with reasoning_effort=low for gpt-oss', async () => {
+  it('appends concrete "content" schema when prompt lacks explicit keys and caps reasoning max_tokens at 4000 with reasoning_effort=low for gpt-oss', async () => {
     let sentBody: Record<string, unknown> | null = null;
     globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
       sentBody = JSON.parse(String(init?.body || '{}'));
@@ -83,7 +83,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
 
     expect(res.ok).toBe(true);
     expect(sentBody).not.toBeNull();
-    expect(sentBody!.max_tokens).toBe(6000);
+    expect(sentBody!.max_tokens).toBe(1200);
     expect(sentBody!.reasoning_effort).toBe('low');
     const messages = sentBody!.messages as Array<{ role: string; content: string }>;
     const userMessage = messages.find((m) => m.role === 'user')?.content || '';
@@ -169,7 +169,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sentBodies[0].response_format).toEqual({ type: 'json_object' });
     expect(sentBodies[1].response_format).toBeUndefined();
-    expect(sentBodies[1].max_tokens).toBe(6000);
+    expect(sentBodies[1].max_tokens).toBe(2400);
     expect(sentBodies[1].reasoning_effort).toBe('low');
   });
 
@@ -293,7 +293,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(sentBodies[2].model).toBe('llama-3.3-70b-versatile');
     expect(sentBodies[3].model).toBe('openai/gpt-oss-20b');
     expect(sentBodies[3].response_format).toBeUndefined();
-    expect(sentBodies[3].max_tokens).toBe(6000);
+    expect(sentBodies[3].max_tokens).toBe(4000);
   });
 
   it('does NOT append social-post content schema when prompt defines Story reply sentiment/suggestedReply schema', async () => {

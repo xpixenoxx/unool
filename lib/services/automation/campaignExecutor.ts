@@ -107,7 +107,7 @@ const humanizedOpeningSchema = z.object({
   dmOpener: z.string().min(4).max(260),
 });
 
-const BANNED_ROBOTIC_PHRASES = /\b(dm\s+sent|link\s+sent|thanks\s+for\s+reaching\s+out)\b/i;
+const BANNED_ROBOTIC_PHRASES = /\b(check\s+(?:your\s+)?(?:dm|dms|inbox)|dm\s+sent|link\s+in\s+dm|link\s+sent|sent\s+you\s+a\s+dm|thanks\s+for\s+reaching\s+out)\b/i;
 
 /**
  * Anti-"Check DM 🚀" Human Starter Generator (`humanize_opening`).

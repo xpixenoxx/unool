@@ -158,44 +158,7 @@ export async function markOrderPaid(
     : cfPaymentId;
 
   if (order.status === 'PAID') {
-    logger.info('Order already paid, guaranteeing workspace and subscription sync', { cfOrderId });
-    try {
-      await activateWorkspacePlan(
-        order.workspace_id,
-        order.plan_id,
-        order.billing_cycle,
-        periodEnd,
-        isTrialOrder ? 'trialing' : 'active'
-      );
-    } catch (wsErr) {
-      logger.error('Failed to activate workspace plan on already paid order', {
-        error: wsErr instanceof Error ? wsErr : new Error(String(wsErr)),
-        workspaceId: order.workspace_id,
-      });
-    }
-
-    try {
-      await upsertSubscription({
-        workspaceId: order.workspace_id,
-        userId: order.user_id,
-        planId: order.plan_id as PlanId,
-        billingCycle: order.billing_cycle as BillingCycle,
-        amountPaise: order.amount_paise,
-        currency: order.currency as Currency,
-        cfSubscriptionId: cfSubId,
-        status: 'active',
-        currentPeriodStart: order.created_at || new Date().toISOString(),
-        currentPeriodEnd: periodEnd,
-        trialEnd: isTrialOrder ? periodEnd : undefined,
-        paymentMethod: paymentMethod || order.payment_method || undefined,
-      });
-    } catch (subErr) {
-      logger.error('Failed to upsert subscription on already paid order', {
-        error: subErr instanceof Error ? subErr : new Error(String(subErr)),
-        workspaceId: order.workspace_id,
-      });
-    }
-
+    logger.info('Order already paid — returning idempotently without recomputing periodEnd', { cfOrderId });
     return { success: true, alreadyProcessed: true };
   }
 

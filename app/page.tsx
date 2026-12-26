@@ -60,7 +60,7 @@ const HUMAN_ENGINE_SCENARIOS: HumanVsBotScenario[] = [
     botCommentReply: 'Voice notes unsupported',
     botDmReply: '[Audio dropped — creator must listen & reply manually]',
     unoolCommentReply: 'Transcribed instantly via Groq Whisper AI in 400ms',
-    unoolDmReply: 'Bilkul bhai — Growth (₹999/mo annual) mein custom domain + 23 studio templates included hain, 0% commission ke saath. 7-day trial ₹99 se test karoge?',
+    unoolDmReply: 'Bilkul bhai — Growth (₹999/mo annual) mein custom domain + 24 studio templates included hain, 0% commission ke saath. 7-day trial ₹99 se test karoge?',
     signalBadge: 'Whisper Hinglish Voice AI · Converts audio inquiries in real time',
   },
 ];
@@ -927,7 +927,7 @@ export default function HomePage() {
             </h1>
             <p className="sub">
               Stop replying &ldquo;Check DM 🚀&rdquo; like a bot. Publish everywhere in one click — and let Unool&apos;s
-              7-layer conversation engine, Hinglish voice triage, and 23 studio profiles close buyers like you.
+              7-layer conversation engine, Hinglish voice triage, and 24 studio profiles close buyers like you.
             </p>
             <div className="go">
               <input

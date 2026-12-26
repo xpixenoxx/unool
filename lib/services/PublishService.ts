@@ -70,6 +70,39 @@ export interface PublishJobResult {
   postVariantId?: string;
 }
 
+export interface PublishOutcomeSummary {
+  overallStatus: 'published' | 'failed';
+  partialFailure: boolean;
+  succeededPlatforms: string[];
+  failedPlatforms: string[];
+}
+
+/**
+ * Computes honest parent post status compatible with DB `posts_status_check`
+ * (`'draft' | 'scheduled' | 'publishing' | 'published' | 'failed'`).
+ * Parent is `'published'` ONLY when every attempted destination succeeded.
+ * Partial failures set parent `'failed'` while keeping successful variants `'published'`
+ * so retries dispatch ONLY the failed destinations (zero duplicate posts).
+ */
+export function summarizePublishOutcomes(
+  results: Record<string, PublishJobResult>
+): PublishOutcomeSummary {
+  const succeededPlatforms: string[] = [];
+  const failedPlatforms: string[] = [];
+  for (const [key, res] of Object.entries(results)) {
+    if (res?.success) succeededPlatforms.push(key);
+    else failedPlatforms.push(key);
+  }
+  const hasAnyFailure = failedPlatforms.length > 0;
+  const hasAnySuccess = succeededPlatforms.length > 0;
+  return {
+    overallStatus: hasAnySuccess && !hasAnyFailure ? 'published' : 'failed',
+    partialFailure: hasAnySuccess && hasAnyFailure,
+    succeededPlatforms,
+    failedPlatforms,
+  };
+}
+
 export class PublishService {
   async publishPost(input: PublishJobInput): Promise<Result<PublishJobResult, Error>> {
     const adapter = getPlatformAdapter(input.platform);
@@ -608,15 +641,6 @@ export class PublishService {
       platformCounts.set(v.platform, (platformCounts.get(v.platform) || 0) + 1);
     }
 
-    // Mark non-published variants as 'publishing' so UI reflects progress in real time
-    for (const v of variants) {
-      if (v.status !== 'published') {
-        await postRepository.updateVariant(v.id, { status: 'publishing', error: null });
-        v.status = 'publishing';
-        v.error = null;
-      }
-    }
-
     // Publish each variant to its platform in parallel
     logger.info('PublishService: publishing to all platforms', {
       postId,
@@ -643,6 +667,37 @@ export class PublishService {
             platformPostId: variant.platformPostId || undefined,
           }),
         };
+      }
+
+      // Atomic compare-and-set claim when supported by the repository (prevents duplicate concurrent publishes)
+      const claimFn = postRepository.claimVariantForPublishing;
+      if (typeof claimFn === 'function') {
+        const claimFromStatus: 'scheduled' | 'publishing' | 'failed' =
+          variant.status === 'failed'
+            ? 'failed'
+            : variant.status === 'publishing'
+              ? 'publishing'
+              : 'scheduled';
+        const claimed = await claimFn.call(
+          postRepository,
+          variant.id,
+          claimFromStatus,
+          claimFromStatus === 'publishing' ? new Date(Date.now() - 5 * 60 * 1000) : undefined
+        );
+        if (!claimed) {
+          logger.warn('PublishService: variant already claimed by another worker — skipping duplicate dispatch', {
+            postId,
+            variantId: variant.id,
+            platform: variant.platform,
+          });
+          return {
+            resultKey,
+            result: ok({
+              success: false,
+              error: 'Already claimed by another publishing worker',
+            }),
+          };
+        }
       }
 
       logger.info(`PublishService: starting publish for ${variant.platform}`, {
@@ -675,13 +730,17 @@ export class PublishService {
       results[resultKey] = result.ok ? result.value : { success: false, error: result.error?.message };
     }
 
-    // Update parent post status based on variant results
-    const hasAnySuccess = Object.values(results).some((r: any) => r.success);
-    const hasAnyAttempt = Object.keys(results).length > 0;
-    
-    if (hasAnyAttempt) {
-      const overallStatus = hasAnySuccess ? 'published' : 'failed';
-      await postRepository.updateStatus(postId, overallStatus);
+    // Update parent post status honestly based on ALL variant outcomes
+    if (Object.keys(results).length > 0) {
+      const summary = summarizePublishOutcomes(results);
+      if (summary.partialFailure) {
+        logger.warn('PublishService: partial failure across destinations — marking parent failed for targeted retry', {
+          postId,
+          succeededPlatforms: summary.succeededPlatforms,
+          failedPlatforms: summary.failedPlatforms,
+        });
+      }
+      await postRepository.updateStatus(postId, summary.overallStatus);
     }
 
     return results as Record<Platform, PublishJobResult>;

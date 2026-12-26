@@ -22,6 +22,8 @@ export interface PlanLimits {
   ai_adaptations_per_month?: number;
   ig_comments_per_month?: number;
   linkedin_comments_per_month?: number;
+  human_ai_replies_per_month?: number;
+  voice_notes_per_month?: number;
   brand_voices?: number;
   media_uploads_per_month?: number;
   analytics_retention_days?: number;
@@ -55,6 +57,8 @@ export interface PlanFeatures {
   ai_adaptations_per_month?: number;
   ig_comments_per_month?: number;
   linkedin_comments_per_month?: number;
+  human_ai_replies_per_month?: number;
+  voice_notes_per_month?: number;
   brand_voices?: number;
   media_uploads_per_month?: number;
   template_count?: number;

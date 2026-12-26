@@ -112,7 +112,10 @@ export class GroqProvider implements AIProvider {
       isGroqEndpoint &&
       (model.includes('gpt-oss') || model.includes('qwen3') || model.includes('deepseek-r1'));
     // Reasoning models consume internal reasoning tokens before generating output JSON/text.
-    const maxTokens = isReasoningModel ? Math.max(requestedMaxTokens, 6000) : requestedMaxTokens;
+    // Cap reasoning inflation at 4000 tokens so short comment/DM classifications cannot blow up COGS.
+    const maxTokens = isReasoningModel
+      ? Math.min(Math.max(requestedMaxTokens, 1024), 4000)
+      : requestedMaxTokens;
     const temperature = options?.temperature ?? 0.7;
 
     const requestBody: Record<string, unknown> = {
@@ -263,7 +266,7 @@ export class GroqProvider implements AIProvider {
       ? prompt
       : `${prompt}\n\nYou MUST respond with valid JSON matching this schema: {"content": string, "characterCount": number, "hashtags": string[], "mediaSuggestions": string[], "firstCommentHint": string | null}`;
 
-    const strictMaxTokens = Math.max(options?.maxTokens || 4000, 6000);
+    const strictMaxTokens = Math.min(Math.max(options?.maxTokens || 2400, 1024), 4000);
     const strictSystemPrompt = `${systemPrompt} Respond with ONLY a raw JSON object and nothing else.`;
     const activeModel = options?.model || this.defaultModel || 'openai/gpt-oss-120b';
     const isGroqReasoningModel =
@@ -283,7 +286,7 @@ export class GroqProvider implements AIProvider {
         { model: 'llama-3.3-70b-versatile', responseFormatJson: true, maxTokens: 2400 },
         { model: 'openai/gpt-oss-20b', responseFormatJson: false, maxTokens: 4000 },
         { model: 'llama-3.1-8b-instant', responseFormatJson: true, maxTokens: 2400 },
-        { model: 'openai/gpt-oss-120b', responseFormatJson: false, maxTokens: 6000 },
+        { model: 'openai/gpt-oss-120b', responseFormatJson: false, maxTokens: 4000 },
       ];
 
       const seen = new Set<string>();

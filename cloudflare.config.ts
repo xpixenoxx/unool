@@ -41,6 +41,8 @@ export default defineConfig({
       AI: bindings.ai(),
       AVATARS_BUCKET: bindings.r2({ name: "avatars" }),
       POST_MEDIA_BUCKET: bindings.r2({ name: "post-media" }),
+      // Intentionally pinned to "true" while Pinterest Standard Access approval is pending.
+      // Shadowed in launch rehearsal; flip to "false" ONLY after Pinterest Standard Access is verified.
       PINTEREST_USE_SANDBOX: { type: "text", value: "true" },
     },
   }),

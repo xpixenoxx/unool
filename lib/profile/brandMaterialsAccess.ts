@@ -1,8 +1,32 @@
 import type { Metadata } from 'next';
+import { sanitizeHref } from '@/lib/validation/profileSchemas';
 
 export interface BrandMaterialsProfileVisibility {
   visibility?: string | null;
   user_id?: string | null;
+}
+
+/**
+ * Masks Cloudflare R2 asset URLs to `/api/media/...` and strictly validates
+ * all outbound URLs against `http:` / `https:` to prevent stored XSS (`javascript:`, `data:`, `vbscript:`).
+ */
+export function sanitizeBrandMaterialUrl(rawUrl?: string | null): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+
+  const matchR2Dev = trimmed.match(/^https?:\/\/[^/]+\.r2\.dev\/(.+)$/i);
+  if (matchR2Dev) return `/api/media/${matchR2Dev[1]}`;
+  const matchR2Storage = trimmed.match(/^https?:\/\/[^/]+\.r2\.cloudflarestorage\.com\/[^/]+\/(.+)$/i);
+  if (matchR2Storage) return `/api/media/${matchR2Storage[1]}`;
+  if (trimmed.startsWith('/api/media/') && !trimmed.startsWith('//')) return trimmed;
+
+  return sanitizeHref(trimmed, { allowMailto: false }) || '';
+}
+
+export function sanitizeBrandMaterialCtaUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  return sanitizeHref(rawUrl.trim(), { allowMailto: true });
 }
 
 /**
