@@ -45,6 +45,11 @@ export async function POST(request: NextRequest) {
       }
       body = JSON.parse(rawBody);
     } else {
+      const isProd = config.NODE_ENV === 'production' || process.env.NODE_ENV === 'production';
+      if (isProd) {
+        logger.error('QStash threads-outbound: signing keys missing in production — rejecting fail-closed');
+        return NextResponse.json({ error: 'Webhook signing keys not configured' }, { status: 503 });
+      }
       body = await request.json();
     }
 
