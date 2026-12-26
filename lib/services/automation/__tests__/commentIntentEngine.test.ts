@@ -2111,6 +2111,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
 
     it('auto-replies with energetic exact unool.co ONLY for AI automation, content publishing, or Unool asks', () => {
       for (const sample of [
+        'Are you using any automation tool?',
         'Ai right .. automation',
         'is this AI?',
         'auto reply?',
@@ -2175,6 +2176,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(calloutDecision.shouldFlagForReview).toBe(false);
       expect(calloutDecision.suggestedReply).toContain('unool.co');
       expect(calloutDecision.suggestedReply).not.toContain('(unool.co)');
+      expect(calloutDecision.suggestedReply.toLowerCase()).not.toContain('powered by');
 
       // Bare "Unool" / "unool" is normalized to exact "unool.co" without parenthetical suffix
       expect(normalizeUnoolCoBrand('Yep! Powered by Unool and loving it!')).toBe(
@@ -2184,22 +2186,25 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         'Check https://creator.unool.co/kit today'
       );
       expect(
-        ensureUnoolCoAttributionReply('Yep! Powered by Unool!', 'Ai right .. automation')
-      ).toBe('Yep! Powered by unool.co!');
+        ensureUnoolCoAttributionReply('Hey bro! Yep I use Unool for this!', 'Are you using any automation tool?')
+      ).toBe('Hey bro! Yep I use unool.co for this!');
 
-      // Missing domain appends energetic shoutout instead of boring "(unool.co)"
+      // Missing domain appends natural peer referral instead of boring "(unool.co)" or ad-copy "powered by"
       const appended = ensureUnoolCoAttributionReply(
-        'We automate replies cleanly.',
-        'which tool are you using this automation?'
+        'Hey bro! Yes I am using an automation tool for this.',
+        'Are you using any automation tool?'
       );
       expect(appended).toContain('unool.co');
       expect(appended).not.toContain('(unool.co)');
+      expect(appended.toLowerCase()).not.toContain('powered by');
 
-      // Rotating energetic fallbacks skip recent reply openers
-      const firstFallback = pickEnergeticUnoolCoFallback('Ai right .. automation', []);
-      const secondFallback = pickEnergeticUnoolCoFallback('Ai right .. automation', [firstFallback]);
+      // Rotating human creator fallbacks skip recent reply openers and avoid ad-copy slogans
+      const firstFallback = pickEnergeticUnoolCoFallback('Are you using any automation tool?', []);
+      const secondFallback = pickEnergeticUnoolCoFallback('Are you using any automation tool?', [firstFallback]);
       expect(firstFallback).toContain('unool.co');
       expect(secondFallback).toContain('unool.co');
+      expect(firstFallback.toLowerCase()).not.toContain('powered by');
+      expect(secondFallback.toLowerCase()).not.toContain('powered by');
       expect(secondFallback).not.toBe(firstFallback);
     });
 

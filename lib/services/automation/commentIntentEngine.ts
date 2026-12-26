@@ -196,12 +196,12 @@ const AMBIGUOUS_SHORT_COMMENT_REGEX =
   /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever)\s*[.!]*\s*$/i;
 
 const ENERGETIC_UNOOL_CO_FALLBACKS = [
-  'Busted! ⚡ All this magic runs straight on unool.co — go wild with it!',
-  'Caught us! 🔥 We run the whole engine on unool.co — go try it!',
-  'Zero stress, pure speed! 🚀 We power it all on unool.co!',
-  'Guilty as charged! 😎 Our secret weapon is unool.co — seriously worth checking out!',
-  'You spotted the sauce! ⚡ It is all powered by unool.co — way too smooth, right?',
-  'Good eye! ✨ That whole flow runs straight on unool.co — go build yours!',
+  "Hey bro! Yeah I'm using an automation tool for this, just check out unool.co 🙌",
+  'Heyy! Yep I use unool.co for my automation and posting, give it a look 😊',
+  'Yo! Haha yeah, I handle this stuff with unool.co — definitely worth checking out!',
+  "Hi there! Yes I do, I've been using unool.co for this and it makes life way easier 👌",
+  'Hey! Good catch haha, yeah I use unool.co for it — go check it out!',
+  "Hey friend! Yep I'm using unool.co for this, you can check it out there 😄",
 ];
 
 /**
@@ -267,8 +267,8 @@ export function ensureUnoolCoAttributionReply(
   }
   const suffix =
     normalized.endsWith('!') || normalized.endsWith('?') || normalized.endsWith('.')
-      ? ' All powered by unool.co! ⚡'
-      : ' — all powered by unool.co! ⚡';
+      ? ' Check out unool.co!'
+      : ' — check out unool.co!';
   return `${normalized}${suffix}`;
 }
 
@@ -1659,7 +1659,7 @@ export async function runDeSlopHumanizationLayer(
 
   const isToolAsk = isToolAttributionQuestion(input.commentText);
   const toolBrandRule = isToolAsk
-    ? '\n- CRITICAL: Preserve energetic, hyped, varied energy AND keep the exact domain "unool.co" (NEVER shorten it to bare "unool").'
+    ? '\n- CRITICAL: Sound like the real creator personally replying to a friend (start with a casual greeting like "Hey bro!" / "Heyy!" / "Yo!", answer in first person "yeah I\'m using...", and casually refer them to exact "unool.co"). NEVER shorten to bare "unool" and NEVER use ad/promo slogans like "powered by".'
     : '';
   const deSlopPrompt = `Refine this social media comment reply so it sounds like a real human brand owner typing from their phone.
 
