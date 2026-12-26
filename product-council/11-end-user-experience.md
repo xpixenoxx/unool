@@ -1,4 +1,6 @@
-# 11 — End-User Experience Review, Local Automated Evidence & Pending Human Validation (`PROMPT14`)
+# 11 — End-User Experience Review, Local Automated Evidence & Pending Human Validation (`PROMPT14-RC`)
+
+> **Neutral Positioning Note (2026-12-26):** Test scenarios and recruitment notes below are **segment-neutral (`PENDING REAL-USER EVIDENCE`)** — zero apparel, retail, or single-language vertical is assumed validated.
 
 > **Strict Evidence Separation:** This document separates **(A) Production-Mode Automated Browser/Load Checks** executed locally on `http://localhost:3000` (`next build && next start`), **(B) Independent Agent Code/UI Walkthrough** (`0393b3a6-803d-479e-bc94-e6cef17c15d4` from `PROMPT12`, re-verified against `PROMPT14` fixes at `016a313`), and **(C) Pending Real-Human Validation** (`0` real participant sessions or `₹99` cohorts executed yet — zero fabricated quotes).
 
@@ -18,6 +20,7 @@
 ### B. `k6/local-smoke.js` (`http://localhost:3000`, `2 VUs, 12s` — Production Mode vs. Prior Dev Mode)
 | Run | Checks Passed | Error Rate | Avg | Min | Median | p90 | p95 | Max | Threshold (`p95 < 1500ms`) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Prod RC Run (`e8cd01b`, incl. dynamic `/pricing`)** | **`120/120` (`100%`)** | **`0.00%`** | `7.14ms` | `505.4µs` | `5.03ms` | `16.60ms` | **`21.36ms`** | `29.45ms` | **`PASS` (`EXIT 0`)** |
 | **Prod Cold (`e4118ce`)** | **`120/120` (`100%`)** | **`0.00%`** | `5.79ms` | `2.25ms` | `4.98ms` | `9.35ms` | **`10.00ms`** | `17.79ms` | **`PASS` (`EXIT 0`)** |
 | **Prod Warm (`e4118ce`)** | **`120/120` (`100%`)** | **`0.00%`** | `5.16ms` | `505.8µs` | `4.44ms` | `9.05ms` | **`9.97ms`** | `18.84ms` | **`PASS` (`EXIT 0`)** |
 | *Historical Dev Cold (`7ca2184`)* | `10/10` (`100%`) | `0.00%` | `3.23s` | `598.66ms` | `2.80s` | `6.61s` | `6.62s` | `6.63s` | Crossed (lazy `next dev` compile) |
@@ -38,7 +41,7 @@
 | # | Person & Task | Before Verdict | Observed Friction / Defects (Exact File:Line) | Action Taken / After Status (`cd0ce71`) |
 | --- | --- | --- | --- | --- |
 | 1 | **First-time seller on mobile (390×844)** | **FAIL — REOPEN** | Pricing→Signup drops currency/cycle (`unool_signup_plan` in `app/signup/page.tsx:98` never read); OAuth errors bounced to `/signin` suppressed (`app/signin/page.tsx:93-102`); Settings toast lasts 6s only; live prod shows `All 27 \| Connected 1` + ghost tiles; `BillingClient.tsx` said `23` templates | `BillingClient.tsx` `23→24` **fixed (`cd0ce71`)**; signup handoff, OAuth banner & prod deploy sync remain **OPEN blockers** |
-| 2 | **Creator handling synthetic IG enquiries** (`"PP?"`, `"COD available?"`, Hinglish/Telugu `"Anna ee saree rate entha, COD undha?"`, unclear `audio/mp4`, missing price) | **FAIL — REOPEN** *(Most Consequential)* | (a) `autoStopOnLowQuality` defaulted **`false`** (`route.ts:2527`) disabling hallucination hard-stops; (b) `aiReplyQuality.ts:210-238` checked prices/codes only — **NOT** invented `"COD available"` / `"in stock"` / `"ships today"` promises; (c) empty voice note (`route.ts:1613`) told creators to *"enable Voice Note Transcription"* even when already enabled; (d) `followGatePolicy.ts:21-60` overwrites replies lacking `"check your dm"` with `'Check your DM! Sent the link over 📩'`; (e) no live quota meters for `human_ai_replies_per_month` / `voice_notes_per_month` | **(a), (b), (c) FIXED & RETESTED in commit `cd0ce71`** (`tsc` exit 0, `next lint` exit 0, Vitest `3/3` files `42/42` tests passed!). **(d) & (e) remain OPEN** (`followGatePolicy.test.ts` explicitly asserts `/check your dm/i` — needs founder policy alignment before modifying!) |
+| 2 | **Account owner handling synthetic inbound IG enquiries** (generic price/delivery questions, multilingual text, unclear `audio/mp4`, missing facts — *neutral synthetic test case, not vertical PMF evidence*) | **FAIL — REOPEN** *(Historical `PROMPT12`)* | (a) `autoStopOnLowQuality` defaulted **`false`**; (b) `aiReplyQuality.ts` checked prices/codes only — **NOT** invented delivery/stock/payment promises; (c) empty voice note gave misleading advice; (d) `followGatePolicy.ts` used `"Check your DM!"`; (e) no live quota meters | **ALL (a)–(e) CLOSED (`cd0ce71` → `e4118ce` → `016a313` → `e8cd01b`)**: fail-closed quota holds in `finally` (sync + QStash + voice), UTC monthly resets, unconditional commercial grounding, natural inbox copy (`followGatePolicy.ts`, `campaignMatcher.ts`), `AutomationClient` quota meter! |
 | 3 | **Recipient opening DM or profile** | **PASS WITH FRICTION** | OG/XSS/private guards solid (`brandMaterialsAccess.ts`, `publicProfileMetadata.ts`); `STOP` signal respected. Friction: no visible opt-out hint in outbound DMs; no provider receipt ID vs simulated badge on live comment rows (`AutomationClient.tsx:1795-1835`) | Logged in `09-launch-readiness.md` backlog (post-Meta-approval polish) |
 | 4 | **Returning publisher / team member** | **PASS WITH FRICTION** | Backend CQ-08 skips already-`published` variants & sets parent `'failed'`. Friction: `PostInspectorDrawer.tsx:145-158` swallows retry errors silently; `ComposerClient.tsx:440-450` doesn't lock already-published variants; no autosave/`beforeunload`; no explicit IANA TZ label beside `datetime-local` | Logged as P1 UX hardening backlog before broad publishing launch |
 | 5 | **Buyer managing a plan** | **FAIL — REOPEN** | (a) Trial checkout modal rendered **`₹99 / month`** / **`₹99 / year`** (`BillingClient.tsx:1915-1922`); (b) zero `support@unool.co` or `/refund` link across 2,839 lines of `BillingClient.tsx`; (c) Checkout hardcodes `currency: 'INR'` & defaults `monthly` vs Pricing `annual`; (d) `CASHFREE_SUBSCRIPTIONS_ENABLED` defaults `false` (`lib/config/schema.ts:187`) while copy promises AutoPay mandates | **(a) & (b) FIXED in commit `cd0ce71`** (now renders `for 7 days` when `activeCheckout.isTrial`, added `support@unool.co` & `/refund` link). **(c) & (d) remain OPEN** until USD checkout & live AutoPay flag are enabled |
@@ -48,7 +51,7 @@
 
 ## 3. Most Consequential Failed Journey — Before & After Retest
 
-- **Journey:** #2 — Creator handling synthetic Instagram enquiries (`"PP?"`, `"COD available?"`, Hinglish/Telugu `"Anna ee saree rate entha, COD undha?"`, muffled voice note, empty `allowedFactsText`).
+- **Journey:** #2 — Account owner handling synthetic Instagram enquiries (price/payment/shipping/multilingual/audio/missing-facts test fixture — *synthetic QA scenario only*).
 - **Before (`7ca2184`):** Out-of-the-box `autoStopOnLowQuality: false` let hallucinated prices/codes pass without hard stop; `"COD available"` / `"in stock"` / `"free shipping"` claims had zero grounding check; empty-audio failures gave misleading *"enable Voice Note Transcription"* advice.
 - **Change Applied (`cd0ce71`):**
   1. `app/api/webhooks/instagram/route.ts`: defaulted `autoStopOnLowQuality` to `true`, and branched voice-note triage message on `automationConfig.voiceNoteTranscriptionEnabled`.
@@ -66,11 +69,11 @@
 
 **Status:** `PENDING` (`0` real human interviews, `0` live ₹99 trials, `0` real screen-reader sessions).
 
-- **Recruitment criteria:** 10–15 Indian Instagram sellers/creator-brands (Tier-1/2/3, mix of English, Hinglish, and Telugu/Tamil) + 5 current Zorcha or Linktree users. At least 60% arriving on mid-range Android Chrome (390×844) over 4G.
+- **Recruitment criteria (neutral multi-segment hypothesis test):** 10–15 active social-account operators across mixed segments (solo creators, educators/coaches, small online/service businesses, B2B teams, and agencies), mixed languages, and mobile Android Chrome (390×844) over 4G.
 - **Neutral task script (no menu hints):**
-  1. *"Imagine you saw Unool shared by another seller. Looking at your phone, explain what it does, what it costs, and whether you'd try it."*
-  2. *"Pick the plan that fits your store and show how you'd start."*
-  3. *"A customer commented 'PP?' and another sent a voice note asking about COD in Hinglish. Show how you would review or change what Unool replies."*
+  1. *"Imagine you saw Unool shared by a peer. Looking at your phone, explain what it does, what it costs, and whether you'd try it."*
+  2. *"Pick the plan that fits your workflow and show how you'd start."*
+  3. *"A follower asked a pricing/availability question and another sent a voice note with missing facts. Show how you would review or change what Unool replies."*
   4. *"If one social post fails while another succeeds, explain what happened and how you'd fix only the failed one."*
   5. *"Show how you'd check your usage limit, cancel your plan, or delete your account."*
 - **Scoring sheet (per participant):** Unassisted completion (`0/1`), abandonment step, errors/misunderstandings, time on task (separate from machine timings), confidence (`1–5`), current workaround comparison, willingness to pay `₹999/mo` (`yes/maybe/no` + price anchor), and top reason to return / leave.

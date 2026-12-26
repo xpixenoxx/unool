@@ -1,6 +1,21 @@
-# 08 — Independent Final Release Verification (`PROMPT14` + Historical `PROMPT12`)
+# 08 — Independent Final Release Verification (`PROMPT14-RC` + Historical Runs)
 
-## Current Run — `PROMPT14` (`council/2026-12-26-audit-and-fixes` @ `e4118ce` → `016a313`)
+## Release Candidate Finalisation (`e8cd01b` + QStash Outbound `503` Fail-Closed Patch)
+
+### Specialist 1 — RC Code & Security Verifier (`de11fc54-93ce-4994-8dc0-6a77a3b12554`, read-only)
+- **Scope:** Commit `e8cd01b` (`19 files, +597/-128`). Did **NOT** re-execute coordinator CI/test runs (`typecheck`, `lint`, `trivy`, `trufflehog`, `vitest`, `build`, Playwright, `k6`).
+- **Results:** **`7/7 VERIFIED`** — (1) Sync AI quota reservation holds in `finally` across comment/story(non-emoji)/DM + voice-note; (2) Zero unconditional AutoPay promises when `CASHFREE_SUBSCRIPTIONS_ENABLED=false` (dynamic `app/pricing/page.tsx`, `PricingPageClient.tsx`, `BillingClient.tsx`); (3) `'Published'` pill in `ComposerClient.tsx:3105-3109`; (4) `0` remaining `setDate(1)` calls across `app/` & `lib/`; (5) SignalDM 10-table fallback purge + `threads_reply_logs` in strict FK order matching `delete_workspace_data` RPC + `DangerZoneTab.tsx` JSON confirmation + `delete/__tests__/route.test.ts` (`3/3`); (6) `e2e/auth-journeys.spec.ts` & Bucket A test updates weakened zero production checks; (7) `lib/billing/plans.ts` untouched since `6beda28`, zero leaked founder/tooling files, **`security-diff-review`: zero high-confidence (≥8/10) vulnerabilities introduced by `e8cd01b`**.
+- **Minor non-blocking follow-ups logged:** Post-log/pre-send `auto_replied` TOCTOU window on non-story sync paths; `BillingClient.tsx:2042,2047` `"100% Flexible Subscription"` label for non-trial one-time checkout; verify `workspaces` `ON DELETE CASCADE` covers post-Nov-27 tables (`story_*`, `account_metrics_snapshots`, `external_media_posts`, `signal_ai_insights_cache`, etc.).
+- **Specialist 1 Verdict on `e8cd01b`:** **Staging Readiness: `GO`** · **Production Readiness (code): `CONDITIONAL GO`**.
+
+### Specialist 2 — Coverage, Meta Kit, Config & Neutral-Positioning Auditor (`790bcfb4-3a42-4341-921b-5f7697808fde`, read-only)
+- **Verified:** (1) `32`-vs-`34` reconciliation (`6beda28..51ee0c8` = `3` Added + `29` Modified = `32` existing workspace files + `2` Deleted); (2) `coverage-matrix.json` exact counts (`13`: prior `10/2/1` reconciled → now `11` passed, `1` inspected only [`AUTH-01`], `1` blocked [`CHAN-01`]); (3) `full-surface-coverage.json` disk cross-check (`55` pages, `202` APIs [`198` `app/api` + `4` `app/admin/api`], `7` crons, `10` webhooks, `30` admin APIs, `15` adapters, `155` unit + `5` E2E specs; heuristic caveat: `/api/profile/studio` re-export shows empty `methods: []`); (4) `13-meta-app-review-kit.md` placeholder-only, draft/unsubmitted; (5) All core CF/Vite/Next/billing/GST configs & 6 rollback SHAs verified.
+- **REAL Security Gap Caught & IMMEDIATELY PATCHED:** `09-launch-readiness.md:93` claimed all QStash webhooks fail closed `503` in prod, whereas the 3 outbound routes (`instagram-outbound`, `facebook-outbound`, `threads-outbound`) failed **open** (`else { body = await request.json(); }`) when signing keys were absent. **All 3 outbound routes patched immediately** to return `503` when `config.NODE_ENV === 'production' || process.env.NODE_ENV === 'production'`, matching `publish` and `story-publish`.
+- **Doc Cleanups Applied:** Refreshed stale prose lines in `09-launch-readiness.md`, added neutral-positioning banners to `09` & `11`, updated `11` with `e8cd01b` `k6` (`p95=21.36ms`), marked `W-23` & `W-24` `done` in `00-execution-ledger.md`. *(Remaining note: older historical narrative rows in `02-market-customers.md` & `03-economics-distribution.md` retain illustrative hypothesis language explicitly overridden by their top Neutral Positioning & Pricing Freeze banners.)*
+
+---
+
+## Prior Run — `PROMPT14` (`council/2026-12-26-audit-and-fixes` @ `e4118ce` → `016a313`)
 
 > **Verifier Conversation ID:** `f209f5fd-b6c1-40aa-8c99-02ae9cb2930d` (strictly read-only `research` subagent — zero files edited by verifier)  
 > **Scope:** Independent audit of `e4118ce` (`22 files, +895/-214`) followed by focused recheck of patch `016a313` (`5 files, +160/-58`), atop base `main @ 9cf3775`, prior docs `6beda28`, prior code `cd0ce71`.  

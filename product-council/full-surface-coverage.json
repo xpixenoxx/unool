@@ -1,0 +1,3428 @@
+{
+  "generatedAt": "2026-12-26T09:51:59.297Z",
+  "branch": "council/2026-12-26-audit-and-fixes",
+  "methodology": "Heuristic repo-wide mapping scanning exact route strings, dynamic prefixes, and test filenames across all unit/integration tests and Playwright specs. A tested tag confirms direct test reference, not exhaustive branch coverage.",
+  "summary": {
+    "pages": {
+      "total": 55,
+      "unitAndE2eTested": 7,
+      "unitTested": 21,
+      "e2eTested": 5,
+      "untested": 22
+    },
+    "apis": {
+      "total": 202,
+      "unitAndE2eTested": 2,
+      "unitTested": 99,
+      "e2eTested": 1,
+      "untested": 100
+    },
+    "crons": {
+      "total": 7,
+      "unitAndE2eTested": 0,
+      "unitTested": 3,
+      "e2eTested": 0,
+      "untested": 4
+    },
+    "webhooks": {
+      "total": 10,
+      "unitAndE2eTested": 0,
+      "unitTested": 6,
+      "e2eTested": 0,
+      "untested": 4
+    },
+    "adminApis": {
+      "total": 30,
+      "unitAndE2eTested": 0,
+      "unitTested": 11,
+      "e2eTested": 0,
+      "untested": 19
+    },
+    "adapters": {
+      "total": 15,
+      "unitAndE2eTested": 0,
+      "unitTested": 10,
+      "e2eTested": 0,
+      "untested": 5
+    },
+    "totalUnitTestFiles": 155,
+    "totalE2eSpecFiles": 5
+  },
+  "untestedInventory": {
+    "pages": [
+      "/admin/analytics",
+      "/admin/audit",
+      "/admin/content",
+      "/admin/login",
+      "/admin/payments",
+      "/admin/plans",
+      "/admin/referrals",
+      "/admin/settings",
+      "/admin/workspaces/[id]",
+      "/admin/workspaces",
+      "/analytics/linkedin",
+      "/dashboard/follow-gates",
+      "/dashboard/settings/billing",
+      "/forgot-password",
+      "/gate/[gateId]",
+      "/onboarding/connect/add",
+      "/onboarding/start",
+      "/shipping",
+      "/switch-from-linktree",
+      "/switch-from-zorcha",
+      "/u/[subdomain]/[slug]",
+      "/u/[subdomain]"
+    ],
+    "crons": [
+      "/api/cron/daily-wins-digest",
+      "/api/cron/publish-scheduled",
+      "/api/cron/refresh-tokens",
+      "/api/cron/stories-cleanup"
+    ],
+    "webhooks": [
+      "/api/webhooks/cashfree",
+      "/api/webhooks/qstash/facebook-outbound",
+      "/api/webhooks/qstash/story-publish",
+      "/api/webhooks/qstash/threads-outbound"
+    ],
+    "adminApis": [
+      "/admin/api/login",
+      "/admin/api/logout",
+      "/admin/api/me",
+      "/admin/api/setup",
+      "/api/admin/analytics",
+      "/api/admin/audit",
+      "/api/admin/content",
+      "/api/admin/impersonate",
+      "/api/admin/payments/[id]",
+      "/api/admin/payments/metrics",
+      "/api/admin/payments",
+      "/api/admin/plan-overrides/[id]",
+      "/api/admin/plan-overrides",
+      "/api/admin/plans/[id]",
+      "/api/admin/plans",
+      "/api/admin/referrals",
+      "/api/admin/users/stats",
+      "/api/admin/workspaces/[id]",
+      "/api/admin/workspaces"
+    ],
+    "adapters": [
+      "discord",
+      "telegram",
+      "hashnode",
+      "devto",
+      "manual"
+    ],
+    "apis": [
+      "POST /admin/api/login",
+      "POST /admin/api/logout",
+      "GET /admin/api/me",
+      "POST /admin/api/setup",
+      "GET /api/admin/analytics",
+      "GET /api/admin/audit",
+      "GET|DELETE /api/admin/content",
+      "POST /api/admin/impersonate",
+      "GET|PATCH /api/admin/payments/[id]",
+      "GET /api/admin/payments/metrics",
+      "GET /api/admin/payments",
+      "DELETE /api/admin/plan-overrides/[id]",
+      "GET|POST /api/admin/plan-overrides",
+      "GET|PATCH|DELETE /api/admin/plans/[id]",
+      "GET|POST /api/admin/plans",
+      "GET /api/admin/referrals",
+      "GET /api/admin/users/stats",
+      "GET|PATCH|DELETE /api/admin/workspaces/[id]",
+      "GET|POST /api/admin/workspaces",
+      "GET /api/analytics/insights",
+      "POST /api/auth/callback",
+      "GET /api/auth/impersonate/callback",
+      "POST /api/auth/logout",
+      "GET /api/auth/me",
+      "POST /api/auth/platform/bluesky/connect",
+      "POST /api/auth/platform/devto/connect",
+      "POST /api/auth/platform/hashnode/connect",
+      "POST /api/auth/platform/mastodon/connect",
+      "POST /api/auth/platform/telegram/connect",
+      "POST /api/auth/resend-otp",
+      "POST /api/auth/reset-password/request",
+      "POST /api/auth/reset-password/verify-and-update",
+      "POST /api/auth/signin/verify-otp",
+      "POST /api/auth/signout",
+      "POST /api/auth/signup/verify-otp",
+      "GET /api/auth/status",
+      "PATCH|DELETE /api/automation/contacts/[id]",
+      "GET|POST /api/automation/contacts",
+      "GET|POST|DELETE /api/automation/webhooks",
+      "GET|POST /api/billing/callback",
+      "POST /api/billing/create-order",
+      "GET /api/billing/current",
+      "GET /api/billing/overrides",
+      "POST /api/billing/pay-netbanking",
+      "POST /api/billing/pay-qr",
+      "POST /api/billing/pay-upi",
+      "POST|GET /api/composer/beat-sheet",
+      "POST /api/composer/broadcast",
+      "POST|GET /api/composer/fold-lint",
+      "POST|GET /api/composer/hook-score",
+      "POST /api/composer/save-draft",
+      "POST|DELETE /api/composer/schedule/hold",
+      "GET /api/composer/schedule/week",
+      "GET /api/cron/daily-wins-digest",
+      "GET|POST /api/cron/publish-scheduled",
+      "GET|POST /api/cron/refresh-tokens",
+      "GET|POST /api/cron/stories-cleanup",
+      "GET /api/debug/cors",
+      "POST /api/facebook/simulate",
+      "GET /api/feature-flags",
+      "GET /api/follow-gate/public",
+      "GET /api/health",
+      "POST /api/instagram/campaigns/[id]/backfill",
+      "GET|POST /api/instagram/campaigns/[id]/coupons",
+      "POST /api/instagram/campaigns/[id]/pick-winner",
+      "PATCH|DELETE /api/instagram/campaigns/[id]",
+      "GET|POST /api/instagram/campaigns",
+      "GET /api/instagram/dms",
+      "GET|PUT /api/instagram/messenger-profile",
+      "GET /api/instagram/posts",
+      "POST /api/instagram/simulate",
+      "POST /api/instagram/subscribe",
+      "GET|POST /api/instagram/test-comment",
+      "GET /api/linkedin/analytics",
+      "PATCH|DELETE /api/pinterest/boards/[boardId]",
+      "POST /api/platform/request",
+      "POST|DELETE /api/profile/avatar",
+      "GET|POST /api/profile/contact",
+      "POST /api/profile/extract",
+      "POST /api/profile/generate",
+      "GET|PUT|POST /api/profile/onboarding",
+      "UNKNOWN /api/profile/studio",
+      "GET|POST|DELETE /api/profile/viewers",
+      "PATCH|DELETE /api/publish/variants/[variantId]",
+      "GET /api/signal/resonance",
+      "GET /api/signal/stories",
+      "GET /api/signal/youtube",
+      "POST /api/stories/ai-designs",
+      "POST /api/stories/from-post",
+      "GET|POST|DELETE /api/stories/upload",
+      "GET /api/subdomains/check",
+      "GET /api/sync",
+      "POST /api/threads/simulate",
+      "GET|PATCH /api/user/account",
+      "GET /api/users/search",
+      "POST /api/webhooks/cashfree",
+      "POST /api/webhooks/qstash/facebook-outbound",
+      "POST /api/webhooks/qstash/story-publish",
+      "POST /api/webhooks/qstash/threads-outbound",
+      "GET|POST /api/youtube/post-actions"
+    ]
+  },
+  "pages": [
+    {
+      "route": "/admin/analytics",
+      "file": "app/admin/analytics/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/audit",
+      "file": "app/admin/audit/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/content",
+      "file": "app/admin/content/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/login",
+      "file": "app/admin/login/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin",
+      "file": "app/admin/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/feature-flags/__tests__/route.test.ts",
+        "app/api/admin/health/__tests__/route.test.ts",
+        "app/api/admin/platforms/__tests__/route.test.ts",
+        "app/api/admin/recovery/__tests__/route.test.ts",
+        "app/api/admin/subscriptions/__tests__/route.test.ts",
+        "app/api/admin/user-insights/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/payments",
+      "file": "app/admin/payments/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/plans",
+      "file": "app/admin/plans/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/platforms",
+      "file": "app/admin/platforms/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/platforms/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/recovery",
+      "file": "app/admin/recovery/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/recovery/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/referrals",
+      "file": "app/admin/referrals/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/settings",
+      "file": "app/admin/settings/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/subscriptions",
+      "file": "app/admin/subscriptions/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/subscriptions/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/user-insights",
+      "file": "app/admin/user-insights/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/user-insights/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/users/[id]",
+      "file": "app/admin/users/[id]/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/users/[id]/suspend/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/users",
+      "file": "app/admin/users/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/users/[id]/suspend/__tests__/route.test.ts",
+        "app/api/admin/users/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/workspaces/[id]",
+      "file": "app/admin/workspaces/[id]/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/workspaces",
+      "file": "app/admin/workspaces/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/analytics/linkedin",
+      "file": "app/analytics/linkedin/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/contact",
+      "file": "app/contact/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/signin/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/automation",
+      "file": "app/dashboard/automation/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "app/dashboard/automation/__tests__/BrandMaterialsSection.test.tsx",
+        "app/dashboard/automation/__tests__/StoryReactionsPanel.test.tsx",
+        "lib/platforms/__tests__/FacebookAdapter.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/billing",
+      "file": "app/dashboard/billing/page.tsx",
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "components/profile/__tests__/profileBuilderUi.test.tsx"
+      ],
+      "e2eTests": [
+        "e2e/auth-journeys.spec.ts"
+      ]
+    },
+    {
+      "route": "/dashboard/channels",
+      "file": "app/dashboard/channels/page.tsx",
+      "status": "e2e-tested",
+      "unitTests": [],
+      "e2eTests": [
+        "e2e/settings.spec.ts"
+      ]
+    },
+    {
+      "route": "/dashboard/composer",
+      "file": "app/dashboard/composer/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "app/dashboard/composer/__tests__/ComposerClient.test.tsx",
+        "app/dashboard/composer/__tests__/IPhonePreview.test.tsx",
+        "app/dashboard/signal/__tests__/SignalClient.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/flightplan",
+      "file": "app/dashboard/flightplan/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "app/dashboard/signal/__tests__/draftRedirect.test.ts",
+        "app/dashboard/signal/__tests__/SignalClient.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/follow-gates",
+      "file": "app/dashboard/follow-gates/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard",
+      "file": "app/dashboard/page.tsx",
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "app/dashboard/automation/__tests__/BrandMaterialsSection.test.tsx",
+        "app/dashboard/automation/__tests__/StoryReactionsPanel.test.tsx",
+        "app/dashboard/composer/__tests__/ComposerClient.test.tsx",
+        "app/dashboard/composer/__tests__/IPhonePreview.test.tsx",
+        "app/dashboard/signal/__tests__/draftRedirect.test.ts"
+      ],
+      "e2eTests": [
+        "e2e/auth-journeys.spec.ts",
+        "e2e/settings.spec.ts",
+        "e2e/signal.spec.ts"
+      ]
+    },
+    {
+      "route": "/dashboard/presence",
+      "file": "app/dashboard/presence/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "components/profile/__tests__/profileBuilderUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/profile",
+      "file": "app/dashboard/profile/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "components/dashboard/__tests__/BroadcastNetworkDisconnect.test.tsx",
+        "components/dashboard/__tests__/ProfileCompletionQuest.test.tsx",
+        "components/profile/__tests__/profileBuilderUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/publish",
+      "file": "app/dashboard/publish/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/referrals",
+      "file": "app/dashboard/referrals/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/schedule",
+      "file": "app/dashboard/schedule/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/settings/billing",
+      "file": "app/dashboard/settings/billing/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/settings",
+      "file": "app/dashboard/settings/page.tsx",
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx",
+        "components/dashboard/settings/__tests__/types.test.ts"
+      ],
+      "e2eTests": [
+        "e2e/settings.spec.ts"
+      ]
+    },
+    {
+      "route": "/dashboard/signal",
+      "file": "app/dashboard/signal/page.tsx",
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "app/dashboard/signal/__tests__/draftRedirect.test.ts",
+        "app/dashboard/signal/__tests__/SignalClient.test.tsx",
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": [
+        "e2e/signal.spec.ts"
+      ]
+    },
+    {
+      "route": "/dashboard/stories",
+      "file": "app/dashboard/stories/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "components/analytics/__tests__/SignalStoriesPanel.test.tsx",
+        "lib/stories/__tests__/storyAnalytics.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/studio",
+      "file": "app/dashboard/studio/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts",
+        "app/dashboard/signal/__tests__/draftRedirect.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx",
+        "components/dashboard/__tests__/ProfileCompletionQuest.test.tsx",
+        "lib/analytics/__tests__/signalV2Engine.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/dashboard/unlock-gates",
+      "file": "app/dashboard/unlock-gates/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/forgot-password",
+      "file": "app/forgot-password/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/gate/[gateId]",
+      "file": "app/gate/[gateId]/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/onboarding/connect/add",
+      "file": "app/onboarding/connect/add/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/onboarding/connect",
+      "file": "app/onboarding/connect/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "components/analytics/__tests__/SignalYouTubePanel.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/onboarding/start",
+      "file": "app/onboarding/start/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/",
+      "file": "app/page.tsx",
+      "status": "e2e-tested",
+      "unitTests": [],
+      "e2eTests": [
+        "e2e/public-profile.spec.ts",
+        "e2e/public-smoke.spec.ts"
+      ]
+    },
+    {
+      "route": "/pricing",
+      "file": "app/pricing/page.tsx",
+      "status": "e2e-tested",
+      "unitTests": [],
+      "e2eTests": [
+        "e2e/auth-journeys.spec.ts",
+        "e2e/public-smoke.spec.ts"
+      ]
+    },
+    {
+      "route": "/privacy",
+      "file": "app/privacy/page.tsx",
+      "status": "e2e-tested",
+      "unitTests": [],
+      "e2eTests": [
+        "e2e/public-smoke.spec.ts"
+      ]
+    },
+    {
+      "route": "/refund",
+      "file": "app/refund/page.tsx",
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/referrals/__tests__/referralProductionFlows.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/shipping",
+      "file": "app/shipping/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/signin",
+      "file": "app/signin/page.tsx",
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/auth/signin/__tests__/route.test.ts",
+        "lib/analytics/__tests__/posthogActivation.test.ts"
+      ],
+      "e2eTests": [
+        "e2e/auth-journeys.spec.ts",
+        "e2e/public-smoke.spec.ts"
+      ]
+    },
+    {
+      "route": "/signup",
+      "file": "app/signup/page.tsx",
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/auth/signup/__tests__/route.test.ts"
+      ],
+      "e2eTests": [
+        "e2e/auth-journeys.spec.ts",
+        "e2e/public-profile.spec.ts"
+      ]
+    },
+    {
+      "route": "/switch-from-linktree",
+      "file": "app/switch-from-linktree/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/switch-from-zorcha",
+      "file": "app/switch-from-zorcha/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/templates",
+      "file": "app/templates/page.tsx",
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "components/profile/__tests__/profileBuilderUi.test.tsx",
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts",
+        "lib/profile/__tests__/profileAuditSuite.test.ts"
+      ],
+      "e2eTests": [
+        "e2e/public-smoke.spec.ts"
+      ]
+    },
+    {
+      "route": "/terms",
+      "file": "app/terms/page.tsx",
+      "status": "e2e-tested",
+      "unitTests": [],
+      "e2eTests": [
+        "e2e/public-smoke.spec.ts"
+      ]
+    },
+    {
+      "route": "/u/[subdomain]/[slug]",
+      "file": "app/u/[subdomain]/[slug]/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/u/[subdomain]",
+      "file": "app/u/[subdomain]/page.tsx",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    }
+  ],
+  "apis": [
+    {
+      "route": "/admin/api/login",
+      "file": "app/admin/api/login/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/api/logout",
+      "file": "app/admin/api/logout/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/api/me",
+      "file": "app/admin/api/me/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/admin/api/setup",
+      "file": "app/admin/api/setup/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/analytics",
+      "file": "app/api/admin/analytics/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/audit",
+      "file": "app/api/admin/audit/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/content",
+      "file": "app/api/admin/content/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/feature-flags",
+      "file": "app/api/admin/feature-flags/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/feature-flags/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/health",
+      "file": "app/api/admin/health/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/health/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/impersonate",
+      "file": "app/api/admin/impersonate/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/payments/[id]",
+      "file": "app/api/admin/payments/[id]/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/payments/metrics",
+      "file": "app/api/admin/payments/metrics/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/payments",
+      "file": "app/api/admin/payments/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/plan-overrides/[id]",
+      "file": "app/api/admin/plan-overrides/[id]/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/plan-overrides",
+      "file": "app/api/admin/plan-overrides/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/plans/[id]",
+      "file": "app/api/admin/plans/[id]/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/plans",
+      "file": "app/api/admin/plans/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/platforms",
+      "file": "app/api/admin/platforms/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/platforms/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/recovery",
+      "file": "app/api/admin/recovery/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/recovery/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/referrals",
+      "file": "app/api/admin/referrals/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/subscriptions/[id]",
+      "file": "app/api/admin/subscriptions/[id]/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/subscriptions/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/subscriptions",
+      "file": "app/api/admin/subscriptions/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/subscriptions/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/user-insights",
+      "file": "app/api/admin/user-insights/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/user-insights/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/users/[id]",
+      "file": "app/api/admin/users/[id]/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/users/[id]/suspend/__tests__/route.test.ts",
+        "app/api/admin/users/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/users/[id]/suspend",
+      "file": "app/api/admin/users/[id]/suspend/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/users/[id]/suspend/__tests__/route.test.ts",
+        "app/api/admin/users/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/users/[id]/unsuspend",
+      "file": "app/api/admin/users/[id]/unsuspend/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/users/[id]/suspend/__tests__/route.test.ts",
+        "app/api/admin/users/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/users",
+      "file": "app/api/admin/users/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/admin/users/[id]/suspend/__tests__/route.test.ts",
+        "app/api/admin/users/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/users/stats",
+      "file": "app/api/admin/users/stats/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/workspaces/[id]",
+      "file": "app/api/admin/workspaces/[id]/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/admin/workspaces",
+      "file": "app/api/admin/workspaces/route.ts",
+      "kind": "admin-api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/analytics/insights",
+      "file": "app/api/analytics/insights/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/analytics/time-spent",
+      "file": "app/api/analytics/time-spent/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/analytics/time-spent/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/analytics/track",
+      "file": "app/api/analytics/track/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "status": "e2e-tested",
+      "unitTests": [],
+      "e2eTests": [
+        "e2e/public-profile.spec.ts"
+      ]
+    },
+    {
+      "route": "/api/auth/callback",
+      "file": "app/api/auth/callback/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/change-password",
+      "file": "app/api/auth/change-password/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/__tests__/settingsSecurityRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/impersonate/callback",
+      "file": "app/api/auth/impersonate/callback/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/logout",
+      "file": "app/api/auth/logout/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/me",
+      "file": "app/api/auth/me/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/platform/bluesky/connect",
+      "file": "app/api/auth/platform/bluesky/connect/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/platform/callback",
+      "file": "app/api/auth/platform/callback/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/analytics/__tests__/posthogActivation.test.ts",
+        "lib/platforms/__tests__/FacebookAdapter.test.ts",
+        "lib/platforms/__tests__/InstagramAdapter.test.ts",
+        "lib/platforms/__tests__/PinterestAdapter.test.ts",
+        "lib/platforms/__tests__/redditAdapter.test.ts",
+        "lib/platforms/__tests__/ThreadsAdapter.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/platform/connect",
+      "file": "app/api/auth/platform/connect/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/analytics/__tests__/SignalYouTubePanel.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/platform/devto/connect",
+      "file": "app/api/auth/platform/devto/connect/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/platform/hashnode/connect",
+      "file": "app/api/auth/platform/hashnode/connect/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/platform/mastodon/connect",
+      "file": "app/api/auth/platform/mastodon/connect/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/platform/telegram/connect",
+      "file": "app/api/auth/platform/telegram/connect/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/resend-otp",
+      "file": "app/api/auth/resend-otp/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/reset-password/request",
+      "file": "app/api/auth/reset-password/request/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/reset-password/verify-and-update",
+      "file": "app/api/auth/reset-password/verify-and-update/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/security-events",
+      "file": "app/api/auth/security-events/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/__tests__/settingsSecurityRoutes.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/sessions/revoke-others",
+      "file": "app/api/auth/sessions/revoke-others/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/__tests__/settingsSecurityRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/sessions",
+      "file": "app/api/auth/sessions/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/__tests__/settingsSecurityRoutes.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/signin",
+      "file": "app/api/auth/signin/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/signin/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/signin/verify-otp",
+      "file": "app/api/auth/signin/verify-otp/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/signout",
+      "file": "app/api/auth/signout/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/signup",
+      "file": "app/api/auth/signup/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/signup/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/signup/verify-otp",
+      "file": "app/api/auth/signup/verify-otp/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/status",
+      "file": "app/api/auth/status/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/auth/switch-account",
+      "file": "app/api/auth/switch-account/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/auth/__tests__/settingsSecurityRoutes.test.ts",
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/automation/contacts/[id]",
+      "file": "app/api/automation/contacts/[id]/route.ts",
+      "kind": "api",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/automation/contacts",
+      "file": "app/api/automation/contacts/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/automation/intelligence",
+      "file": "app/api/automation/intelligence/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/automation/intelligence/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/automation/webhooks",
+      "file": "app/api/automation/webhooks/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/callback",
+      "file": "app/api/billing/callback/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/cancel",
+      "file": "app/api/billing/cancel/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/create-order",
+      "file": "app/api/billing/create-order/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/current",
+      "file": "app/api/billing/current/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/overrides",
+      "file": "app/api/billing/overrides/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/pay-netbanking",
+      "file": "app/api/billing/pay-netbanking/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/pay-qr",
+      "file": "app/api/billing/pay-qr/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/pay-upi",
+      "file": "app/api/billing/pay-upi/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/plans",
+      "file": "app/api/billing/plans/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/billing/plans/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/billing/verify",
+      "file": "app/api/billing/verify/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/billing/verify/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/brand-materials",
+      "file": "app/api/brand-materials/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/brand-materials/__tests__/route.test.ts",
+        "app/dashboard/automation/__tests__/BrandMaterialsSection.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/brand-materials/upload",
+      "file": "app/api/brand-materials/upload/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/brand-materials/__tests__/route.test.ts",
+        "app/dashboard/automation/__tests__/BrandMaterialsSection.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/adapt",
+      "file": "app/api/composer/adapt/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/profile/__tests__/profileRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/arc/generate",
+      "file": "app/api/composer/arc/generate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/beat-sheet",
+      "file": "app/api/composer/beat-sheet/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/broadcast",
+      "file": "app/api/composer/broadcast/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/fold-lint",
+      "file": "app/api/composer/fold-lint/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/hook-score",
+      "file": "app/api/composer/hook-score/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/humanize",
+      "file": "app/api/composer/humanize/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/save-draft",
+      "file": "app/api/composer/save-draft/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/schedule/[postId]",
+      "file": "app/api/composer/schedule/[postId]/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "DELETE",
+        "PATCH"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/composer/schedule/[postId]/__tests__/route.test.ts",
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/schedule/hold",
+      "file": "app/api/composer/schedule/hold/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/schedule",
+      "file": "app/api/composer/schedule/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/composer/schedule/[postId]/__tests__/route.test.ts",
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/schedule/week",
+      "file": "app/api/composer/schedule/week/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/composer/upload",
+      "file": "app/api/composer/upload/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/composer/__tests__/ComposerReelCoverCard.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/cron/analytics-snapshots",
+      "file": "app/api/cron/analytics-snapshots/route.ts",
+      "kind": "cron",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/signal/__tests__/exploreInsightsAndCron.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/cron/daily-wins-digest",
+      "file": "app/api/cron/daily-wins-digest/route.ts",
+      "kind": "cron",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/cron/dpdp-retention-purge",
+      "file": "app/api/cron/dpdp-retention-purge/route.ts",
+      "kind": "cron",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unoolLockdownSecurityAndHumanEngine.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/cron/instagram-sync",
+      "file": "app/api/cron/instagram-sync/route.ts",
+      "kind": "cron",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/utils/__tests__/forensicAuditFixes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/cron/publish-scheduled",
+      "file": "app/api/cron/publish-scheduled/route.ts",
+      "kind": "cron",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/cron/refresh-tokens",
+      "file": "app/api/cron/refresh-tokens/route.ts",
+      "kind": "cron",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/cron/stories-cleanup",
+      "file": "app/api/cron/stories-cleanup/route.ts",
+      "kind": "cron",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/debug/cors",
+      "file": "app/api/debug/cors/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/facebook/automation",
+      "file": "app/api/facebook/automation/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/facebook/comments",
+      "file": "app/api/facebook/comments/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/facebook/comments/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/facebook/posts",
+      "file": "app/api/facebook/posts/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/dashboard/automation/__tests__/BrandMaterialsSection.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/facebook/simulate",
+      "file": "app/api/facebook/simulate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/feature-flags",
+      "file": "app/api/feature-flags/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/flightplan/generate",
+      "file": "app/api/flightplan/generate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/follow-gate/[gateId]/check",
+      "file": "app/api/follow-gate/[gateId]/check/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/follow-gate/[gateId]",
+      "file": "app/api/follow-gate/[gateId]/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/follow-gate/[gateId]/session",
+      "file": "app/api/follow-gate/[gateId]/session/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/follow-gate/public",
+      "file": "app/api/follow-gate/public/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/follow-gate",
+      "file": "app/api/follow-gate/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/health",
+      "file": "app/api/health/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/automation",
+      "file": "app/api/instagram/automation/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/campaigns/[id]/backfill",
+      "file": "app/api/instagram/campaigns/[id]/backfill/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/campaigns/[id]/coupons",
+      "file": "app/api/instagram/campaigns/[id]/coupons/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/campaigns/[id]/pick-winner",
+      "file": "app/api/instagram/campaigns/[id]/pick-winner/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/campaigns/[id]",
+      "file": "app/api/instagram/campaigns/[id]/route.ts",
+      "kind": "api",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/campaigns",
+      "file": "app/api/instagram/campaigns/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/comments",
+      "file": "app/api/instagram/comments/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/instagram/__tests__/syncAndComments.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/dms",
+      "file": "app/api/instagram/dms/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/flagged/[id]/action",
+      "file": "app/api/instagram/flagged/[id]/action/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/instagram/flagged/__tests__/action.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/flagged",
+      "file": "app/api/instagram/flagged/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/instagram/flagged/__tests__/action.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/messenger-profile",
+      "file": "app/api/instagram/messenger-profile/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/posts",
+      "file": "app/api/instagram/posts/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/simulate",
+      "file": "app/api/instagram/simulate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/stories/activity",
+      "file": "app/api/instagram/stories/activity/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/dashboard/automation/__tests__/StoryReactionsPanel.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/stories/sync",
+      "file": "app/api/instagram/stories/sync/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/dashboard/automation/__tests__/StoryReactionsPanel.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/subscribe",
+      "file": "app/api/instagram/subscribe/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/sync",
+      "file": "app/api/instagram/sync/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/instagram/__tests__/syncAndComments.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/instagram/test-comment",
+      "file": "app/api/instagram/test-comment/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/keys/[id]",
+      "file": "app/api/keys/[id]/route.ts",
+      "kind": "api",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/__tests__/userSettingsRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/keys",
+      "file": "app/api/keys/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/__tests__/userSettingsRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/linkedin/analytics",
+      "file": "app/api/linkedin/analytics/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/media/[...path]",
+      "file": "app/api/media/[...path]/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/dashboard/automation/__tests__/BrandMaterialsSection.test.tsx",
+        "lib/profile/__tests__/brandMaterialsAccess.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/onboarding",
+      "file": "app/api/onboarding/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/pinterest/boards/[boardId]",
+      "file": "app/api/pinterest/boards/[boardId]/route.ts",
+      "kind": "api",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/pinterest/boards",
+      "file": "app/api/pinterest/boards/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/pinterest/__tests__/boardsAndPins.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/pinterest/pins/[pinId]",
+      "file": "app/api/pinterest/pins/[pinId]/route.ts",
+      "kind": "api",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/pinterest/__tests__/boardsAndPins.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/pinterest/pins",
+      "file": "app/api/pinterest/pins/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/pinterest/__tests__/boardsAndPins.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/platform/connections/[platform]",
+      "file": "app/api/platform/connections/[platform]/route.ts",
+      "kind": "api",
+      "methods": [
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/dashboard/__tests__/BroadcastNetworkDisconnect.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/platform/connections",
+      "file": "app/api/platform/connections/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/dashboard/composer/__tests__/ComposerClient.test.tsx",
+        "components/dashboard/__tests__/BroadcastNetworkDisconnect.test.tsx",
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/platform/request",
+      "file": "app/api/platform/request/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/posts/pending-count",
+      "file": "app/api/posts/pending-count/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/posts/pending-count/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/[subdomain]",
+      "file": "app/api/profile/[subdomain]/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/profile/__tests__/profileRoutes.test.ts",
+        "app/api/signal/__tests__/signalRoutes.test.ts",
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts",
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": [
+        "e2e/public-profile.spec.ts"
+      ]
+    },
+    {
+      "route": "/api/profile/analytics",
+      "file": "app/api/profile/analytics/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/signal/__tests__/signalRoutes.test.ts",
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/avatar",
+      "file": "app/api/profile/avatar/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/contact",
+      "file": "app/api/profile/contact/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/domain",
+      "file": "app/api/profile/domain/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/profile/__tests__/profileRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/extract",
+      "file": "app/api/profile/extract/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/generate",
+      "file": "app/api/profile/generate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/onboarding",
+      "file": "app/api/profile/onboarding/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile",
+      "file": "app/api/profile/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE"
+      ],
+      "status": "unit+e2e-tested",
+      "unitTests": [
+        "app/api/profile/__tests__/profileRoutes.test.ts",
+        "app/api/signal/__tests__/signalRoutes.test.ts",
+        "app/dashboard/composer/__tests__/ComposerClient.test.tsx",
+        "app/dashboard/signal/__tests__/SignalClient.test.tsx",
+        "components/profile/__tests__/profileBuilderUi.test.tsx",
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": [
+        "e2e/public-profile.spec.ts"
+      ]
+    },
+    {
+      "route": "/api/profile/studio",
+      "file": "app/api/profile/studio/route.ts",
+      "kind": "api",
+      "methods": [],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/profile/viewers",
+      "file": "app/api/profile/viewers/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/publish/[postId]",
+      "file": "app/api/publish/[postId]/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/domains/__tests__/cloudflareCustomDomainsAndRbac.test.ts",
+        "lib/platforms/__tests__/XAdapterAndFirstComment.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/publish",
+      "file": "app/api/publish/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/domains/__tests__/cloudflareCustomDomainsAndRbac.test.ts",
+        "lib/platforms/__tests__/XAdapterAndFirstComment.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/publish/variants/[variantId]",
+      "file": "app/api/publish/variants/[variantId]/route.ts",
+      "kind": "api",
+      "methods": [
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/referrals/click",
+      "file": "app/api/referrals/click/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/referrals",
+      "file": "app/api/referrals/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/analytics",
+      "file": "app/api/signal/analytics/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/signal/__tests__/signalRoutes.test.ts",
+        "app/dashboard/signal/__tests__/SignalClient.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/explore-insights",
+      "file": "app/api/signal/explore-insights/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/signal/__tests__/exploreInsightsAndCron.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/export",
+      "file": "app/api/signal/export/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/signal/__tests__/signalRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/posts/[postId]",
+      "file": "app/api/signal/posts/[postId]/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/signal/__tests__/signalRoutes.test.ts",
+        "app/dashboard/signal/__tests__/SignalClient.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/posts",
+      "file": "app/api/signal/posts/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/signal/__tests__/signalRoutes.test.ts",
+        "app/dashboard/signal/__tests__/SignalClient.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/resonance",
+      "file": "app/api/signal/resonance/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/stories",
+      "file": "app/api/signal/stories/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/signal/youtube",
+      "file": "app/api/signal/youtube/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/[id]/duplicate",
+      "file": "app/api/stories/[id]/duplicate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/[id]/publish",
+      "file": "app/api/stories/[id]/publish/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/[id]",
+      "file": "app/api/stories/[id]/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/[id]/schedule",
+      "file": "app/api/stories/[id]/schedule/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/[id]/validate",
+      "file": "app/api/stories/[id]/validate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/ai-designs",
+      "file": "app/api/stories/ai-designs/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/from-post",
+      "file": "app/api/stories/from-post/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories",
+      "file": "app/api/stories/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/stories/__tests__/StoryTitleEditable.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/stories/upload",
+      "file": "app/api/stories/upload/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/studio/ideas",
+      "file": "app/api/studio/ideas/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/studio/ideas/__tests__/route.test.ts",
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/studio/profile",
+      "file": "app/api/studio/profile/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/studio/profile/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/studio/voice-clone",
+      "file": "app/api/studio/voice-clone/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/studio/voice-clone/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/subdomains/[subdomain]",
+      "file": "app/api/subdomains/[subdomain]/route.ts",
+      "kind": "api",
+      "methods": [
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/profile/__tests__/profileRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/subdomains/check",
+      "file": "app/api/subdomains/check/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/subdomains/claim",
+      "file": "app/api/subdomains/claim/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/profile/__tests__/profileRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/sync",
+      "file": "app/api/sync/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/threads/automation",
+      "file": "app/api/threads/automation/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/threads/automation/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/threads/comments",
+      "file": "app/api/threads/comments/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/threads/comments/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/threads/simulate",
+      "file": "app/api/threads/simulate/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/user/account",
+      "file": "app/api/user/account/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/user/context",
+      "file": "app/api/user/context/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/profile/__tests__/profileBuilderUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/user/delete",
+      "file": "app/api/user/delete/route.ts",
+      "kind": "api",
+      "methods": [
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/delete/__tests__/route.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx",
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts",
+        "lib/__tests__/unlockGatesReferralAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/user/export",
+      "file": "app/api/user/export/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/__tests__/userSettingsRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/user/preferences",
+      "file": "app/api/user/preferences/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/__tests__/userSettingsRoutes.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/users/search",
+      "file": "app/api/users/search/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/cashfree",
+      "file": "app/api/webhooks/cashfree/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/instagram",
+      "file": "app/api/webhooks/instagram/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/webhooks/instagram/__tests__/route.inbound.test.ts",
+        "app/api/webhooks/instagram/__tests__/route.security.test.ts",
+        "app/api/webhooks/instagram/__tests__/route.storyEngagement.test.ts",
+        "app/api/webhooks/instagram/__tests__/route.surfaces.test.ts",
+        "app/api/webhooks/instagram/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/meta/data-deletion",
+      "file": "app/api/webhooks/meta/data-deletion/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST",
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/meta/deauthorize",
+      "file": "app/api/webhooks/meta/deauthorize/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/platform",
+      "file": "app/api/webhooks/platform/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/webhooks/platform/__tests__/route.test.ts",
+        "lib/webhooks/__tests__/verify.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/qstash/facebook-outbound",
+      "file": "app/api/webhooks/qstash/facebook-outbound/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/qstash/instagram-outbound",
+      "file": "app/api/webhooks/qstash/instagram-outbound/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/webhooks/qstash/instagram-outbound/__tests__/route.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/qstash/publish",
+      "file": "app/api/webhooks/qstash/publish/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/webhooks/qstash/publish/__tests__/route.test.ts",
+        "lib/services/__tests__/QueueService.test.ts",
+        "lib/__tests__/unoolLockdownSecurityAndHumanEngine.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/qstash/story-publish",
+      "file": "app/api/webhooks/qstash/story-publish/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/webhooks/qstash/threads-outbound",
+      "file": "app/api/webhooks/qstash/threads-outbound/route.ts",
+      "kind": "webhook",
+      "methods": [
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/workspace",
+      "file": "app/api/workspace/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "PUT",
+        "POST",
+        "PATCH",
+        "DELETE"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/__tests__/userSettingsRoutes.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/workspace/switch",
+      "file": "app/api/workspace/switch/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/__tests__/userSettingsRoutes.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/workspace/transfer-ownership",
+      "file": "app/api/workspace/transfer-ownership/route.ts",
+      "kind": "api",
+      "methods": [
+        "POST"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/user/__tests__/userSettingsRoutes.test.ts",
+        "components/dashboard/settings/__tests__/SettingsUi.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/youtube/metadata",
+      "file": "app/api/youtube/metadata/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET"
+      ],
+      "status": "unit-tested",
+      "unitTests": [
+        "components/composer/__tests__/YouTubePublishOptionsCard.test.tsx"
+      ],
+      "e2eTests": []
+    },
+    {
+      "route": "/api/youtube/post-actions",
+      "file": "app/api/youtube/post-actions/route.ts",
+      "kind": "api",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    }
+  ],
+  "adapters": [
+    {
+      "id": "instagram",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/instagram/flagged/__tests__/action.test.ts",
+        "app/api/instagram/__tests__/syncAndComments.test.ts",
+        "app/dashboard/automation/__tests__/StoryReactionsPanel.test.tsx",
+        "lib/billing/__tests__/subscriptionEntitlementsAndAudit.test.ts",
+        "lib/platforms/__tests__/accountInsightsAdapters.test.ts",
+        "lib/platforms/__tests__/InstagramAdapter.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "linkedin",
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/platforms/__tests__/multiPlatformEngagement.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "threads",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/threads/automation/__tests__/route.test.ts",
+        "app/api/threads/comments/__tests__/route.test.ts",
+        "lib/platforms/__tests__/accountInsightsAdapters.test.ts",
+        "lib/platforms/__tests__/ThreadsAdapter.test.ts",
+        "lib/services/automation/__tests__/threadsOutbound.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "facebook",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/facebook/comments/__tests__/route.test.ts",
+        "app/dashboard/automation/__tests__/BrandMaterialsSection.test.tsx",
+        "lib/platforms/__tests__/accountInsightsAdapters.test.ts",
+        "lib/platforms/__tests__/FacebookAdapter.test.ts",
+        "lib/platforms/__tests__/multiPlatformEngagement.test.ts",
+        "lib/platforms/__tests__/videoCoverOptions.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "youtube",
+      "status": "unit-tested",
+      "unitTests": [
+        "components/composer/__tests__/YouTubePublishOptionsCard.test.tsx",
+        "lib/platforms/__tests__/accountInsightsAdapters.test.ts",
+        "lib/platforms/__tests__/youtubePublishWorkflow.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "pinterest",
+      "status": "unit-tested",
+      "unitTests": [
+        "app/api/pinterest/__tests__/boardsAndPins.test.ts",
+        "lib/platforms/__tests__/accountInsightsAdapters.test.ts",
+        "lib/platforms/__tests__/PinterestAdapter.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "discord",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "id": "x",
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/platforms/__tests__/multiPlatformEngagement.test.ts",
+        "lib/platforms/__tests__/XAdapterAndFirstComment.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "bluesky",
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/platforms/__tests__/multiPlatformEngagement.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "telegram",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "id": "reddit",
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/platforms/__tests__/platformConnectionsHardening.test.ts",
+        "lib/platforms/__tests__/redditAdapter.test.ts",
+        "lib/services/reddit/__tests__/cleanupAndAiBoundary.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "mastodon",
+      "status": "unit-tested",
+      "unitTests": [
+        "lib/platforms/__tests__/platformConnectionsHardening.test.ts"
+      ],
+      "e2eTests": []
+    },
+    {
+      "id": "hashnode",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "id": "devto",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    },
+    {
+      "id": "manual",
+      "status": "untested",
+      "unitTests": [],
+      "e2eTests": []
+    }
+  ]
+}

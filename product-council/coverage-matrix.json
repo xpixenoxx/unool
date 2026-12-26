@@ -1,17 +1,34 @@
 {
-  "generatedAt": "2026-12-26T08:56:00Z",
-  "promptVersion": "PROMPT14",
+  "generatedAt": "2026-12-26T10:02:00Z",
+  "promptVersion": "PROMPT14-RC",
   "branch": "council/2026-12-26-audit-and-fixes",
-  "codeCommit": "016a313",
-  "priorCodeCommit": "e4118ce",
+  "codeCommit": "e8cd01b",
+  "priorCodeCommits": ["e4118ce", "016a313"],
+  "reconciledPriorTotalsAt51ee0c8": {
+    "total": 13,
+    "passed": 10,
+    "inspectedOnly": 2,
+    "blocked": 1,
+    "note": "Corrects prior prose summary that misstated 9 passed; 13 scenario objects existed with 10 passed, 2 inspected only, 1 blocked."
+  },
+  "currentSummaryAtE8cd01b": {
+    "total": 13,
+    "passed": 11,
+    "partialAwaitingAuthCreds": 1,
+    "blocked": 1
+  },
+  "fullSurfaceCoverageRef": "product-council/full-surface-coverage.json",
   "inventory": {
     "pages": 55,
-    "apis": 198,
-    "tests": 156,
+    "apis": 202,
+    "appApiRoutes": 198,
+    "adminAuthApiRoutes": 4,
+    "unitTestFiles": 155,
+    "e2eSpecFiles": 5,
     "migrations": 78,
     "crons": 7,
     "webhooks": 10,
-    "adminApis": 26,
+    "adminApis": 30,
     "supportedPlatforms": 15,
     "templates": 24
   },
@@ -39,12 +56,12 @@
       "action": "Follow /signup?plan=pro&trial=true&cycle=annual&currency=INR -> signin -> billing",
       "expectedResult": "Intent persists cleanly once via unool_signup_intent, consumed & cleared on Billing mount; no cross-account leakage",
       "prohibitedOutcome": "Dropped cycle/currency or leaking prior user's intent",
-      "actualResult": "Implemented in PricingPageClient.tsx, signup/page.tsx, BillingClient.tsx",
-      "testOrTraceLink": "app/signup/page.tsx, app/dashboard/billing/BillingClient.tsx",
+      "actualResult": "Part A PASSED in real Chromium (e2e/auth-journeys.spec.ts on e8cd01b): /pricing truthful non-AutoPay copy verified, USD toggle -> /signup persisted unool_signup_intent & unool_signup_plan. Part B SKIPPED pending authorized E2E_AUTH_EMAIL/E2E_AUTH_PASSWORD credentials.",
+      "testOrTraceLink": "e2e/auth-journeys.spec.ts",
       "owner": "Engineering & Design",
-      "build": "e4118ce",
+      "build": "e8cd01b",
       "status": "inspected only",
-      "remainingRisk": "Authenticated browser E2E with real Supabase signup pending"
+      "remainingRisk": "Part B (authenticated /dashboard/billing intent consumption) awaits authorized staging/test account credentials"
     },
     {
       "id": "AUTH-02",
@@ -54,12 +71,12 @@
       "action": "Open /signin",
       "expectedResult": "Neutral informational banner (role=status) explaining platform connect failed, never shown as password error",
       "prohibitedOutcome": "Silent swallow leaving blank login form",
-      "actualResult": "Fixed in app/signin/page.tsx",
-      "testOrTraceLink": "app/signin/page.tsx",
+      "actualResult": "PASSED in real Chromium desktop & 390x844 mobile (e2e/auth-journeys.spec.ts on e8cd01b): HTTP 200, visible role=status banner with oauth_denied & retry instruction, 0 pageerror, 0 5xx, 0 mobile overflow",
+      "testOrTraceLink": "e2e/auth-journeys.spec.ts",
       "owner": "Engineering & Design",
-      "build": "e4118ce",
-      "status": "inspected only",
-      "remainingRisk": "Needs live OAuth refusal browser replay"
+      "build": "e8cd01b",
+      "status": "passed",
+      "remainingRisk": "Live provider OAuth refusal redirect replay on staging pending"
     },
     {
       "id": "PRES-01",
@@ -144,12 +161,12 @@
       "action": "Execute checkHumanAiReplyQuota / checkVoiceNoteQuota & QStash comment_reply/dm_reply",
       "expectedResult": "At most 1 slot granted; DB errors & missing plan FAIL-CLOSED to human review; legitimate -1 unlimited allowed",
       "prohibitedOutcome": "Unmetered paid Groq/Whisper call on DB outage or race",
-      "actualResult": "Closed QSTASH-01 & reservation leak (016a313): QStash comment/DM + sync voice-note hold {reserve:true} in finally, UTC monthStart, fail-closed on DB errors & thrown getPlanContext; covered in queuedVsSyncParity.test.ts (6/6) + aiQuotaGuard.test.ts (4/4)",
-      "testOrTraceLink": "lib/services/automation/__tests__/queuedVsSyncParity.test.ts",
+      "actualResult": "FIXED in e8cd01b: sync comment/DM/story AI quota reservations held across Groq + log writes in finally; all 8 remaining setDate(1) sites converted to UTC (SETDATE1_COUNT=0); all 4 webhook suites + qstash route.test.ts (17/17) passing",
+      "testOrTraceLink": "lib/services/automation/__tests__/queuedVsSyncParity.test.ts, app/api/webhooks/qstash/instagram-outbound/__tests__/route.test.ts",
       "owner": "Engineering & Finance",
-      "build": "016a313",
+      "build": "e8cd01b",
       "status": "passed",
-      "remainingRisk": "In-process reservation is per Worker isolate; sync comment/DM releases reservationKey before Groq call (non-blocking follow-up); durable DB atomic counter + token/INR circuit breaker recommended post-launch"
+      "remainingRisk": "In-process reservation is per Worker isolate; durable DB atomic counter + token/INR circuit breaker recommended before scaling paid traffic"
     },
     {
       "id": "AUTO-02",
@@ -189,12 +206,12 @@
       "action": "GET /api/billing/verify, GET /api/billing/plans, switch INR/USD, inspect trial modal",
       "expectedResult": "403 non-owner, 409 amount/currency mismatch, ACTIVE-only sub, idempotent PAID, accurate 'for 7 days' & no-AutoPay copy when subscriptionsEnabled=false",
       "prohibitedOutcome": "Infinite plan extension, fake AutoPay promise, wrong currency checkout",
-      "actualResult": "Passed verify route.test.ts (6/6) + plans route.test.ts (2/2); BillingClient wired w/ 7-Day One-Time Trial Pass heading when !subscriptionsEnabled (016a313)",
-      "testOrTraceLink": "app/api/billing/verify/__tests__/route.test.ts",
+      "actualResult": "Passed verify route.test.ts (6/6) + plans route.test.ts (2/2) + AUTH-01 Part A verified truthful non-AutoPay copy on dynamic /pricing (e8cd01b); remaining unconditional AutoPay wording gated in PricingPageClient.tsx & BillingClient.tsx",
+      "testOrTraceLink": "app/api/billing/verify/__tests__/route.test.ts, e2e/auth-journeys.spec.ts",
       "owner": "Finance & Engineering",
-      "build": "016a313",
+      "build": "e8cd01b",
       "status": "passed",
-      "remainingRisk": "Live Cashfree sandbox/prod mandate charge/cancel cycle pending approval; gate remaining unconditional AutoPay strings in PricingPageClient.tsx & BillingClient.tsx:1519-1520"
+      "remainingRisk": "Live Cashfree sandbox/prod mandate charge/cancel cycle pending approval"
     },
     {
       "id": "OPS-01",
@@ -204,12 +221,12 @@
       "action": "Export data, delete account, inspect webhook HMAC/500 & Trivy/TruffleHog",
       "expectedResult": "401 invalid HMAC before JSON.parse; 500 on unhandled webhook error; 0 HIGH/CRITICAL CVEs; 0 secrets; 409 multi-member delete",
       "prohibitedOutcome": "Silent 200 swallow, leaked secret, vulnerable dependency",
-      "actualResult": "Passed route.security.test.ts (2/2), Trivy (0 vulns), TruffleHog (0 secrets)",
-      "testOrTraceLink": "app/api/webhooks/instagram/__tests__/route.security.test.ts",
+      "actualResult": "Passed route.security.test.ts (2/2), DELETE /api/user/delete route.test.ts (3/3 confirming all 10 SignalDM tables + threads_reply_logs purged in FK order + DangerZoneTab confirmation), Trivy (0 vulns), TruffleHog (0 secrets)",
+      "testOrTraceLink": "app/api/webhooks/instagram/__tests__/route.security.test.ts, app/api/user/delete/__tests__/route.test.ts",
       "owner": "Trust, Support & Ops",
-      "build": "e4118ce",
+      "build": "e8cd01b",
       "status": "passed",
-      "remainingRisk": "Verify DB FK cascades cover 5 newer automation tables; live Sentry alerts pending"
+      "remainingRisk": "Live Supabase staging test of DELETE RPC & Sentry alerting pending"
     }
   ]
 }

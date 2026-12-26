@@ -1,5 +1,7 @@
 # 02 — Market, Customers, Competitors & Validation Plan
 
+> **`RELEASE CANDIDATE` Neutral Positioning Note (2026-12-26):** Segment rankings below are **unvalidated hypotheses (`PENDING REAL-USER EVIDENCE`)**, not locked targets. Earlier drafts/simulations mentioned specific retail categories (e.g., apparel/coaching) or geographies as examples only — **no industry, language, channel, or vertical is predetermined**. Do **not** alter pricing or free-tier limits based solely on simulated assumptions. Test across segments with a neutral screener first (`01-decision.md`).
+
 > **`PROMPT12` Sync Note (2026-12-26):** See [`12-research-review.md`](./12-research-review.md) for the deepened multi-pass search trail, Meta Business Suite native baseline, ManyChat G2 (`4.5★`) vs Trustpilot (`2.1–2.2★`) gap, Zorcha complaints (age-restricted Reels, AI credits, gated Sheets/CRM sync), Linktree India localized pricing (`~₹500–₹740/mo`), and the adversarial `Rival Research Challenger` (`ce404fe8-1638-42f6-8be1-62add77cad71`) critique. External experiments remain **`PENDING`** (`0` live interviews / `0` paid trials).
 
 ---

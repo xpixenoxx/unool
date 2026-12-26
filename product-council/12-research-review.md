@@ -1,5 +1,7 @@
 # 12 — Deepened Market Research, Benchmarks & Rival Review (`PROMPT12`)
 
+> **`RELEASE CANDIDATE` Neutral Positioning Note (2026-12-26):** Hypotheses below reflect testable alternatives across creator, small-business, educator, B2B, and agency segments — **no vertical, apparel/retail category, geography, or language is predetermined without real user evidence (`0` interviews / `0` paid cohorts)**.
+
 > **Research depth disclosure:** Conducted with multi-pass `search_web` queries opening original/primary sources where accessible, first-party codebase & founder-provided portal screenshots, and an **adversarial Rival Research Challenger** (`ce404fe8-1638-42f6-8be1-62add77cad71`, separate read-only `research` subagent). Live third-party dashboards requiring auth (`firstsited.com/__challenge`, private Meta App Review portal beyond uploaded screenshots, PostHog/Cashfree prod consoles) remain outside direct agent access and are marked honestly.
 
 ---

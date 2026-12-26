@@ -1,34 +1,34 @@
 # 01 — Executive Decision Brief: Unool
 
-**Date:** 2026-12-26 · **Base Commit:** `main @ 9cf3775` · **Isolated Branch:** `council/2026-12-26-audit-and-fixes` @ **`016a313`** *(commits: `2fda84e`, `27aa360`, `7ca2184`, `cd0ce71`, `6beda28`, **`e4118ce`**, **`016a313`**)*  
-**Two Separate Gates (`PROMPT14`):**
-- **Branch Technical Gate (`08-final-verification.md`, Verifier `f209f5fd`):** **`READY TO MERGE`** *(Vitest `16/16` `126/126`, Playwright+axe **`9/9`**, true HTTP `404` + private cache header, prod `k6` cold `p95=10ms` / warm `p95=9.97ms`, Trivy `0/0`, TruffleHog `0` secrets; narrow sync hold-window note logged).*
-- **Launch Gate (`09-launch-readiness.md`):** **`BLOCKED`** *(external Meta App Review `instagram_business_manage_messages` & `pages_manage_engagement` NOT approved per Dec 18 screenshot; live `unool.co/dashboard` deploy drift `All 27 | Connected 1`; `CASHFREE_SUBSCRIPTIONS_ENABLED=false`; zero human cohorts).*
-- **Investment Gate (`07-sharktank-session.md`):** **`0 INVEST · 0 CONDITIONAL · 5 PASS`** *(Round 1: `0/0/5` → Round 2 final: `0/0/5`, all 5 fresh independent Shark subagents; simulated practice review only).*  
-- **Confidence:** High on codebase/security reality; **Low / Pending** on PMF, willingness-to-pay, and retention until real cohort & billing data exist.
+**Date:** 2026-12-26 · **Base Commit:** `main @ 9cf3775` · **Isolated Branch:** `council/2026-12-26-audit-and-fixes` @ **`e8cd01b`** *(commits: `2fda84e`, `27aa360`, `7ca2184`, `cd0ce71`, `6beda28`, `e4118ce`, `016a313`, `51ee0c8`, **`e8cd01b`**)*  
+**Two Separate Gates (`PROMPT14-RC`):**
+- **Branch Technical Gate (`08-final-verification.md`):** **`READY FOR STAGING`** *(full repo Vitest `151/155` files / `1,042/1,047` tests w/ 4 pre-existing unrelated drift files logged; `tsc`/`lint`/Trivy `0/0`/TruffleHog `0` secrets; Playwright `public-smoke` **`9/9`**, `AUTH-02` **`passed`**, `AUTH-01 Part A` **`passed`**; prod `k6` incl. dynamic `/pricing` **`120/120`, `0.00%` err, `p95=21.36ms`**).*
+- **Launch Gate (`09-launch-readiness.md`):** **`BLOCKED`** *(external Meta App Review `instagram_business_manage_messages` & `pages_manage_engagement` NOT approved per Dec 18 screenshot; live `unool.co/dashboard` deploy drift `All 27 | Connected 1`; `CASHFREE_SUBSCRIPTIONS_ENABLED=false`; zero real human validation cohorts).*
+- **Investment Gate (`07-sharktank-session.md`):** **`0 INVEST · 0 CONDITIONAL · 5 PASS`** *(historical simulated practice review — NOT evidence of vertical PMF).*
 
 ---
 
-## 1. The Verdict in One Paragraph
+## 1. Whole-Product Neutral Evaluation (No Predetermined Vertical)
 
-**Do not invest in horizontal platform expansion, new templates, or broad paid acquisition right now.** All code-side P0/P1 release blockers identified in `prompt11` and `PROMPT12` (`CQ-01`..`CQ-11` + `UX-01` reopened fixes) are now **fixed and verified locally** on `council/2026-12-26-audit-and-fixes` @ `cd0ce71` (`tsc` exit 0, `next lint` exit 0, Vitest `12/12` `95/95` + UX retest `3/3` `42/42`, Trivy `0 CRITICAL / 0 HIGH`, TruffleHog `0` secrets, Playwright+axe `8/9`, warm `k6` `20/20`). However, **live production `unool.co/dashboard` still serves drifted code (`All 27` + ghost `Dribbble`/`Whop` tiles)**, **Meta has NOT approved `instagram_business_manage_messages` or `pages_manage_engagement` (Dec 18 screenshot `E-34`)**, **`CASHFREE_SUBSCRIPTIONS_ENABLED` defaults `false`**, and **zero human interviews or ₹99 trial cohorts exist (`E-24`)**.
+Unool ships as an **integrated three-pillar product**:
+1. **Public Profile, Templates & Brand Materials** (`/u/[subdomain]`, `24` templates, true HTTP `404` & private `no-store` caching).
+2. **Multi-Channel Publishing & Scheduling** (`15` adapters incl. `manual`, partial-failure recovery, published-variant lock & badge, explicit IANA TZ).
+3. **Multilingual Human-Tone Automation & Signal Analytics** (fail-closed quota enforcement, UTC monthly resets, fact-grounded commercial guards, inbox handoff copy, DPDP erasure across all SignalDM tables).
 
-**Decision:** Keep paid ads held and production Launch Gate **`BLOCKED`** until Meta approves IG messaging, clean 15-adapter branch deploys to `unool.co`, `followGatePolicy.ts` aligns with `BANNED_ROBOTIC_PHRASES`, and a 20–30 seller `₹99` cohort proves switching & unit costs (`<= ₹0.10/reply`).
+**Evidence-Based Positioning Status (`PENDING REAL-USER EVIDENCE`):** Previous drafts and simulated Shark rounds explored illustrative segments (such as retail/ecommerce, coaching, agencies, and B2B founders) and specific languages/regions — **none of those verticals, industries, or geographies is validated by real Unool customer data yet** (`0` interviews, `0` paid trial cohorts, `0` retention cohorts). Do **not** change existing pricing (`lib/billing/plans.ts`) or free-tier limits based solely on simulated assumptions. Prioritize a primary customer segment only after running a neutral multi-segment screener and live trial cohort (`02-market-customers.md`).
 
 ---
 
-## 2. The Narrowest Winning Wedge
+## 2. Segment Hypotheses (Pending Real-User Validation — No Predetermined Vertical)
 
-| Element | Committed Specification |
+> *Note:* Table below holds neutral, testable segment hypotheses only. Any specific business category or language cited in earlier drafts (`PROMPT12`/`PROMPT14`) is **unvalidated** until real participant evidence exists.
+
+| Element | Current Hypothesis (Test First — Do Not Lock Without Evidence) |
 | --- | --- |
-| **Target Segment** | **Instagram-first Indian creators, coaches, and D2C/social sellers** (1,000–100,000 followers; Tier-1/2/3 cities) receiving **100+ comments/DMs/week** in English, Hinglish, or regional languages (Telugu, Hindi, Tamil, etc.). |
-| **Core Job-to-be-Done** | Turn high-intent reel comments (`"PP?"`, `"COD?"`, `"price?"`, Hinglish voice notes) into **human-sounding, brand-safe replies and DMs that close leads/orders** — without looking like a `"Check DM 🚀"` bot — paired with a fast bio storefront link (`yourname.unool.co`) and core cross-posting (IG + Threads + FB + LinkedIn). |
-| **Urgent Trigger Moment** | A reel takes off (100–2,000+ comments/DMs), replies pile up overnight, `"Check DM"` spam triggers annoyed replies or missed COD/price inquiries, and the seller loses warm buyers before replying manually. |
-| **Minimum Sellable Workflow** | 1) Connect IG Business (`OAuth`) → 2) Configure **1 human-voice Comment-to-DM campaign** (with brand facts, outbound link allowlist, & hard reply/voice caps) → 3) Launch fast bio link (`u/<handle>`) with OG card & CTA click tracking → 4) Review **attributed DMs, leads, and conversions** in Signal. |
-| **Defensible Advantage (Hypothesis to Prove)** | **Regional/Hinglish conversational intelligence + Whisper voice-note triage + Anti-"Check DM" De-Slop quality gate** combined with **0% commission on creator storefront/links** and **₹999/mo annual / ₹1,199/mo monthly UPI AutoPay** (staying below RBI's ₹15,000 mandate cap). |
-| **Pricing Hypothesis** | Keep **Growth** at **₹999/mo annual (₹11,988/yr)** / **₹1,199/mo monthly** with **₹99 7-day trial** (once Cashfree subscriptions + verify fixes are live). **Tighten Starter (`₹0`)** from 1,000 IG comment DMs/mo down to a true trial/proof cap (e.g., 100–150 IG automated replies/mo) so micro-sellers graduate when a reel hits volume (`E-15`, `E-26`). |
-| **First Reachable Channel** | **Direct founder outreach + Telugu/Hinglish Instagram Reels demos** showing side-by-side `"Check DM"` bot vs. Unool natural reply on real creator scenarios, targeting 30–50 active Indian IG sellers/coaches for paid 30-day pilots (`03-economics-distribution.md`). |
-| **Explicit Stop-Doing List** | Stop claiming `"30+ platforms"`; stop maintaining/adding to 13 ghost platform keys in `platformLimits.ts`; pause Reddit expansion (blocked pending commercial approval); pause building new bio templates (already **24** in `TEMPLATE_REGISTRY` vs. `16` displayed); stop investing in Labs channels (`mastodon`, `bluesky`, `devto`, `hashnode`) until Growth hits 50+ paying retained workspaces. |
+| **Candidate Segments** | Solo creators, educators/coaches, small online/service businesses, B2B professionals, and multi-brand social agencies managing public profiles, multi-channel posts, and recurring inbound enquiries. |
+| **Core Integrated Job** | Combine a shareable profile/brand-materials page (`yourname.unool.co`), reliable multi-channel publishing with partial-failure recovery, and fact-grounded multilingual automation in one workspace. |
+| **Evidence Gap** | **`0` real interviews, `0` paid trials, `0` retention cohorts.** Pricing & free-tier limits remain unchanged (`lib/billing/plans.ts` untouched) pending real customer testing. |
+| **Explicit Stop-Doing List** | Stop claiming `"30+ platforms"`; keep shadowed channels (`Pinterest` sandbox, `Reddit` pending, `X` add-on unwired) clearly labeled; avoid building vertical-specific features before testing across segments. |
 
 ---
 
