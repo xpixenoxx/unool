@@ -74,7 +74,7 @@ export function TemplatesTab({
               href="/dashboard/profile?tab=design"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 text-xs font-semibold hover:opacity-90 transition-opacity"
             >
-              Customize Theme &amp; Browse All 24
+              Customize Theme &amp; Browse Templates
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>

@@ -10,6 +10,11 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { validateSubdomain } from '@/lib/validation/subdomain';
 import { ProfileMutationSchema } from '@/lib/validation/profileSchemas';
 import { normalizeTemplateId, DEFAULT_TEMPLATE_ID } from '@/lib/profile/templateNormalization';
+import {
+  getTemplateVisibilityConfig,
+  isTemplateEnabled,
+  resolveEffectiveTemplateId,
+} from '@/lib/profile/templateVisibility';
 import { analytics } from '@/lib/analytics/track';
 
 const profileRepository = new SupabaseProfileRepository();
@@ -33,7 +38,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const profile = await profileRepository.findByWorkspaceId(auth.workspaceId);
+    const [profile, templateVisibility] = await Promise.all([
+      profileRepository.findByWorkspaceId(auth.workspaceId),
+      getTemplateVisibilityConfig(),
+    ]);
 
     let userEmail: string | undefined;
     try {
@@ -57,10 +65,15 @@ export async function GET(request: NextRequest) {
         email: userEmail || null,
         onboarding_completed: false,
         onboardingCompleted: false,
+        templateVisibility: {
+          enabledTemplateIds: templateVisibility.enabledTemplateIds,
+          fallbackTemplateId: templateVisibility.fallbackTemplateId,
+        },
       });
     }
 
-    const normalizedTemplate = normalizeTemplateId(profile.theme?.template || DEFAULT_TEMPLATE_ID);
+    const rawTemplate = normalizeTemplateId(profile.theme?.template || DEFAULT_TEMPLATE_ID);
+    const normalizedTemplate = resolveEffectiveTemplateId(rawTemplate, templateVisibility);
 
     const serializedProfile = {
       ...profile,
@@ -82,6 +95,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       ...serializedProfile,
       profile: serializedProfile,
+      templateVisibility: {
+        enabledTemplateIds: templateVisibility.enabledTemplateIds,
+        fallbackTemplateId: templateVisibility.fallbackTemplateId,
+      },
     });
   } catch (error) {
     logger.error('Failed to get profile', { error });
@@ -122,10 +139,31 @@ async function upsertProfile(request: NextRequest) {
     return cachedPlanCtx;
   };
 
+  let profile = await profileRepository.findByWorkspaceId(workspaceId);
+  const previousSubdomain = profile?.subdomain;
+  const previousTemplate = normalizeTemplateId(profile?.theme?.template || DEFAULT_TEMPLATE_ID);
+  const templateVisibility = await getTemplateVisibilityConfig();
+
   if (input.theme?.template) {
     requestedTemplate = normalizeTemplateId(input.theme.template);
+    if (!isTemplateEnabled(requestedTemplate, templateVisibility)) {
+      if (profile && previousTemplate === requestedTemplate) {
+        // User is re-saving their profile while their previously chosen template is disabled — apply fallback silently
+        requestedTemplate = templateVisibility.fallbackTemplateId;
+      } else {
+        return NextResponse.json(
+          {
+            error: 'This template is currently unavailable. Please choose another template.',
+            code: 'TEMPLATE_DISABLED',
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const planCtx = await loadPlanCtx();
-    if (planCtx && !isTemplateAllowedForPlan(requestedTemplate, planCtx.templateCount)) {
+    const isFallbackTemplate = requestedTemplate === templateVisibility.fallbackTemplateId;
+    if (planCtx && !isFallbackTemplate && !isTemplateAllowedForPlan(requestedTemplate, planCtx.templateCount)) {
       return NextResponse.json(
         {
           error: `The "${requestedTemplate}" template requires a Creator plan or higher. Upgrade to unlock all 24 templates.`,
@@ -150,10 +188,6 @@ async function upsertProfile(request: NextRequest) {
       );
     }
   }
-
-  let profile = await profileRepository.findByWorkspaceId(workspaceId);
-  const previousSubdomain = profile?.subdomain;
-  const previousTemplate = normalizeTemplateId(profile?.theme?.template || DEFAULT_TEMPLATE_ID);
 
   // Validate subdomain whenever supplied and changed
   let nextSubdomain: string | undefined;
@@ -232,10 +266,16 @@ async function upsertProfile(request: NextRequest) {
         ? {
           preset: 'minimal',
           ...input.theme,
-          template: requestedTemplate || DEFAULT_TEMPLATE_ID,
+          template:
+            requestedTemplate ||
+            resolveEffectiveTemplateId(DEFAULT_TEMPLATE_ID, templateVisibility),
           customCss: null,
         }
-        : { preset: 'minimal', template: DEFAULT_TEMPLATE_ID, customCss: null },
+        : {
+          preset: 'minimal',
+          template: resolveEffectiveTemplateId(DEFAULT_TEMPLATE_ID, templateVisibility),
+          customCss: null,
+        },
       socialHandles: input.socialHandles,
       seo: input.seo,
       openTo: input.openTo || [],
@@ -314,7 +354,10 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const profile = await profileRepository.findByWorkspaceId(auth.workspaceId);
+    const [profile, templateVisibility] = await Promise.all([
+      profileRepository.findByWorkspaceId(auth.workspaceId),
+      getTemplateVisibilityConfig(),
+    ]);
     if (!profile) {
       return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
     }

@@ -10,6 +10,7 @@ import { getOrCreateReferralCode } from '@/lib/referrals/service';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { analytics, extractTrackingFromRequest } from '@/lib/analytics/track';
 import { normalizeTemplateId } from '@/lib/profile/templateNormalization';
+import { getTemplateVisibilityConfig, resolveEffectiveTemplateId } from '@/lib/profile/templateVisibility';
 import { normalizeHex } from '@/lib/profile/contrast';
 import { sanitizeHref } from '@/lib/validation/profileSchemas';
 import { logger } from '@/lib/logger';
@@ -202,11 +203,12 @@ export async function serializePublicProfile(
   profile: Profile,
   activityPostId?: string | null
 ): Promise<PublicProfileApiPayload> {
-  const [recentActivity, planCtx] = await Promise.all([
+  const [recentActivity, planCtx, templateVisibility] = await Promise.all([
     fetchLatestRecentActivity(profile, activityPostId),
     profile.workspaceId
       ? getPlanContext(profile.userId, profile.workspaceId).catch(() => null)
       : Promise.resolve(null),
+    getTemplateVisibilityConfig(),
   ]);
 
   const hideBadge = Boolean(planCtx?.features?.badge_removal || planCtx?.features?.white_label);
@@ -226,9 +228,10 @@ export async function serializePublicProfile(
     }
   }
 
-  const normalizedTemplate = normalizeTemplateId(
+  const rawTemplate = normalizeTemplateId(
     profile.theme?.template || profile.theme?.preset || 'lone'
   );
+  const normalizedTemplate = resolveEffectiveTemplateId(rawTemplate, templateVisibility);
   const accentColor = normalizeHex(profile.theme?.accentColor || profile.theme?.primaryColor, '#2563EB');
 
   const cleanLinks = sanitizeLinks(profile.links);
@@ -352,7 +355,7 @@ export async function getCachedPublicProfileForSsr(subdomain: string): Promise<P
     [`public-profile-ssr:${clean}`],
     {
       revalidate: 60,
-      tags: [`profile:${clean}`],
+      tags: [`profile:${clean}`, 'profile-templates'],
     }
   );
   return cachedFn();

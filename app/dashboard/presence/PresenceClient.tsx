@@ -23,7 +23,13 @@ import {
 import { toast } from 'sonner';
 import { getPlan } from '@/lib/billing/plans';
 import { registerClientCacheReset, syncClientCacheScope } from '@/lib/utils/clientCache';
-import { SPARK_FREE_TEMPLATE_IDS } from '@/components/profile/templates/registry';
+import { SPARK_FREE_TEMPLATE_IDS, TEMPLATE_REGISTRY } from '@/components/profile/templates/registry';
+import {
+  filterEnabledTemplates,
+  getDefaultTemplateVisibilityConfig,
+  resolveEffectiveTemplateId,
+  type TemplateVisibilityConfig,
+} from '@/lib/profile/templateVisibilityShared';
 import { ProfilePreview } from '@/components/profile/ProfilePreview';
 import { IdentityBioTab } from '@/components/profile/builder/IdentityBioTab';
 import { LinksProofTab } from '@/components/profile/builder/LinksProofTab';
@@ -59,6 +65,7 @@ interface WorkspacePresenceCacheEntry {
   claimedSubdomain: string;
   studioProfile: StudioProfileContext | null;
   maxTemplatesAllowed: number;
+  templateVisibility: Pick<TemplateVisibilityConfig, 'enabledTemplateIds' | 'fallbackTemplateId'>;
 }
 
 const workspacePresenceCache = new Map<string, WorkspacePresenceCacheEntry>();
@@ -90,6 +97,9 @@ export function PresenceClient({ userId, workspaceId }: PresenceClientProps) {
   const [claimedSubdomain, setClaimedSubdomain] = useState<string>(() => cached?.claimedSubdomain ?? '');
   const [studioProfile, setStudioProfile] = useState<StudioProfileContext | null>(() => cached?.studioProfile ?? null);
   const [maxTemplatesAllowed, setMaxTemplatesAllowed] = useState<number>(() => cached?.maxTemplatesAllowed ?? 24);
+  const [templateVisibility, setTemplateVisibility] = useState<
+    Pick<TemplateVisibilityConfig, 'enabledTemplateIds' | 'fallbackTemplateId'>
+  >(() => cached?.templateVisibility ?? getDefaultTemplateVisibilityConfig());
   const [loading, setLoading] = useState<boolean>(() => !cached);
   const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<BuilderSaveError | null>(null);
@@ -119,6 +129,7 @@ export function PresenceClient({ userId, workspaceId }: PresenceClientProps) {
         setClaimedSubdomain(entry.claimedSubdomain);
         setStudioProfile(entry.studioProfile);
         setMaxTemplatesAllowed(entry.maxTemplatesAllowed);
+        setTemplateVisibility(entry.templateVisibility);
         setLoading(false);
         return;
       }
@@ -134,6 +145,8 @@ export function PresenceClient({ userId, workspaceId }: PresenceClientProps) {
         let nextClaimed = '';
         let nextStudio: StudioProfileContext | null = null;
         let nextMaxTemplates = 24;
+        let nextVisibility: Pick<TemplateVisibilityConfig, 'enabledTemplateIds' | 'fallbackTemplateId'> =
+          getDefaultTemplateVisibilityConfig();
 
         if (profileRes.status === 'fulfilled' && profileRes.value.ok) {
           const data = await profileRes.value.json().catch(() => null);
@@ -151,8 +164,31 @@ export function PresenceClient({ userId, workspaceId }: PresenceClientProps) {
             if (studio && typeof studio === 'object') {
               nextStudio = studio;
             }
+            const tv = rawObj.templateVisibility as
+              | { enabledTemplateIds?: unknown; fallbackTemplateId?: unknown }
+              | undefined;
+            if (
+              tv &&
+              Array.isArray(tv.enabledTemplateIds) &&
+              tv.enabledTemplateIds.length > 0 &&
+              typeof tv.fallbackTemplateId === 'string'
+            ) {
+              nextVisibility = {
+                enabledTemplateIds: tv.enabledTemplateIds.map(String),
+                fallbackTemplateId: tv.fallbackTemplateId,
+              };
+            }
           }
         }
+
+        // Apply admin fallback template if the loaded template is currently disabled
+        nextProfile = {
+          ...nextProfile,
+          theme: {
+            ...nextProfile.theme,
+            template: resolveEffectiveTemplateId(nextProfile.theme.template, nextVisibility),
+          },
+        };
 
         if (contextRes.status === 'fulfilled' && contextRes.value.ok) {
           const ctxData = await contextRes.value.json().catch(() => null);
@@ -169,6 +205,7 @@ export function PresenceClient({ userId, workspaceId }: PresenceClientProps) {
         setClaimedSubdomain(nextClaimed);
         setStudioProfile(nextStudio);
         setMaxTemplatesAllowed(nextMaxTemplates);
+        setTemplateVisibility(nextVisibility);
         isDirtyRef.current = false;
         setSaveState('idle');
         setSaveError(null);
@@ -178,6 +215,7 @@ export function PresenceClient({ userId, workspaceId }: PresenceClientProps) {
           claimedSubdomain: nextClaimed,
           studioProfile: nextStudio,
           maxTemplatesAllowed: nextMaxTemplates,
+          templateVisibility: nextVisibility,
         });
       } catch {
         toast.error('Failed to load your profile workspace');
@@ -542,6 +580,7 @@ export function PresenceClient({ userId, workspaceId }: PresenceClientProps) {
                 profile={profile}
                 claimedSubdomain={claimedSubdomain}
                 maxTemplatesAllowed={maxTemplatesAllowed}
+                availableTemplates={filterEnabledTemplates(TEMPLATE_REGISTRY, templateVisibility)}
                 onChange={handleProfileChange}
               />
             )}

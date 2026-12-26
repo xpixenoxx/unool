@@ -4,6 +4,8 @@ import React from 'react';
 import { Moon, Palette, ShieldCheck, Sparkles, Sun, Type } from 'lucide-react';
 import { contrastRatio, normalizeHex } from '@/lib/profile/contrast';
 import { UnifiedTemplatePicker } from './UnifiedTemplatePicker';
+import { TEMPLATE_REGISTRY } from '@/components/profile/templates/registry';
+import type { TemplateMeta } from '@/components/profile/templates/types';
 import {
   toPreviewPublicProfile,
   type AvatarStyleOption,
@@ -16,6 +18,7 @@ interface DesignTemplatesTabProps {
   profile: BuilderProfileState;
   claimedSubdomain: string;
   maxTemplatesAllowed?: number;
+  availableTemplates?: TemplateMeta[];
   onChange: (updater: (prev: BuilderProfileState) => BuilderProfileState) => void;
 }
 
@@ -53,6 +56,7 @@ export function DesignTemplatesTab({
   profile,
   claimedSubdomain,
   maxTemplatesAllowed = 24,
+  availableTemplates = TEMPLATE_REGISTRY,
   onChange,
 }: DesignTemplatesTabProps) {
   const safeAccent = normalizeHex(profile.theme.accentColor, '#2563EB');
@@ -254,6 +258,7 @@ export function DesignTemplatesTab({
         </div>
 
         <UnifiedTemplatePicker
+          templates={availableTemplates}
           selectedTemplate={profile.theme.template}
           accentColor={safeAccent}
           profileData={toPreviewPublicProfile(profile, claimedSubdomain)}

@@ -35,7 +35,7 @@ const PERSONA_SWATCHES: Record<string, { bg: string; fg: string; accent: string 
 };
 
 const CATEGORIES: Array<{ id: 'all' | TemplateMeta['category']; label: string }> = [
-  { id: 'all', label: 'All (24)' },
+  { id: 'all', label: 'All' },
   { id: 'individual', label: 'Individual' },
   { id: 'startup', label: 'Startup' },
   { id: 'agency', label: 'Agency' },
@@ -167,7 +167,9 @@ export function UnifiedTemplatePicker({
         </div>
 
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Template categories">
-          {CATEGORIES.map((cat) => (
+          {CATEGORIES.filter(
+            (cat) => cat.id === 'all' || templates.some((t) => t.category === cat.id)
+          ).map((cat) => (
             <button
               key={cat.id}
               type="button"
@@ -179,7 +181,7 @@ export function UnifiedTemplatePicker({
                   : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'
               }`}
             >
-              {cat.label}
+              {cat.id === 'all' ? `All (${templates.length})` : cat.label}
             </button>
           ))}
         </div>

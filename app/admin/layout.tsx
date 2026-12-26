@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   RotateCcw,
   PieChart,
+  Palette,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -38,6 +39,7 @@ const navigation = [
   { name: 'Content', href: '/admin/content', icon: FileText },
   { name: 'Platforms', href: '/admin/platforms', icon: Share2 },
   { name: 'Plans', href: '/admin/plans', icon: Layers },
+  { name: 'Templates', href: '/admin/templates', icon: Palette },
   { name: 'Referrals', href: '/admin/referrals', icon: Gift },
   { name: 'Analytics', href: '/admin/analytics', icon: BarChart3 },
   { name: 'Audit Log', href: '/admin/audit', icon: ClipboardList },
