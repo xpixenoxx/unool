@@ -252,23 +252,24 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      // Enforce monthly ig_comments_per_month & human_ai_replies_per_month plan quotas (FAIL-CLOSED)
-      let commentQuotaReservation: string | undefined;
+      // Enforce monthly ig_comments_per_month plan quota (FAIL-CLOSED, UTC month start).
+      // `human_ai_replies_per_month` reservation is acquired AFTER enabled/velocity checks so skipped/deferred jobs never leak slots.
       const { checkHumanAiReplyQuota, releaseQuotaReservation: releaseCommentQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+      let commentPlanCtx: Awaited<ReturnType<typeof getPlanContext>> | null = null;
       try {
-        const planCtx = await getPlanContext(connection.user_id || '', workspaceId);
-        if (!planCtx) {
+        commentPlanCtx = await getPlanContext(connection.user_id || '', workspaceId);
+        if (!commentPlanCtx) {
           const missingPlanMsg = 'Plan quota data unavailable — enquiry preserved for human review.';
           logger.warn(missingPlanMsg, { workspaceId, commentId });
           await markDeadLetter(workspaceId, jobType, targetId, missingPlanMsg, params);
           return NextResponse.json({ error: missingPlanMsg, code: 'PLAN_UNAVAILABLE' }, { status: 200 });
         }
 
-        const monthlyIgLimit = planCtx?.limits?.ig_comments_per_month;
+        const monthlyIgLimit = commentPlanCtx?.limits?.ig_comments_per_month;
         if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
           const monthStart = new Date();
-          monthStart.setDate(1);
-          monthStart.setHours(0, 0, 0, 0);
+          monthStart.setUTCDate(1);
+          monthStart.setUTCHours(0, 0, 0, 0);
           const { count: monthlyUsed, error: monthlyErr } = await supabaseAdmin
             .from('instagram_comment_logs')
             .select('id', { count: 'exact', head: true })
@@ -284,29 +285,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
           }
 
           if ((monthlyUsed || 0) >= monthlyIgLimit) {
-            const quotaMsg = `Monthly Instagram comment automation limit reached (${monthlyUsed}/${monthlyIgLimit}) for ${planCtx?.plan} plan`;
+            const quotaMsg = `Monthly Instagram comment automation limit reached (${monthlyUsed}/${monthlyIgLimit}) for ${commentPlanCtx?.plan} plan`;
             logger.warn(quotaMsg, { workspaceId, commentId });
             await markDeadLetter(workspaceId, jobType, targetId, quotaMsg, params);
             return NextResponse.json({ error: quotaMsg, code: 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
           }
         }
-
-        const aiQuota = await checkHumanAiReplyQuota(
-          workspaceId,
-          planCtx.limits?.human_ai_replies_per_month,
-          supabaseAdmin,
-          { reserve: true }
-        );
-        if (!aiQuota.allowed) {
-          const quotaMsg = aiQuota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
-          logger.warn(quotaMsg, { workspaceId, commentId, used: aiQuota.used, limit: aiQuota.limit });
-          await markDeadLetter(workspaceId, jobType, targetId, quotaMsg, params);
-          return NextResponse.json({ error: quotaMsg, code: aiQuota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
-        }
-        commentQuotaReservation = aiQuota.reservationKey;
       } catch (planErr) {
         const unavailableMsg = 'Usage quota temporarily unavailable — enquiry preserved for human review.';
-        logger.warn('Failed to check monthly IG/AI comment limit in outbound worker — failing closed', { error: planErr, workspaceId });
+        logger.warn('Failed to check monthly IG comment limit in outbound worker — failing closed', { error: planErr, workspaceId });
         await markDeadLetter(workspaceId, jobType, targetId, unavailableMsg, params);
         return NextResponse.json({ error: unavailableMsg, code: 'QUOTA_UNAVAILABLE' }, { status: 200 });
       }
@@ -385,13 +372,31 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
+      // Acquire fail-closed human_ai_replies_per_month reservation AFTER enabled/velocity checks
+      // so skipped/deferred jobs never leak an in-isolate quota slot.
+      const commentAiQuota = await checkHumanAiReplyQuota(
+        workspaceId,
+        commentPlanCtx.limits?.human_ai_replies_per_month,
+        supabaseAdmin,
+        { reserve: true }
+      );
+      if (!commentAiQuota.allowed) {
+        const quotaMsg = commentAiQuota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
+        logger.warn(quotaMsg, { workspaceId, commentId, used: commentAiQuota.used, limit: commentAiQuota.limit });
+        await markDeadLetter(workspaceId, jobType, targetId, quotaMsg, params);
+        return NextResponse.json({ error: quotaMsg, code: commentAiQuota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
+      }
+      const commentQuotaReservation = commentAiQuota.reservationKey;
+
       // Generate AI response with thread-scoped anti-duplication & prior thread context
-      const [recentReplies, threadContext] = await Promise.all([
-        lexicalEntropyGuard.getRecentReplies(workspaceId, 15, mediaId),
-        loadCommentThreadContext(workspaceId, mediaId, commenterUsername),
-      ]);
+      let recentReplies: string[] = [];
       let classified;
       try {
+        const [loadedRecentReplies, threadContext] = await Promise.all([
+          lexicalEntropyGuard.getRecentReplies(workspaceId, 15, mediaId),
+          loadCommentThreadContext(workspaceId, mediaId, commenterUsername),
+        ]);
+        recentReplies = loadedRecentReplies;
         classified = await automation.classifyAndGenerateReply(
           {
             commentId,

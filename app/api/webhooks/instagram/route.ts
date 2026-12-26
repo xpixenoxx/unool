@@ -689,22 +689,58 @@ async function processCommentEvent(
     }
   }
 
-  // ── Enforce monthly ig_comments_per_month & human_ai_replies_per_month plan quotas ────
+  // ── Enforce monthly ig_comments_per_month & human_ai_replies_per_month plan quotas (FAIL-CLOSED, UTC month start) ────
   try {
     const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
-    const { checkHumanAiReplyQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+    const { checkHumanAiReplyQuota, releaseQuotaReservation } = await import('@/lib/services/automation/aiQuotaGuard');
     const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
+    if (!planCtx) {
+      await logCommentEvent(connection.workspace_id, commentEvent, {
+        classification: 'unrelated',
+        confidence: 0,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: true,
+        reasoning: 'Plan quota data unavailable — enquiry preserved for human review.',
+      });
+      return;
+    }
     const monthlyIgLimit = planCtx?.limits?.ig_comments_per_month;
     if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
       const monthStart = new Date();
-      monthStart.setDate(1);
-      monthStart.setHours(0, 0, 0, 0);
-      const { count: monthlyUsed } = await supabaseAdmin
+      monthStart.setUTCDate(1);
+      monthStart.setUTCHours(0, 0, 0, 0);
+      const { count: monthlyUsed, error: monthlyErr } = await supabaseAdmin
         .from('instagram_comment_logs')
         .select('id', { count: 'exact', head: true })
         .eq('workspace_id', connection.workspace_id)
         .eq('auto_replied', true)
         .gte('created_at', monthStart.toISOString());
+
+      if (monthlyErr) {
+        logger.warn('Failed to query monthly IG comment quota — failing closed', {
+          workspaceId: connection.workspace_id,
+          commentId: commentEvent.commentId,
+          error: monthlyErr.message,
+        });
+        await logCommentEvent(connection.workspace_id, commentEvent, {
+          classification: 'unrelated',
+          confidence: 0,
+          suggestedReply: '',
+          suggestedDM: null,
+          threadHook: null,
+          leadScore: 0,
+          shouldAutoReply: false,
+          shouldSendDM: false,
+          shouldFlagForReview: true,
+          reasoning: 'Usage quota temporarily unavailable — enquiry preserved for human review.',
+        });
+        return;
+      }
 
       if ((monthlyUsed || 0) >= monthlyIgLimit) {
         logger.warn('Monthly Instagram comment automation quota reached — skipping auto-reply', {
@@ -732,8 +768,11 @@ async function processCommentEvent(
 
     const aiReplyQuota = await checkHumanAiReplyQuota(
       connection.workspace_id,
-      planCtx?.limits?.human_ai_replies_per_month
+      planCtx?.limits?.human_ai_replies_per_month,
+      supabaseAdmin,
+      { reserve: true }
     );
+    releaseQuotaReservation(aiReplyQuota.reservationKey);
     if (!aiReplyQuota.allowed) {
       logger.warn('Monthly Human AI reply quota reached — skipping Groq comment reply', {
         workspaceId: connection.workspace_id,
@@ -757,7 +796,20 @@ async function processCommentEvent(
       return;
     }
   } catch (planErr) {
-    logger.warn('Failed to check monthly IG/AI comment quota in webhook', { error: planErr });
+    logger.warn('Failed to check monthly IG/AI comment quota in webhook — failing closed', { error: planErr });
+    await logCommentEvent(connection.workspace_id, commentEvent, {
+      classification: 'unrelated',
+      confidence: 0,
+      suggestedReply: '',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: false,
+      shouldSendDM: false,
+      shouldFlagForReview: true,
+      reasoning: 'Usage quota temporarily unavailable — enquiry preserved for human review.',
+    });
+    return;
   }
 
   // ── Velocity check: enforce hourly rate limits & queue for next hour ────
@@ -1564,11 +1616,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     if (automationConfig.voiceNoteTranscriptionEnabled && groqApiKey) {
       try {
         const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
-        const { checkVoiceNoteQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+        const { checkVoiceNoteQuota, releaseQuotaReservation } = await import('@/lib/services/automation/aiQuotaGuard');
         const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
         const voiceQuota = await checkVoiceNoteQuota(
           connection.workspace_id,
-          planCtx?.limits?.voice_notes_per_month
+          planCtx?.limits?.voice_notes_per_month,
+          supabaseAdmin,
+          { reserve: true }
         );
         if (!voiceQuota.allowed) {
           voiceQuotaReason = voiceQuota.reason || 'Monthly voice-note quota reached';
@@ -1579,13 +1633,18 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
             limit: voiceQuota.limit,
           });
         } else {
-          const transcribed = await transcribeInstagramVoiceNote(attachmentUrl, groqApiKey);
-          if (transcribed.ok && transcribed.transcript) {
-            dmEvent.text = `[Voice Note]: ${transcribed.transcript}`;
+          try {
+            const transcribed = await transcribeInstagramVoiceNote(attachmentUrl, groqApiKey);
+            if (transcribed.ok && transcribed.transcript) {
+              dmEvent.text = `[Voice Note]: ${transcribed.transcript}`;
+            }
+          } finally {
+            releaseQuotaReservation(voiceQuota.reservationKey);
           }
         }
       } catch (voiceQuotaErr) {
-        logger.warn('Failed to check voice-note quota in webhook', { error: voiceQuotaErr });
+        voiceQuotaReason = 'Voice-note quota temporarily unavailable — routed to Triage Queue for review';
+        logger.warn('Failed to check voice-note quota in webhook — failing closed', { error: voiceQuotaErr });
       }
     }
     if (!dmEvent.text) {
@@ -2072,15 +2131,18 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     return;
   }
 
-  // ── Enforce monthly human_ai_replies_per_month plan quota before DM AI calls ──
+  // ── Enforce monthly human_ai_replies_per_month plan quota before DM AI calls (FAIL-CLOSED) ──
   try {
     const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
-    const { checkHumanAiReplyQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+    const { checkHumanAiReplyQuota, releaseQuotaReservation } = await import('@/lib/services/automation/aiQuotaGuard');
     const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
     const aiReplyQuota = await checkHumanAiReplyQuota(
       connection.workspace_id,
-      planCtx?.limits?.human_ai_replies_per_month
+      planCtx?.limits?.human_ai_replies_per_month,
+      supabaseAdmin,
+      { reserve: true }
     );
+    releaseQuotaReservation(aiReplyQuota.reservationKey);
     if (!aiReplyQuota.allowed) {
       logger.warn('Monthly Human AI reply quota reached — skipping Groq DM reply', {
         workspaceId: connection.workspace_id,
@@ -2116,7 +2178,33 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       return;
     }
   } catch (dmQuotaErr) {
-    logger.warn('Failed to check monthly Human AI reply quota in DM webhook', { error: dmQuotaErr });
+    const unavailableReason = 'Usage quota temporarily unavailable — enquiry preserved for human review.';
+    logger.warn('Failed to check monthly Human AI reply quota in DM webhook — failing closed', { error: dmQuotaErr });
+    await logDmEvent(connection.workspace_id, dmEvent, {
+      classification: 'question',
+      confidence: 0,
+      suggestedReply: '',
+      leadScore: 0,
+      shouldAutoReply: false,
+      shouldEscalate: true,
+      reasoning: unavailableReason,
+    }, triggerSurface);
+    await supabaseAdmin.from('instagram_flagged_dms').upsert(
+      {
+        workspace_id: connection.workspace_id,
+        message_id: dmEvent.messageId,
+        sender_id: dmEvent.senderId,
+        sender_username: dmEvent.senderUsername,
+        message_text: dmEvent.text,
+        classification: 'question',
+        ai_suggested_reply: null,
+        lead_score: 0,
+        reasoning: unavailableReason,
+        status: 'pending',
+      },
+      { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
+    );
+    return;
   }
 
   const automation = new InstagramCommentAutomation(groqApiKey || '');

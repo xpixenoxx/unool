@@ -143,7 +143,7 @@ export const CAMPAIGN_PLAYBOOK_PRESETS: CampaignPlaybookPreset[] = [
       public_replies: [
         'Sent you the direct link + your code in DMs! 🔥',
         'Just messaged you the full details + private link!',
-        'Check your DMs — dropped the link right there for you 🙌',
+        'Just dropped the link in your inbox 🙌',
       ],
       dm_message: 'Here is the direct link + your exclusive code {{coupon}}! Valid for the next 24h 🔥',
       dm_card_title: 'Shop Now — Exclusive Drop',
@@ -196,9 +196,9 @@ export const CAMPAIGN_PLAYBOOK_PRESETS: CampaignPlaybookPreset[] = [
       ignore_tag_only_comments: false,
       dedup_user_post_hours: 168,
       public_replies: [
-        'You are entered! Check your DMs to lock in your bonus entry 🎉',
+        'You are entered! Sent your bonus step over to your inbox 🎉',
         'Entry received! Sent your confirmation step in DMs 🙌',
-        'Got you in the draw — check your DMs to finalize!',
+        'Got you in the draw — sent the final step straight to your inbox!',
       ],
       dm_message: 'You are officially entered in the giveaway! 🎉 Winner will be picked right here soon.',
       require_follow: true,

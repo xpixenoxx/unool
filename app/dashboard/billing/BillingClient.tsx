@@ -2034,7 +2034,9 @@ export default function BillingClient() {
                     </svg>
                     <div>
                       <div style={{ fontSize: 11.5, fontWeight: 700, color: '#166534', lineHeight: 1.2 }}>
-                        100% Flexible Subscription
+                        {activeCheckout.isTrial && !subscriptionsEnabled
+                          ? '7-Day One-Time Trial Pass'
+                          : '100% Flexible Subscription'}
                       </div>
                       <div style={{ fontSize: 10.5, color: '#15803D', lineHeight: 1.2, marginTop: 1 }}>
                         {activeCheckout.isTrial && !subscriptionsEnabled
