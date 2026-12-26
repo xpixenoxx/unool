@@ -27,12 +27,6 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: '/u/:path*',
-        headers: [
-          { key: 'Cache-Control', value: 'public, max-age=300, s-maxage=600' },
-        ],
-      },
-      {
         source: '/:path*.html',
         headers: [
           { key: 'X-Frame-Options', value: 'SAMEORIGIN' },

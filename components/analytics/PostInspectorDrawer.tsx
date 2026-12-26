@@ -68,6 +68,8 @@ export function PostInspectorDrawer({
   const [syncingLive, setSyncingLive] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [retryingVariantId, setRetryingVariantId] = useState<string | null>(null);
+  const [retriedId, setRetriedId] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmPostDelete, setConfirmPostDelete] = useState(false);
   const [confirmVariantDeleteId, setConfirmVariantDeleteId] = useState<string | null>(null);
@@ -144,14 +146,26 @@ export function PostInspectorDrawer({
 
   const handleRetryVariant = async (variantId: string) => {
     setRetryingVariantId(variantId);
+    setRetryError(null);
+    setRetriedId(null);
     try {
       const res = await fetch(`/api/publish/variants/${variantId}`, {
         method: 'POST',
         credentials: 'include',
       });
       if (res.ok) {
+        setRetriedId(variantId);
         onRefresh();
+      } else {
+        const errBody = await res.json().catch(() => ({}));
+        setRetryError(
+          typeof errBody?.error === 'string' && errBody.error.trim()
+            ? errBody.error
+            : `Retry failed (HTTP ${res.status}). Check channel connection and try again.`
+        );
       }
+    } catch {
+      setRetryError('Network error while retrying destination. Please check your connection and retry.');
     } finally {
       setRetryingVariantId(null);
     }
@@ -487,6 +501,20 @@ export function PostInspectorDrawer({
                         {retryingVariantId === v.id ? 'Retrying…' : 'Retry'}
                       </button>
                     )}
+                  </div>
+                )}
+
+                {retryError && (
+                  <div
+                    role="alert"
+                    className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800"
+                  >
+                    {retryError}
+                  </div>
+                )}
+                {retriedId === v.id && !retryError && (
+                  <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800">
+                    Retry accepted for this destination — refreshing status.
                   </div>
                 )}
 

@@ -19,36 +19,39 @@ export function formatFollowGatePublicAsk(
   return `👋 Follow ${brandHandle} and DM us "link" to get the link! 🚀`;
 }
 
-const CHECK_YOUR_DM_VARIANTS = [
-  'Check your DM! Sent the link over 📩',
-  'Just sent it over — check your DM! 📩',
-  'Done! Check your DM for the link 📩',
-  'Check your DM, just dropped the link there! 📩',
+const INBOX_HANDOFF_VARIANTS = [
+  'Dropped the link in your inbox 📩',
+  'Shared the details right in your inbox 📩',
+  'Just dropped those details in your inbox 📩',
+  'Added the link in your inbox for you 📩',
 ];
 
-const CHECK_YOUR_DM_REGIONAL_VARIANTS: Partial<Record<string, string[]>> = {
+const INBOX_HANDOFF_REGIONAL_VARIANTS: Partial<Record<string, string[]>> = {
   te: [
-    'Check your DM! Link pampincha 📩',
-    'DM chudu! Details pampincha 📩',
+    'Details mee inbox lo share chesanu 📩',
+    'Link inbox lo pettanu, okasari chudandi 📩',
   ],
   hi: [
-    'Check your DM! Link bhej diya 📩',
-    'DM dekho, details bhej di hain 📩',
+    'Details aapke inbox mein share kar di hain 📩',
+    'Link inbox mein drop kar diya hai 📩',
   ],
   ta: [
-    'Check your DM! Link anuppi iruken 📩',
-    'DM paaru, details anuppi iruken 📩',
+    'Details unga inbox-la share panniruken 📩',
+    'Link inbox-la anuppi vachiruken 📩',
   ],
 };
 
 const ASK_TO_DM_OR_FOLLOW_REGEX =
   /\b(?:dm\s+us|message\s+us|send\s+us\s+a?\s*dm|inbox\s+us|follow\s+@)/i;
-const ALREADY_SAYS_CHECK_DM_REGEX =
-  /\bcheck\s+(?:your\s+)?dms?\b|\bsent\b.*\bdm|\bdropped\b.*\bdm|\binbox\b|\bdm\s+(?:chudu|dekho|paaru|pampincha|bhej|anupp)|\b(?:pampincha|bhej\s*diya|anuppi)\b/i;
+const BANNED_BOT_CUE_REGEX =
+  /\b(?:check\s+(?:your\s+)?(?:dm|dms|inbox)|dm\s+sent|link\s+in\s+dm|link\s+sent|sent\s+you\s+a\s+dm|thanks\s+for\s+reaching\s+out)\b/i;
+const ALREADY_SAYS_INBOX_REGEX =
+  /\binbox\b|\b(?:pampincha|share\s+chesanu|pettanu|share\s+kar\s+di|drop\s+kar\s+diya|share\s+panniruken|anuppi\s+vachiruken)\b/i;
 
 /**
- * Ensures the public reply sent to a verified follower whose link was dispatched via DM
- * tells them to "check your DM" — never "DM us link".
+ * Ensures the public reply sent to a verified follower whose link is dispatched via DM
+ * directs them naturally to their inbox — never "DM us link" and never robotic
+ * "Check your DM!" spam phrases banned by `BANNED_ROBOTIC_PHRASES`.
  */
 export function ensureFollowerLinkPublicReply(
   candidateReply: string | null | undefined,
@@ -60,7 +63,8 @@ export function ensureFollowerLinkPublicReply(
     trimmed &&
     trimmed !== 'SKIP' &&
     !ASK_TO_DM_OR_FOLLOW_REGEX.test(trimmed) &&
-    ALREADY_SAYS_CHECK_DM_REGEX.test(trimmed)
+    !BANNED_BOT_CUE_REGEX.test(trimmed) &&
+    ALREADY_SAYS_INBOX_REGEX.test(trimmed)
   ) {
     return trimmed;
   }
@@ -77,10 +81,10 @@ export function ensureFollowerLinkPublicReply(
     )
   );
 
-  let pool = CHECK_YOUR_DM_VARIANTS;
+  let pool = INBOX_HANDOFF_VARIANTS;
   if (inboundText?.trim()) {
     const lang = analyzeMessageLanguage(inboundText);
-    const regional = CHECK_YOUR_DM_REGIONAL_VARIANTS[lang.primaryLanguage];
+    const regional = INBOX_HANDOFF_REGIONAL_VARIANTS[lang.primaryLanguage];
     if (regional && regional.length > 0 && lang.script === 'romanized') {
       pool = regional;
     }

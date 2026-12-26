@@ -66,9 +66,14 @@ test.describe('Unool Public Smoke & Accessibility Gate', () => {
       waitUntil: 'domcontentloaded',
     });
     expect(response?.status()).toBe(404);
-    const robots = await page.locator('meta[name="robots"]').getAttribute('content');
-    if (robots) {
-      expect(robots.toLowerCase()).toContain('noindex');
+    const cacheControl = (response?.headers()['cache-control'] || '').toLowerCase();
+    expect(cacheControl).not.toContain('public');
+    const robotsValues = await page.locator('meta[name="robots"]').evaluateAll((els) =>
+      els.map((el) => (el.getAttribute('content') || '').toLowerCase())
+    );
+    expect(robotsValues.length).toBeGreaterThan(0);
+    for (const val of robotsValues) {
+      expect(val).toContain('noindex');
     }
   });
 });

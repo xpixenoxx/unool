@@ -252,20 +252,36 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      // Enforce monthly ig_comments_per_month plan quota
+      // Enforce monthly ig_comments_per_month & human_ai_replies_per_month plan quotas (FAIL-CLOSED)
+      let commentQuotaReservation: string | undefined;
+      const { checkHumanAiReplyQuota, releaseQuotaReservation: releaseCommentQuota } = await import('@/lib/services/automation/aiQuotaGuard');
       try {
         const planCtx = await getPlanContext(connection.user_id || '', workspaceId);
+        if (!planCtx) {
+          const missingPlanMsg = 'Plan quota data unavailable — enquiry preserved for human review.';
+          logger.warn(missingPlanMsg, { workspaceId, commentId });
+          await markDeadLetter(workspaceId, jobType, targetId, missingPlanMsg, params);
+          return NextResponse.json({ error: missingPlanMsg, code: 'PLAN_UNAVAILABLE' }, { status: 200 });
+        }
+
         const monthlyIgLimit = planCtx?.limits?.ig_comments_per_month;
         if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
           const monthStart = new Date();
           monthStart.setDate(1);
           monthStart.setHours(0, 0, 0, 0);
-          const { count: monthlyUsed } = await supabaseAdmin
+          const { count: monthlyUsed, error: monthlyErr } = await supabaseAdmin
             .from('instagram_comment_logs')
             .select('id', { count: 'exact', head: true })
             .eq('workspace_id', workspaceId)
             .eq('auto_replied', true)
             .gte('created_at', monthStart.toISOString());
+
+          if (monthlyErr) {
+            const unavailableMsg = 'Usage quota temporarily unavailable — enquiry preserved for human review.';
+            logger.warn(unavailableMsg, { workspaceId, commentId, error: monthlyErr.message });
+            await markDeadLetter(workspaceId, jobType, targetId, unavailableMsg, params);
+            return NextResponse.json({ error: unavailableMsg, code: 'QUOTA_UNAVAILABLE' }, { status: 200 });
+          }
 
           if ((monthlyUsed || 0) >= monthlyIgLimit) {
             const quotaMsg = `Monthly Instagram comment automation limit reached (${monthlyUsed}/${monthlyIgLimit}) for ${planCtx?.plan} plan`;
@@ -274,8 +290,25 @@ async function handleJob(params: InstagramOutboundJobParams) {
             return NextResponse.json({ error: quotaMsg, code: 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
           }
         }
+
+        const aiQuota = await checkHumanAiReplyQuota(
+          workspaceId,
+          planCtx.limits?.human_ai_replies_per_month,
+          supabaseAdmin,
+          { reserve: true }
+        );
+        if (!aiQuota.allowed) {
+          const quotaMsg = aiQuota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
+          logger.warn(quotaMsg, { workspaceId, commentId, used: aiQuota.used, limit: aiQuota.limit });
+          await markDeadLetter(workspaceId, jobType, targetId, quotaMsg, params);
+          return NextResponse.json({ error: quotaMsg, code: aiQuota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
+        }
+        commentQuotaReservation = aiQuota.reservationKey;
       } catch (planErr) {
-        logger.warn('Failed to check monthly IG comment limit in outbound worker', { error: planErr, workspaceId });
+        const unavailableMsg = 'Usage quota temporarily unavailable — enquiry preserved for human review.';
+        logger.warn('Failed to check monthly IG/AI comment limit in outbound worker — failing closed', { error: planErr, workspaceId });
+        await markDeadLetter(workspaceId, jobType, targetId, unavailableMsg, params);
+        return NextResponse.json({ error: unavailableMsg, code: 'QUOTA_UNAVAILABLE' }, { status: 200 });
       }
 
       // Load config & check rate limit
@@ -357,45 +390,50 @@ async function handleJob(params: InstagramOutboundJobParams) {
         lexicalEntropyGuard.getRecentReplies(workspaceId, 15, mediaId),
         loadCommentThreadContext(workspaceId, mediaId, commenterUsername),
       ]);
-      const classified = await automation.classifyAndGenerateReply(
-        {
-          commentId,
-          mediaId: mediaId || '',
-          text: commentText,
-          username: commenterUsername || '',
-          timestamp: new Date().toISOString(),
-        },
-        postCaption,
-        {
-          enabled: cfg?.enabled ?? true,
-          autoReplyPositive: cfg?.auto_reply_positive ?? true,
-          autoReplyQuestions: cfg?.auto_reply_questions ?? true,
-          autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
-          autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-          linkUrl: activeLinkUrl,
-          customInstructions: cfg?.custom_instructions || undefined,
-          brandPersona: cfg?.brand_persona || undefined,
-          dmTemplate: cfg?.dm_template || undefined,
-          dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
-          flagNegative: cfg?.flag_negative ?? true,
-          flagSpam: cfg?.flag_spam ?? true,
-          maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
-          jitterMinSeconds: cfg?.jitter_min_seconds ?? 25,
-          jitterMaxSeconds: cfg?.jitter_max_seconds ?? 120,
-          threadChainingEnabled: cfg?.thread_chaining_enabled ?? true,
-          requireFollowForDm: cfg?.require_follow_for_dm ?? false,
-          aiConfidenceThreshold: cfg?.ai_confidence_threshold ?? 0,
-          adaptiveVoiceEnabled: cfg?.adaptive_voice_enabled ?? false,
-          autoStopOnLowQuality: cfg?.auto_stop_on_low_quality ?? false,
-          responseLanguage: cfg?.response_language || 'auto',
-          responseStyle: cfg?.response_style || 'natural_code_mixed',
-          writingScript: cfg?.writing_script || 'match_customer',
-          creatorVoiceContext: adaptiveCommentCtx?.combinedPromptBlock || undefined,
-          allowedFactsText: adaptiveCommentCtx?.allowedFactsText || undefined,
-        },
-        recentReplies,
-        ...(threadContext.length > 0 ? [threadContext] : [])
-      );
+      let classified;
+      try {
+        classified = await automation.classifyAndGenerateReply(
+          {
+            commentId,
+            mediaId: mediaId || '',
+            text: commentText,
+            username: commenterUsername || '',
+            timestamp: new Date().toISOString(),
+          },
+          postCaption,
+          {
+            enabled: cfg?.enabled ?? true,
+            autoReplyPositive: cfg?.auto_reply_positive ?? true,
+            autoReplyQuestions: cfg?.auto_reply_questions ?? true,
+            autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
+            autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
+            linkUrl: activeLinkUrl,
+            customInstructions: cfg?.custom_instructions || undefined,
+            brandPersona: cfg?.brand_persona || undefined,
+            dmTemplate: cfg?.dm_template || undefined,
+            dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
+            flagNegative: cfg?.flag_negative ?? true,
+            flagSpam: cfg?.flag_spam ?? true,
+            maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
+            jitterMinSeconds: cfg?.jitter_min_seconds ?? 25,
+            jitterMaxSeconds: cfg?.jitter_max_seconds ?? 120,
+            threadChainingEnabled: cfg?.thread_chaining_enabled ?? true,
+            requireFollowForDm: cfg?.require_follow_for_dm ?? false,
+            aiConfidenceThreshold: cfg?.ai_confidence_threshold ?? 0,
+            adaptiveVoiceEnabled: cfg?.adaptive_voice_enabled ?? false,
+            autoStopOnLowQuality: cfg?.auto_stop_on_low_quality ?? true,
+            responseLanguage: cfg?.response_language || 'auto',
+            responseStyle: cfg?.response_style || 'natural_code_mixed',
+            writingScript: cfg?.writing_script || 'match_customer',
+            creatorVoiceContext: adaptiveCommentCtx?.combinedPromptBlock || undefined,
+            allowedFactsText: adaptiveCommentCtx?.allowedFactsText || undefined,
+          },
+          recentReplies,
+          ...(threadContext.length > 0 ? [threadContext] : [])
+        );
+      } finally {
+        releaseCommentQuota(commentQuotaReservation);
+      }
 
       if (classified.stoppedByQualityGate) {
         void recordAiReplyFeedback({
@@ -858,7 +896,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
       }
 
       // Intelligent Conversation Stopper (natural closing / human handoff / frustration)
-      if (cfg?.auto_stop_on_low_quality) {
+      if (cfg?.auto_stop_on_low_quality ?? true) {
         const stopSig = detectConversationStopSignal(effectiveDmText, {
           channel: 'dm',
           priorAssistantTurns: priorTurnCount,
@@ -887,44 +925,84 @@ async function handleJob(params: InstagramOutboundJobParams) {
         adaptiveDmCtx = await loadAdaptiveAiContext(workspaceId, 'dm');
       }
 
-      const classified = await automation.classifyAndReplyDM(
-        dmEventObj,
-        {
-          enabled: cfg?.enabled ?? true,
-          autoReplyPositive: cfg?.auto_reply_positive ?? true,
-          autoReplyQuestions: cfg?.auto_reply_questions ?? true,
-          autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
-          autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-          linkUrl: resolvedLinkUrl,
-          flagNegative: cfg?.flag_negative ?? true,
-          flagSpam: cfg?.flag_spam ?? true,
-          maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
-          jitterMinSeconds: 2,
-          jitterMaxSeconds: 4,
-          threadChainingEnabled: true,
-          dmAutoReplyEnabled: cfg?.dm_auto_reply_enabled ?? true,
-          dmTemplate: cfg?.dm_template || undefined,
-          dmWelcomeMessage: cfg?.dm_welcome_message || undefined,
-          dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
-          dmEscalationEnabled: cfg?.dm_escalation_enabled ?? true,
-          dmMaxRepliesPerHour: cfg?.dm_max_replies_per_hour ?? 20,
-          requireFollowForDm: cfg?.require_follow_for_dm ?? false,
-          followAskMessage: cfg?.follow_ask_message || undefined,
-          followVerifiedMessage: cfg?.follow_verified_message || undefined,
-          aiConfidenceThreshold: cfg?.ai_confidence_threshold ?? 0,
-          adaptiveVoiceEnabled: cfg?.adaptive_voice_enabled ?? false,
-          autoStopOnLowQuality: cfg?.auto_stop_on_low_quality ?? false,
-          responseLanguage: cfg?.response_language || 'auto',
-          responseStyle: cfg?.response_style || 'natural_code_mixed',
-          writingScript: cfg?.writing_script || 'match_customer',
-          creatorVoiceContext: adaptiveDmCtx?.combinedPromptBlock || undefined,
-          allowedFactsText: adaptiveDmCtx?.allowedFactsText || undefined,
-        },
-        conversationHistory,
-        priorTurnCount + 1,
-        connection.username ? `@${connection.username}` : 'our product',
-        true
+      // Enforce monthly human_ai_replies_per_month plan quota before DM AI calls (FAIL-CLOSED)
+      const { checkHumanAiReplyQuota: checkDmAiQuota, releaseQuotaReservation: releaseDmQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+      let dmPlanCtx: Awaited<ReturnType<typeof getPlanContext>> | null = null;
+      try {
+        dmPlanCtx = await getPlanContext(connection.user_id || '', workspaceId);
+      } catch (err) {
+        logger.warn('Failed to load DM plan context — failing closed', {
+          workspaceId,
+          messageId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      const dmAiQuota = await checkDmAiQuota(
+        workspaceId,
+        dmPlanCtx?.limits?.human_ai_replies_per_month,
+        supabaseAdmin,
+        { reserve: true }
       );
+      if (!dmAiQuota.allowed) {
+        const dmQuotaReason = dmAiQuota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
+        logger.warn(dmQuotaReason, { workspaceId, messageId, used: dmAiQuota.used, limit: dmAiQuota.limit });
+        await flagDmForDeadLetter(workspaceId, params, dmQuotaReason);
+        await supabaseAdmin
+          .from('instagram_dm_logs')
+          .update({
+            auto_replied: false,
+            delivery_status: 'needs_review',
+            escalated: true,
+            reasoning: dmQuotaReason,
+          })
+          .eq('message_id', messageId);
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ error: dmQuotaReason, code: dmAiQuota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
+      }
+
+      let classified;
+      try {
+        classified = await automation.classifyAndReplyDM(
+          dmEventObj,
+          {
+            enabled: cfg?.enabled ?? true,
+            autoReplyPositive: cfg?.auto_reply_positive ?? true,
+            autoReplyQuestions: cfg?.auto_reply_questions ?? true,
+            autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
+            autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
+            linkUrl: resolvedLinkUrl,
+            flagNegative: cfg?.flag_negative ?? true,
+            flagSpam: cfg?.flag_spam ?? true,
+            maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
+            jitterMinSeconds: 2,
+            jitterMaxSeconds: 4,
+            threadChainingEnabled: true,
+            dmAutoReplyEnabled: cfg?.dm_auto_reply_enabled ?? true,
+            dmTemplate: cfg?.dm_template || undefined,
+            dmWelcomeMessage: cfg?.dm_welcome_message || undefined,
+            dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
+            dmEscalationEnabled: cfg?.dm_escalation_enabled ?? true,
+            dmMaxRepliesPerHour: cfg?.dm_max_replies_per_hour ?? 20,
+            requireFollowForDm: cfg?.require_follow_for_dm ?? false,
+            followAskMessage: cfg?.follow_ask_message || undefined,
+            followVerifiedMessage: cfg?.follow_verified_message || undefined,
+            aiConfidenceThreshold: cfg?.ai_confidence_threshold ?? 0,
+            adaptiveVoiceEnabled: cfg?.adaptive_voice_enabled ?? false,
+            autoStopOnLowQuality: cfg?.auto_stop_on_low_quality ?? true,
+            responseLanguage: cfg?.response_language || 'auto',
+            responseStyle: cfg?.response_style || 'natural_code_mixed',
+            writingScript: cfg?.writing_script || 'match_customer',
+            creatorVoiceContext: adaptiveDmCtx?.combinedPromptBlock || undefined,
+            allowedFactsText: adaptiveDmCtx?.allowedFactsText || undefined,
+          },
+          conversationHistory,
+          priorTurnCount + 1,
+          connection.username ? `@${connection.username}` : 'our product',
+          true
+        );
+      } finally {
+        releaseDmQuota(dmAiQuota.reservationKey);
+      }
 
       if (classified.stoppedByQualityGate) {
         void recordAiReplyFeedback({

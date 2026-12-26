@@ -809,6 +809,46 @@ export default function AutomationClient({
                       <span style={{ fontSize: 11, fontWeight: 700, color: '#6D28D9', background: '#F5F3FF', padding: '2px 8px', borderRadius: 6 }}>Zero AI Slop</span>
                     </div>
 
+                    {(config as any)?.usageQuota && (
+                      <div
+                        role="status"
+                        style={{
+                          margin: '0 0 12px',
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: (config as any).usageQuota.unavailable ? '#FFFBEB' : '#F8FAFC',
+                          border: (config as any).usageQuota.unavailable ? '1px solid #FCD34D' : '1px solid #E2E8F0',
+                          fontSize: 12,
+                          color: '#334155',
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        {(config as any).usageQuota.unavailable ? (
+                          <span>Monthly AI &amp; voice quota telemetry temporarily unavailable — new enquiries route safely to Triage Review.</span>
+                        ) : (
+                          <>
+                            <span>
+                              <strong>Human AI Replies (this month):</strong>{' '}
+                              {(config as any).usageQuota.humanAiRepliesUsed ?? 0}
+                              {(config as any).usageQuota.humanAiRepliesLimit != null && (config as any).usageQuota.humanAiRepliesLimit >= 0
+                                ? ` / ${(config as any).usageQuota.humanAiRepliesLimit}`
+                                : ' (unlimited)'}
+                            </span>
+                            <span>
+                              <strong>Voice Notes:</strong>{' '}
+                              {(config as any).usageQuota.voiceNotesUsed ?? 0}
+                              {(config as any).usageQuota.voiceNotesLimit != null && (config as any).usageQuota.voiceNotesLimit >= 0
+                                ? ` / ${(config as any).usageQuota.voiceNotesLimit}`
+                                : ' (unlimited)'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
+
                     {[
                       {
                         key: 'adaptiveVoiceEnabled',

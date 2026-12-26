@@ -217,9 +217,14 @@ function normalizeNumericToken(token: string): string {
   return token.replace(/[^0-9.]/g, '');
 }
 
-function findUnverifiedFactClaims(replyText: string, allowedFactsText: string): string[] {
+function findUnverifiedFactClaims(
+  replyText: string,
+  allowedFactsText: string,
+  strictCommercialFactsText: string = allowedFactsText
+): string[] {
   const issues: string[] = [];
   const allowedLower = (allowedFactsText || '').toLowerCase();
+  const strictLower = (strictCommercialFactsText || '').toLowerCase();
   const allowedNumbers = new Set(
     (allowedFactsText.match(/\d[\d,]*(?:\.\d{1,2})?/g) || []).map(normalizeNumericToken)
   );
@@ -243,20 +248,27 @@ function findUnverifiedFactClaims(replyText: string, allowedFactsText: string): 
     }
   }
 
-  // Check ungrounded COD / Cash on Delivery promises
+  // Check ungrounded COD / Cash on Delivery promises — MUST come ONLY from creator facts,
+  // never from a buyer's question ("COD available?", "COD undha?").
   if (
     /\b(?:cod\s+(?:is\s+)?available|cash\s+on\s+delivery(?:\s+is)?\s+available|yes[,!]?\s*cod)\b/i.test(replyText) &&
-    !/\b(?:cod|cash\s+on\s+delivery)\b/i.test(allowedLower)
+    !/\b(?:cod|cash\s+on\s+delivery)\b/i.test(strictLower)
   ) {
     issues.push('Unverified COD (Cash on Delivery) promise not present in Brand Materials or Knowledge Base');
   }
 
-  // Check ungrounded in-stock / shipping guarantees
+  // Check ungrounded in-stock / shipping guarantees — MUST match the SPECIFIC claim in creator facts.
   if (
-    /\b(?:in\s+stock|ships?\s+today|same[\s-]?day\s+delivery|free\s+shipping)\b/i.test(replyText) &&
-    !/\b(?:in\s+stock|stock|ship|shipping|delivery)\b/i.test(allowedLower)
+    /\bin\s+stock\b/i.test(replyText) &&
+    !/\b(?:in\s+stock|available\s+now|ready\s+to\s+ship)\b/i.test(strictLower)
   ) {
-    issues.push('Unverified stock or shipping claim not present in Brand Materials or Knowledge Base');
+    issues.push('Unverified stock availability claim not present in Brand Materials or Knowledge Base');
+  }
+  if (
+    /\b(?:ships?\s+today|same[\s-]?day\s+delivery|free\s+shipping)\b/i.test(replyText) &&
+    !/\b(?:ships?\s+today|same[\s-]?day\s+delivery|free\s+shipping)\b/i.test(strictLower)
+  ) {
+    issues.push('Unverified shipping/delivery promise not present in Brand Materials or Knowledge Base');
   }
 
   return issues;
@@ -513,9 +525,10 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     }
   }
 
-  // 3. Hallucinated price or promo code check
+  // 3. Hallucinated price, promo code, COD, stock & shipping check
+  // (COD/stock/shipping promises are grounded STRICTLY in creator `allowedFactsText`, never buyer `inboundText`!)
   const groundedCorpus = `${inboundText}\n${allowedFactsText}`;
-  const hallucinatedFacts = findUnverifiedFactClaims(cleanedReply, groundedCorpus);
+  const hallucinatedFacts = findUnverifiedFactClaims(cleanedReply, groundedCorpus, allowedFactsText);
   if (hallucinatedFacts.length > 0) {
     score -= 45;
     issues.push(...hallucinatedFacts);
@@ -580,7 +593,9 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   );
   const failedConfidenceThreshold = minConfidencePct > 0 && confidencePct < minConfidencePct;
   const failedQualityThreshold = enforceStopOnLowQuality && clampedScore < minQualityScore;
-  const failedHallucinationGuard = enforceStopOnLowQuality && hallucinatedFacts.length > 0;
+  // Style preferences (enforceStopOnLowQuality=false) must NEVER authorise an invented commercial claim
+  // (unverified price, promo code, COD, stock, or shipping guarantee).
+  const failedHallucinationGuard = hallucinatedFacts.length > 0;
 
   let stopReason: string | null = null;
   if (hasRawJsonLeak) {

@@ -446,7 +446,13 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             characterCount: typeof v.characterCount === 'number' ? v.characterCount : (v.adaptedContent || '').length,
             hashtags: Array.isArray(v.hashtagStrategy) ? v.hashtagStrategy : [],
             firstCommentHint: v.firstCommentHint || undefined,
-            status: (v.status === 'failed' ? 'error' : 'ready') as 'ready' | 'error',
+            status: (
+              v.status === 'failed'
+                ? 'error'
+                : v.status === 'published'
+                  ? 'published'
+                  : 'ready'
+            ) as 'ready' | 'error' | 'published',
             error: v.status === 'failed' ? formatPlatformError(v.error?.message) : undefined,
           }));
 
@@ -3424,7 +3430,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           <div className="space-y-4 py-3">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B5744] mb-1.5">
-                Target Date & Time (Your Local Time)
+                Target Date &amp; Time ({typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Local Time'})
               </label>
               <input
                 type="datetime-local"

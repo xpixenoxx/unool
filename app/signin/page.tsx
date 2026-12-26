@@ -467,6 +467,23 @@ function SignInComponent() {
                         ? 'Sign in to add another Unool account and switch anytime from your sidebar.'
                         : 'Raw idea in, posts out. Everywhere, one click.'}
                     </p>
+                    {isOAuthError && urlErrorParam && (
+                      <div
+                        role="status"
+                        style={{
+                          margin: '0 0 14px',
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: '#FFFBEB',
+                          border: '1px solid #FCD34D',
+                          color: '#92400E',
+                          fontSize: 12.5,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        Platform connection could not finish (<strong>{urlErrorParam}</strong>). Sign in to retry from Settings.
+                      </div>
+                    )}
 
                     <button className="g" type="button" onClick={handleGoogleSignIn} disabled={busy}>
                       <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">

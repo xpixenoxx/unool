@@ -73,6 +73,17 @@ export async function GET(request: NextRequest) {
 
     // Return defaults if not configured yet
     if (!data) {
+      let quotaSnapshot = null;
+      try {
+        const [{ getAutomationQuotaSnapshot }, planCtx] = await Promise.all([
+          import('@/lib/services/automation/aiQuotaGuard'),
+          getPlanContext(auth.userId, workspaceId),
+        ]);
+        quotaSnapshot = await getAutomationQuotaSnapshot(workspaceId, planCtx?.limits);
+      } catch {
+        quotaSnapshot = null;
+      }
+
       return NextResponse.json({
         enabled: false,
         autoReplyPositive: true,
@@ -100,7 +111,7 @@ export async function GET(request: NextRequest) {
         followVerifiedMessage: null,
         aiConfidenceThreshold: 0,
         adaptiveVoiceEnabled: false,
-        autoStopOnLowQuality: false,
+        autoStopOnLowQuality: true,
         activeHoursEnabled: false,
         activeHoursStart: '09:00',
         activeHoursEnd: '22:00',
@@ -117,7 +128,19 @@ export async function GET(request: NextRequest) {
         dailyDigestHour: 8,
         quietHoursStart: '22:00',
         quietHoursEnd: '08:00',
+        usageQuota: quotaSnapshot,
       });
+    }
+
+    let usageQuota = null;
+    try {
+      const [{ getAutomationQuotaSnapshot }, planCtx] = await Promise.all([
+        import('@/lib/services/automation/aiQuotaGuard'),
+        getPlanContext(auth.userId, workspaceId),
+      ]);
+      usageQuota = await getAutomationQuotaSnapshot(workspaceId, planCtx?.limits);
+    } catch {
+      usageQuota = null;
     }
 
     return NextResponse.json({
@@ -148,7 +171,7 @@ export async function GET(request: NextRequest) {
       followVerifiedMessage: data.follow_verified_message || null,
       aiConfidenceThreshold: data.ai_confidence_threshold ?? 0,
       adaptiveVoiceEnabled: data.adaptive_voice_enabled ?? false,
-      autoStopOnLowQuality: data.auto_stop_on_low_quality ?? false,
+      autoStopOnLowQuality: data.auto_stop_on_low_quality ?? true,
       activeHoursEnabled: data.active_hours_enabled ?? false,
       activeHoursStart: data.active_hours_start || '09:00',
       activeHoursEnd: data.active_hours_end || '22:00',
@@ -165,6 +188,7 @@ export async function GET(request: NextRequest) {
       dailyDigestHour: data.daily_digest_hour ?? 8,
       quietHoursStart: data.quiet_hours_start || '22:00',
       quietHoursEnd: data.quiet_hours_end || '08:00',
+      usageQuota,
     });
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));

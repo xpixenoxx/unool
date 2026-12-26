@@ -54,37 +54,46 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
     );
   });
 
-  it('replaces "DM us link" / missing DM cue with a rotating "Check your DM" reply', () => {
-    expect(ensureFollowerLinkPublicReply('DM us "link" and we will send it!', [])).toMatch(
-      /check your dm/i
-    );
-    expect(ensureFollowerLinkPublicReply('Follow @brand to unlock!', [])).toMatch(
-      /check your dm/i
-    );
-    expect(ensureFollowerLinkPublicReply('Check your DM! Just sent it over 📩', [])).toBe(
-      'Check your DM! Just sent it over 📩'
+  it('replaces "DM us link" / banned "Check your DM" cues with a rotating natural inbox reply', () => {
+    const replacedAsk = ensureFollowerLinkPublicReply('DM us "link" and we will send it!', []);
+    expect(replacedAsk).toMatch(/inbox/i);
+    expect(replacedAsk).not.toMatch(/check\s+your\s+dm/i);
+
+    const replacedFollow = ensureFollowerLinkPublicReply('Follow @brand to unlock!', []);
+    expect(replacedFollow).toMatch(/inbox/i);
+    expect(replacedFollow).not.toMatch(/check\s+your\s+dm/i);
+
+    const replacedBot = ensureFollowerLinkPublicReply('Check your DM! Just sent it over 📩', []);
+    expect(replacedBot).toMatch(/inbox/i);
+    expect(replacedBot).not.toMatch(/check\s+your\s+dm/i);
+
+    // Keeps an already-natural inbox reply untouched
+    expect(ensureFollowerLinkPublicReply('Dropped the details in your inbox 📩', [])).toBe(
+      'Dropped the details in your inbox 📩'
     );
     // Rotates away from a recently used opening
     const rotated = ensureFollowerLinkPublicReply('DM us link', [
-      'Check your DM! Sent the link over 📩',
+      'Dropped the link in your inbox 📩',
     ]);
-    expect(rotated).toMatch(/check your dm/i);
-    expect(rotated).not.toBe('Check your DM! Sent the link over 📩');
+    expect(rotated).toMatch(/inbox/i);
+    expect(rotated).not.toBe('Dropped the link in your inbox 📩');
   });
 
-  it('uses natural regional Check your DM fallbacks for Romanized Telugu and Hindi commenters', () => {
+  it('uses natural regional inbox fallbacks for Romanized Telugu and Hindi commenters without "Check your DM"', () => {
     const teReply = ensureFollowerLinkPublicReply(null, [], 'link pampinchu bro');
-    expect(teReply).toMatch(/dm/i);
-    expect(teReply).toMatch(/pampincha|chudu/i);
+    expect(teReply).toMatch(/inbox/i);
+    expect(teReply).toMatch(/share\s+chesanu|pettanu/i);
+    expect(teReply).not.toMatch(/check\s+your\s+dm/i);
 
     const hiReply = ensureFollowerLinkPublicReply(null, [], 'link bhejo bhai');
-    expect(hiReply).toMatch(/dm/i);
-    expect(hiReply).toMatch(/bhej|dekho/i);
+    expect(hiReply).toMatch(/inbox/i);
+    expect(hiReply).toMatch(/share\s+kar\s+di|drop\s+kar\s+diya/i);
+    expect(hiReply).not.toMatch(/check\s+your\s+dm/i);
 
-    // Keeps existing natural regional DM reply untouched
+    // Keeps existing natural regional inbox reply untouched
     expect(
-      ensureFollowerLinkPublicReply('DM chudu! Details pampincha 📩', [], 'link pampinchu bro')
-    ).toBe('DM chudu! Details pampincha 📩');
+      ensureFollowerLinkPublicReply('Details mee inbox lo share chesanu 📩', [], 'link pampinchu bro')
+    ).toBe('Details mee inbox lo share chesanu 📩');
   });
 
   it('returns meta_live following when checkUserFollowStatus confirms follower', async () => {

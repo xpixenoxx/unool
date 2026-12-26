@@ -21,11 +21,12 @@ function makeMockClient(counts: Record<string, number>) {
 }
 
 describe('aiQuotaGuard runtime enforcement (CQ-07)', () => {
-  it('allows unlimited (-1) and undefined limits without querying DB', async () => {
+  it('fails closed on missing/undefined limits and allows explicit unlimited (-1)', async () => {
     const client = { from: vi.fn() } as any;
     expect((await checkHumanAiReplyQuota('ws-1', -1, client)).allowed).toBe(true);
-    expect((await checkHumanAiReplyQuota('ws-1', undefined, client)).allowed).toBe(true);
     expect((await checkVoiceNoteQuota('ws-1', -1, client)).allowed).toBe(true);
+    expect((await checkHumanAiReplyQuota('ws-1', undefined, client)).allowed).toBe(false);
+    expect((await checkHumanAiReplyQuota('ws-1', undefined, client)).unavailable).toBe(true);
     expect(client.from).not.toHaveBeenCalled();
   });
 

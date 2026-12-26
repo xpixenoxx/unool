@@ -25,7 +25,7 @@ export interface PlatformDraft {
   characterCount: number;
   hashtags: string[];
   firstCommentHint?: string;
-  status: 'idle' | 'generating' | 'ready' | 'error';
+  status: 'idle' | 'generating' | 'ready' | 'error' | 'published';
   error?: string;
 }
 

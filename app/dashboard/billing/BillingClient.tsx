@@ -123,6 +123,8 @@ export default function BillingClient() {
   const [overrides, setOverrides] = useState<Record<string, PlanOverrideDisplay>>({});
   const [currentPlan, setCurrentPlan] = useState<CurrentPlan | null>(() => memoryBillingCurrent || null);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const [billingCurrency, setBillingCurrency] = useState<'INR' | 'USD'>('INR');
+  const [subscriptionsEnabled, setSubscriptionsEnabled] = useState<boolean>(false);
   const [loading, setLoading] = useState(() => !memoryBillingPlans || !memoryBillingCurrent);
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -423,12 +425,33 @@ export default function BillingClient() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeCheckout, closeAndCleanCashfree]);
 
+  // ── Consume one-shot signup plan/cycle/currency intent (never leaks across accounts) ──
+  useEffect(() => {
+    try {
+      const rawIntent = sessionStorage.getItem('unool_signup_intent');
+      if (rawIntent) {
+        sessionStorage.removeItem('unool_signup_intent');
+        sessionStorage.removeItem('unool_signup_plan');
+        const parsed = JSON.parse(rawIntent) as { cycle?: string; currency?: string };
+        if (parsed.cycle === 'annual' || parsed.cycle === 'monthly') {
+          setBillingCycle(parsed.cycle);
+        }
+        if (parsed.currency === 'USD' || parsed.currency === 'INR') {
+          setBillingCurrency(parsed.currency);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   // ── Fetch data ─────────────────────────────────────────────
   useEffect(() => {
     async function loadData() {
       try {
+        const countryCode = billingCurrency === 'USD' ? 'US' : 'IN';
         const [plansRes, currentRes, overridesRes] = await Promise.all([
-          fetch('/api/billing/plans?country=IN', { cache: 'no-store' }),
+          fetch(`/api/billing/plans?country=${countryCode}`, { cache: 'no-store' }),
           fetch(`/api/billing/current?t=${Date.now()}`, { cache: 'no-store' }),
           fetch('/api/billing/overrides', { cache: 'no-store' }),
         ]);
@@ -437,6 +460,9 @@ export default function BillingClient() {
           const plansData = await plansRes.json();
           memoryBillingPlans = plansData.plans;
           setPlans(plansData.plans);
+          if (typeof plansData.subscriptionsEnabled === 'boolean') {
+            setSubscriptionsEnabled(plansData.subscriptionsEnabled);
+          }
         }
 
         if (currentRes.ok) {
@@ -457,7 +483,7 @@ export default function BillingClient() {
     }
 
     loadData();
-  }, []);
+  }, [billingCurrency]);
 
   // ── Handle Plan Selection ──────────────────────────────────
   const handleSelectPlan = async (planId: string, isTrial: boolean = false, phoneOverride?: string) => {
@@ -473,7 +499,7 @@ export default function BillingClient() {
         body: JSON.stringify({
           planId,
           billingCycle,
-          currency: 'INR',
+          currency: billingCurrency,
           isTrial,
           ...(phoneToSend ? { customerPhone: phoneToSend } : {}),
         }),
@@ -493,7 +519,7 @@ export default function BillingClient() {
 
       setPhonePromptTarget(null);
       if (isTrial) {
-        trackFunnelEvent('trial_99_started', { planId, currency: 'INR' });
+        trackFunnelEvent('trial_99_started', { planId, currency: billingCurrency });
       }
       const { paymentSessionId, cfOrderId, mode, isSubscriptionMandate } = await res.json();
       const selectedPlan = plans.find(p => p.id === planId);
@@ -1128,9 +1154,10 @@ export default function BillingClient() {
         </div>
       )}
 
-      {/* ── Billing Cycle Toggle ──────────────────────────────── */}
+      {/* ── Billing Cycle & Currency Toggle ───────────────────── */}
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
+        flexWrap: 'wrap', gap: 12,
         marginBottom: 36,
       }}>
         <div style={{
@@ -1174,6 +1201,36 @@ export default function BillingClient() {
               Save 2 months
             </span>
           </button>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Billing currency"
+          style={{
+            display: 'inline-flex',
+            background: '#EAE3D9',
+            padding: 4,
+            borderRadius: 14,
+            border: '1px solid #E0D6C8',
+            gap: 4,
+          }}
+        >
+          {(['INR', 'USD'] as const).map((code) => (
+            <button
+              key={code}
+              type="button"
+              onClick={() => setBillingCurrency(code)}
+              aria-pressed={billingCurrency === code}
+              style={{
+                padding: '10px 14px', borderRadius: 10, fontSize: 13, fontWeight: 700,
+                border: 'none', cursor: 'pointer', transition: 'all 0.2s',
+                background: billingCurrency === code ? '#1A1612' : 'transparent',
+                color: billingCurrency === code ? '#FFFFFF' : '#7A7265',
+              }}
+            >
+              {code === 'INR' ? '₹ INR' : '$ USD'}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -1980,7 +2037,9 @@ export default function BillingClient() {
                         100% Flexible Subscription
                       </div>
                       <div style={{ fontSize: 10.5, color: '#15803D', lineHeight: 1.2, marginTop: 1 }}>
-                        Cancel anytime with 1 click in billing settings. Zero lock-in.
+                        {activeCheckout.isTrial && !subscriptionsEnabled
+                          ? 'One-time 7-day trial pass — AutoPay mandate is not enabled yet. Zero surprise auto-charges.'
+                          : 'Cancel anytime with 1 click in billing settings. Zero lock-in.'}
                       </div>
                       <div style={{ fontSize: 10, color: '#166534', lineHeight: 1.25, marginTop: 4 }}>
                         Need help?{' '}

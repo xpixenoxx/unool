@@ -95,7 +95,21 @@ function SignUpComponent() {
     const urlPlan = searchParams?.get('plan');
     if (urlPlan) {
       try {
-        sessionStorage.setItem('unool_signup_plan', urlPlan.toLowerCase().trim());
+        const cleanPlan = urlPlan.toLowerCase().trim();
+        const urlCycle = searchParams?.get('cycle') === 'annual' ? 'annual' : 'monthly';
+        const urlCurrency = searchParams?.get('currency') === 'USD' ? 'USD' : 'INR';
+        const urlTrial = searchParams?.get('trial') === 'true';
+        sessionStorage.setItem('unool_signup_plan', cleanPlan);
+        sessionStorage.setItem(
+          'unool_signup_intent',
+          JSON.stringify({
+            plan: cleanPlan,
+            cycle: urlCycle,
+            currency: urlCurrency,
+            trial: urlTrial,
+            createdAt: Date.now(),
+          })
+        );
       } catch {}
     }
 

@@ -8,6 +8,7 @@ import {
   X_METERED_ADDONS,
 } from '@/lib/billing/plans';
 import type { Currency } from '@/lib/billing/plans';
+import { config } from '@/lib/config/schema';
 
 /**
  * GET /api/billing/plans?country=IN
@@ -72,6 +73,7 @@ export async function GET(request: Request) {
     plans,
     currency,
     gstEnabled: GST_ENABLED,
+    subscriptionsEnabled: Boolean(config.CASHFREE_SUBSCRIPTIONS_ENABLED),
     xAddons: X_METERED_ADDONS,
   });
 }

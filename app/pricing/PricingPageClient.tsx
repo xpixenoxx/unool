@@ -531,11 +531,21 @@ export function PricingPageClient() {
                       ))}
                     </dl>
                     {p.id === 'pro' ? (
-                      <Link className="btn" href="/signup?plan=pro&trial=true">
+                      <Link
+                        className="btn"
+                        href={`/signup?plan=pro&trial=true&cycle=${per === 'a' ? 'annual' : 'monthly'}&currency=${cur}`}
+                      >
                         {cur === 'INR' ? 'Start 7-Day Trial for ₹99 →' : 'Start 7-Day Trial for $1 →'}
                       </Link>
                     ) : (
-                      <Link className="btn" href={isFree ? '/signup' : `/signup?plan=${p.id}`}>
+                      <Link
+                        className="btn"
+                        href={
+                          isFree
+                            ? '/signup'
+                            : `/signup?plan=${p.id}&cycle=${per === 'a' ? 'annual' : 'monthly'}&currency=${cur}`
+                        }
+                      >
                         {isFree ? 'Start free on Starter' : `Choose ${p.n}`}
                       </Link>
                     )}
