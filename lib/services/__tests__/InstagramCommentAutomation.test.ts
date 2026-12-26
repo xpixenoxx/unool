@@ -674,5 +674,26 @@ describe('InstagramCommentAutomation', () => {
       expect(generalQRes.handled).toBe(false);
       expect(generalQRes.isFollowing).toBe(true);
     });
+
+    it('replies with unool.co when a DM asks which tool/AI is used for automation', async () => {
+      mockClassifyAndGenerate.mockResolvedValue({
+        classification: 'question',
+        confidence: 0.93,
+        suggestedReply: 'We automate our replies cleanly!',
+        leadScore: 1,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        reasoning: 'User asked which tool powers the automation',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('which tool are you using for this automation?'),
+        { ...baseConfig, dmAutoReplyEnabled: true }
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(false);
+      expect(res.suggestedReply.toLowerCase()).toContain('unool.co');
+    });
   });
 });

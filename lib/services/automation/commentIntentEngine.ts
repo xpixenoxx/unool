@@ -188,7 +188,106 @@ const GENUINE_COMPLAINT_CUE_REGEX =
   /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
 
 const AMBIGUOUS_SHORT_COMMENT_REGEX =
-  /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever|\.{2,}|\?+)\s*[.!]*\s*$/i;
+  /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever)\s*[.!]*\s*$/i;
+
+const TOOL_ATTRIBUTION_REGEX =
+  /\b(?:which|what|wat|konsa|kaunsa|ye|edi|which\s+one)\b.{0,40}\b(?:tool|ai|bot|app|software|platform|automation|system|service)\b|\b(?:tool|ai|bot|software|app)\b.{0,30}\b(?:using|use|used|for\s+(?:this\s+)?automation|for\s+(?:auto[- ]?)?repl(?:y|ies)|for\s+dms?|chestunnav|use\s+kar)\b|\bhow\s+(?:are\s+you|do\s+you|r\s+u)\s+(?:auto[- ]?replying|automating|sending\s+auto)\b/i;
+
+const PUNCTUATION_ONLY_REGEX = /^[\s.,?!;:\-_~`'"+=*/\\|()[\]{}]+$/;
+
+const REPEATED_CHAR_GIBBERISH_REGEX = /([a-zA-Z])\1{3,}/;
+
+const LONG_CONSONANT_RUN_REGEX = /[bcdfghjklmnpqrstvwxz]{5,}/i;
+
+const SHORT_COMMON_WORDS = new Set([
+  'hi', 'hey', 'yo', 'sup', 'ok', 'yes', 'no', 'lol', 'bro', 'sis', 'wow', 'omg',
+  'nice', 'good', 'cool', 'fire', 'love', 'lit', 'cap', 'fr', 'tb', 'dm', 'plz',
+  'pls', 'thx', 'ty', 'gm', 'gn', 'bye', 'see', 'you', 'me', 'we', 'my', 'is',
+  'it', 'in', 'on', 'to', 'of', 'at', 'for', 'and', 'the', 'how', 'why', 'who',
+  'what', 'when', 'are', 'was', 'has', 'had', 'can', 'may', 'get', 'got', 'link',
+  'cost', 'rate', 'send', 'need', 'want', 'buy', 'hai', 'kya', 'nahi', 'haan',
+  'yaar', 'bhai', 'acha', 'achi', 'mast', 'sahi', 'baga', 'undi', 'naku', 'idi',
+  'adi', 'enti', 'inka', 'kuda', 'chala', 'super', 'keka', 'thopu', 'semma',
+  'nalla', 'iruku', 'romba', 'bavundi', 'sundar', 'badiya', 'badhiya', 'haha',
+  'hehe', 'hmm', 'hm', 'meh', 'idk', 'okay', 'true', 'real', 'same', 'very',
+  'much', 'this', 'that', 'with', 'your', 'just', 'like', 'look', 'looks',
+  'work', 'time', 'day', 'new', 'old', 'big', 'top', 'best', 'bad', 'sad',
+]);
+
+/**
+ * Detects questions asking which tool, AI, bot, app, or software powers this automation.
+ */
+export function isToolAttributionQuestion(text: string): boolean {
+  const cleaned = (text || '').trim();
+  if (!cleaned) return false;
+  return TOOL_ATTRIBUTION_REGEX.test(cleaned);
+}
+
+/**
+ * Detects meaningless punctuation-only comments ("..", "......?"), keyboard smashes
+ * ("asdffghtyuuj"), repeated letters ("jjjjj"), or unintelligible short fragments
+ * ("agh ghy jui") that should receive crunchy, playful, witty banter instead of
+ * being blocked as AMBIGUOUS.
+ */
+export function isPlayfulNonsenseOrPunctuation(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return false;
+  if (PUNCTUATION_ONLY_REGEX.test(trimmed)) return true;
+
+  // Skip URLs or @mentions so handles/links aren't misread as gibberish
+  if (/https?:\/\/|www\./i.test(trimmed)) return false;
+  const withoutMentions = trimmed.replace(/@[\w.]+/g, '').trim();
+  if (!withoutMentions) return false;
+
+  // Only inspect pure ASCII Latin letter/punctuation text for keyboard-smash gibberish
+  if (!/^[a-zA-Z\s.,?!;:\-_~'"()]+$/.test(withoutMentions)) return false;
+
+  const tokens = withoutMentions
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return false;
+
+  // Repeated single character runs like "jjjjj" or "xxxx" (ignore expressive "hahaha", "yaaay", "oooh", "nooo", "sooo", "heyy")
+  const hasWeirdRepeat = tokens.some(
+    (t) =>
+      REPEATED_CHAR_GIBBERISH_REGEX.test(t) &&
+      !/^(?:h[aei]+|o+h+|a+w+|y+a+y+|w+o+w+|s+o+|n+o+|h+e+y+|h+m+|b+r+o+)$/.test(t) &&
+      !/[aeiou]{4,}/.test(t)
+  );
+  if (hasWeirdRepeat) return true;
+
+  // Single or multi-word long keyboard smash (e.g. "asdffghtyuuj")
+  const hasLongKeyboardSmash = tokens.some((t) => {
+    if (t.length < 7) return false;
+    if (LONG_CONSONANT_RUN_REGEX.test(t)) return true;
+    const vowels = (t.match(/[aeiouy]/g) || []).length;
+    return vowels / t.length < 0.15;
+  });
+  if (hasLongKeyboardSmash) return true;
+
+  // Multiple short unintelligible Latin fragments with no common words (e.g. "agh ghy jui")
+  if (tokens.length >= 2 && tokens.every((t) => t.length >= 2 && t.length <= 5)) {
+    const anyCommonWord = tokens.some((t) => SHORT_COMMON_WORDS.has(t));
+    if (!anyCommonWord) {
+      const gibberishTokenCount = tokens.filter((t) => {
+        const vowels = (t.match(/[aeiouy]/g) || []).length;
+        return (
+          vowels === 0 ||
+          /(?:gh|hj|jk|kl|df|fg|cv|vb|bn|zx|xc|q[^u]|^[bcdfghjklmnpqrstvwxz]{2,}[aeiou]?$)/i.test(
+            t
+          ) ||
+          (t.length === 3 && /^[^aeiou]+[aeiou][^aeiou]$/.test(t) && /^[jvwxzq]|gh|hj|jk|zx/.test(t))
+        );
+      }).length;
+      if (gibberishTokenCount >= Math.max(2, tokens.length - 1)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
 
 const MOCKING_RHETORICAL_SARCASM_REGEX =
   /\b(?:who\s+even\s+thought\s+of\s+this|who\s+approved\s+this|what\s+a\s+genius\s+idea\s*[,.\-!]?\s*(?:who|really|seriously))\b/i;
@@ -692,6 +791,44 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     });
   }
 
+  // Deterministic rules: tool/AI attribution ("unool.co") & playful nonsense/gibberish banter
+  const isToolAsk = isToolAttributionQuestion(text);
+  const isNonsense = !isToolAsk && isPlayfulNonsenseOrPunctuation(text);
+  let effectiveInfoFoundInContext: boolean | null | undefined = input.infoFoundInContext;
+  let effectiveSuggestedReply = input.suggestedReply;
+  let effectiveShouldAutoReplyModel = input.shouldAutoReplyModel;
+  let effectiveShouldFlagForReviewModel = input.shouldFlagForReviewModel;
+  let effectiveConfidence = rawConfidence;
+
+  if (isToolAsk) {
+    effectiveInfoFoundInContext = true;
+    effectiveShouldAutoReplyModel = true;
+    effectiveShouldFlagForReviewModel = false;
+    effectiveConfidence = Math.max(effectiveConfidence, thresholds.autoApproveMin);
+    if (intent === 'AMBIGUOUS') {
+      intent = 'QUESTION';
+      classification = 'question';
+    }
+    const cleanModelReply = (effectiveSuggestedReply || '').trim();
+    if (!cleanModelReply || cleanModelReply === 'SKIP') {
+      effectiveSuggestedReply = 'We run this on unool.co 😉';
+    } else if (!/unool\.co/i.test(cleanModelReply)) {
+      effectiveSuggestedReply = `${cleanModelReply} (unool.co)`;
+    }
+  } else if (isNonsense) {
+    effectiveInfoFoundInContext = null;
+    effectiveShouldAutoReplyModel = true;
+    effectiveShouldFlagForReviewModel = false;
+    effectiveConfidence = Math.max(effectiveConfidence, thresholds.autoApproveMin);
+    if (intent === 'AMBIGUOUS' || classification === 'unrelated') {
+      intent = 'HUMOR';
+      classification = 'positive';
+      sentiment = 'POSITIVE';
+    }
+    isSarcastic = true;
+    sarcasmConfidence = Math.max(sarcasmConfidence, 0.88);
+  }
+
   // Safeguard 6: Ambiguous comments — never guess, escalate
   if (intent === 'AMBIGUOUS') {
     return buildResolved({
@@ -702,8 +839,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment,
       isSarcastic: false,
       sarcasmConfidence,
-      confidence: rawConfidence,
-      infoFoundInContext: input.infoFoundInContext ?? null,
+      confidence: effectiveConfidence,
+      infoFoundInContext: effectiveInfoFoundInContext ?? null,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
       shouldAutoReply: false,
@@ -735,7 +872,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       intent !== 'HUMOR' &&
       intent !== 'SARCASM');
 
-  if (isInfoQuestionIntent && input.infoFoundInContext === false) {
+  if (isInfoQuestionIntent && effectiveInfoFoundInContext === false) {
     const questionClassification: LegacyCommentClassification =
       intent === 'PRICE_INQUIRY' || input.legacyClassification === 'purchase_intent'
         ? 'purchase_intent'
@@ -748,7 +885,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment,
       isSarcastic: false,
       sarcasmConfidence: 0,
-      confidence: rawConfidence,
+      confidence: effectiveConfidence,
       infoFoundInContext: false,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
@@ -758,7 +895,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       reviewReason:
         input.reviewReason ||
         'Question asks for information not present in the post context — flagged with a suggested reply for your review.',
-      suggestedReply: (input.suggestedReply || '').trim(),
+      suggestedReply: (effectiveSuggestedReply || '').trim(),
       structuredReply: null,
       needsContextualEvaluation: false,
       thresholds,
@@ -802,6 +939,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sarcasmConfidence >= thresholds.sarcasmReplyMinConfidence
         ? 'PLAYFUL_WITTY_SARCASM'
         : 'NATURAL_ACKNOWLEDGE';
+  } else if (isNonsense) {
+    responseStrategy = 'PLAYFUL_WITTY_SARCASM';
   } else if (intent === 'HUMOR') {
     responseStrategy =
       isSarcastic &&
@@ -839,7 +978,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   }
 
   // Confidence bands (Spec Section 10)
-  if (rawConfidence < thresholds.contextualEvalMin) {
+  if (effectiveConfidence < thresholds.contextualEvalMin) {
     return buildResolved({
       classification,
       intent,
@@ -848,7 +987,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment,
       isSarcastic,
       sarcasmConfidence,
-      confidence: rawConfidence,
+      confidence: effectiveConfidence,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
       shouldAutoReply: false,
@@ -856,8 +995,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       requiresHumanReview: true,
       reviewReason:
         input.reviewReason ||
-        `Low classification confidence (${Math.round(rawConfidence * 100)}%) — routed for human review.`,
-      suggestedReply: input.suggestedReply || '',
+        `Low classification confidence (${Math.round(effectiveConfidence * 100)}%) — routed for human review.`,
+      suggestedReply: effectiveSuggestedReply || '',
       structuredReply: null,
       needsContextualEvaluation: false,
       thresholds,
@@ -867,7 +1006,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     });
   }
 
-  if (rawConfidence < thresholds.autoApproveMin) {
+  if (effectiveConfidence < thresholds.autoApproveMin) {
     if (!input.isFinalEvaluation) {
       return buildResolved({
         classification,
@@ -877,7 +1016,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         sentiment,
         isSarcastic,
         sarcasmConfidence,
-        confidence: rawConfidence,
+        confidence: effectiveConfidence,
         responseStrategy,
         action: 'FLAG',
         shouldAutoReply: false,
@@ -885,8 +1024,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         requiresHumanReview: true,
         reviewReason:
           input.reviewReason ||
-          `Moderate confidence (${Math.round(rawConfidence * 100)}%) — requires contextual evaluation.`,
-        suggestedReply: input.suggestedReply || '',
+          `Moderate confidence (${Math.round(effectiveConfidence * 100)}%) — requires contextual evaluation.`,
+        suggestedReply: effectiveSuggestedReply || '',
         structuredReply: null,
         needsContextualEvaluation: true,
         thresholds,
@@ -903,7 +1042,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment,
       isSarcastic,
       sarcasmConfidence,
-      confidence: rawConfidence,
+      confidence: effectiveConfidence,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
       shouldAutoReply: false,
@@ -912,7 +1051,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       reviewReason:
         input.reviewReason ||
         `Confidence remained below ${Math.round(thresholds.autoApproveMin * 100)}% after contextual review.`,
-      suggestedReply: input.suggestedReply || '',
+      suggestedReply: effectiveSuggestedReply || '',
       structuredReply: null,
       needsContextualEvaluation: false,
       thresholds,
@@ -923,15 +1062,15 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   }
 
   // High confidence (0.85–1.00): check workspace toggle & model reply eligibility
-  const cleanReply = (input.suggestedReply || '').trim();
+  const cleanReply = (effectiveSuggestedReply || '').trim();
   const toggleAllowed = isToggleAllowedForClassification(classification, input.config);
   const canAutoReply =
     toggleAllowed &&
-    Boolean(input.shouldAutoReplyModel) &&
+    Boolean(effectiveShouldAutoReplyModel) &&
     Boolean(cleanReply) &&
     cleanReply !== 'SKIP';
 
-  const needsReview = !canAutoReply && Boolean(input.shouldFlagForReviewModel);
+  const needsReview = !canAutoReply && Boolean(effectiveShouldFlagForReviewModel);
   const action: CommentDecisionAction = canAutoReply
     ? 'AUTO_REPLY'
     : needsReview
@@ -946,8 +1085,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     sentiment,
     isSarcastic,
     sarcasmConfidence,
-    confidence: rawConfidence,
-    infoFoundInContext: input.infoFoundInContext ?? null,
+    confidence: effectiveConfidence,
+    infoFoundInContext: effectiveInfoFoundInContext ?? null,
     responseStrategy,
     action,
     shouldAutoReply: canAutoReply,

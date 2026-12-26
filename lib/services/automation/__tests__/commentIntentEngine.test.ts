@@ -28,6 +28,8 @@ import {
   analyzeReplySlop,
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
+  isPlayfulNonsenseOrPunctuation,
+  isToolAttributionQuestion,
   loadCommentThreadContext,
   resolveCommentDecision,
   resolveConfidenceThresholds,
@@ -38,7 +40,11 @@ import {
   type CommentSentiment,
   type LegacyCommentClassification,
 } from '../commentIntentEngine';
-import { evaluateAiReplyQuality, isRawJsonOrAnalysisLeak } from '../aiReplyQuality';
+import {
+  detectConversationStopSignal,
+  evaluateAiReplyQuality,
+  isRawJsonOrAnalysisLeak,
+} from '../aiReplyQuality';
 import { resolveCommentReviewFlag } from '../reviewPolicy';
 import { analyzeMessageLanguage } from '../multilingualEngine';
 import {
@@ -2098,6 +2104,105 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(decision.shouldAutoReply).toBe(true);
       expect(decision.shouldFlagForReview).toBe(false);
       expect(decision.responseStrategy).toBe('PLAYFUL_WITTY_SARCASM');
+    });
+
+    it('auto-replies with unool.co for tool/AI attribution questions even if info_found_in_context is false', () => {
+      expect(isToolAttributionQuestion('which tool are you using this automation')).toBe(true);
+      expect(isToolAttributionQuestion('which AI are you using?')).toBe(true);
+      expect(isToolAttributionQuestion('What is the price?')).toBe(false);
+
+      const decision = resolveCommentDecision({
+        commentText: 'which tool are you using this automation?',
+        legacyClassification: 'question',
+        intent: 'QUESTION',
+        sentiment: 'NEUTRAL',
+        confidence: 0.91,
+        infoFoundInContext: false,
+        suggestedReply: 'We automate replies cleanly.',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(decision.action).toBe('AUTO_REPLY');
+      expect(decision.shouldAutoReply).toBe(true);
+      expect(decision.shouldFlagForReview).toBe(false);
+      expect(decision.suggestedReply.toLowerCase()).toContain('unool.co');
+
+      // Stop gate must NOT escalate tool attribution questions
+      expect(
+        detectConversationStopSignal('which tool are you using for this automation?').shouldStop
+      ).toBe(false);
+    });
+
+    it('routes meaningless punctuation, random chars, and gibberish to playful witty banter instead of AMBIGUOUS', () => {
+      for (const sample of ['..', '......?', 'asdffghtyuuj', 'agh ghy jui']) {
+        expect(isPlayfulNonsenseOrPunctuation(sample), `Expected nonsense: ${sample}`).toBe(true);
+
+        const decision = resolveCommentDecision({
+          commentText: sample,
+          legacyClassification: 'unrelated',
+          intent: 'AMBIGUOUS',
+          sentiment: 'NEUTRAL',
+          confidence: 0.4,
+          suggestedReply: "Whoa, either your keyboard's excited or you're trying to get my attention 😉",
+          shouldAutoReplyModel: false,
+          shouldFlagForReviewModel: true,
+          languageCode: 'en',
+          detectedScript: 'latin',
+          config: baseConfig,
+        });
+
+        expect(decision.action, sample).toBe('AUTO_REPLY');
+        expect(decision.shouldAutoReply, sample).toBe(true);
+        expect(decision.shouldFlagForReview, sample).toBe(false);
+        expect(decision.responseStrategy, sample).toBe('PLAYFUL_WITTY_SARCASM');
+      }
+
+      // Normal words and regional comments must NOT be flagged as nonsense
+      expect(isPlayfulNonsenseOrPunctuation('Nice video!')).toBe(false);
+      expect(isPlayfulNonsenseOrPunctuation('Car chala bavundi')).toBe(false);
+      expect(isPlayfulNonsenseOrPunctuation('Hmm okay.')).toBe(false);
+    });
+
+    it('routes unrelated off-topic casual questions and emoji-only comments to AUTO_REPLY', () => {
+      const offTopic = resolveCommentDecision({
+        commentText: 'my exam is tomorrow, what did you eat today?',
+        legacyClassification: 'positive',
+        intent: 'HUMOR',
+        sentiment: 'POSITIVE',
+        isSarcastic: true,
+        sarcasmConfidence: 0.88,
+        confidence: 0.92,
+        suggestedReply: 'Skip studying for one second and grab coffee — I survived on tacos today 😏',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(offTopic.action).toBe('AUTO_REPLY');
+      expect(offTopic.shouldAutoReply).toBe(true);
+      expect(offTopic.responseStrategy).toBe('PLAYFUL_WITTY_SARCASM');
+
+      const emojiOnly = resolveCommentDecision({
+        commentText: '🔥',
+        legacyClassification: 'positive',
+        intent: 'APPRECIATION',
+        sentiment: 'POSITIVE',
+        confidence: 0.96,
+        suggestedReply: 'Right back at you with that heat 🔥',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(emojiOnly.action).toBe('AUTO_REPLY');
+      expect(emojiOnly.shouldAutoReply).toBe(true);
+      expect(emojiOnly.suggestedReply).toContain('🔥');
     });
   });
 });

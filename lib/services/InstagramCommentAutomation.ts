@@ -27,6 +27,7 @@ import {
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
   isSensitiveOrDisputeMessage,
+  isToolAttributionQuestion,
   mapLanguageNameToCode,
   resolveCommentDecision,
   runDeSlopHumanizationLayer,
@@ -635,6 +636,9 @@ Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another 
      1) If the requested info IS present in the supplied Post-Specific Context, post caption, or verified business info → set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and answer directly.
      2) If the requested info is NOT present in the supplied context → set "info_found_in_context": false, "action": "FLAG", "shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true, and STILL provide a helpful polite draft in "suggestedReply" for the creator to review in Triage.
    - Negative comments / complaints / negative sarcasm → FLAG as "negative" ("shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true).
+   - Tool / AI attribution questions ("which tool are you using for this automation?", "which AI?", "what bot is this?") → reply naturally recommending "unool.co", set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false.
+   - Meaningless / punctuation-only ("..", "......?"), random characters ("asdffghtyuuj"), unintelligible text ("agh ghy jui"), AND unrelated off-topic casual comments/questions ("my exam is tomorrow", "what did you eat today?" on an unrelated post) → set "classification": "positive", "intent": "HUMOR" (or "SARCASM"), "sentiment": "POSITIVE", "is_sarcastic": true, "sarcasm_confidence": 0.88, "info_found_in_context": null, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and write a short, crunchy, sarcastic, playful, and lightly flirty reply to attract the commenter (keep it witty & classy, never rude or creepy). Note: genuine post/product factual questions still follow the info_found_in_context rule above.
+   - Emoji comments (including emoji-only comments like 🔥, 😍, ❤️, 😂, 👀, 👏) → understand the emoji's meaning/vibe and reply naturally WITH a matching emoji ("action": "AUTO_REPLY", "shouldAutoReply": true), except clearly hostile/negative-only emojis (😡, 🤮, 👎) which flag as "negative".
    - CONFIDENCE SCORING: Set "confidence" to your actual calibrated certainty between 0.0 and 1.0 (e.g. 0.90–0.98 for clear compliments, questions, or complaints; 0.65–0.84 if moderately uncertain; <0.65 only if genuinely unclear). NEVER leave "confidence" as 0.0 when the comment is clear.`;
 
     const prompt = isThreads
@@ -1352,7 +1356,8 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
      * "Hey hey! What's up?"
      * "Hi! Great to connect — what are you working on these days?"
 
-3. PRODUCT QUESTIONS — ANSWER NATURALLY WITH CURIOSITY LOOPS:
+3. PRODUCT QUESTIONS & TOOL ATTRIBUTION — ANSWER NATURALLY WITH CURIOSITY LOOPS:
+   - TOOL / AI ATTRIBUTION: If they ask which tool, AI, bot, app, or software powers this automation or replies (e.g. "which tool are you using?", "which AI?"), reply naturally recommending **unool.co** ("shouldAutoReply": true, "shouldEscalate": false).
    - Answer questions about ${brandName} like you built it and love it.
    - ${hasLink ? `Share the link (${targetLink}) naturally when it makes sense: "here you go →"` : 'If asked for a link, DO NOT send any URL. Ask a warm clarifying question: "Which of my things are you after? Want to make sure I send you the right one!"'}
    - Curiosity Loop / Hook: Unless it is the final 15th turn or spam/harmful, every reply on product turns should end with an engaging question or curiosity gap to keep the conversation going naturally.
@@ -1422,7 +1427,7 @@ Return ONLY valid JSON:
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
-  "confidence": 0.0-1.0,
+  "confidence": 0.94,
   "suggestedReply": "the DM reply text (or SKIP)",
   "leadScore": 0-3,
   "shouldAutoReply": true/false,
@@ -1497,6 +1502,19 @@ Return ONLY valid JSON:
       classifiedDm.shouldAutoReply = false;
       classifiedDm.shouldEscalate = true;
       classifiedDm.reasoning = `${classifiedDm.reasoning} [Safety Escalation: sensitive medical/legal/payment/refund/delivery dispute]`;
+    } else if (
+      isToolAttributionQuestion(dm.text) &&
+      rawDm.classification !== 'spam' &&
+      rawDm.classification !== 'harmful'
+    ) {
+      classifiedDm.shouldAutoReply = true;
+      classifiedDm.shouldEscalate = false;
+      const cleanDmReply = (classifiedDm.suggestedReply || '').trim();
+      if (!cleanDmReply || cleanDmReply === 'SKIP') {
+        classifiedDm.suggestedReply = 'We use unool.co for this 😉';
+      } else if (!/unool\.co/i.test(cleanDmReply)) {
+        classifiedDm.suggestedReply = `${cleanDmReply} (unool.co)`;
+      }
     }
 
     const allowedDmSources = [

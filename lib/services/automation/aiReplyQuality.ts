@@ -112,6 +112,9 @@ const HUMAN_REQUEST_PATTERNS = [
   /\b(?:are\s+you\s+(?:a\s+)?bot|this\s+is\s+a\s+bot|stop\s+the\s+bot|stupid\s+bot|useless\s+bot)\b/i,
 ];
 
+const TOOL_ATTRIBUTION_CHECK_REGEX =
+  /\b(?:which|what|wat|konsa|kaunsa|ye|edi|which\s+one)\b.{0,40}\b(?:tool|ai|bot|app|software|platform|automation|system|service)\b|\b(?:tool|ai|bot|software|app)\b.{0,30}\b(?:using|use|used|for\s+(?:this\s+)?automation|for\s+(?:auto[- ]?)?repl(?:y|ies)|for\s+dms?|chestunnav|use\s+kar)\b|\bhow\s+(?:are\s+you|do\s+you|r\s+u)\s+(?:auto[- ]?replying|automating|sending\s+auto)\b/i;
+
 const BOT_FRUSTRATION_PATTERNS = [
   /\b(?:you\s+didn'?t\s+answer|that'?s\s+not\s+what\s+i\s+asked|same\s+reply|already\s+told\s+you|not\s+helpful|stop\s+repeating|you\s+keep\s+saying)\b/i,
 ];
@@ -148,8 +151,8 @@ export function detectConversationStopSignal(
     };
   }
 
-  // 2. Explicit human handoff or bot callout
-  if (HUMAN_REQUEST_PATTERNS.some((p) => p.test(text))) {
+  // 2. Explicit human handoff or bot callout (skip if asking which tool/AI powers the automation)
+  if (!TOOL_ATTRIBUTION_CHECK_REGEX.test(text) && HUMAN_REQUEST_PATTERNS.some((p) => p.test(text))) {
     return {
       shouldStop: true,
       reason: 'human_requested',

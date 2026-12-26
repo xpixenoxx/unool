@@ -993,6 +993,9 @@ If the customer writes purely in native script (e.g. Telugu తెలుగు, 
 - For greetings, reply warmly and briefly.
 - Answer questions and information-seeking comments directly using verified business/product information only. Never invent details, prices, availability, promotions, or policies.
 - For positive & sarcastic or playful/mild SARCASM comments (when sentiment is NOT negative and sarcasm confidence is high): auto-reply by matching the joke with a light, playful, witty sarcastic tone ("PLAYFUL_WITTY_SARCASM") — never insulting, aggressive, or defensive. If sarcasm confidence is low, give a normal friendly response instead.
+- **Tool / AI Attribution:** If a commenter asks which tool, AI, bot, app, or software is used for this automation or auto-replies (e.g. "which tool are you using?", "which AI?"), reply naturally recommending **unool.co** ("info_found_in_context": true, "action": "AUTO_REPLY").
+- **Meaningless / Random / Gibberish / Punctuation-Only / Unrelated Off-Topic Comments:** For comments like "..", "......?", random characters ("asdffghtyuuj"), unintelligible text ("agh ghy jui"), or unrelated off-topic casual banter/questions ("my exam is tomorrow", "what did you eat today?" on an unrelated post), do NOT mark them AMBIGUOUS or flag for review — give a short, crunchy, sarcastic, playful, and lightly flirty auto-reply ("PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY") that charms and hooks the commenter (keep it witty and classy, never rude, insulting, or creepy).
+- **Emoji Understanding:** When a comment is emoji-only (e.g. 🔥, 😍, ❤️, 😂, 👀, 👏, 😭, 🥺) or expressive with emojis, understand the exact emotion/vibe of the emoji and reply naturally **including a matching emoji** (still flag clearly hostile/negative-only emojis like 😡, 🤮, 👎 as negative for review).
 - For NEGATIVE_FEEDBACK, COMPLAINT, ABUSE_OR_HARASSMENT, or AMBIGUOUS comments: do NOT generate a sarcastic reply and do NOT send a public auto-reply — always flag as negative/for review with a clear review reason.
 - Respond to purchase interest naturally without aggressive selling.
 - Ask at most one relevant follow-up question, only when it adds conversational value. Do not force a question into every reply.
@@ -1043,7 +1046,7 @@ export function buildMultilingualPromptBlock(
   const langDirective =
     prefs.responseLanguage === 'auto'
       ? context.insufficient_signal
-        ? 'Auto-detect language directly from the message and conversation context (if ambiguous/emoji-only, reply warmly in natural English).'
+        ? 'If the comment is emoji-only, understand the exact emoji vibe and reply warmly INCLUDING a matching emoji. If it is punctuation-only ("..", "......?") or random gibberish ("asdffghtyuuj", "agh ghy jui"), reply with short, crunchy, sarcastic, playful, lightly flirty English banter.'
         : context.primary_language === 'en'
           ? 'Tentative detector saw Latin letters — IMPORTANT: inspect the ACTUAL comment text yourself first! If it contains ANY Romanized regional words (Telugu, Hindi/Hinglish, Tamil, Kannada, Malayalam, Marathi, Bengali, etc., e.g. "yenni sarlu pedathav car bommalu"), reply in that SAME natural spoken Romanized regional + English code-mix (how real humans talk). Reply in pure English ONLY if the comment is genuinely pure English.'
           : `Detected language: ${detectedName} (${context.detected_languages.join(' + ') || context.primary_language})${context.is_code_mixed ? ' — code-mixed with English' : ''}.`
