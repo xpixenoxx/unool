@@ -340,6 +340,23 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    if (platform === 'discord') {
+      try {
+        const parsedDiscord = JSON.parse(tokenResponse.accessToken) as {
+          guildId?: string;
+          channelId?: string;
+          webhookId?: string;
+          webhookName?: string;
+        };
+        if (parsedDiscord.guildId) connectionMetadata.guild_id = parsedDiscord.guildId;
+        if (parsedDiscord.channelId) connectionMetadata.channel_id = parsedDiscord.channelId;
+        if (parsedDiscord.webhookId) connectionMetadata.webhook_id = parsedDiscord.webhookId;
+        if (parsedDiscord.webhookName) connectionMetadata.webhook_name = parsedDiscord.webhookName;
+      } catch {
+        // Non-JSON token payload
+      }
+    }
+
     // Enforce plan channel limit before creating a new account connection (allow reconnecting an existing account)
     const planCtx = await getPlanContext(userId, finalWorkspaceId);
     const channelLimit = planCtx?.limits?.channels;

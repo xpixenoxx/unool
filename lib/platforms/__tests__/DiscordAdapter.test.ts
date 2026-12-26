@@ -254,3 +254,153 @@ describe('DiscordAdapter.publish', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('DiscordAdapter multi-server & multi-channel connections', () => {
+  const adapter = new DiscordAdapter();
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('requests identify, guilds, and webhook.incoming scopes', () => {
+    expect(adapter.authConfig.scopes).toEqual(['identify', 'guilds', 'webhook.incoming']);
+  });
+
+  it('exchangeCodeForToken stores webhook metadata alongside channel and guild IDs', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          access_token: 'disc_acc_1',
+          refresh_token: 'disc_ref_1',
+          expires_in: 604800,
+          scope: 'identify guilds webhook.incoming',
+          webhook: {
+            id: 'wh_999',
+            name: 'Unool Announcements',
+            url: 'https://discord.com/api/webhooks/wh_999/secret',
+            channel_id: 'ch_11112222',
+            guild_id: 'guild_aaa',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    ) as unknown as typeof fetch;
+
+    const result = await adapter.exchangeCodeForToken('code_123', undefined, 'https://unool.co/api/auth/platform/callback');
+    expect(JSON.parse(result.accessToken)).toEqual({
+      accessToken: 'disc_acc_1',
+      webhookUrl: 'https://discord.com/api/webhooks/wh_999/secret',
+      channelId: 'ch_11112222',
+      guildId: 'guild_aaa',
+      webhookId: 'wh_999',
+      webhookName: 'Unool Announcements',
+    });
+  });
+
+  it('getUserProfile keys connections by guildId:channelId so multiple servers and channels coexist', async () => {
+    const meResponse = () =>
+      new Response(
+        JSON.stringify({ id: 'user_42', username: 'creator', global_name: 'Creator', avatar: 'usr_av' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    const guildsResponse = () =>
+      new Response(
+        JSON.stringify([
+          { id: 'guild_1', name: 'Main Server', icon: 'icon_1' },
+          { id: 'guild_2', name: 'VIP Club', icon: 'icon_2' },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(meResponse())
+      .mockResolvedValueOnce(guildsResponse())
+      .mockResolvedValueOnce(meResponse())
+      .mockResolvedValueOnce(guildsResponse())
+      .mockResolvedValueOnce(meResponse())
+      .mockResolvedValueOnce(guildsResponse()) as unknown as typeof fetch;
+
+    const ch1 = await adapter.getUserProfile(
+      JSON.stringify({ accessToken: 't', webhookUrl: 'u1', guildId: 'guild_1', channelId: '1000001234' })
+    );
+    const ch2 = await adapter.getUserProfile(
+      JSON.stringify({ accessToken: 't', webhookUrl: 'u2', guildId: 'guild_1', channelId: '1000005678' })
+    );
+    const server2 = await adapter.getUserProfile(
+      JSON.stringify({ accessToken: 't', webhookUrl: 'u3', guildId: 'guild_2', channelId: '2000009999' })
+    );
+
+    expect(ch1.platformUserId).toBe('guild_1:1000001234');
+    expect(ch2.platformUserId).toBe('guild_1:1000005678');
+    expect(server2.platformUserId).toBe('guild_2:2000009999');
+    expect(new Set([ch1.platformUserId, ch2.platformUserId, server2.platformUserId]).size).toBe(3);
+
+    expect(ch1.username).toBe('Main Server (#1234)');
+    expect(ch1.displayName).toBe('Creator · Main Server (#1234)');
+    expect(ch1.avatarUrl).toBe('https://cdn.discordapp.com/icons/guild_1/icon_1.png');
+    expect(ch1.profileUrl).toBe('https://discord.com/channels/guild_1/1000001234');
+
+    expect(server2.username).toBe('VIP Club (#9999)');
+    expect(server2.avatarUrl).toBe('https://cdn.discordapp.com/icons/guild_2/icon_2.png');
+  });
+
+  it('getUserProfile falls back gracefully if /users/@me/guilds fails', async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ id: 'user_42', username: 'creator', global_name: 'Creator', avatar: 'usr_av' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(new Response('Forbidden', { status: 403 })) as unknown as typeof fetch;
+
+    const profile = await adapter.getUserProfile(
+      JSON.stringify({ accessToken: 't', webhookUrl: 'u1', guildId: 'guild_1', channelId: '1000001234' })
+    );
+
+    expect(profile.platformUserId).toBe('guild_1:1000001234');
+    expect(profile.username).toBe('creator (#1234)');
+    expect(profile.displayName).toBe('Creator (Channel #1234)');
+    expect(profile.avatarUrl).toBe('https://cdn.discordapp.com/avatars/user_42/usr_av.png');
+    expect(profile.profileUrl).toBe('https://discord.com/channels/guild_1/1000001234');
+  });
+
+  it('refreshAccessToken preserves webhook metadata and guildName', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          access_token: 'new_acc',
+          refresh_token: 'new_ref',
+          expires_in: 604800,
+          scope: 'identify guilds webhook.incoming',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    ) as unknown as typeof fetch;
+
+    const prevTokenData = JSON.stringify({
+      accessToken: 'old_acc',
+      webhookUrl: 'https://discord.com/api/webhooks/wh_999/secret',
+      channelId: 'ch_11112222',
+      guildId: 'guild_aaa',
+      webhookId: 'wh_999',
+      webhookName: 'Unool Announcements',
+      guildName: 'Main Server',
+    });
+
+    const refreshed = await adapter.refreshAccessToken('old_ref', prevTokenData);
+    expect(JSON.parse(refreshed.accessToken)).toEqual({
+      accessToken: 'new_acc',
+      webhookUrl: 'https://discord.com/api/webhooks/wh_999/secret',
+      channelId: 'ch_11112222',
+      guildId: 'guild_aaa',
+      webhookId: 'wh_999',
+      webhookName: 'Unool Announcements',
+      guildName: 'Main Server',
+    });
+  });
+});

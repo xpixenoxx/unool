@@ -16,6 +16,9 @@ interface DiscordTokenPayload {
   webhookUrl: string;
   channelId: string;
   guildId?: string;
+  webhookId?: string;
+  webhookName?: string;
+  guildName?: string;
 }
 
 const MIME_TO_EXTENSION: Record<string, string> = {
@@ -85,7 +88,7 @@ export class DiscordAdapter implements PlatformAdapter {
         config.DISCORD_REDIRECT_URI ||
         process.env.DISCORD_REDIRECT_URI ||
         `${(config.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '')}/api/auth/platform/callback`,
-      scopes: ['identify', 'webhook.incoming'],
+      scopes: ['identify', 'guilds', 'webhook.incoming'],
     };
   }
 
@@ -135,6 +138,8 @@ export class DiscordAdapter implements PlatformAdapter {
         webhookUrl: data.webhook.url,
         channelId: data.webhook.channel_id,
         guildId: data.webhook.guild_id,
+        ...(data.webhook.id ? { webhookId: data.webhook.id } : {}),
+        ...(data.webhook.name ? { webhookName: data.webhook.name } : {}),
       };
 
       return {
@@ -157,12 +162,18 @@ export class DiscordAdapter implements PlatformAdapter {
     let preservedWebhookUrl = '';
     let preservedChannelId = '';
     let preservedGuildId: string | undefined;
+    let preservedWebhookId: string | undefined;
+    let preservedWebhookName: string | undefined;
+    let preservedGuildName: string | undefined;
     if (previousTokenData) {
       try {
         const parsedPrev = this.parseToken(previousTokenData);
         preservedWebhookUrl = parsedPrev.webhookUrl || '';
         preservedChannelId = parsedPrev.channelId || '';
         preservedGuildId = parsedPrev.guildId;
+        preservedWebhookId = parsedPrev.webhookId;
+        preservedWebhookName = parsedPrev.webhookName;
+        preservedGuildName = parsedPrev.guildName;
       } catch {
         // Ignore non-JSON previous token
       }
@@ -183,11 +194,16 @@ export class DiscordAdapter implements PlatformAdapter {
 
       const data = await response.json();
 
+      const webhookId = data.webhook?.id || preservedWebhookId;
+      const webhookName = data.webhook?.name || preservedWebhookName;
       const tokenPayload: DiscordTokenPayload = {
         accessToken: data.access_token,
         webhookUrl: data.webhook?.url || preservedWebhookUrl,
         channelId: data.webhook?.channel_id || preservedChannelId,
         ...(data.webhook?.guild_id || preservedGuildId ? { guildId: data.webhook?.guild_id || preservedGuildId } : {}),
+        ...(webhookId ? { webhookId } : {}),
+        ...(webhookName ? { webhookName } : {}),
+        ...(preservedGuildName ? { guildName: preservedGuildName } : {}),
       };
 
       return {
@@ -200,7 +216,7 @@ export class DiscordAdapter implements PlatformAdapter {
   }
 
   async getUserProfile(tokenData: string): Promise<UserProfile> {
-    const { accessToken } = this.parseToken(tokenData);
+    const { accessToken, channelId, guildId, guildName: storedGuildName } = this.parseToken(tokenData);
 
     return platformFetch('discord', async () => {
       const res = await fetchWithRetry('https://discord.com/api/v10/users/@me', {
@@ -217,15 +233,74 @@ export class DiscordAdapter implements PlatformAdapter {
 
       const data = await res.json();
       const { id, username, global_name, avatar } = data;
-      const displayName = global_name || username;
-      const avatarUrl = avatar ? `https://cdn.discordapp.com/avatars/${id}/${avatar}.png` : '';
+      const userDisplayName = global_name || username;
+
+      let guildName = '';
+      let guildIcon: string | null = null;
+      if (guildId && !storedGuildName) {
+        try {
+          const guildsRes = await fetchWithRetry('https://discord.com/api/v10/users/@me/guilds', {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          });
+          if (guildsRes.ok) {
+            const guilds = (await guildsRes.json()) as Array<{
+              id?: string;
+              name?: string;
+              icon?: string | null;
+            }>;
+            const matchedGuild = Array.isArray(guilds)
+              ? guilds.find((g) => g.id === guildId)
+              : undefined;
+            if (matchedGuild) {
+              guildName = matchedGuild.name || '';
+              guildIcon = matchedGuild.icon || null;
+            }
+          }
+        } catch {
+          // Non-fatal: fall back to user/channel identifier if guilds scope wasn't granted or call fails
+        }
+      }
+
+      const platformUserId =
+        guildId && channelId
+          ? `${guildId}:${channelId}`
+          : channelId
+            ? `channel:${channelId}`
+            : id;
+
+      const channelSuffix = channelId ? `#${channelId.slice(-4)}` : '';
+      const resolvedGuildName = guildName || storedGuildName || '';
+      const channelUsername = resolvedGuildName
+        ? channelSuffix
+          ? `${resolvedGuildName} (${channelSuffix})`
+          : resolvedGuildName
+        : channelSuffix
+          ? `${username} (${channelSuffix})`
+          : username;
+      const channelDisplayName = resolvedGuildName
+        ? `${userDisplayName} · ${resolvedGuildName}${channelSuffix ? ` (${channelSuffix})` : ''}`
+        : channelSuffix
+          ? `${userDisplayName} (Channel ${channelSuffix})`
+          : userDisplayName;
+      const avatarUrl =
+        guildId && guildIcon
+          ? `https://cdn.discordapp.com/icons/${guildId}/${guildIcon}.png`
+          : avatar
+            ? `https://cdn.discordapp.com/avatars/${id}/${avatar}.png`
+            : '';
+      const profileUrl =
+        guildId && channelId
+          ? `https://discord.com/channels/${guildId}/${channelId}`
+          : `https://discord.com/users/${id}`;
 
       return {
-        platformUserId: id,
-        username: username,
-        displayName: displayName,
-        avatarUrl: avatarUrl,
-        profileUrl: `https://discord.com/users/${id}`,
+        platformUserId,
+        username: channelUsername,
+        displayName: channelDisplayName,
+        avatarUrl,
+        profileUrl,
       };
     });
   }

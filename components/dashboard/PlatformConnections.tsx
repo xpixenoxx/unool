@@ -800,7 +800,9 @@ export function PlatformConnections({
         <DialogContent className="sm:max-w-md bg-white dark:bg-[#1F1A16] border-[#E4D9C8] dark:border-[#382F27]">
           <DialogHeader>
             <DialogTitle className="text-[#3D2B1F] dark:text-[#F5EFE6]">
-              Add another {addAccountTarget ? PLATFORM_CONFIG[addAccountTarget].name : ''} account
+              {addAccountTarget === 'discord'
+                ? 'Add another Discord server / channel'
+                : `Add another ${addAccountTarget ? PLATFORM_CONFIG[addAccountTarget].name : ''} account`}
             </DialogTitle>
             <DialogDescription className="text-[#6E5A48] dark:text-[#B8A896]">
               You can connect multiple accounts per channel and publish to any of them.
@@ -822,9 +824,11 @@ export function PlatformConnections({
                 </div>
               )}
               <p className="text-xs leading-relaxed">
-                {PLATFORM_CONFIG[addAccountTarget].customConnect
-                  ? `Enter the credentials, handle, or webhook details for the additional ${PLATFORM_CONFIG[addAccountTarget].name} account you want to connect.`
-                  : `${PLATFORM_CONFIG[addAccountTarget].name} signs you in with the account that is currently active in this browser. To add a different account, switch to it on ${PLATFORM_CONFIG[addAccountTarget].name} first (or use a private window), then continue. Connecting the same account again refreshes its tokens.`}
+                {addAccountTarget === 'discord'
+                  ? 'Select any Discord server and channel in the Discord authorization screen. You can connect multiple channels across the same server or different servers using the same Discord account — reconnecting the same server & channel refreshes its webhook.'
+                  : PLATFORM_CONFIG[addAccountTarget].customConnect
+                    ? `Enter the credentials, handle, or webhook details for the additional ${PLATFORM_CONFIG[addAccountTarget].name} account you want to connect.`
+                    : `${PLATFORM_CONFIG[addAccountTarget].name} signs you in with the account that is currently active in this browser. To add a different account, switch to it on ${PLATFORM_CONFIG[addAccountTarget].name} first (or use a private window), then continue. Connecting the same account again refreshes its tokens.`}
               </p>
             </div>
           )}

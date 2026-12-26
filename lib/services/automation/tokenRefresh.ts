@@ -47,11 +47,14 @@ async function mergePreservedCredentials(
     }
   }
 
-  // Discord stores { accessToken, webhookUrl, channelId, guildId }; refresh returns no webhook data
+  // Discord stores { accessToken, webhookUrl, channelId, guildId, webhookId, webhookName, guildName }; refresh returns no webhook data
   const newParsed = tryParseJson(newAccessToken);
   const webhookUrl = oldParsed?.webhookUrl || newParsed?.webhookUrl || '';
   const channelId = oldParsed?.channelId || newParsed?.channelId || '';
   const guildId = oldParsed?.guildId ?? newParsed?.guildId;
+  const webhookId = oldParsed?.webhookId || newParsed?.webhookId;
+  const webhookName = oldParsed?.webhookName || newParsed?.webhookName;
+  const guildName = oldParsed?.guildName || newParsed?.guildName;
   const rawToken = newParsed?.accessToken || newAccessToken;
 
   const merged = JSON.stringify({
@@ -59,6 +62,9 @@ async function mergePreservedCredentials(
     webhookUrl,
     channelId,
     ...(guildId !== undefined ? { guildId } : {}),
+    ...(webhookId ? { webhookId } : {}),
+    ...(webhookName ? { webhookName } : {}),
+    ...(guildName ? { guildName } : {}),
   });
 
   return {

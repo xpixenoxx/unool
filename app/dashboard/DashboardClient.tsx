@@ -1622,7 +1622,9 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
         <DialogContent className="sm:max-w-md bg-white dark:bg-[#1F1A16] border-[#E4D9C8] dark:border-[#382F27]">
           <DialogHeader>
             <DialogTitle className="text-[#3D2B1F] dark:text-[#F5EFE6]">
-              Add another {addAccountOverviewTarget?.name || ''} account
+              {addAccountOverviewTarget?.id === 'discord'
+                ? 'Add another Discord server / channel'
+                : `Add another ${addAccountOverviewTarget?.name || ''} account`}
             </DialogTitle>
             <DialogDescription className="text-[#6E5A48] dark:text-[#B8A896]">
               You can connect multiple accounts per channel and publish to any of them.
@@ -1644,9 +1646,11 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                 </div>
               )}
               <p className="text-xs leading-relaxed">
-                {OVERVIEW_CUSTOM_CONNECT_PLATFORMS.has(addAccountOverviewTarget.id)
-                  ? `Enter the handle, API credentials, or webhook details for the additional ${addAccountOverviewTarget.name} account.`
-                  : `${addAccountOverviewTarget.name} signs you in with whichever account is currently active in this browser. To add a different account, switch accounts on ${addAccountOverviewTarget.name} first (or use a private window), then continue. Connecting the same account again refreshes its tokens.`}
+                {addAccountOverviewTarget.id === 'discord'
+                  ? 'Select any Discord server and channel in the Discord authorization screen. You can connect multiple channels across the same server or different servers using the same Discord account — reconnecting the same server & channel refreshes its webhook.'
+                  : OVERVIEW_CUSTOM_CONNECT_PLATFORMS.has(addAccountOverviewTarget.id)
+                    ? `Enter the handle, API credentials, or webhook details for the additional ${addAccountOverviewTarget.name} account.`
+                    : `${addAccountOverviewTarget.name} signs you in with whichever account is currently active in this browser. To add a different account, switch accounts on ${addAccountOverviewTarget.name} first (or use a private window), then continue. Connecting the same account again refreshes its tokens.`}
               </p>
             </div>
           )}
