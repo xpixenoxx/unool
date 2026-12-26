@@ -111,8 +111,14 @@ export class GroqProvider implements AIProvider {
     const isReasoningModel =
       isGroqEndpoint &&
       (model.includes('gpt-oss') || model.includes('qwen3') || model.includes('deepseek-r1'));
-    // Reasoning models consume internal reasoning tokens before generating output JSON/text.
-    const maxTokens = isReasoningModel ? Math.max(requestedMaxTokens, 6000) : requestedMaxTokens;
+    // Reasoning models consume internal reasoning tokens before generating output JSON/text,
+    // but Groq counts prompt_tokens + max_tokens toward its on-demand 8,000 TPM limit.
+    const GROQ_REASONING_TPM_SAFE_BUDGET = 7400;
+    const estimatedPromptTokens = Math.ceil((systemPrompt.length + prompt.length) / 3.2) + 120;
+    const rawReasoningMax = Math.max(requestedMaxTokens, 6000);
+    const maxTokens = isReasoningModel
+      ? Math.max(1200, Math.min(rawReasoningMax, GROQ_REASONING_TPM_SAFE_BUDGET - estimatedPromptTokens))
+      : requestedMaxTokens;
     const temperature = options?.temperature ?? 0.7;
 
     const requestBody: Record<string, unknown> = {
@@ -402,7 +408,7 @@ export class GroqProvider implements AIProvider {
         return err(retryResult.error);
       }
 
-      if (/does not exist|do not have access|model_not_found/i.test(groqErr.message)) {
+      if (/does not exist|do not have access|model_not_found|request too large|tokens per minute|\btpm\b|rate[_ ]limit/i.test(groqErr.message)) {
         const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt, true);
         if (fallbackAttempt) return fallbackAttempt;
       }

@@ -345,6 +345,104 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(userMessage).not.toContain('"content": string');
     expect(userMessage).not.toContain('"hashtags": string[]');
   });
+
+  it('dynamically caps max_tokens below 6000 for large prompts on gpt-oss reasoning models to stay under Groq 8000 TPM', async () => {
+    let sentBody: Record<string, unknown> | null = null;
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body || '{}'));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Large prompt handled cleanly',
+                  characterCount: 29,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 3200, completion_tokens: 120, total_tokens: 3320 },
+        }),
+      } as unknown as Response;
+    });
+
+    const largePrompt = 'A'.repeat(10_000);
+    const systemPrompt = 'System instructions';
+    const estimatedPromptTokens = Math.ceil((systemPrompt.length + largePrompt.length) / 3.2) + 120;
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject(largePrompt, testSchema, {
+      systemPrompt,
+      maxTokens: 2000,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(sentBody).not.toBeNull();
+    expect(sentBody!.max_tokens).toBeLessThan(6000);
+    expect(sentBody!.max_tokens).toBeGreaterThanOrEqual(1200);
+    expect(estimatedPromptTokens + Number(sentBody!.max_tokens)).toBeLessThanOrEqual(7400);
+  });
+
+  it('falls back to llama-3.3-70b-versatile when gpt-oss returns HTTP 413 TPM request too large', async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentBodies.push(body);
+      if (sentBodies.length === 1) {
+        return {
+          ok: false,
+          status: 413,
+          headers: new Headers(),
+          json: async () => ({
+            error: {
+              message:
+                'Request too large for model `openai/gpt-oss-120b` in organization `org_test` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 8378, please reduce your message size and try again.',
+            },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Fallback response succeeded after 413 TPM',
+                  characterCount: 41,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 2300, completion_tokens: 40, total_tokens: 2340 },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment', testSchema, { maxTokens: 2000 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Fallback response succeeded after 413 TPM');
+    }
+    expect(sentBodies).toHaveLength(2);
+    expect(sentBodies[0].model).toBe('openai/gpt-oss-120b');
+    expect(sentBodies[1].model).toBe('llama-3.3-70b-versatile');
+  });
 });
 
 describe('PostAdapter.adaptForPlatform prompt construction', () => {

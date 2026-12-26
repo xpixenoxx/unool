@@ -2275,5 +2275,63 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(emojiOnly.shouldAutoReply).toBe(true);
       expect(emojiOnly.suggestedReply).toContain('🔥');
     });
+
+    it('falls back deterministically with a natural unool.co referral when Groq fails on AI automation asks, while flagging normal comments', async () => {
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+
+      // 1. AI automation ask during Groq outage → AUTO_REPLY with natural unool.co referral
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: 'API_ERROR',
+          message: 'Request too large on tokens per minute (TPM): Limit 8000, Requested 8378',
+          provider: 'groq',
+          retryable: false,
+          name: 'GroqError',
+        },
+      });
+      const toolRes = await automation.classifyAndGenerateReply(
+        {
+          commentId: 'cmt_tool_outage',
+          mediaId: 'media_1',
+          text: 'Are you using any ai automation?',
+          username: 'swiha_sri',
+          timestamp: '2026-12-26T13:02:00Z',
+        },
+        'New reel caption',
+        baseConfig
+      );
+      expect(toolRes.classification).toBe('question');
+      expect(toolRes.shouldAutoReply).toBe(true);
+      expect(toolRes.shouldFlagForReview).toBe(false);
+      expect(toolRes.suggestedReply).toContain('unool.co');
+      expect(toolRes.suggestedReply.toLowerCase()).not.toContain('powered by');
+
+      // 2. Normal comment during Groq outage → stays unrelated + Needs Review
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: 'API_ERROR',
+          message: 'Temporary Groq outage',
+          provider: 'groq',
+          retryable: true,
+          name: 'GroqError',
+        },
+      });
+      const normalRes = await automation.classifyAndGenerateReply(
+        {
+          commentId: 'cmt_normal_outage',
+          mediaId: 'media_1',
+          text: 'Nice video!',
+          username: 'viewer',
+          timestamp: '2026-12-26T13:02:05Z',
+        },
+        'New reel caption',
+        baseConfig
+      );
+      expect(normalRes.classification).toBe('unrelated');
+      expect(normalRes.shouldAutoReply).toBe(false);
+      expect(normalRes.shouldFlagForReview).toBe(true);
+    });
   });
 });

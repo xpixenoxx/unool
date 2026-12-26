@@ -850,6 +850,68 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
         config,
         isFinalEvaluation: true,
       });
+      if (isToolAttributionQuestion(comment.text) && fallbackDecision.action === 'AUTO_REPLY') {
+        const attributionReply = ensureUnoolCoAttributionReply(
+          '',
+          comment.text,
+          newestRecentReplies
+        );
+        logger.info(
+          'Comment automation pipeline completed (deterministic unool.co fallback)',
+          {
+            ...buildCommentAutomationTelemetry({
+              commentId: comment.commentId,
+              platform: config.platform || 'instagram',
+              detectedLanguage: langCtx.primary_language,
+              detectedScript: langCtx.detected_script,
+              isCodeMixed: langCtx.is_code_mixed,
+              detectedIntent: fallbackDecision.intent,
+              secondaryIntent: null,
+              emotion: null,
+              sarcasmConfidence: 0,
+              responseStrategy: fallbackDecision.responseStrategy,
+              action: 'AUTO_REPLY',
+              validationPassed: true,
+              validationIssues: [],
+              regenerationCount: 0,
+              apiLatencyMs,
+              failureReason: null,
+              rootCauseCategory: null,
+            }),
+          }
+        );
+        return {
+          classification: fallbackDecision.classification,
+          confidence: fallbackDecision.confidence,
+          suggestedReply: attributionReply,
+          suggestedDM: null,
+          threadHook: null,
+          leadScore: 1,
+          shouldAutoReply: true,
+          shouldSendDM: false,
+          shouldFlagForReview: false,
+          reasoning: `Groq unavailable (${result.error.message}); answered deterministically with natural unool.co referral.`,
+          detectedLanguage: langCtx.primary_language,
+          detectedScript: langCtx.detected_script,
+          isCodeMixed: langCtx.is_code_mixed,
+          intent: fallbackDecision.intent,
+          sentiment: fallbackDecision.sentiment,
+          isSarcastic: false,
+          sarcasmConfidence: 0,
+          responseStrategy: fallbackDecision.responseStrategy,
+          action: 'AUTO_REPLY',
+          requiresHumanReview: false,
+          reviewReason: null,
+          regenerationCount: 0,
+          apiLatencyMs,
+          rootCauseCategory: null,
+          structuredOutput: {
+            ...fallbackDecision.structuredOutput,
+            reply: attributionReply,
+          },
+        };
+      }
+
       logger.info(
         'Comment automation pipeline completed',
         {
