@@ -202,6 +202,24 @@ vi.mock('@supabase/supabase-js', () => ({
         });
       }
 
+      if (table === 'instagram_post_automation_contexts') {
+        return makeChain({
+          data: {
+            id: 'ctx_1',
+            workspace_id: 'ws_1',
+            user_id: 'user_1',
+            social_account_id: 'conn_1',
+            platform: 'instagram',
+            platform_media_id: 'media_1',
+            post_context: 'This Reel showcases our creator automation guide and resource link.',
+            automation_enabled: true,
+            created_at: '2026-12-26T00:00:00Z',
+            updated_at: '2026-12-26T00:00:00Z',
+          },
+          error: null,
+        });
+      }
+
       if (table === 'profiles') {
         return makeChain({ data: jobControlState.profiles, error: null });
       }
@@ -340,6 +358,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_new_1',
+      mediaId: 'media_1',
       commentText: 'How much does it cost?',
       commenterUsername: 'customer_1',
     }));
@@ -351,7 +370,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
 
     expect(mockPostPublicReply).toHaveBeenCalledWith(
       'IGqx_VALID_TOKEN',
-      '',
+      'media_1',
       'cmt_new_1',
       'Thanks for reaching out!',
       'customer_1'
@@ -406,6 +425,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_token_expired',
+      mediaId: 'media_1',
       commentText: 'Hello',
     }));
 
@@ -435,6 +455,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_transient',
+      mediaId: 'media_1',
       commentText: 'Need support',
     }));
 
@@ -455,6 +476,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_exhausted',
+      mediaId: 'media_1',
       commentText: 'Final retry',
     }));
 

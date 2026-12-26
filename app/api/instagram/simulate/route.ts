@@ -17,6 +17,7 @@ import {
   matchCampaignWaterfall,
 } from '@/lib/services/automation/campaignMatcher';
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
+import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
 
 
@@ -32,10 +33,12 @@ export async function POST(request: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const body = await request.json();
-    const { workspaceId, commentText, postCaption, isDmSimulation, dmText, conversationHistory, conversationTurn } = body as {
+    const { workspaceId, commentText, postCaption, postContext, mediaId, isDmSimulation, dmText, conversationHistory, conversationTurn } = body as {
       workspaceId: string;
       commentText?: string;
       postCaption?: string;
+      postContext?: string;
+      mediaId?: string;
       isDmSimulation?: boolean;
       dmText?: string;
       conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
@@ -222,10 +225,19 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Simulate comment classification
+    // Simulate comment classification (use explicit postContext or load saved post-specific context by mediaId)
+    if (typeof postContext === 'string' && postContext.trim()) {
+      automationConfig.postContext = postContext.trim();
+    } else if (typeof mediaId === 'string' && mediaId.trim()) {
+      const savedCtx = await getPostAutomationContext({ workspaceId, mediaId: mediaId.trim() });
+      if (savedCtx.ok) {
+        automationConfig.postContext = savedCtx.postContext;
+      }
+    }
+
     const mockComment: CommentEvent = {
       commentId: 'sim_' + Date.now(),
-      mediaId: 'sim_media',
+      mediaId: (typeof mediaId === 'string' && mediaId.trim()) || 'sim_media',
       text: commentText!,
       username: 'simulated_user',
       timestamp: new Date().toISOString(),

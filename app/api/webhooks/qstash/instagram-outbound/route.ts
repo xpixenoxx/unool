@@ -24,6 +24,7 @@ import { drainDmBurstBufferIfLatest } from '@/lib/services/automation/dmDebounce
 import { loadAdaptiveAiContext, recordAiReplyFeedback } from '@/lib/services/automation/voiceContextLoader';
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
 import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
+import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import {
   classifyStoryEmojiReaction,
   processStoryReplyInbound,
@@ -318,6 +319,39 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, deferred: true, delaySeconds }, { status: 200 });
       }
 
+      // Mandatory Post-Specific Context Gate (Spec Section 6)
+      const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId });
+      if (!postCtxResult.ok) {
+        logger.warn('QStash comment_reply skipped: post-specific context unavailable', {
+          workspaceId,
+          commentId,
+          mediaId,
+          reason: postCtxResult.reason,
+        });
+        await supabaseAdmin.from('instagram_comment_logs').upsert(
+          {
+            workspace_id: workspaceId,
+            comment_id: commentId,
+            media_id: mediaId || '',
+            comment_text: commentText,
+            commenter_username: commenterUsername || '',
+            classification: 'unrelated',
+            confidence: 0,
+            suggested_reply: '',
+            auto_replied: false,
+            delivery_status: 'skipped',
+            flagged_for_review: false,
+            reasoning: 'Skipped AI reply: mandatory post-specific context is missing or disabled for this post.',
+          },
+          { onConflict: 'comment_id', ignoreDuplicates: false }
+        );
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json(
+          { success: true, action: 'skipped_missing_post_context', reason: postCtxResult.reason },
+          { status: 200 }
+        );
+      }
+
       // Resolve canonical or post-linked subdomain/slug link BEFORE classification
       const activeLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
         configuredLinkUrl: cfg?.link_url,
@@ -392,6 +426,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           writingScript: cfg?.writing_script || 'match_customer',
           creatorVoiceContext: adaptiveCommentCtx?.combinedPromptBlock || undefined,
           allowedFactsText: adaptiveCommentCtx?.allowedFactsText || undefined,
+          postContext: postCtxResult.postContext,
+          requirePostContext: true,
         },
         recentReplies,
         ...(threadContext.length > 0 ? [threadContext] : [])

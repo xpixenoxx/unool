@@ -160,6 +160,26 @@ vi.mock('@/lib/supabase/admin', () => ({
           }
           return Promise.resolve({ data: null, error: null });
         },
+        maybeSingle: () => {
+          if (table === 'instagram_post_automation_contexts') {
+            return Promise.resolve({
+              data: {
+                id: 'ctx_sync_1',
+                workspace_id: 'ws_1',
+                user_id: 'user_1',
+                social_account_id: 'conn_1',
+                platform: 'instagram',
+                platform_media_id: 'media_1',
+                post_context: 'This post highlights our latest product launch.',
+                automation_enabled: true,
+                created_at: '2026-12-26T00:00:00Z',
+                updated_at: '2026-12-26T00:00:00Z',
+              },
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: null, error: null });
+        },
         upsert: (payload: Record<string, any>) => {
           if (table === 'instagram_comment_logs') {
             supabaseState.upsertedCommentLogs.push(payload);

@@ -11,6 +11,7 @@ import CampaignsPanel from './CampaignsPanel';
 import LeadsVaultPanel from './LeadsVaultPanel';
 import './automation.css';
 import { StoryReactionsPanel } from './StoryReactionsPanel';
+import { PostContextPanel } from './PostContextPanel';
 import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
 
 // ─── Semantic Style Tokens (Light Premium Biscuit & Champagne) ───────────────
@@ -149,6 +150,7 @@ export default function AutomationClient({
   const [simType, setSimType] = useState<'comment' | 'dm'>('comment');
   const [simComment, setSimComment] = useState('');
   const [simCaption, setSimCaption] = useState('');
+  const [simPostContext, setSimPostContext] = useState('');
   const [simDmText, setSimDmText] = useState('');
   const [simResult, setSimResult] = useState<SimulateResult | null>(null);
   const [simLoading, setSimLoading] = useState(false);
@@ -395,6 +397,7 @@ export default function AutomationClient({
           workspaceId,
           commentText: simType === 'comment' ? simComment : undefined,
           postCaption: simType === 'comment' ? simCaption : undefined,
+          postContext: simType === 'comment' ? simPostContext : undefined,
           isDmSimulation: simType === 'dm',
           dmText: simType === 'dm' ? simDmText : undefined,
         }),
@@ -703,6 +706,11 @@ export default function AutomationClient({
                   </div>
                 </label>
               </div>
+
+              {/* Mandatory Post-Specific Context Intelligence */}
+              {workspaceId && (
+                <PostContextPanel workspaceId={workspaceId} onToast={showToast} />
+              )}
 
               {/* 2-Column Rules Architecture */}
               <div className="un-grid-2">
@@ -1352,6 +1360,15 @@ export default function AutomationClient({
                           placeholder="5 lessons learned scaling async workflows..."
                           value={simCaption}
                           onChange={e => setSimCaption(e.target.value)}
+                        />
+                      </div>
+                      <div className="un-field">
+                        <label className="un-label">Post Context * (Test post-specific facts)</label>
+                        <textarea
+                          className="un-input un-textarea"
+                          placeholder="Example: This Reel demonstrates our electric juicer. It supports apples, oranges, and carrots. Priced at ₹3,499."
+                          value={simPostContext}
+                          onChange={e => setSimPostContext(e.target.value)}
                         />
                       </div>
                     </>

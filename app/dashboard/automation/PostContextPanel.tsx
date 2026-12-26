@@ -1,0 +1,519 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { registerClientCacheReset } from '@/lib/utils/clientCache';
+import {
+  MAX_POST_CONTEXT_LENGTH,
+  POST_CONTEXT_DESCRIPTION,
+  POST_CONTEXT_LABEL,
+  POST_CONTEXT_PLACEHOLDER,
+  validatePostContextForAutomation,
+  type PostAutomationContextRecord,
+} from '@/lib/services/automation/postContextShared';
+
+interface InstagramPostItem {
+  id: string;
+  caption?: string;
+  media_type?: string;
+  media_url?: string;
+  thumbnail_url?: string;
+  permalink?: string;
+  timestamp?: string;
+  comments_count?: number;
+}
+
+interface DraftState {
+  postContext: string;
+  automationEnabled: boolean;
+}
+
+// Preserves unsaved drafts when switching tabs inside Automation (cleared on logout/account switch)
+const draftsByWorkspaceAndMedia = new Map<string, DraftState>();
+registerClientCacheReset(() => {
+  draftsByWorkspaceAndMedia.clear();
+});
+
+function draftKey(workspaceId: string, mediaId: string): string {
+  return `${workspaceId}:${mediaId}`;
+}
+
+interface PostContextPanelProps {
+  workspaceId: string;
+  onToast: (message: string, type?: 'success' | 'error') => void;
+}
+
+export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps) {
+  const [posts, setPosts] = useState<InstagramPostItem[]>([]);
+  const [contextsByMedia, setContextsByMedia] = useState<Record<string, PostAutomationContextRecord>>({});
+  const [selectedMediaId, setSelectedMediaId] = useState<string>('');
+  const [manualMediaId, setManualMediaId] = useState<string>('');
+  const [postContext, setPostContext] = useState<string>('');
+  const [automationEnabled, setAutomationEnabled] = useState<boolean>(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const hydrateEditorForMedia = useCallback(
+    (mediaId: string, map: Record<string, PostAutomationContextRecord>) => {
+      if (!mediaId) {
+        setPostContext('');
+        setAutomationEnabled(false);
+        setValidationError(null);
+        return;
+      }
+      const key = draftKey(workspaceId, mediaId);
+      const draft = draftsByWorkspaceAndMedia.get(key);
+      if (draft) {
+        setPostContext(draft.postContext);
+        setAutomationEnabled(draft.automationEnabled);
+        setValidationError(null);
+        return;
+      }
+      const existing = map[mediaId];
+      setPostContext(existing?.post_context || '');
+      setAutomationEnabled(Boolean(existing?.automation_enabled));
+      setValidationError(null);
+    },
+    [workspaceId]
+  );
+
+  const loadData = useCallback(async () => {
+    if (!workspaceId) return;
+    setLoading(true);
+    try {
+      const [postsRes, ctxRes] = await Promise.all([
+        fetch(`/api/instagram/posts?workspaceId=${encodeURIComponent(workspaceId)}`),
+        fetch(`/api/instagram/post-contexts?workspaceId=${encodeURIComponent(workspaceId)}`, {
+          cache: 'no-store',
+        }),
+      ]);
+
+      let loadedPosts: InstagramPostItem[] = [];
+      if (postsRes.ok) {
+        const pData = await postsRes.json();
+        loadedPosts = Array.isArray(pData?.posts) ? pData.posts : [];
+      }
+
+      const map: Record<string, PostAutomationContextRecord> = {};
+      if (ctxRes.ok) {
+        const cData = await ctxRes.json();
+        const rows: PostAutomationContextRecord[] = Array.isArray(cData?.contexts) ? cData.contexts : [];
+        for (const row of rows) {
+          if (row?.platform_media_id) {
+            map[row.platform_media_id] = row;
+          }
+        }
+      }
+
+      setPosts(loadedPosts);
+      setContextsByMedia(map);
+
+      const initialMediaId =
+        selectedMediaId ||
+        loadedPosts[0]?.id ||
+        Object.keys(map)[0] ||
+        '';
+      if (initialMediaId) {
+        setSelectedMediaId(initialMediaId);
+        hydrateEditorForMedia(initialMediaId, map);
+      }
+    } catch {
+      onToast('Failed to load post contexts', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [workspaceId, selectedMediaId, hydrateEditorForMedia, onToast]);
+
+  useEffect(() => {
+    void loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId]);
+
+  const activeMediaId = useMemo(
+    () => (selectedMediaId || manualMediaId.trim()),
+    [selectedMediaId, manualMediaId]
+  );
+
+  const selectedPost = useMemo(
+    () => posts.find((p) => p.id === activeMediaId) || null,
+    [posts, activeMediaId]
+  );
+
+  const savedRecord = activeMediaId ? contextsByMedia[activeMediaId] : undefined;
+
+  const focusContextError = useCallback((message: string) => {
+    setValidationError(message);
+    requestAnimationFrame(() => {
+      textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      textareaRef.current?.focus();
+    });
+  }, []);
+
+  const handleSelectPost = (mediaId: string) => {
+    setSelectedMediaId(mediaId);
+    setManualMediaId('');
+    hydrateEditorForMedia(mediaId, contextsByMedia);
+  };
+
+  const handleContextChange = (value: string) => {
+    setPostContext(value);
+    if (activeMediaId) {
+      draftsByWorkspaceAndMedia.set(draftKey(workspaceId, activeMediaId), {
+        postContext: value,
+        automationEnabled,
+      });
+    }
+    if (validationError && value.trim().length > 0) {
+      setValidationError(null);
+    }
+  };
+
+  const handleToggleEnabled = (nextEnabled: boolean) => {
+    if (nextEnabled) {
+      const check = validatePostContextForAutomation(postContext, true);
+      if (!check.valid) {
+        focusContextError(check.error);
+        return; // Do NOT activate automation
+      }
+    }
+    setValidationError(null);
+    setAutomationEnabled(nextEnabled);
+    if (activeMediaId) {
+      draftsByWorkspaceAndMedia.set(draftKey(workspaceId, activeMediaId), {
+        postContext,
+        automationEnabled: nextEnabled,
+      });
+    }
+  };
+
+  const handleSave = async () => {
+    if (!activeMediaId) {
+      onToast('Please select an Instagram post or Reel first.', 'error');
+      return;
+    }
+
+    const check = validatePostContextForAutomation(postContext, automationEnabled);
+    if (!check.valid) {
+      focusContextError(check.error);
+      return; // Do NOT silently submit empty context
+    }
+
+    setSaving(true);
+    setValidationError(null);
+    try {
+      const res = await fetch('/api/instagram/post-contexts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          platformMediaId: activeMediaId,
+          postContext: check.trimmedContext,
+          automationEnabled,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (data?.code === 'POST_CONTEXT_REQUIRED' && typeof data?.error === 'string') {
+          focusContextError(data.error);
+        } else {
+          onToast(data?.error || 'Failed to save post context', 'error');
+        }
+        return;
+      }
+
+      const saved = data.context as PostAutomationContextRecord;
+      setContextsByMedia((prev) => ({
+        ...prev,
+        [saved.platform_media_id]: saved,
+      }));
+      draftsByWorkspaceAndMedia.delete(draftKey(workspaceId, saved.platform_media_id));
+      setPostContext(saved.post_context);
+      setAutomationEnabled(saved.automation_enabled);
+      setSelectedMediaId(saved.platform_media_id);
+      onToast(
+        saved.automation_enabled
+          ? 'Post context saved and comment automation enabled for this post.'
+          : 'Post context saved (automation paused for this post).'
+      );
+    } catch {
+      onToast('Network error while saving post context', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const configuredActiveCount = useMemo(
+    () =>
+      Object.values(contextsByMedia).filter(
+        (c) => c.automation_enabled && c.post_context.trim().length > 0
+      ).length,
+    [contextsByMedia]
+  );
+
+  return (
+    <div className="un-card" style={{ marginBottom: 22 }}>
+      <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div className="un-card-title">
+          <div className="un-card-title-icon" style={{ background: '#FEF3C7', color: '#B45309' }}>
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <path d="M2.5 3.5h11v9h-11v-9z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+              <path d="M5 6.5h6M5 9.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </div>
+          <span>Post-Specific Context Intelligence</span>
+        </div>
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 700,
+            color: configuredActiveCount > 0 ? '#047857' : '#B45309',
+            background: configuredActiveCount > 0 ? '#ECFDF5' : '#FEF3C7',
+            border: `1px solid ${configuredActiveCount > 0 ? '#A7F3D0' : '#FDE68A'}`,
+            padding: '3px 9px',
+            borderRadius: 999,
+          }}
+        >
+          {configuredActiveCount > 0
+            ? `${configuredActiveCount} post${configuredActiveCount === 1 ? '' : 's'} active`
+            : 'Required before AI replies'}
+        </span>
+      </div>
+
+      {loading ? (
+        <div style={{ fontSize: 13, color: '#8B7355', padding: '12px 0' }}>
+          Loading Instagram posts and saved contexts…
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Post Selector */}
+          {posts.length > 0 ? (
+            <div>
+              <label className="un-label">Select Instagram Post or Reel</label>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                  gap: 10,
+                  maxHeight: 220,
+                  overflowY: 'auto',
+                  padding: 2,
+                }}
+              >
+                {posts.map((post) => {
+                  const isSelected = activeMediaId === post.id;
+                  const ctx = contextsByMedia[post.id];
+                  const isActive = Boolean(ctx?.automation_enabled && ctx?.post_context?.trim());
+                  const hasDraftText = Boolean(ctx?.post_context?.trim());
+                  return (
+                    <button
+                      key={post.id}
+                      type="button"
+                      onClick={() => handleSelectPost(post.id)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        textAlign: 'left',
+                        padding: 8,
+                        borderRadius: 12,
+                        border: isSelected ? '1.5px solid #B45309' : '1px solid #E8DFCE',
+                        background: isSelected ? '#FFFBEB' : '#FFFEFC',
+                        cursor: 'pointer',
+                        width: '100%',
+                        minWidth: 0,
+                      }}
+                    >
+                      {post.thumbnail_url || post.media_url ? (
+                        <img
+                          src={post.thumbnail_url || post.media_url}
+                          alt={post.caption || 'Instagram post'}
+                          style={{
+                            width: 44,
+                            height: 44,
+                            borderRadius: 8,
+                            objectFit: 'cover',
+                            flexShrink: 0,
+                            background: '#F5EFE2',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: 44,
+                            height: 44,
+                            borderRadius: 8,
+                            background: '#F5EFE2',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            color: '#8B7355',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {post.media_type === 'VIDEO' ? 'REEL' : 'POST'}
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: '#3D2B1F',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {post.caption?.trim() || `Media ${post.id.slice(-6)}`}
+                        </div>
+                        <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: '1px 6px',
+                              borderRadius: 999,
+                              background: isActive ? '#ECFDF5' : hasDraftText ? '#F1F5F9' : '#FEF2F2',
+                              color: isActive ? '#047857' : hasDraftText ? '#475569' : '#B91C1C',
+                            }}
+                          >
+                            {isActive ? 'Active' : hasDraftText ? 'Paused' : 'Context Required'}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="un-field" style={{ marginBottom: 0 }}>
+              <label className="un-label" htmlFor="post-context-media-id">
+                Instagram Media ID
+              </label>
+              <input
+                id="post-context-media-id"
+                type="text"
+                className="un-input"
+                placeholder="Enter your published Instagram post or Reel media ID"
+                value={manualMediaId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setManualMediaId(nextId);
+                  setSelectedMediaId('');
+                  hydrateEditorForMedia(nextId.trim(), contextsByMedia);
+                }}
+              />
+            </div>
+          )}
+
+          {/* Mandatory Post Context Field */}
+          <div className="un-field" style={{ marginBottom: 0 }}>
+            <label
+              className="un-label"
+              htmlFor="ig-post-context-textarea"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+            >
+              <span>{POST_CONTEXT_LABEL}</span>
+              <span style={{ fontSize: 11, fontWeight: 500, color: '#8B7355' }}>
+                {postContext.length} / {MAX_POST_CONTEXT_LENGTH}
+              </span>
+            </label>
+            <p style={{ fontSize: 12, color: '#6E5A47', margin: '0 0 8px', lineHeight: 1.45 }}>
+              {POST_CONTEXT_DESCRIPTION}
+            </p>
+            <textarea
+              ref={textareaRef}
+              id="ig-post-context-textarea"
+              className="un-input un-textarea"
+              rows={4}
+              maxLength={MAX_POST_CONTEXT_LENGTH}
+              placeholder={POST_CONTEXT_PLACEHOLDER}
+              value={postContext}
+              onChange={(e) => handleContextChange(e.target.value)}
+              aria-invalid={Boolean(validationError)}
+              aria-describedby={validationError ? 'ig-post-context-error' : undefined}
+              style={{
+                minHeight: 108,
+                border: validationError ? '1.5px solid #DC2626' : undefined,
+                boxShadow: validationError ? '0 0 0 3px rgba(220, 38, 38, 0.12)' : undefined,
+              }}
+            />
+            {validationError && (
+              <p
+                id="ig-post-context-error"
+                role="alert"
+                style={{
+                  margin: '6px 0 0',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: '#DC2626',
+                }}
+              >
+                {validationError}
+              </p>
+            )}
+          </div>
+
+          {/* Per-post Enable Toggle & Save CTA */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+              paddingTop: 10,
+              borderTop: '1px solid #EFE7DA',
+            }}
+          >
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                cursor: 'pointer',
+                fontSize: 13,
+                fontWeight: 600,
+                color: '#3D2B1F',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={automationEnabled}
+                onChange={(e) => handleToggleEnabled(e.target.checked)}
+                style={{ width: 16, height: 16, accentColor: '#047857', cursor: 'pointer' }}
+              />
+              <span>
+                Enable comment automation for {selectedPost ? 'this post' : 'this media ID'}
+              </span>
+            </label>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {savedRecord?.updated_at && (
+                <span style={{ fontSize: 11, color: '#8B7355' }}>
+                  Updated {new Date(savedRecord.updated_at).toLocaleDateString()}
+                </span>
+              )}
+              <button
+                type="button"
+                className="un-btn un-btn-primary"
+                onClick={handleSave}
+                disabled={saving || !activeMediaId}
+                style={{ minWidth: 150 }}
+              >
+                {saving ? 'Saving Context…' : 'Save Post Context'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default PostContextPanel;

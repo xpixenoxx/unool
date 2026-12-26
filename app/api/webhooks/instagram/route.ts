@@ -24,6 +24,7 @@ import { humanizedSleep } from '@/lib/services/automation/jitter';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
+import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import { handleFollowWebhookEvent } from '@/lib/follow-gate/service';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { resolveInstagramConnection } from '@/lib/platforms/instagram/identityResolver';
@@ -630,6 +631,45 @@ async function processCommentEvent(
     }
   }
 
+  // ── Mandatory Post-Specific Context Gate (Spec Section 6) ──────────────
+  // Never fall back to another post or global context for AI comment replies.
+  const postCtxResult = await getPostAutomationContext({
+    workspaceId: connection.workspace_id,
+    mediaId: commentEvent.mediaId,
+  });
+  if (!postCtxResult.ok) {
+    logger.warn('Instagram comment automation skipped: post-specific context unavailable', {
+      workspaceId: connection.workspace_id,
+      commentId: commentEvent.commentId,
+      mediaId: commentEvent.mediaId,
+      reason: postCtxResult.reason,
+    });
+    const { error: skipLogErr } = await supabaseAdmin.from('instagram_comment_logs').upsert(
+      {
+        workspace_id: connection.workspace_id,
+        comment_id: commentEvent.commentId,
+        media_id: commentEvent.mediaId,
+        comment_text: commentEvent.text,
+        commenter_username: commentEvent.username,
+        classification: 'unrelated',
+        confidence: 0,
+        suggested_reply: '',
+        auto_replied: false,
+        delivery_status: 'skipped',
+        flagged_for_review: false,
+        reasoning: 'Skipped AI reply: mandatory post-specific context is missing or disabled for this post.',
+      },
+      { onConflict: 'comment_id', ignoreDuplicates: true }
+    );
+    if (skipLogErr) {
+      logger.warn('Failed to log skipped comment (missing post context)', {
+        commentId: commentEvent.commentId,
+        error: skipLogErr.message,
+      });
+    }
+    return;
+  }
+
   // ── Phase 4: Durable Outbound Queue Dispatch via QStash ──────────────────
   if (queueService.isAvailable()) {
     try {
@@ -839,6 +879,8 @@ async function processCommentEvent(
   }
 
   // ── Classify and generate reply ─────────────────────────────────────────
+  automationConfig.postContext = postCtxResult.postContext;
+  automationConfig.requirePostContext = true;
   const automation = new InstagramCommentAutomation(groqApiKey);
   let result: ClassifiedComment;
   try {

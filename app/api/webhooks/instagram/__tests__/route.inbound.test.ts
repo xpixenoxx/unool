@@ -198,6 +198,7 @@ vi.mock('@supabase/supabase-js', () => ({
             return Promise.resolve({ error: null });
           },
           single: () => Promise.resolve(resolvedValue),
+          maybeSingle: () => Promise.resolve(resolvedValue),
           // Make the chain itself thenable so `await chain` works
           then: (resolve: (v: unknown) => void, reject: (e: unknown) => void) => {
             Promise.resolve(resolvedValue).then(resolve, reject);
@@ -232,6 +233,24 @@ vi.mock('@supabase/supabase-js', () => ({
             dm_escalation_enabled: true,
             dm_max_replies_per_hour: 20,
             require_follow_for_dm: controlState.requireFollowForDm,
+          },
+          error: null,
+        });
+      }
+
+      if (table === 'instagram_post_automation_contexts') {
+        return buildChain({
+          data: {
+            id: 'ctx_001',
+            workspace_id: 'ws_001',
+            user_id: 'user_001',
+            social_account_id: 'conn_001',
+            platform: 'instagram',
+            platform_media_id: 'media_001',
+            post_context: 'This Reel introduces our product guide and details.',
+            automation_enabled: true,
+            created_at: '2026-12-26T00:00:00Z',
+            updated_at: '2026-12-26T00:00:00Z',
           },
           error: null,
         });
