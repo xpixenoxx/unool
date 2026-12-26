@@ -1,5 +1,7 @@
 # 04 — Product, Architecture & Engineering Verification
 
+> **`PROMPT12` Sync Note (2026-12-26):** All code-side P0/P1 findings (`CQ-06`..`CQ-11` + `UX-01`) are **fixed & verified locally** on `council/2026-12-26-audit-and-fixes` @ **`cd0ce71`** (`tsc` 0, `next lint` 0, Vitest `12/12` `95/95` + UX retest `3/3` `42/42`, Trivy `0 CRITICAL / 0 HIGH`, TruffleHog `0` secrets). Local Playwright+axe (`8/9`, `1` `/u/<missing>` soft-404 HTTP 200 via `loading.tsx`) and warm `k6` (`20/20`, `0.00%` err, avg `1.16s`, p95 `2.23s` dev) completed — see [`11-end-user-experience.md`](./11-end-user-experience.md) & [`09-launch-readiness.md`](./09-launch-readiness.md). Live `unool.co/dashboard` still reflects deploy drift (`All 27 | Connected 1`, `E-35`).
+
 ---
 
 ## 1. Actual Stack & Trust Boundaries (`E-01`, `E-05`, `E-06`)

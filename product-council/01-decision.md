@@ -1,14 +1,18 @@
 # 01 — Executive Decision Brief: Unool
 
-**Date:** 2026-12-26 · **Base Commit:** `main @ 9cf3775` · **Isolated Branch:** `council/2026-12-26-audit-and-fixes` · **Council Verdict:** **`CONDITIONAL` (Narrow Wedge + Release Blocker Hardening)** · **Confidence:** Medium-High on product/engineering reality; **Low / Insufficient Evidence** on PMF, willingness-to-pay, and retention until real cohort & billing data are captured.
+**Date:** 2026-12-26 · **Base Commit:** `main @ 9cf3775` · **Isolated Branch:** `council/2026-12-26-audit-and-fixes` @ **`cd0ce71`** *(commits: `2fda84e`, `27aa360`, `7ca2184`, `cd0ce71`)*  
+**Two Separate Gates (`PROMPT12`):**
+- **Launch Gate (`09-launch-readiness.md`):** **`BLOCKED`** *(external Meta App Review `instagram_business_manage_messages` & `pages_manage_engagement` NOT approved per Dec 18 screenshot; live `unool.co/dashboard` deploy drift `All 27 | Connected 1`; `CASHFREE_SUBSCRIPTIONS_ENABLED=false`; zero human cohorts).*
+- **Investment Gate (`07-sharktank-session.md`):** **`0 INVEST · 0 CONDITIONAL · 5 PASS`** *(Round 1: `0/2/3` → Round 2 final: `0/0/5`, all 5 independent Shark subagents; simulated practice review only).*  
+- **Confidence:** High on codebase/security reality; **Low / Pending** on PMF, willingness-to-pay, and retention until real cohort & billing data exist.
 
 ---
 
 ## 1. The Verdict in One Paragraph
 
-**Do not invest in horizontal "30+ platform" expansion, new templates, or broad paid acquisition right now.** Unool already contains substantial real engineering — 55 pages, 198 API routes, 78 Supabase migrations, a Cloudflare Vinext deployment pipeline, an Anti-"Check DM" multilingual Instagram automation engine (`commentIntentEngine.test.ts` 28/28 green), and Cashfree billing plumbing (`E-01`, `E-08`, `E-14`). However, **the listing promise ("One Link + One Click") and homepage claim ("30+ platforms") outrun verified runtime reality** (`15` adapters incl. `manual`, with Reddit gated pending commercial approval, `E-07`, `E-11`), **two P0 billing verification bugs allow infinite plan/trial extension and amount-mismatch bypass** (`E-19`, `E-20`), **AI/Whisper/X metered quotas are unenforced** (`E-17`), and **zero retention, CAC, or paid-conversion data exists in the repository** (`E-24`).
+**Do not invest in horizontal platform expansion, new templates, or broad paid acquisition right now.** All code-side P0/P1 release blockers identified in `prompt11` and `PROMPT12` (`CQ-01`..`CQ-11` + `UX-01` reopened fixes) are now **fixed and verified locally** on `council/2026-12-26-audit-and-fixes` @ `cd0ce71` (`tsc` exit 0, `next lint` exit 0, Vitest `12/12` `95/95` + UX retest `3/3` `42/42`, Trivy `0 CRITICAL / 0 HIGH`, TruffleHog `0` secrets, Playwright+axe `8/9`, warm `k6` `20/20`). However, **live production `unool.co/dashboard` still serves drifted code (`All 27` + ghost `Dribbble`/`Whop` tiles)**, **Meta has NOT approved `instagram_business_manage_messages` or `pages_manage_engagement` (Dec 18 screenshot `E-34`)**, **`CASHFREE_SUBSCRIPTIONS_ENABLED` defaults `false`**, and **zero human interviews or ₹99 trial cohorts exist (`E-24`)**.
 
-**Decision:** Commit to a **narrow winning wedge** only after closing the P0 release blockers and enforcing AI unit-economics caps.
+**Decision:** Keep paid ads held and production Launch Gate **`BLOCKED`** until Meta approves IG messaging, clean 15-adapter branch deploys to `unool.co`, `followGatePolicy.ts` aligns with `BANNED_ROBOTIC_PHRASES`, and a 20–30 seller `₹99` cohort proves switching & unit costs (`<= ₹0.10/reply`).
 
 ---
 

@@ -1,5 +1,7 @@
 # 05 — Change Queue, 2027 Scenarios, Pre-Mortem & Risk Register
 
+> **`PROMPT12` Sync Note (2026-12-26):** `CQ-01`..`CQ-05` (`2fda84e`), `CQ-06`..`CQ-11` (`7ca2184`), and `UX-01` (`cd0ce71`) are **DONE & VERIFIED locally** (NOT pushed or deployed). Top active launch blockers: (1) Meta App Review **`instagram_business_manage_messages` & `pages_manage_engagement` = NOT APPROVED** (`E-34`), (2) live `unool.co/dashboard` deploy drift (`E-35`), (3) `CASHFREE_SUBSCRIPTIONS_ENABLED=false` & Journey 1/5 open items, and (4) `followGatePolicy.ts` vs `BANNED_ROBOTIC_PHRASES` conflict. See [`09-launch-readiness.md`](./09-launch-readiness.md) & [`07-sharktank-session.md`](./07-sharktank-session.md).
+
 ---
 
 ## 1. Ordered Change Queue & Implementation Outcomes (`council/2026-12-26-audit-and-fixes`)

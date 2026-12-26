@@ -1,5 +1,7 @@
 # 03 — Economics, Pricing & Distribution
 
+> **`PROMPT12` Sync Note (2026-12-26):** Code fixes `CQ-06` (`GET /api/billing/verify`), `CQ-07` (`human_ai_replies_per_month` & `voice_notes_per_month` runtime guards + Groq `max_tokens <= 4000` cap), and `CQ-09` (`templateCount: 24`, pricing API `annualTotal`/`pricingUsd`, Zorcha/Linktree copy alignment) are **committed in `7ca2184`**. In `07-sharktank-session.md`, `LEDGER` (`aae7140f`) confirmed pre-infra Growth CM = `₹375.42–₹840.42/mo` (annual) vs **`−₹93.74` to `−₹211.86/mo` at Zorcha-parity `₹799/mo` with free-tier drag**. `CASHFREE_SUBSCRIPTIONS_ENABLED` still defaults `false` and real AI token cost/reply remains `UNKNOWN`.
+
 > **Evidence Discipline:** Hardcoded prices/limits are **observed in code** (`lib/billing/plans.ts`, `E-15`). Per-comment LLM cost, infra allocation, Cashfree fees, and CAC are **explicit assumptions/estimates** requiring measurement once live production cohorts run. Zero invented revenue/retention claims.
 
 ---
