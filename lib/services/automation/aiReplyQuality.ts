@@ -243,6 +243,22 @@ function findUnverifiedFactClaims(replyText: string, allowedFactsText: string): 
     }
   }
 
+  // Check ungrounded COD / Cash on Delivery promises
+  if (
+    /\b(?:cod\s+(?:is\s+)?available|cash\s+on\s+delivery(?:\s+is)?\s+available|yes[,!]?\s*cod)\b/i.test(replyText) &&
+    !/\b(?:cod|cash\s+on\s+delivery)\b/i.test(allowedLower)
+  ) {
+    issues.push('Unverified COD (Cash on Delivery) promise not present in Brand Materials or Knowledge Base');
+  }
+
+  // Check ungrounded in-stock / shipping guarantees
+  if (
+    /\b(?:in\s+stock|ships?\s+today|same[\s-]?day\s+delivery|free\s+shipping)\b/i.test(replyText) &&
+    !/\b(?:in\s+stock|stock|ship|shipping|delivery)\b/i.test(allowedLower)
+  ) {
+    issues.push('Unverified stock or shipping claim not present in Brand Materials or Knowledge Base');
+  }
+
   return issues;
 }
 

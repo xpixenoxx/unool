@@ -1610,7 +1610,11 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           classification: 'question',
           ai_suggested_reply: null,
           lead_score: 1,
-          reasoning: voiceQuotaReason || 'Inbound Voice Note received — enable Voice Note Transcription in settings or reply manually',
+          reasoning:
+            voiceQuotaReason ||
+            (automationConfig.voiceNoteTranscriptionEnabled
+              ? 'Voice note audio could not be transcribed (empty or unclear audio) — routed for manual review'
+              : 'Inbound Voice Note received — enable Voice Note Transcription in settings or reply manually'),
           status: 'pending',
         },
         { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
@@ -2525,7 +2529,7 @@ async function loadAutomationConfig(
         followVerifiedMessage: data.follow_verified_message || undefined,
         aiConfidenceThreshold: data.ai_confidence_threshold ?? 0,
         adaptiveVoiceEnabled: data.adaptive_voice_enabled ?? false,
-        autoStopOnLowQuality: data.auto_stop_on_low_quality ?? false,
+        autoStopOnLowQuality: data.auto_stop_on_low_quality ?? true,
         responseLanguage: data.response_language || 'auto',
         responseStyle: data.response_style || 'natural_code_mixed',
         writingScript: data.writing_script || 'match_customer',

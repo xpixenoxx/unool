@@ -1917,7 +1917,11 @@ export default function BillingClient() {
                         {activeCheckout.priceDisplay}
                       </span>
                       <span style={{ fontSize: 13, fontWeight: 600, color: '#64748B' }}>
-                        {activeCheckout.billingCycle === 'annual' ? '/ year' : '/ month'}
+                        {activeCheckout.isTrial
+                          ? 'for 7 days'
+                          : activeCheckout.billingCycle === 'annual'
+                            ? '/ year'
+                            : '/ month'}
                       </span>
                     </div>
                     <div style={{ fontSize: 11, color: '#059669', fontWeight: 700 }}>
@@ -1944,7 +1948,7 @@ export default function BillingClient() {
                         'Core-4 Studio Adapters (Instagram, LinkedIn, Threads, FB)',
                         '7-Layer Anti-"Check DM" Human Conversation Engine',
                         ...(featureFlags.automationEnabled ? ['Hinglish & regional Whisper voice-note AI + Audience Vault CRM'] : []),
-                        '0% commission on your sales • All 23 persona templates',
+                        '0% commission on your sales • All 24 studio templates',
                       ].map((item, idx) => (
                         <li key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 7, fontSize: 11.8, color: '#334155', lineHeight: 1.35 }}>
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 1 }}>
@@ -1977,6 +1981,16 @@ export default function BillingClient() {
                       </div>
                       <div style={{ fontSize: 10.5, color: '#15803D', lineHeight: 1.2, marginTop: 1 }}>
                         Cancel anytime with 1 click in billing settings. Zero lock-in.
+                      </div>
+                      <div style={{ fontSize: 10, color: '#166534', lineHeight: 1.25, marginTop: 4 }}>
+                        Need help?{' '}
+                        <a href="mailto:support@unool.co" style={{ color: '#166534', fontWeight: 700, textDecoration: 'underline' }}>
+                          support@unool.co
+                        </a>
+                        {' · '}
+                        <a href="/refund" target="_blank" rel="noopener noreferrer" style={{ color: '#166534', fontWeight: 700, textDecoration: 'underline' }}>
+                          Refund Policy
+                        </a>
                       </div>
                     </div>
                   </div>
