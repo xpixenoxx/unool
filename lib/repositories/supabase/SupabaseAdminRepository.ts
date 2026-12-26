@@ -447,8 +447,8 @@ export class SupabaseAdminRepository implements IAdminRepository {
     if (workspaceIds.length > 0) {
       try {
         const monthStart = new Date();
-        monthStart.setDate(1);
-        monthStart.setHours(0, 0, 0, 0);
+        monthStart.setUTCDate(1);
+        monthStart.setUTCHours(0, 0, 0, 0);
 
         const [membersResult, profilesResult, postsResult] = await Promise.all([
           supabaseAdmin
@@ -598,8 +598,8 @@ export class SupabaseAdminRepository implements IAdminRepository {
 
     try {
       const monthStart = new Date();
-      monthStart.setDate(1);
-      monthStart.setHours(0, 0, 0, 0);
+      monthStart.setUTCDate(1);
+      monthStart.setUTCHours(0, 0, 0, 0);
 
       const [membersRes, profilesRes, postsRes] = await Promise.all([
         supabaseAdmin.from('workspace_members').select('id', { count: 'exact', head: true }).eq('workspace_id', id),

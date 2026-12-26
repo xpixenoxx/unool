@@ -689,10 +689,11 @@ async function processCommentEvent(
     }
   }
 
-  // ── Enforce monthly ig_comments_per_month & human_ai_replies_per_month plan quotas (FAIL-CLOSED, UTC month start) ────
+  // ── Enforce monthly ig_comments_per_month plan quota (FAIL-CLOSED, UTC month start) ────
+  // `human_ai_replies_per_month` reservation is acquired AFTER velocity deferral and held across Groq + logCommentEvent in `finally`.
+  let commentPlanLimit: number | undefined;
   try {
     const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
-    const { checkHumanAiReplyQuota, releaseQuotaReservation } = await import('@/lib/services/automation/aiQuotaGuard');
     const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
     if (!planCtx) {
       await logCommentEvent(connection.workspace_id, commentEvent, {
@@ -709,6 +710,7 @@ async function processCommentEvent(
       });
       return;
     }
+    commentPlanLimit = planCtx?.limits?.human_ai_replies_per_month;
     const monthlyIgLimit = planCtx?.limits?.ig_comments_per_month;
     if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
       const monthStart = new Date();
@@ -765,38 +767,8 @@ async function processCommentEvent(
         return;
       }
     }
-
-    const aiReplyQuota = await checkHumanAiReplyQuota(
-      connection.workspace_id,
-      planCtx?.limits?.human_ai_replies_per_month,
-      supabaseAdmin,
-      { reserve: true }
-    );
-    releaseQuotaReservation(aiReplyQuota.reservationKey);
-    if (!aiReplyQuota.allowed) {
-      logger.warn('Monthly Human AI reply quota reached — skipping Groq comment reply', {
-        workspaceId: connection.workspace_id,
-        commentId: commentEvent.commentId,
-        used: aiReplyQuota.used,
-        limit: aiReplyQuota.limit,
-        plan: planCtx?.plan,
-      });
-      await logCommentEvent(connection.workspace_id, commentEvent, {
-        classification: 'unrelated',
-        confidence: 0,
-        suggestedReply: '',
-        suggestedDM: null,
-        threadHook: null,
-        leadScore: 0,
-        shouldAutoReply: false,
-        shouldSendDM: false,
-        shouldFlagForReview: true,
-        reasoning: aiReplyQuota.reason || 'Monthly Human AI reply quota reached',
-      });
-      return;
-    }
   } catch (planErr) {
-    logger.warn('Failed to check monthly IG/AI comment quota in webhook — failing closed', { error: planErr });
+    logger.warn('Failed to check monthly IG comment quota in webhook — failing closed', { error: planErr });
     await logCommentEvent(connection.workspace_id, commentEvent, {
       classification: 'unrelated',
       confidence: 0,
@@ -918,21 +890,22 @@ async function processCommentEvent(
     }
   }
 
-  // ── Classify and generate reply ─────────────────────────────────────────
-  const automation = new InstagramCommentAutomation(groqApiKey);
-  let result: ClassifiedComment;
-  try {
-    result = await automation.classifyAndGenerateReply(
-      commentEvent,
-      postCaption,
-      automationConfig,
-      recentReplies,
-      ...(threadContext.length > 0 ? [threadContext] : [])
-    );
-  } catch (aiErr) {
-    const err = aiErr instanceof Error ? aiErr : new Error(String(aiErr));
-    logger.error('Error during AI comment classification', { error: err, commentId: commentEvent.commentId });
-    result = {
+  // ── Acquire & hold Human AI reply quota reservation across Groq + logCommentEvent ──
+  const { checkHumanAiReplyQuota, releaseQuotaReservation } = await import('@/lib/services/automation/aiQuotaGuard');
+  const aiReplyQuota = await checkHumanAiReplyQuota(
+    connection.workspace_id,
+    commentPlanLimit,
+    supabaseAdmin,
+    { reserve: true }
+  );
+  if (!aiReplyQuota.allowed) {
+    logger.warn('Monthly Human AI reply quota reached — skipping Groq comment reply', {
+      workspaceId: connection.workspace_id,
+      commentId: commentEvent.commentId,
+      used: aiReplyQuota.used,
+      limit: aiReplyQuota.limit,
+    });
+    await logCommentEvent(connection.workspace_id, commentEvent, {
       classification: 'unrelated',
       confidence: 0,
       suggestedReply: '',
@@ -942,12 +915,45 @@ async function processCommentEvent(
       shouldAutoReply: false,
       shouldSendDM: false,
       shouldFlagForReview: true,
-      reasoning: `AI classification exception: ${err.message}`,
-    };
+      reasoning: aiReplyQuota.reason || 'Monthly Human AI reply quota reached',
+    });
+    return;
   }
 
-  // Log the comment and classification immediately
-  await logCommentEvent(connection.workspace_id, commentEvent, result);
+  // ── Classify, generate reply & persist log while holding the reservation slot ──
+  const automation = new InstagramCommentAutomation(groqApiKey);
+  let result: ClassifiedComment;
+  try {
+    try {
+      result = await automation.classifyAndGenerateReply(
+        commentEvent,
+        postCaption,
+        automationConfig,
+        recentReplies,
+        ...(threadContext.length > 0 ? [threadContext] : [])
+      );
+    } catch (aiErr) {
+      const err = aiErr instanceof Error ? aiErr : new Error(String(aiErr));
+      logger.error('Error during AI comment classification', { error: err, commentId: commentEvent.commentId });
+      result = {
+        classification: 'unrelated',
+        confidence: 0,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: true,
+        reasoning: `AI classification exception: ${err.message}`,
+      };
+    }
+
+    // Log the comment and classification immediately while slot is held so concurrent webhooks see persisted state
+    await logCommentEvent(connection.workspace_id, commentEvent, result);
+  } finally {
+    releaseQuotaReservation(aiReplyQuota.reservationKey);
+  }
 
   // Record quality-stop telemetry into adaptive learning memory
   if (result.stoppedByQualityGate) {
@@ -2131,26 +2137,14 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     return;
   }
 
-  // ── Enforce monthly human_ai_replies_per_month plan quota before DM AI calls (FAIL-CLOSED) ──
+  // ── Load plan quota before DM AI calls (FAIL-CLOSED; reservation held across AI + logDmEvent) ──
+  const { checkHumanAiReplyQuota: checkDmAiQuota, releaseQuotaReservation: releaseDmQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+  let dmPlanLimit: number | undefined;
   try {
     const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
-    const { checkHumanAiReplyQuota, releaseQuotaReservation } = await import('@/lib/services/automation/aiQuotaGuard');
     const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
-    const aiReplyQuota = await checkHumanAiReplyQuota(
-      connection.workspace_id,
-      planCtx?.limits?.human_ai_replies_per_month,
-      supabaseAdmin,
-      { reserve: true }
-    );
-    releaseQuotaReservation(aiReplyQuota.reservationKey);
-    if (!aiReplyQuota.allowed) {
-      logger.warn('Monthly Human AI reply quota reached — skipping Groq DM reply', {
-        workspaceId: connection.workspace_id,
-        messageId: dmEvent.messageId,
-        used: aiReplyQuota.used,
-        limit: aiReplyQuota.limit,
-        plan: planCtx?.plan,
-      });
+    if (!planCtx) {
+      const missingReason = 'Plan quota data unavailable — enquiry preserved for human review.';
       await logDmEvent(connection.workspace_id, dmEvent, {
         classification: 'question',
         confidence: 0,
@@ -2158,7 +2152,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         leadScore: 0,
         shouldAutoReply: false,
         shouldEscalate: true,
-        reasoning: aiReplyQuota.reason || 'Monthly Human AI reply quota reached',
+        reasoning: missingReason,
       }, triggerSurface);
       await supabaseAdmin.from('instagram_flagged_dms').upsert(
         {
@@ -2170,16 +2164,17 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           classification: 'question',
           ai_suggested_reply: null,
           lead_score: 0,
-          reasoning: aiReplyQuota.reason || 'Monthly Human AI reply quota reached',
+          reasoning: missingReason,
           status: 'pending',
         },
         { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
       );
       return;
     }
+    dmPlanLimit = planCtx?.limits?.human_ai_replies_per_month;
   } catch (dmQuotaErr) {
     const unavailableReason = 'Usage quota temporarily unavailable — enquiry preserved for human review.';
-    logger.warn('Failed to check monthly Human AI reply quota in DM webhook — failing closed', { error: dmQuotaErr });
+    logger.warn('Failed to load DM plan context in webhook — failing closed', { error: dmQuotaErr });
     await logDmEvent(connection.workspace_id, dmEvent, {
       classification: 'question',
       confidence: 0,
@@ -2218,7 +2213,48 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       adaptiveStoryCtx = ctx.combinedPromptBlock || undefined;
     }
 
-    const storyRes = await processStoryReplyInbound({
+    let storyQuotaKey: string | undefined;
+    if (!isEmojiOnlyReaction) {
+      const storyQuota = await checkDmAiQuota(
+        connection.workspace_id,
+        dmPlanLimit,
+        supabaseAdmin,
+        { reserve: true }
+      );
+      if (!storyQuota.allowed) {
+        const storyReason = storyQuota.reason || 'Monthly Human AI reply quota reached';
+        await logDmEvent(connection.workspace_id, dmEvent, {
+          classification: 'question',
+          confidence: 0,
+          suggestedReply: '',
+          leadScore: 0,
+          shouldAutoReply: false,
+          shouldEscalate: true,
+          reasoning: storyReason,
+        }, triggerSurface);
+        await supabaseAdmin.from('instagram_flagged_dms').upsert(
+          {
+            workspace_id: connection.workspace_id,
+            message_id: dmEvent.messageId,
+            sender_id: dmEvent.senderId,
+            sender_username: dmEvent.senderUsername,
+            message_text: dmEvent.text,
+            classification: 'question',
+            ai_suggested_reply: null,
+            lead_score: 0,
+            reasoning: storyReason,
+            status: 'pending',
+          },
+          { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
+        );
+        return;
+      }
+      storyQuotaKey = storyQuota.reservationKey;
+    }
+
+    let storyRes;
+    try {
+      storyRes = await processStoryReplyInbound({
       supabaseClient: supabaseAdmin,
       workspaceId: connection.workspace_id,
       igUserId: connection.platform_user_id || igUserId,
@@ -2236,6 +2272,9 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
       },
     });
+    } finally {
+      releaseDmQuota(storyQuotaKey);
+    }
 
     logger.info('Instagram Story reply processed (sync path)', {
       messageId: dmEvent.messageId,
@@ -2391,30 +2430,76 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     }
   }
 
-  const result = await automation.classifyAndReplyDM(
-    dmEvent,
-    automationConfig,
-    conversationHistory,
-    currentTurn,
-    brandName,
-    true
+  // Acquire & hold Human AI reply quota reservation across Groq DM call + logDmEvent
+  const dmAiQuota = await checkDmAiQuota(
+    connection.workspace_id,
+    dmPlanLimit,
+    supabaseAdmin,
+    { reserve: true }
   );
-
-  // Record quality-stop telemetry into adaptive learning memory
-  if (result.stoppedByQualityGate) {
-    void recordAiReplyFeedback({
+  if (!dmAiQuota.allowed) {
+    logger.warn('Monthly Human AI reply quota reached — skipping Groq DM reply', {
       workspaceId: connection.workspace_id,
-      channel: 'dm',
-      inboundText: dmEvent.text,
-      aiDraft: result.suggestedReply,
-      action: 'quality_stopped',
-      qualityScore: result.qualityScore ?? null,
-      stopReason: result.stopReason || 'Quality threshold not met',
+      messageId: dmEvent.messageId,
+      used: dmAiQuota.used,
+      limit: dmAiQuota.limit,
     });
+    await logDmEvent(connection.workspace_id, dmEvent, {
+      classification: 'question',
+      confidence: 0,
+      suggestedReply: '',
+      leadScore: 0,
+      shouldAutoReply: false,
+      shouldEscalate: true,
+      reasoning: dmAiQuota.reason || 'Monthly Human AI reply quota reached',
+    }, triggerSurface);
+    await supabaseAdmin.from('instagram_flagged_dms').upsert(
+      {
+        workspace_id: connection.workspace_id,
+        message_id: dmEvent.messageId,
+        sender_id: dmEvent.senderId,
+        sender_username: dmEvent.senderUsername,
+        message_text: dmEvent.text,
+        classification: 'question',
+        ai_suggested_reply: null,
+        lead_score: 0,
+        reasoning: dmAiQuota.reason || 'Monthly Human AI reply quota reached',
+        status: 'pending',
+      },
+      { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
+    );
+    return;
   }
 
-  // Log the DM (auto_replied starts as false, updated to true only after confirmed send)
-  await logDmEvent(connection.workspace_id, dmEvent, result);
+  let result;
+  try {
+    result = await automation.classifyAndReplyDM(
+      dmEvent,
+      automationConfig,
+      conversationHistory,
+      currentTurn,
+      brandName,
+      true
+    );
+
+    // Record quality-stop telemetry into adaptive learning memory
+    if (result.stoppedByQualityGate) {
+      void recordAiReplyFeedback({
+        workspaceId: connection.workspace_id,
+        channel: 'dm',
+        inboundText: dmEvent.text,
+        aiDraft: result.suggestedReply,
+        action: 'quality_stopped',
+        qualityScore: result.qualityScore ?? null,
+        stopReason: result.stopReason || 'Quality threshold not met',
+      });
+    }
+
+    // Log the DM (auto_replied starts as false, updated to true only after confirmed send)
+    await logDmEvent(connection.workspace_id, dmEvent, result);
+  } finally {
+    releaseDmQuota(dmAiQuota.reservationKey);
+  }
 
   // Upsert Audience Vault contact for DM sender (non-blocking)
   const dmContactIntent = computeContactIntentScore({

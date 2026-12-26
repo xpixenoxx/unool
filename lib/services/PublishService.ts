@@ -298,8 +298,8 @@ export class PublishService {
         }
 
         const monthStart = new Date();
-        monthStart.setDate(1);
-        monthStart.setHours(0, 0, 0, 0);
+        monthStart.setUTCDate(1);
+        monthStart.setUTCHours(0, 0, 0, 0);
         const monthStartIso = monthStart.toISOString();
 
         // Count across immutable workspace-scoped ledger in api_calls AND live workspace X connections

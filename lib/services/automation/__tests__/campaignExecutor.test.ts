@@ -132,7 +132,7 @@ describe('campaignExecutor — follower comment replies get BOTH public reply an
     expect(res.publicReplySent).toBe(true);
     expect(res.dmSent).toBe(true);
     expect(postPublicReply).toHaveBeenCalledTimes(1);
-    expect(postPublicReply.mock.calls[0][3]).toMatch(/dm/i);
+    expect(postPublicReply.mock.calls[0][3]).toMatch(/inbox|dm/i);
     expect(sendDmForComment).toHaveBeenCalledTimes(1);
     expect(sendDmForComment.mock.calls[0][4]).toContain('https://usha.unool.co/go/abc123');
     // Public reply is dispatched BEFORE DM

@@ -926,8 +926,8 @@ export async function checkQuota(
   contextLimits?: PlanLimits
 ): Promise<{ allowed: boolean; limit: number; currentUsage: number; reason?: string }> {
   const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
 
   const fallbackDef = getPlan(plan) || PLANS_FALLBACK.spark;
   const limits: PlanLimits = contextLimits || {
@@ -1595,8 +1595,8 @@ export async function trackAiUsage(
 
     if (baseLimit >= 0) {
       const monthStart = new Date();
-      monthStart.setDate(1);
-      monthStart.setHours(0, 0, 0, 0);
+      monthStart.setUTCDate(1);
+      monthStart.setUTCHours(0, 0, 0, 0);
       const { count } = await supabaseAdmin
         .from('ai_usage')
         .select('id', { count: 'exact', head: true })
@@ -1697,8 +1697,8 @@ export async function getOverviewUsage(
   workspaceId: string
 ): Promise<OverviewUsageSnapshot> {
   const monthStart = new Date();
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
+  monthStart.setUTCDate(1);
+  monthStart.setUTCHours(0, 0, 0, 0);
 
   const [postsResult, channelsResult, viewsResult, clicksResult] = await Promise.all([
     supabase

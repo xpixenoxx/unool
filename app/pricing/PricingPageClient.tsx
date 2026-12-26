@@ -67,11 +67,11 @@ const PLANS_FALLBACK: PlanData[] = [
   {
     id: 'pro',
     n: 'Growth',
-    t: 'Most popular · ₹99 7-day UPI trial',
+    t: 'Most popular · ₹99 7-day trial pass',
     m: [1199, 999],
     u: [19, 15],
     annualTotalInr: 11988,
-    trialOffer: '₹99 ($1) 7-day UPI AutoPay trial',
+    trialOffer: '₹99 ($1) 7-day trial pass',
     r: [
       '1 · custom domain included',
       'All 24 studio templates',
@@ -114,14 +114,20 @@ const PLANS_FALLBACK: PlanData[] = [
 const COMPETITOR_NAMES = ['Unool Growth', 'Zorcha Pro', 'LinkDM Pro', 'Buffer + Linktree'];
 const COMPETITOR_PRICES = ['₹999/mo (annual)', '₹799/mo annual · ₹1,199/mo mo', '₹1,699/mo est.', '₹1,500–₹2,200+/mo est.'];
 
-const COMPARISONS: [string, string, string][] = [
+const buildComparisons = (subsEnabled: boolean): [string, string, string][] => [
   ['Anti-"Check DM 🚀" Human Openers', 'Unique contextual openers instead of flagged bot phrases', 'ynnn'],
   ['7-Layer Multi-Turn Human DM Engine', 'Handles price, COD, sizes, & objections naturally', 'yppn'],
   ['Hinglish / Regional Voice Note Triage', 'Groq Whisper auto-understands audio DMs', 'ynnn'],
   ['Core-4 Publishing + FlightPlan AI', 'IG, LinkedIn, Threads, Facebook + 8 Labs beta channels', 'ynny'],
   ['24 Interactive Studio Bio Templates', 'Zero-percent commission on creator links & drops', 'ypnp'],
   ['In-DM Verified Follow-to-Unlock', 'Delivers exclusive links only after confirmed IG follow', 'yyyn'],
-  ['Under RBI ₹15k UPI AutoPay Annual', '₹11,988/yr settles cleanly on single-tap UPI AutoPay', 'yynn'],
+  [
+    subsEnabled ? 'Under RBI ₹15k UPI AutoPay Annual' : 'Under RBI ₹15k Annual Ceiling',
+    subsEnabled
+      ? '₹11,988/yr settles cleanly on single-tap UPI AutoPay'
+      : '₹11,988/yr fits below RBI ₹15k ceiling (one-time checkout today; AutoPay off)',
+    'yynn',
+  ],
   ['Commercial Invoice (0% GST Today)', 'No surprise 18% checkout tax while GST-exempt', 'yynn'],
 ];
 
@@ -131,13 +137,15 @@ const STATUS_MAP: Record<string, [string, number]> = {
   n: ['Not offered', 0],
 };
 
-const calcPoints = (toolIdx: number) =>
-  COMPARISONS.reduce((acc, row) => acc + (row[2][toolIdx] === 'y' ? 1 : row[2][toolIdx] === 'p' ? 0.5 : 0), 0);
+const calcPoints = (comparisons: [string, string, string][], toolIdx: number) =>
+  comparisons.reduce((acc, row) => acc + (row[2][toolIdx] === 'y' ? 1 : row[2][toolIdx] === 'p' ? 0.5 : 0), 0);
 
-const FAQS: [string, string][] = [
+const buildFaqs = (subsEnabled: boolean): [string, string][] => [
   [
     'How does the ₹99 ($1) 7-day trial work?',
-    'Start full Growth features for ₹99 (or $1 globally) for 7 days via Cashfree UPI AutoPay or card mandate. Cancel anytime in Billing before Day 7 to owe nothing further.',
+    subsEnabled
+      ? 'Start full Growth features for ₹99 (or $1 globally) for 7 days via Cashfree UPI AutoPay or card mandate. Cancel anytime in Billing before Day 7 to owe nothing further.'
+      : 'Start full Growth features for ₹99 (or $1 globally) with a one-time 7-day trial pass via Cashfree. Recurring AutoPay mandates are not enabled yet, so you will not be auto-charged.',
   ],
   [
     'Why does Unool avoid "Check DM 🚀" comment replies?',
@@ -145,7 +153,9 @@ const FAQS: [string, string][] = [
   ],
   [
     'What payment methods do you accept?',
-    'UPI AutoPay, cards, and net banking via Cashfree in INR with zero FX markup. International USD cards are also supported.',
+    subsEnabled
+      ? 'UPI AutoPay, cards, and net banking via Cashfree in INR with zero FX markup. International USD cards are also supported.'
+      : 'UPI, cards, and net banking via Cashfree in INR with zero FX markup (one-time checkout; AutoPay mandates not enabled yet). International USD cards are also supported.',
   ],
   [
     'Is X (Twitter) included in every plan?',
@@ -156,12 +166,21 @@ const FAQS: [string, string][] = [
     'No. Pixenox Solutions Private Limited is currently below the ₹20,00,000 FY GST threshold (0% GST collected under Notification No. 10/2017–Integrated Tax). The price you see is exact, billed with a Commercial Invoice / Bill of Supply.',
   ],
   [
-    'What happens to Growth Annual (₹11,988/yr) under RBI UPI AutoPay?',
-    'RBI e-mandate single-tap UPI AutoPay covers recurring charges up to ₹15,000. At ₹999/mo billed annually (₹11,988/yr), Growth Annual stays safely under the ₹15,000 UPI AutoPay cap.',
+    'What happens to Growth Annual (₹11,988/yr) under RBI payment guidelines?',
+    subsEnabled
+      ? 'RBI e-mandate single-tap UPI AutoPay covers recurring charges up to ₹15,000. At ₹999/mo billed annually (₹11,988/yr), Growth Annual stays safely under the ₹15,000 UPI AutoPay cap.'
+      : 'Growth Annual is ₹11,988/yr, safely under RBI’s ₹15,000 single-tap recurring ceiling for when recurring mandates are enabled. Today checkout processes as a one-time payment with zero auto-renewal.',
   ],
 ];
 
-export function PricingPageClient() {
+export function PricingPageClient({
+  subscriptionsEnabled: initialSubscriptionsEnabled = false,
+}: {
+  subscriptionsEnabled?: boolean;
+}) {
+  const [subscriptionsEnabled, setSubscriptionsEnabled] = useState<boolean>(initialSubscriptionsEnabled);
+  const COMPARISONS = buildComparisons(subscriptionsEnabled);
+  const FAQS = buildFaqs(subscriptionsEnabled);
   const [cancelled, setCancelled] = useState<Set<number>>(new Set());
   const [displayedTotal, setDisplayedTotal] = useState<number>(BASELINE_STACK_TOTAL);
   const targetTotalRef = useRef<number>(BASELINE_STACK_TOTAL);
@@ -209,6 +228,9 @@ export function PricingPageClient() {
               : fb.u,
             annualTotalInr: p.pricing.annualTotal ? Math.round(p.pricing.annualTotal / 100) : fb.annualTotalInr,
           });
+        }
+        if (typeof data.subscriptionsEnabled === 'boolean') {
+          setSubscriptionsEnabled(data.subscriptionsEnabled);
         }
         if (mapped.length >= 3) setPlans(mapped);
       })
@@ -587,7 +609,7 @@ export function PricingPageClient() {
 
           <div className="sb" id="sb" ref={sbRef}>
             {COMPETITOR_NAMES.map((name, j) => {
-              const score = calcPoints(j);
+              const score = calcPoints(COMPARISONS, j);
               const isMe = j === 0;
               return (
                 <div key={name} className={`sr${isMe ? ' me' : ''}`}>
@@ -664,7 +686,11 @@ export function PricingPageClient() {
             <div className="lr">
               <div>
                 India Monthly Pricing
-                <small>Under RBI ₹15,000 UPI AutoPay annual ceiling · 0% GST added today</small>
+                <small>
+                  {subscriptionsEnabled
+                    ? 'Under RBI ₹15,000 UPI AutoPay annual ceiling · 0% GST added today'
+                    : 'One-time checkout today (no auto-renewal) · Under RBI ₹15k annual ceiling · 0% GST added today'}
+                </small>
               </div>
               <div className="a1">
                 <span className="pt c">{COMPETITOR_PRICES[0]}</span>

@@ -1,5 +1,8 @@
 import type { Metadata } from 'next';
 import { PricingPageClient } from './PricingPageClient';
+import { config } from '@/lib/config/schema';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Unool pricing: one bill',
@@ -14,5 +17,9 @@ export const metadata: Metadata = {
 };
 
 export default function PricingPage() {
-  return <PricingPageClient />;
+  return (
+    <PricingPageClient
+      subscriptionsEnabled={Boolean(config.CASHFREE_SUBSCRIPTIONS_ENABLED)}
+    />
+  );
 }

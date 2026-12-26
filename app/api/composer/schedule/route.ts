@@ -78,8 +78,8 @@ export async function POST(request: NextRequest) {
       const currentUsage = Number(request.headers.get('X-Quota-Usage') || 0);
       const { supabaseAdmin } = await import('@/lib/supabase/admin');
       const monthStart = new Date();
-      monthStart.setDate(1);
-      monthStart.setHours(0, 0, 0, 0);
+      monthStart.setUTCDate(1);
+      monthStart.setUTCHours(0, 0, 0, 0);
       const { count } = await supabaseAdmin
         .from('posts')
         .select('id', { count: 'exact', head: true })

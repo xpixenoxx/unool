@@ -86,6 +86,18 @@ vi.mock('@/lib/config/schema', () => ({
   },
 }));
 
+vi.mock('@/lib/entitlements', () => ({
+  getPlanContext: async () => ({
+    plan: 'pro',
+    planStatus: 'active',
+    limits: {
+      ig_comments_per_month: -1,
+      human_ai_replies_per_month: -1,
+      voice_notes_per_month: -1,
+    },
+  }),
+}));
+
 vi.mock('@/lib/crypto/encryption', () => ({
   decryptToken: (...args: unknown[]) => mockDecryptToken(...args),
 }));
@@ -594,7 +606,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(mockSendDmForComment).not.toHaveBeenCalled();
   });
 
-  it('sends link DM and replies "Check your DM" when commenter IS a verified follower', async () => {
+  it('sends link DM and replies with natural inbox cue (no "Check your DM") when commenter IS a verified follower', async () => {
     jobControlState.requireFollowForDm = true;
     mockCheckUserFollowStatus.mockResolvedValueOnce('following');
     mockClassifyAndGenerateReply.mockResolvedValueOnce({
@@ -624,7 +636,8 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(mockCheckUserFollowStatus).toHaveBeenCalledWith('IGqx_VALID_TOKEN', 'igsid_loyal_1');
     expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
     const pubText = String(mockPostPublicReply.mock.calls[0]?.[3] ?? '');
-    expect(pubText.toLowerCase()).toContain('check your dm');
+    expect(pubText.toLowerCase()).toContain('inbox');
+    expect(pubText.toLowerCase()).not.toContain('check your dm');
     expect(pubText.toLowerCase()).not.toContain('dm us');
     expect(mockSendDmForComment).toHaveBeenCalledTimes(1);
     expect(mockSendDmForComment).toHaveBeenCalledWith(

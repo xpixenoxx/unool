@@ -76,6 +76,18 @@ const MOCK_CONNECTION = {
 
 // ─── Mock registrations ───────────────────────────────────────────────────────
 
+vi.mock('@/lib/middleware/plan-enforcement-middleware', () => ({
+  getPlanContext: async () => ({
+    plan: 'pro',
+    planStatus: 'active',
+    limits: {
+      ig_comments_per_month: -1,
+      human_ai_replies_per_month: -1,
+      voice_notes_per_month: -1,
+    },
+  }),
+}));
+
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));

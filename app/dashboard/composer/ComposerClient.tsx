@@ -3102,6 +3102,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                                 {draft.status === 'error' && (
                                   <X className="h-3 w-3 text-destructive" />
                                 )}
+                                {draft.status === 'published' && (
+                                  <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md shrink-0">
+                                    Published
+                                  </span>
+                                )}
                               </TabsTrigger>
                             );
                           })}

@@ -333,8 +333,8 @@ export async function checkFollowGateDmEligibility(
     const monthlyLimit = planCtx?.limits?.ig_comments_per_month;
     if (typeof monthlyLimit === 'number' && monthlyLimit >= 0) {
       const monthStart = new Date();
-      monthStart.setDate(1);
-      monthStart.setHours(0, 0, 0, 0);
+      monthStart.setUTCDate(1);
+      monthStart.setUTCHours(0, 0, 0, 0);
       const monthIso = monthStart.toISOString();
 
       let commentsUsed = 0;

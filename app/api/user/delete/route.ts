@@ -205,7 +205,18 @@ export async function DELETE(request: NextRequest) {
     }
 
     // 4. Explicit dependency-ordered purge across all owned workspace & user tables
+    // (Matches delete_workspace_data RPC in 20261127000002_clicks_coupons_webhooks_studio_digest.sql)
     const workspaceScopedTables = [
+      'tracked_link_clicks',
+      'tracked_links',
+      'campaign_coupons',
+      'campaign_enrollments',
+      'studio_post_automation_rules',
+      'automation_webhooks',
+      'automation_notification_log',
+      'ai_reply_feedback',
+      'workspace_contacts',
+      'instagram_campaigns',
       'instagram_comment_logs',
       'instagram_dm_logs',
       'instagram_flagged_comments',
@@ -216,6 +227,7 @@ export async function DELETE(request: NextRequest) {
       'facebook_comment_logs',
       'facebook_dm_logs',
       'facebook_automation_config',
+      'threads_reply_logs',
       'threads_comment_logs',
       'threads_automation_config',
       'brand_materials_pages',

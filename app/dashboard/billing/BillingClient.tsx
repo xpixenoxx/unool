@@ -1517,7 +1517,9 @@ export default function BillingClient() {
               Confirm Mobile Number for UPI / Bank Alerts
             </h3>
             <p id="unool-phone-help" style={{ fontSize: 13.5, color: '#7A7265', marginTop: 8, lineHeight: 1.45 }}>
-              Required by Cashfree &amp; RBI e-mandate guidelines for payment receipts and 1-click AutoPay notifications.
+              {subscriptionsEnabled
+                ? 'Required by Cashfree & RBI e-mandate guidelines for payment receipts and 1-click AutoPay notifications.'
+                : 'Required by Cashfree for payment receipts and transaction alerts.'}
             </p>
             <div style={{ marginTop: 16 }}>
               <label htmlFor="unool-billing-phone" style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#1A1612', marginBottom: 6 }}>
@@ -2606,7 +2608,7 @@ export default function BillingClient() {
                           }}
                         >
                           <div style={{ fontWeight: 700, color: '#0F172A', marginBottom: 4 }}>
-                            Supported Networks &amp; e-Mandates:
+                            {subscriptionsEnabled ? 'Supported Networks & e-Mandates:' : 'Supported Payment Methods:'}
                           </div>
                           <div>Visa • Mastercard • RuPay • American Express (3D Secure 2.0 OTP)</div>
                         </div>

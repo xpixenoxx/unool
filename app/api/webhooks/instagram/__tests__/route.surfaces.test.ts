@@ -61,6 +61,18 @@ vi.mock('@/lib/webhooks/verify', () => ({
   verifyMetaSignature: (...args: unknown[]) => mockVerifyMetaSignature(...args),
 }));
 
+vi.mock('@/lib/middleware/plan-enforcement-middleware', () => ({
+  getPlanContext: async () => ({
+    plan: 'pro',
+    planStatus: 'active',
+    limits: {
+      ig_comments_per_month: -1,
+      human_ai_replies_per_month: -1,
+      voice_notes_per_month: -1,
+    },
+  }),
+}));
+
 vi.mock('@/lib/feature-flags-server', () => ({
   isAutomationEnabledServer: async () => true,
 }));

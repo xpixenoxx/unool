@@ -29,6 +29,8 @@ export function DangerZoneTab({ onSignOut }: DangerZoneTabProps) {
       const res = await fetch('/api/user/delete', {
         method: 'DELETE',
         credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'DELETE' }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
