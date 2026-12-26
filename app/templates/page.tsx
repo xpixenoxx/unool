@@ -3,10 +3,11 @@ import { TEMPLATE_REGISTRY } from '@/components/profile/templates/registry';
 import type { TemplateMeta } from '@/components/profile/templates/types';
 import { TemplatesGalleryClient } from './TemplatesGalleryClient';
 
+const TEMPLATE_COUNT = TEMPLATE_REGISTRY.length;
+
 export const metadata: Metadata = {
-  title: 'Profile Templates — Unool | 16 Studio-Grade Creator Profiles',
-  description:
-    'Browse 16 studio-grade profile templates for creators, founders, agencies, and influencers. Parallax, 3D effects, magnetic hover, animated orbs. Your brand, your personality.',
+  title: `Profile Templates — Unool | ${TEMPLATE_COUNT} Studio-Grade Creator Profiles`,
+  description: `Browse ${TEMPLATE_COUNT} studio-grade profile templates for creators, founders, agencies, and influencers. Responsive layouts, clean links, and fast public pages.`,
   keywords: [
     'creator profile templates',
     'link in bio templates',
@@ -17,8 +18,9 @@ export const metadata: Metadata = {
     'unool templates',
   ],
   openGraph: {
-    title: '16 Studio-Grade Profile Templates — Unool',
-    description: 'From The Lone (pure minimalism) to The Creator (full 3D). Pick your persona, launch your profile.',
+    title: `${TEMPLATE_COUNT} Studio-Grade Profile Templates — Unool`,
+    description:
+      'From The Lone (pure minimalism) to The Creator (full 3D). Pick your persona, launch your profile.',
     type: 'website',
   },
 };

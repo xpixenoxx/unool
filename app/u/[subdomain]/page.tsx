@@ -1,13 +1,30 @@
 import { Suspense } from 'react';
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getUser } from '@/lib/supabase/server';
 import {
   getCachedPublicProfileForSsr,
   resolveAuthorizedPublicProfile,
 } from '@/lib/profile/publicProfilePayload';
+import { buildPublicProfileMetadata } from '@/lib/profile/publicProfileMetadata';
 import { PublicProfileClient } from '@/components/profile/PublicProfileClient';
 
 export const revalidate = 60;
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ subdomain: string }>;
+}): Promise<Metadata> {
+  const { subdomain } = await params;
+  const cleanSubdomain = decodeURIComponent(subdomain || '').trim().toLowerCase();
+  if (!cleanSubdomain) {
+    return buildPublicProfileMetadata(null, '');
+  }
+  // Never resolve private authorized profiles inside public generateMetadata
+  const profilePayload = await getCachedPublicProfileForSsr(cleanSubdomain);
+  return buildPublicProfileMetadata(profilePayload, cleanSubdomain);
+}
 
 export default async function PublicProfilePage({
   params,

@@ -23,6 +23,7 @@ import {
 } from '@/lib/platforms/youtube/options';
 import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { runYouTubePostUploadTasks } from '@/lib/platforms/youtube/postUploadOrchestrator';
+import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
 
 const platformRepository = new SupabasePlatformRepository();
 const postRepository = new SupabasePostRepository();
@@ -523,6 +524,11 @@ export class PublishService {
           platform: input.platform,
           platformPostId: result.platformPostId,
           platformUrl: result.platformUrl,
+        });
+
+        void trackServerFunnelEvent(input.workspaceId, 'post_published_confirmed', {
+          platform: input.platform,
+          hasMedia: mediaUrls.length > 0,
         });
 
         return {

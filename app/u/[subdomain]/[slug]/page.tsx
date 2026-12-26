@@ -5,6 +5,11 @@ import BrandMaterialsPageView, { BrandMaterialsPageData, CreatorProfile } from '
 import Link from 'next/link';
 import { ArrowLeft, Layers } from 'lucide-react';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { getUser } from '@/lib/supabase/server';
+import {
+  canViewBrandMaterialsProfile,
+  getBrandMaterialsRobots,
+} from '@/lib/profile/brandMaterialsAccess';
 
 
 
@@ -19,32 +24,42 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   try {
     const { data: profile } = await supabaseAdmin
       .from('profiles')
-      .select('id, workspace_id, name, subdomain, headline, avatar_url')
+      .select('id, workspace_id, user_id, name, subdomain, headline, avatar_url, visibility')
       .eq('subdomain', subdomain)
       .maybeSingle();
 
-    if (!profile) {
+    if (!profile || profile.visibility === 'private') {
       return {
         title: 'Brand Materials Not Found | UNOOL',
+        robots: { index: false, follow: false },
       };
     }
 
     const { data: page } = await supabaseAdmin
       .from('brand_materials_pages')
-      .select('title, tagline, description')
+      .select('title, tagline, description, is_published')
       .eq('workspace_id', profile.workspace_id)
       .eq('slug', slug)
+      .eq('is_published', true)
       .maybeSingle();
 
-    const pageTitle = page?.title || `${profile.name || subdomain}'s Brand Materials`;
+    if (!page) {
+      return {
+        title: 'Brand Materials Not Found | UNOOL',
+        robots: { index: false, follow: false },
+      };
+    }
+
+    const pageTitle = page.title || `${profile.name || subdomain}'s Brand Materials`;
     const pageDescription =
-      page?.tagline ||
-      page?.description ||
+      page.tagline ||
+      page.description ||
       `Explore official brand and product materials curated by @${subdomain} on UNOOL.`;
 
     return {
       title: `${pageTitle} — @${subdomain} | UNOOL`,
       description: pageDescription,
+      robots: getBrandMaterialsRobots(profile.visibility),
       openGraph: {
         title: `${pageTitle} — @${subdomain}`,
         description: pageDescription,
@@ -66,12 +81,25 @@ export default async function BrandMaterialsSlugPage({ params, searchParams }: P
     notFound();
   }
 
-  // Fetch creator profile including active template theme
+  // Fetch creator profile including active template theme and visibility
   const { data: profile } = await supabaseAdmin
     .from('profiles')
-    .select('id, workspace_id, name, subdomain, headline, role, company, bio, avatar_url, theme')
+    .select('id, workspace_id, user_id, name, subdomain, headline, role, company, bio, avatar_url, theme, visibility')
     .eq('subdomain', subdomain)
     .maybeSingle();
+
+  if (profile && profile.visibility === 'private') {
+    let viewerUserId: string | null = null;
+    try {
+      const user = await getUser();
+      viewerUserId = user?.id ?? null;
+    } catch {
+      viewerUserId = null;
+    }
+    if (!canViewBrandMaterialsProfile(profile, viewerUserId)) {
+      notFound();
+    }
+  }
 
   if (!profile) {
     return (

@@ -3,10 +3,36 @@ import './globals.css';
 import { Toaster } from 'sonner';
 import { ClientErrorBoundary } from '@/components/ClientErrorBoundary';
 
+const APP_BASE_URL = (() => {
+  const raw = (process.env.NEXT_PUBLIC_APP_URL || 'https://unool.co').trim();
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.origin;
+  } catch {
+    // Fallback
+  }
+  return 'https://unool.co';
+})();
+
 export const metadata: Metadata = {
-  title: 'Unool — Stop Replying "Check DM" Like a Bot | Human AI & Core-4 Publishing',
+  metadataBase: new URL(APP_BASE_URL),
+  title: 'Unool — Stop Replying "Check DM" Like a Bot | Human AI & Multi-Channel Publishing',
   description:
-    'Publish across Instagram, LinkedIn, Threads & Facebook in one click and convert comments, Hinglish DMs, and voice notes with Unool’s 7-Layer Human Engine.',
+    'Publish across Instagram, LinkedIn, Threads, Facebook, YouTube, Pinterest & Discord from one studio, and turn comments, Hinglish DMs, and voice notes into real conversations.',
+  openGraph: {
+    title: 'Unool — Human AI Replies & Multi-Channel Creator Studio',
+    description:
+      'Stop robotic "Check DM" replies. Publish across core social channels, build your public profile, and convert conversations from one workspace.',
+    url: APP_BASE_URL,
+    siteName: 'Unool',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Unool — Human AI Replies & Multi-Channel Creator Studio',
+    description:
+      'Stop robotic "Check DM" replies. Publish across core social channels and convert real conversations from one workspace.',
+  },
   icons: {
     icon: '/icon.png',
     apple: '/icon.png',

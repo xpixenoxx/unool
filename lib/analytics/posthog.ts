@@ -1,6 +1,12 @@
 /**
  * Lightweight zero-dependency PostHog funnel telemetry helper.
  * Cleanly no-ops when NEXT_PUBLIC_POSTHOG_KEY is unset.
+ *
+ * Privacy invariants:
+ * - Strips query strings & hash fragments from $current_url so OAuth codes,
+ *   reset tokens, and referral identifiers never leak to analytics.
+ * - Drops sensitive property keys (emails, tokens, secrets, raw captions/content,
+ *   phone numbers, DM text) before sending.
  */
 
 export type FunnelEventName =
@@ -9,7 +15,15 @@ export type FunnelEventName =
   | 'ig_oauth_connected'
   | 'intent_lab_previewed'
   | 'trial_99_started'
-  | 'paid_autopay_activated';
+  | 'paid_autopay_activated'
+  // Delivered-value activation events
+  | 'public_profile_published'
+  | 'public_profile_cta_clicked'
+  | 'post_published_confirmed'
+  | 'human_reply_delivered';
+
+const SENSITIVE_PROP_PATTERN =
+  /(email|token|secret|password|passwd|auth|cookie|phone|mobile|caption|content|dmtext|dm_text|message|body)/i;
 
 function resolvePostHogKey(): string | null {
   const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
@@ -19,6 +33,39 @@ function resolvePostHogKey(): string | null {
 function resolvePostHogHost(): string {
   const raw = process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || 'https://us.i.posthog.com';
   return raw.replace(/\/+$/, '');
+}
+
+/**
+ * Removes query strings and hash fragments from a URL before telemetry capture.
+ */
+export function sanitizeAnalyticsUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return '';
+    }
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    const noQuery = trimmed.split('?')[0] || '';
+    return noQuery.split('#')[0] || '';
+  }
+}
+
+/**
+ * Drops sensitive keys (PII, credentials, raw post/DM content) from telemetry properties.
+ */
+export function sanitizeTelemetryProperties(
+  properties: Record<string, string | number | boolean | undefined> = {}
+): Record<string, string | number | boolean> {
+  const safe: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(properties)) {
+    if (value === undefined) continue;
+    if (SENSITIVE_PROP_PATTERN.test(key)) continue;
+    safe[key] = value;
+  }
+  return safe;
 }
 
 function getClientDistinctId(): string {
@@ -45,13 +92,14 @@ export function trackFunnelEvent(
   const apiKey = resolvePostHogKey();
   if (!apiKey || typeof window === 'undefined') return;
 
+  const safeProps = sanitizeTelemetryProperties(properties);
   const payload = JSON.stringify({
     api_key: apiKey,
     event,
     distinct_id: distinctId || getClientDistinctId(),
     properties: {
-      ...properties,
-      $current_url: window.location.href,
+      ...safeProps,
+      $current_url: sanitizeAnalyticsUrl(window.location.href),
       source: 'unool_web',
     },
     timestamp: new Date().toISOString(),
@@ -82,6 +130,7 @@ export async function trackServerFunnelEvent(
   const apiKey = resolvePostHogKey();
   if (!apiKey) return;
 
+  const safeProps = sanitizeTelemetryProperties(properties);
   try {
     await fetch(`${resolvePostHogHost()}/capture/`, {
       method: 'POST',
@@ -91,7 +140,7 @@ export async function trackServerFunnelEvent(
         event,
         distinct_id: distinctId || 'server_anonymous',
         properties: {
-          ...properties,
+          ...safeProps,
           source: 'unool_server',
         },
         timestamp: new Date().toISOString(),

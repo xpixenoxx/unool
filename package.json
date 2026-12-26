@@ -75,6 +75,7 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@cloudflare/vite-plugin": "2.0.0-rc.2",
     "@lhci/cli": "^0.16.1",
     "@playwright/test": "^1.61.1",
@@ -95,6 +96,7 @@
     "cross-env": "^10.1.0",
     "eslint": "9.15.0",
     "eslint-config-next": "^15.5.18",
+    "fast-check": "^5.0.1",
     "husky": "9.1.0",
     "jsdom": "25.0.0",
     "lint-staged": "15.2.0",
