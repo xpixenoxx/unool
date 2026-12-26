@@ -8,13 +8,70 @@ import {
   PublishInput,
   PublishResult,
 } from './adapter';
-import { platformFetch, fetchWithRetry } from '@/lib/utils/retry';
+import { APIError, platformFetch, fetchWithRetry } from '@/lib/utils/retry';
+import { validateUrlForFetch } from '@/lib/utils/url-validation';
 
 interface DiscordTokenPayload {
   accessToken: string;
   webhookUrl: string;
   channelId: string;
   guildId?: string;
+}
+
+const MIME_TO_EXTENSION: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+  'video/x-m4v': 'm4v',
+};
+
+const SAFE_URL_EXTENSIONS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'mp4',
+  'mov',
+  'webm',
+  'm4v',
+]);
+
+function resolveAttachmentFilename(
+  index: number,
+  contentType: string | null,
+  url: string,
+  hintedType?: 'image' | 'video'
+): string {
+  const mime = (contentType || '').split(';')[0].trim().toLowerCase();
+  const isVideo =
+    mime.startsWith('video/') ||
+    hintedType === 'video' ||
+    /\.(mp4|mov|webm|m4v)(?:$|[?#])/i.test(url);
+
+  let ext = MIME_TO_EXTENSION[mime];
+  if (!ext) {
+    try {
+      const pathname = new URL(url).pathname;
+      const match = pathname.match(/\.([a-zA-Z0-9]+)$/);
+      const candidate = match?.[1]?.toLowerCase();
+      if (candidate && SAFE_URL_EXTENSIONS.has(candidate)) {
+        ext = candidate === 'jpeg' ? 'jpg' : candidate;
+      }
+    } catch {
+      // Ignore malformed URL when extracting extension
+    }
+  }
+  if (!ext) {
+    ext = isVideo ? 'mp4' : 'jpg';
+  }
+
+  return `${isVideo ? 'video' : 'image'}-${index + 1}.${ext}`;
 }
 
 export class DiscordAdapter implements PlatformAdapter {
@@ -181,24 +238,91 @@ export class DiscordAdapter implements PlatformAdapter {
     }
 
     return platformFetch('discord', async () => {
-      let content = input.content || '';
-      
-      // Append media URLs to text so Discord unfurls them if we have media
-      if (input.mediaUrls && input.mediaUrls.length > 0) {
-        content += '\n\n' + input.mediaUrls.join('\n');
+      const content = input.content || '';
+      const rawEntries: Array<{ url: string; type?: 'image' | 'video'; alt?: string }> =
+        input.mediaItems && input.mediaItems.length > 0
+          ? input.mediaItems
+          : (input.mediaUrls || []).map((url) => ({ url }));
+
+      const mediaEntries = rawEntries
+        .filter((entry) => Boolean(entry && typeof entry.url === 'string' && entry.url.trim()))
+        .slice(0, 10);
+
+      let postRes: Response;
+
+      if (mediaEntries.length > 0) {
+        const formData = new FormData();
+        const attachments: Array<{ id: number; filename: string; description?: string }> = [];
+
+        for (let i = 0; i < mediaEntries.length; i += 1) {
+          const entry = mediaEntries[i];
+          const ssrfCheck = await validateUrlForFetch(entry.url);
+          if (!ssrfCheck.allowed) {
+            throw new Error(`Discord media URL blocked: ${ssrfCheck.reason || 'disallowed URL'}`);
+          }
+
+          const mediaRes = await fetchWithRetry(entry.url, {
+            redirect: 'follow',
+          });
+          if (!mediaRes.ok) {
+            throw new Error(`Failed to download media for Discord (${mediaRes.status})`);
+          }
+
+          const arrayBuffer = await mediaRes.arrayBuffer();
+          const rawContentType =
+            mediaRes.headers.get('content-type') ||
+            (entry.type === 'video' ? 'video/mp4' : 'image/jpeg');
+          const mimeType = rawContentType.split(';')[0].trim() || (entry.type === 'video' ? 'video/mp4' : 'image/jpeg');
+          const blob = new Blob([arrayBuffer], { type: mimeType });
+          const filename = resolveAttachmentFilename(i, rawContentType, entry.url, entry.type);
+
+          formData.append(`files[${i}]`, blob, filename);
+          attachments.push({
+            id: i,
+            filename,
+            ...(entry.alt ? { description: entry.alt } : {}),
+          });
+        }
+
+        const payload: Record<string, unknown> = { attachments };
+        if (content.trim().length > 0) {
+          payload.content = content;
+        }
+        formData.append('payload_json', JSON.stringify(payload));
+
+        try {
+          postRes = await fetchWithRetry(`${webhookUrl}?wait=true`, {
+            method: 'POST',
+            body: formData,
+          });
+        } catch (err) {
+          if (err instanceof APIError && err.statusCode === 413) {
+            logger.error('Discord publish failed: payload too large', { status: 413 });
+            throw new Error(
+              'Discord publish failed: attachment exceeds the Discord server file upload size limit (10 MB on standard servers).'
+            );
+          }
+          throw err;
+        }
+      } else {
+        postRes = await fetchWithRetry(`${webhookUrl}?wait=true`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            content,
+          }),
+        });
       }
 
-      const postRes = await fetchWithRetry(`${webhookUrl}?wait=true`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          content,
-        }),
-      });
-
       if (!postRes.ok) {
+        if (postRes.status === 413) {
+          logger.error('Discord publish failed: payload too large', { status: postRes.status });
+          throw new Error(
+            'Discord publish failed: attachment exceeds the Discord server file upload size limit (10 MB on standard servers).'
+          );
+        }
         const error = await postRes.text();
         logger.error('Discord publish failed', { errorMessage: error, status: postRes.status });
         throw new Error(`Discord publish failed: ${error}`);
