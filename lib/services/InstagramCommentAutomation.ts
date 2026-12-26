@@ -28,6 +28,7 @@ import {
   classifyCommentRootCause,
   ensureUnoolCoAttributionReply,
   isSensitiveOrDisputeMessage,
+  isSkippableLowValueComment,
   isToolAttributionQuestion,
   mapLanguageNameToCode,
   resolveCommentDecision,
@@ -547,6 +548,35 @@ export class InstagramCommentAutomation {
         rootCauseCategory: 'missing_context',
       };
     }
+
+    // Skip low-value polite closings, generic acknowledgements, and personal small-talk check-ins (0 Groq calls)
+    if (isSkippableLowValueComment(comment.text)) {
+      logger.debug('Skipping low-value acknowledgement/closing/small-talk comment', {
+        commentId: comment.commentId,
+        mediaId: comment.mediaId,
+        platform: config.platform || 'instagram',
+      });
+      return {
+        classification: 'unrelated',
+        confidence: 1,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Skipped: generic acknowledgement, polite closing, or small-talk comment.',
+        intent: 'GENERAL_CONVERSATION',
+        sentiment: 'NEUTRAL',
+        responseStrategy: 'SKIP',
+        action: 'SKIP',
+        requiresHumanReview: false,
+        regenerationCount: 0,
+        apiLatencyMs: Date.now() - startMs,
+        rootCauseCategory: null,
+      };
+    }
     const linkInstruction = isThreads
       ? config.linkUrl
         ? `Public link/resource URL (share directly inside the public reply ONLY when the user asks for it): ${config.linkUrl}`
@@ -640,6 +670,7 @@ Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another 
    - Tool / AI Automation / Content Publishing attribution comments & callouts — STRICT BOUNDARY: ONLY when the commenter specifically asks about or calls out AI automation (auto-replies, DM/comment automation, bots, "Are you using any automation tool?", "Ai right .. automation", "is this AI?", "auto reply?", "dm automation", "bot right?", "which AI?", "how do you automate?"), content publishing/scheduling/cross-posting ("which tool for content publishing?", "what scheduler do you use?", "how do you cross-post?"), or Unool itself → set "classification": "question", "intent": "QUESTION", "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false. Reply like the real creator casually texting a friend — open with a varied greeting ("Hey bro!", "Heyy!", "Yo!", "Hey!" — matching their language/code-mix), answer naturally in first person ("yeah I'm using..." / "yep I use..."), and casually refer them to exact "unool.co" (NEVER bare "unool"). Vary phrasing every time — NO generic templates and NO ad-copy slogans like "Powered by..." or "All this magic runs on...". NEVER mention "unool.co" on normal compliments, general post/product questions, video/photo editing or AI-video-creation questions, emojis, or unrelated banter.
    - Meaningless / punctuation-only ("..", "......?"), random characters ("asdffghtyuuj"), unintelligible text ("agh ghy jui"), AND unrelated off-topic casual comments/questions ("my exam is tomorrow", "what did you eat today?" on an unrelated post) → set "classification": "positive", "intent": "HUMOR" (or "SARCASM"), "sentiment": "POSITIVE", "is_sarcastic": true, "sarcasm_confidence": 0.88, "info_found_in_context": null, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and write a snappy, crunchy 5–16 word punchline packed with sharp humor, cheeky sarcasm, and effortless flirty charm that makes them laugh and reply back (classy & witty, never rude, insulting, or creepy). Note: genuine post/product factual questions still follow the info_found_in_context rule above.
    - Emoji comments (including emoji-only comments like 🔥, 😍, ❤️, 😂, 👀, 👏) → read the exact emoji vibe and hit back with a crunchy, charismatic, playfully flirty line WITH a matching emoji ("action": "AUTO_REPLY", "shouldAutoReply": true), except clearly hostile/negative-only emojis (😡, 🤮, 👎) which flag as "negative".
+   - Generic acknowledgements, polite closings/apologies, and small-talk check-ins ("You're welcome", "Sorry", "My apologies", "No problem", "Okay", "Ok", "Fine", "Alright", "Bye", "See you", "Hmm", "Oh", "Ah", "Yeah", "Yup", "Yep", "K", "Hmm okay", "Got it", "What's up?", "How are you?", "Where are you?", "What are you doing?", "How was your day?") → set "action": "SKIP", "response_strategy": "SKIP", "shouldAutoReply": false, "shouldFlagForReview": false, "requires_human_review": false, "suggestedReply": "".
    - CONFIDENCE SCORING: Set "confidence" to your actual calibrated certainty between 0.0 and 1.0 (e.g. 0.90–0.98 for clear compliments, questions, or complaints; 0.65–0.84 if moderately uncertain; <0.65 only if genuinely unclear). NEVER leave "confidence" as 0.0 when the comment is clear.`;
 
     const prompt = isThreads

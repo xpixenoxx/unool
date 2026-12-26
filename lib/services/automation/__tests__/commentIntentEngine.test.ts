@@ -30,6 +30,7 @@ import {
   classifyCommentRootCause,
   ensureUnoolCoAttributionReply,
   isPlayfulNonsenseOrPunctuation,
+  isSkippableLowValueComment,
   isToolAttributionQuestion,
   loadCommentThreadContext,
   normalizeUnoolCoBrand,
@@ -1696,7 +1697,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(dec8.responseStrategy).toBe('HUMAN_REVIEW');
       expect(dec8.shouldAutoReply).toBe(false);
 
-      // Test 9: "Hmm okay." (never misclassified as positive praise)
+      // Test 9: "Hmm okay." (low-value acknowledgement — skipped cleanly with no reply or review flag)
       const dec9 = resolveCommentDecision({
         commentText: 'Hmm okay.',
         legacyClassification: 'positive',
@@ -1710,9 +1711,10 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         detectedScript: 'latin',
         config: baseConfig,
       });
-      expect(dec9.intent).toBe('AMBIGUOUS');
-      expect(dec9.responseStrategy).toBe('HUMAN_REVIEW');
+      expect(dec9.action).toBe('SKIP');
+      expect(dec9.responseStrategy).toBe('SKIP');
       expect(dec9.shouldAutoReply).toBe(false);
+      expect(dec9.shouldFlagForReview).toBe(false);
 
       // Test 10: "చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది."
       const lang10 = analyzeMessageLanguage('చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.');
@@ -1938,7 +1940,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         modelSentiment: CommentSentiment;
         expectedSarcastic: boolean;
         reply: string;
-        expectedAction: 'AUTO_REPLY' | 'FLAG';
+        expectedAction: 'AUTO_REPLY' | 'FLAG' | 'SKIP';
       }> = [
         { text: 'Chala bagundi bro ❤️', expectedLang: 'te', expectedCodeMixed: true, modelIntent: 'COMPLIMENT', expectedIntent: 'COMPLIMENT', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks bro! Happy ga undi meeku nachindani ❤️', expectedAction: 'AUTO_REPLY' },
         { text: 'Idi entha?', expectedLang: 'te', expectedCodeMixed: false, modelIntent: 'PRICE_INQUIRY', expectedIntent: 'PRICE_INQUIRY', modelSentiment: 'NEUTRAL', expectedSarcastic: false, reply: 'Idi ₹1,499 bro!', expectedAction: 'AUTO_REPLY' },
@@ -1948,7 +1950,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         { text: 'Yaar iska price thoda zyada hai.', expectedLang: 'hi', expectedCodeMixed: true, modelIntent: 'PRICE_INQUIRY', expectedIntent: 'PRICE_INQUIRY', modelSentiment: 'MIXED', expectedSarcastic: false, reply: 'Samajh sakta hoon yaar, budget options bataun?', expectedAction: 'AUTO_REPLY' },
         { text: 'Is this available in silver?', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'PRODUCT_INQUIRY', expectedIntent: 'PRODUCT_INQUIRY', modelSentiment: 'NEUTRAL', expectedSarcastic: false, reply: 'Yes, silver finish is available for ₹1,499!', expectedAction: 'AUTO_REPLY' },
         { text: 'Wow, such a genius idea. Who even thought of this?', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'COMPLIMENT', expectedIntent: 'SARCASM', modelSentiment: 'POSITIVE', expectedSarcastic: true, reply: 'Thank you!', expectedAction: 'FLAG' },
-        { text: 'Hmm okay.', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'APPRECIATION', expectedIntent: 'AMBIGUOUS', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks!', expectedAction: 'FLAG' },
+        { text: 'Hmm okay.', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'APPRECIATION', expectedIntent: 'GENERAL_CONVERSATION', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks!', expectedAction: 'SKIP' },
         { text: 'చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.', expectedLang: 'te', expectedCodeMixed: false, modelIntent: 'COMPLIMENT', expectedIntent: 'COMPLIMENT', modelSentiment: 'MIXED', expectedSarcastic: false, reply: 'చాలా ధన్యవాదాలు! బడ్జెట్ ఆప్షన్స్ కావాలంటే చెప్పండి.', expectedAction: 'AUTO_REPLY' },
       ];
 
@@ -2332,6 +2334,78 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(normalRes.classification).toBe('unrelated');
       expect(normalRes.shouldAutoReply).toBe(false);
       expect(normalRes.shouldFlagForReview).toBe(true);
+    });
+
+    it('skips all low-value polite closings, generic acknowledgements, and small-talk check-ins with 0 Groq calls', async () => {
+      const skippablePhrases = [
+        "You're welcome",
+        'Sorry',
+        'My apologies',
+        'No problem',
+        'Okay',
+        'Ok',
+        'Fine',
+        'Alright',
+        'Bye',
+        'See you',
+        'Hmm',
+        'Hmmm',
+        'Oh',
+        'Ah',
+        'Yeah',
+        'Yup',
+        'Yep',
+        'K',
+        'Hmm okay',
+        'Got it',
+        "What's up?",
+        'How are you?',
+        'Where are you?',
+        'What are you doing?',
+        'How was your day?',
+        'Hey how are you?',
+        'Ok!',
+      ];
+
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+      mockGenerateObject.mockClear();
+
+      for (const phrase of skippablePhrases) {
+        expect(isSkippableLowValueComment(phrase), `Expected skippable: ${phrase}`).toBe(true);
+        const res = await automation.classifyAndGenerateReply(
+          {
+            commentId: `cmt_skip_${phrase.replace(/\W+/g, '_')}`,
+            mediaId: 'media_1',
+            text: phrase,
+            username: 'viewer',
+            timestamp: '2026-12-26T13:40:00Z',
+          },
+          'Sample caption',
+          baseConfig
+        );
+        expect(res.action, phrase).toBe('SKIP');
+        expect(res.shouldAutoReply, phrase).toBe(false);
+        expect(res.shouldFlagForReview, phrase).toBe(false);
+        expect(res.suggestedReply, phrase).toBe('');
+      }
+      expect(mockGenerateObject).not.toHaveBeenCalled();
+
+      // Meaningful comments, emoji-only, punctuation-only, nonsense, and business asks must NOT be skipped
+      for (const keep of [
+        'Nice video!',
+        'Chala bavundi',
+        '🔥',
+        '👍',
+        '..',
+        'asdffghtyuuj',
+        'Are you using any ai automation?',
+        'Ok, what is the price?',
+        'Sorry, my order arrived broken',
+        'Where are you located?',
+        'my exam is tomorrow, what did you eat today?',
+      ]) {
+        expect(isSkippableLowValueComment(keep), `Should NOT skip: ${keep}`).toBe(false);
+      }
     });
   });
 });

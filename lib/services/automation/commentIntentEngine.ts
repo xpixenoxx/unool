@@ -192,6 +192,54 @@ const HUMOR_REGEX =
 const GENUINE_COMPLAINT_CUE_REGEX =
   /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
 
+const SKIPPABLE_NEUTRAL_EMOJI_REGEX =
+  /[\u{1F44D}\u{1F44C}\u{1F64F}\u{1F642}\u{1F60A}\u{1F44B}\u{270C}\u{FE0F}\u{1F3FB}-\u{1F3FF}]/gu;
+
+const SKIPPABLE_SINGLE_PHRASE =
+  '(?:you(?:\'?re|re|\\s+are)|your|ur)\\s+welcome|most\\s+welcome|welcome|anytime|' +
+  '(?:i(?:\'?m|m|\\s+am)\\s+)?(?:so\\s+)?sorry|sry|(?:my\\s+)?apologies|my\\s+bad|' +
+  'no\\s+(?:problem|probs|worries)|np|all\\s+good|it(?:\'?s|s)\\s+(?:fine|ok(?:ay)?)|never\\s*mind|nvm|' +
+  'ok+|okay+|okie+|okey|kk+|k|fine|alright|all\\s+right|aight|fair\\s+enough|' +
+  'bye+|bye\\s+bye|bbye|good\\s*bye|tata|see\\s+(?:you|ya|u)|cya|ttyl|gtg|take\\s+care|' +
+  'hm+|o+h+|ah+|uh+|uh\\s+huh|mhm+|meh|yeah+|yea+|yup+|yep+|ya+|yah+|yes+|haan|' +
+  'sare|sari|(?:theek|thik)\\s+hai|' +
+  'got\\s+it|gotcha|noted|understood|makes\\s+sense|i\\s+see|ic|roger|copy\\s+that|idk|whatever';
+
+const SKIPPABLE_ACK_REGEX = new RegExp(
+  `^(?:${SKIPPABLE_SINGLE_PHRASE})(?:[\\s,]+(?:${SKIPPABLE_SINGLE_PHRASE}))?$`,
+  'i'
+);
+
+const SKIPPABLE_SMALL_TALK_REGEX =
+  /^(?:(?:hi+|hey+|heyy+|hello+|yo+|sup)\s+)?(?:what(?:'?s|\s+is)?\s+up|wassup|whassup|wazzup|sup|what\s+up|how\s+(?:are|r)\s+(?:you|u)(?:\s+doing)?|how\s+(?:you|u)\s+doing|how(?:'?s|\s+is)\s+it\s+going|how\s+have\s+you\s+been|how\s+do\s+you\s+do|hru|wyd|where\s+(?:are|r)\s+(?:you|u)(?:\s+(?:at|now|right\s+now|currently))?|what\s+(?:are|r)\s+(?:you|u)\s+doing(?:\s+(?:now|right\s+now|today))?|wh?atcha\s+doing|how\s+(?:was|is|'?s|s)\s+(?:your|ur)\s+day(?:\s+(?:going|today|so\s+far))?)(?:\s+(?:bro|dude|man|guys|buddy|yaar|mowa|dear|sis|friend))?$/i;
+
+/**
+ * Detects low-value polite closings, apologies, generic acknowledgements, and
+ * generic personal small-talk check-ins that should be skipped cleanly with no
+ * auto-reply, no Triage review flag, and 0 LLM calls.
+ * Emoji-only comments (e.g. "🔥", "👍") and punctuation-only comments (e.g. "..")
+ * return false so they continue through the banter/emoji paths.
+ */
+export function isSkippableLowValueComment(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  const withoutMentions = raw.replace(/^(?:@[\w.]+\s*)+/, '').trim();
+  if (!withoutMentions) return false;
+  const withoutNeutralEmojis = withoutMentions.replace(SKIPPABLE_NEUTRAL_EMOJI_REGEX, '').trim();
+  if (!/[a-zA-Z]/.test(withoutNeutralEmojis)) return false;
+  if (!/^[a-zA-Z0-9\s'".,!?~…-]+$/.test(withoutNeutralEmojis)) return false;
+
+  const normalized = withoutNeutralEmojis
+    .toLowerCase()
+    .replace(/^[\s.,!?~…-]+|[\s.,!?~…-]+$/g, '')
+    .replace(/[.!?~…]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return false;
+
+  return SKIPPABLE_ACK_REGEX.test(normalized) || SKIPPABLE_SMALL_TALK_REGEX.test(normalized);
+}
+
 const AMBIGUOUS_SHORT_COMMENT_REGEX =
   /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever)\s*[.!]*\s*$/i;
 
@@ -640,6 +688,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   const hasAbuseCue = ABUSE_CUE_REGEX.test(text);
   const hasPlayfulConsumerSarcasm = SARCASM_PLAYFUL_CONSUMER_REGEX.test(text);
   const hasMockingRhetoricalSarcasm = MOCKING_RHETORICAL_SARCASM_REGEX.test(text);
+  const isSkippableLowValue = isSkippableLowValueComment(text);
   const isAmbiguousShort = AMBIGUOUS_SHORT_COMMENT_REGEX.test(text);
   const secondaryIntent = input.secondaryIntent ?? null;
   const interpretation = input.interpretation ?? null;
@@ -651,6 +700,33 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     customerExpectation: input.customerExpectation ?? null,
     recommendedTone: input.recommendedTone ?? null,
   };
+
+  // Skip low-value polite closings, generic acknowledgements, and generic small-talk check-ins cleanly
+  if (isSkippableLowValue) {
+    return buildResolved({
+      classification: 'unrelated',
+      intent: 'GENERAL_CONVERSATION',
+      secondaryIntent,
+      interpretation,
+      sentiment: 'NEUTRAL',
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: 1,
+      responseStrategy: 'SKIP',
+      action: 'SKIP',
+      shouldAutoReply: false,
+      shouldFlagForReview: false,
+      requiresHumanReview: false,
+      reviewReason: null,
+      suggestedReply: '',
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
 
   // Safeguard 1: Never allow sensitive issues, abuse, mocking sarcastic criticism, or genuine complaint cues to be treated as praise/jokes
   if (hasAbuseCue && intent !== 'ABUSE_OR_HARASSMENT') {
