@@ -283,18 +283,18 @@ export interface DmFollowGateInput {
 
 export type DmFollowGateResult =
   | {
-      handled: true;
-      action: 'prompt_follow' | 'remind_follow' | 'follow_confirmed';
-      replyText: string;
-      isFollowing: boolean;
-      messageId?: string;
-      resolvedUsername?: string;
-    }
+    handled: true;
+    action: 'prompt_follow' | 'remind_follow' | 'follow_confirmed';
+    replyText: string;
+    isFollowing: boolean;
+    messageId?: string;
+    resolvedUsername?: string;
+  }
   | {
-      handled: false;
-      isFollowing: boolean;
-      resolvedUsername?: string;
-    };
+    handled: false;
+    isFollowing: boolean;
+    resolvedUsername?: string;
+  };
 
 // Default config — safe defaults with owner review for risky categories
 export const DEFAULT_AUTOMATION_CONFIG: AutomationConfig = {
@@ -582,8 +582,8 @@ export class InstagramCommentAutomation {
         ? `Public link/resource URL (share directly inside the public reply ONLY when the user asks for it): ${config.linkUrl}`
         : 'No link URL configured — do not promise to send a link.'
       : config.linkUrl
-      ? `The link/resource URL to DM is: ${config.linkUrl}`
-      : 'No link URL configured — do not promise to send a link.';
+        ? `The link/resource URL to DM is: ${config.linkUrl}`
+        : 'No link URL configured — do not promise to send a link.';
     const multilingualPrefs = normalizeMultilingualPreferences({
       responseLanguage: config.responseLanguage,
       responseStyle: config.responseStyle,
@@ -603,9 +603,9 @@ export class InstagramCommentAutomation {
     const threadContextBlock =
       threadContext && threadContext.length > 0
         ? `\nPrevious conversation in this thread (oldest to newest — use for context, never leak private info):\n${threadContext
-            .slice(-6)
-            .map((m) => `  ${m.role === 'user' ? 'Commenter' : 'Brand'}: "${m.text}"`)
-            .join('\n')}\n`
+          .slice(-6)
+          .map((m) => `  ${m.role === 'user' ? 'Commenter' : 'Brand'}: "${m.text}"`)
+          .join('\n')}\n`
         : '';
 
     const threadsContextLine = postCaption.trim()
@@ -627,6 +627,13 @@ export class InstagramCommentAutomation {
     const brandPersonalityBlock = config.brandPersona?.trim()
       ? `Brand voice (never override commenter intent — stay respectful on complaints): "${config.brandPersona.trim()}"`
       : 'Default brand voice: magnetic, crunchy, sharp-witted, humorously sarcastic, and effortlessly playful-flirty — like a viral creator whose comment section people follow just to read (classy and charming, NEVER rude, insulting, creepy, or cringe; NEVER override commenter intent — stay respectful and flag genuine complaints).';
+    const threadChainingEnabled = config.threadChainingEnabled !== false;
+    const threadsChainingRule = threadChainingEnabled
+      ? 'RULE 5 (THREAD CONTINUITY CHAINING — ENABLED): Naturally conclude safe conversational replies ("positive", "question", "purchase_intent") with ONE brief, relevant, organic conversation hook or follow-up question when it genuinely fits (never generic filler like "What else in this post interests you?"). Set threadHook to ONLY that question portion if included, otherwise null.'
+      : 'RULE 5 (THREAD CONTINUITY CHAINING — DISABLED): Do NOT end the reply with a follow-up question or conversation hook. Keep the reply self-contained and set "threadHook" to null.';
+    const instagramChainingRule = threadChainingEnabled
+      ? 'RULE 2 (THREAD CONTINUITY CHAINING — ENABLED): Naturally conclude safe conversational replies ("positive", "question", "purchase_intent") with ONE brief, relevant, organic conversation hook or follow-up question when it genuinely adds value. NEVER ask unrelated or generic engagement questions (e.g., "What else in this post interests you?" or "Ee post lo inka ye vishayam meeku interest untundi?"). Set threadHook to ONLY the question portion if included, otherwise null.'
+      : 'RULE 2 (THREAD CONTINUITY CHAINING — DISABLED): Do NOT end the reply with a follow-up question or conversation hook. Keep the reply self-contained and set "threadHook" to null.';
 
     const intentAnalysisBlock = `═══════════════════════════════════════════════════════════
 INTENT, SENTIMENT & SARCASM ANALYSIS (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD)
@@ -716,7 +723,7 @@ RULE 3 (LINKS): If the user asks for a link or resource ("link_request" or "purc
 
 RULE 4 (LENGTH & HUMAN TONE): Default to 1 short sentence or 2 concise sentences (strictly under 500 characters). Write like a real human running the account — match the customer's tone and energy, avoid repeating recent reply openings/structures, avoid parroting the customer's comment verbatim, use emojis sparingly (max 2), and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
 
-RULE 5 (OPTIONAL FOLLOW-UP): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply. Set threadHook to ONLY that question portion if included, otherwise null.
+${threadsChainingRule}
 
 RULE 6 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT send public auto-reply), and provide review_reason. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
 
@@ -799,7 +806,7 @@ REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
 
 RULE 1 (UNDERSTAND & RESPOND DIRECTLY): Respond directly to what the customer actually meant using the post caption, verified business info, and thread context. Acknowledge compliments naturally WITHOUT repeating/parroting the customer's words verbatim and WITHOUT literal word-for-word translation or textbook regional wording.
 
-RULE 2 (NO FORCED QUESTIONS): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply. NEVER ask unrelated or generic engagement questions (e.g., "What else in this post interests you?" or "Ee post lo inka ye vishayam meeku interest untundi?"). Set threadHook to ONLY the question portion if you include one, otherwise null.
+${instagramChainingRule}
 
 RULE 3 (HUMAN-LIKE & VARIED): Default to 1 short sentence or 2 concise sentences. Match the customer's tone, script, language mix, and enthusiasm. Never start with the same opening word or repeat the structure of any recent reply listed above. Use everyday conversational expressions — never sound like a customer-support template or sales chatbot.
 
@@ -1170,6 +1177,15 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         responseStrategy: decision.responseStrategy,
         languageCode: effectiveLanguageCode,
         detectedScript: effectiveScript,
+        expectedLanguage:
+          multilingualPrefs.responseLanguage !== 'auto'
+            ? multilingualPrefs.responseLanguage
+            : effectiveLanguageCode,
+        expectedScript: langCtx.preferred_script,
+        responseStyle: multilingualPrefs.responseStyle,
+        brandPersona: config.brandPersona,
+        customInstructions: config.customInstructions,
+        threadChainingEnabled,
         allowedFactsText: allowedFactsCombined,
         recentReplies: newestRecentReplies,
         legacyClassification: decision.classification,
@@ -1199,10 +1215,15 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       confidence: decision.confidence,
       suggestedReply: sanitizedReply,
       suggestedDM: sanitizedDM,
+      threadHook: threadChainingEnabled ? raw.threadHook : null,
       shouldAutoReply: decision.shouldAutoReply,
       shouldSendDM: isThreads
         ? false
-        : decision.action === 'AUTO_REPLY' && Boolean(raw.shouldSendDM) && Boolean(config.linkUrl),
+        : decision.action === 'AUTO_REPLY' &&
+        Boolean(config.linkUrl) &&
+        ((decision.classification === 'link_request' && config.autoReplyLinkRequests !== false) ||
+          (Boolean(raw.shouldSendDM) &&
+            (decision.classification !== 'link_request' || config.autoReplyLinkRequests !== false))),
       shouldFlagForReview: decision.shouldFlagForReview,
       detectedLanguage: effectiveLanguageCode,
       detectedScript: effectiveScript,
@@ -1271,8 +1292,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       action: classified.action || decision.action,
       reply:
         classified.action === 'AUTO_REPLY' &&
-        classified.suggestedReply &&
-        classified.suggestedReply !== 'SKIP'
+          classified.suggestedReply &&
+          classified.suggestedReply !== 'SKIP'
           ? classified.suggestedReply
           : null,
       requires_human_review: Boolean(classified.requiresHumanReview || classified.shouldFlagForReview),
@@ -1375,7 +1396,10 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       };
     }
 
-    const brandName = config.brandPersona?.trim() || productName || 'our product';
+    const brandName = productName || 'our product';
+    const brandPersonaInstruction = config.brandPersona?.trim()
+      ? `Brand Editorial Persona / Voice (adopt this tone & voice naturally): "${config.brandPersona.trim()}"`
+      : '';
     // Use only the creator's configured link. Never fall back to the UNOOL platform URL —
     // that would send followers to the wrong product entirely.
     const targetLink = config.linkUrl?.trim() || null;
@@ -1386,9 +1410,9 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
     const formattedHistory =
       conversationHistory && conversationHistory.length > 0
         ? conversationHistory
-            .slice(-10)
-            .map((msg) => `${msg.role === 'user' ? 'Follower' : 'You'}: "${msg.text}"`)
-            .join('\n')
+          .slice(-10)
+          .map((msg) => `${msg.role === 'user' ? 'Follower' : 'You'}: "${msg.text}"`)
+          .join('\n')
         : '(No previous messages — this is the first turn in this DM interaction)';
 
     const productKnowledge = config.dmKnowledgeBase?.trim()
@@ -1426,7 +1450,7 @@ CONVERSATION CONTEXT & PROGRESSION
 ═══════════════════════════════════════════════════════════
 Current Turn: Turn ${currentTurn} of 15
 Brand / Account: ${brandName}
-Follower Relationship: ${isFollowing ? 'Confirmed Follower (follows our account)' : 'Visitor (not yet following)'}
+${brandPersonaInstruction ? `${brandPersonaInstruction}\n` : ''}Follower Relationship: ${isFollowing ? 'Confirmed Follower (follows our account)' : 'Visitor (not yet following)'}
 ${hasLink ? `Creator's product link (share this when asked): ${targetLink}` : 'NO PRODUCT LINK CONFIGURED — do NOT share any URL. If asked for a link, ask a clarifying question instead (e.g. "which one are you looking for?" or "tell me more about what you need!").'}
 ${config.customInstructions ? `Owner's personal instructions: "${config.customInstructions}"` : ''}
 ${dmWelcomeInstruction ? dmWelcomeInstruction : ''}
@@ -1686,12 +1710,20 @@ Return ONLY valid JSON:
         sentiment: classifiedDm.sentiment || 'NEUTRAL',
         responseStrategy:
           classifiedDm.isSarcastic &&
-          classifiedDm.sentiment !== 'NEGATIVE' &&
-          (classifiedDm.sarcasmConfidence ?? 0) >= 0.72
+            classifiedDm.sentiment !== 'NEGATIVE' &&
+            (classifiedDm.sarcasmConfidence ?? 0) >= 0.72
             ? 'PLAYFUL_WITTY_SARCASM'
             : 'NATURAL_ACKNOWLEDGE',
         languageCode: effectiveDmLang,
         detectedScript: effectiveDmScript,
+        expectedLanguage:
+          multilingualPrefs.responseLanguage !== 'auto'
+            ? multilingualPrefs.responseLanguage
+            : effectiveDmLang,
+        expectedScript: dmLangCtx.preferred_script,
+        responseStyle: multilingualPrefs.responseStyle,
+        brandPersona: config.brandPersona,
+        customInstructions: config.customInstructions,
         allowedFactsText: dmFactsCorpus,
         recentReplies: priorAiReplies,
         sanitizeLinks: (text) => sanitizeOutboundLinks(text, allowedDmSources, targetLink),
@@ -2278,8 +2310,8 @@ Return ONLY valid JSON:
 
       const confirmedMessageId = sendRes
         ? (typeof sendRes === 'object' && 'messageId' in sendRes && sendRes.messageId
-            ? sendRes.messageId
-            : 'sent')
+          ? sendRes.messageId
+          : 'sent')
         : undefined;
 
       return {
@@ -2669,12 +2701,12 @@ Return ONLY valid JSON:
       ...(el.image_url ? { image_url: el.image_url } : {}),
       ...(el.buttons && el.buttons.length > 0
         ? {
-            buttons: el.buttons.slice(0, 3).map((b) =>
-              b.type === 'web_url'
-                ? { type: 'web_url', title: b.title.slice(0, 20), url: b.url }
-                : { type: 'postback', title: b.title.slice(0, 20), payload: b.payload }
-            ),
-          }
+          buttons: el.buttons.slice(0, 3).map((b) =>
+            b.type === 'web_url'
+              ? { type: 'web_url', title: b.title.slice(0, 20), url: b.url }
+              : { type: 'postback', title: b.title.slice(0, 20), payload: b.payload }
+          ),
+        }
         : {}),
     }));
 
@@ -2785,15 +2817,15 @@ Return ONLY valid JSON:
         body: JSON.stringify(
           cleaned.length > 0
             ? {
-                platform: 'instagram',
-                ice_breakers: [{ call_to_actions: cleaned, locale: 'default' }],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              ice_breakers: [{ call_to_actions: cleaned, locale: 'default' }],
+              access_token: accessToken,
+            }
             : {
-                platform: 'instagram',
-                fields: ['ice_breakers'],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              fields: ['ice_breakers'],
+              access_token: accessToken,
+            }
         ),
       });
       if (!res.ok) {
@@ -2835,15 +2867,15 @@ Return ONLY valid JSON:
         body: JSON.stringify(
           cleaned.length > 0
             ? {
-                platform: 'instagram',
-                persistent_menu: [{ locale: 'default', call_to_actions: cleaned }],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              persistent_menu: [{ locale: 'default', call_to_actions: cleaned }],
+              access_token: accessToken,
+            }
             : {
-                platform: 'instagram',
-                fields: ['persistent_menu'],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              fields: ['persistent_menu'],
+              access_token: accessToken,
+            }
         ),
       });
       if (!res.ok) {
@@ -2905,7 +2937,7 @@ Return ONLY valid JSON:
 
             const respText = await response.text();
             let data: any = null;
-            try { data = JSON.parse(respText); } catch {}
+            try { data = JSON.parse(respText); } catch { }
 
             if (response.ok && (data?.success === true || respText.includes('"success":true'))) {
               logger.info('Instagram account subscribed to webhook successfully', {

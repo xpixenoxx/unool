@@ -121,17 +121,17 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
-      enabled: data.enabled,
-      autoReplyPositive: data.auto_reply_positive,
-      autoReplyQuestions: data.auto_reply_questions,
-      autoReplyLinkRequests: data.auto_reply_link_requests,
+      enabled: data.enabled ?? false,
+      autoReplyPositive: data.auto_reply_positive ?? true,
+      autoReplyQuestions: data.auto_reply_questions ?? true,
+      autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
       autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
       // Use stored linkUrl or fall back to creator subdomain/slug URL if not set
       linkUrl: data.link_url || defaultLinkUrl,
       customInstructions: data.custom_instructions,
       brandPersona: data.brand_persona,
-      flagNegative: data.flag_negative,
-      flagSpam: data.flag_spam,
+      flagNegative: data.flag_negative ?? true,
+      flagSpam: data.flag_spam ?? true,
       maxRepliesPerHour: data.max_replies_per_hour ?? 30,
       jitterMinSeconds: data.jitter_min_seconds ?? 25,
       jitterMaxSeconds: data.jitter_max_seconds ?? 120,
@@ -271,9 +271,11 @@ export async function PUT(request: NextRequest) {
       auto_reply_questions: rest.autoReplyQuestions ?? true,
       auto_reply_link_requests: rest.autoReplyLinkRequests ?? true,
       auto_reply_purchase_intent: rest.autoReplyPurchaseIntent ?? true,
-      link_url: rest.linkUrl || null,
-      custom_instructions: rest.customInstructions || null,
-      brand_persona: rest.brandPersona || null,
+      link_url: typeof rest.linkUrl === 'string' ? rest.linkUrl.trim() || null : null,
+      custom_instructions:
+        typeof rest.customInstructions === 'string' ? rest.customInstructions.trim() || null : null,
+      brand_persona:
+        typeof rest.brandPersona === 'string' ? rest.brandPersona.trim() || null : null,
       flag_negative: rest.flagNegative ?? true,
       flag_spam: rest.flagSpam ?? true,
       max_replies_per_hour: rest.maxRepliesPerHour ?? 30,
@@ -306,17 +308,17 @@ export async function PUT(request: NextRequest) {
       ...(rest.vipFollowerThreshold !== undefined ? { vip_follower_threshold: Math.max(100, Number(rest.vipFollowerThreshold) || 10000) } : {}),
       ...(rest.responseLanguage !== undefined || rest.responseStyle !== undefined || rest.writingScript !== undefined
         ? (() => {
-            const prefs = normalizeMultilingualPreferences({
-              responseLanguage: rest.responseLanguage,
-              responseStyle: rest.responseStyle,
-              writingScript: rest.writingScript,
-            });
-            return {
-              ...(rest.responseLanguage !== undefined ? { response_language: prefs.responseLanguage } : {}),
-              ...(rest.responseStyle !== undefined ? { response_style: prefs.responseStyle } : {}),
-              ...(rest.writingScript !== undefined ? { writing_script: prefs.writingScript } : {}),
-            };
-          })()
+          const prefs = normalizeMultilingualPreferences({
+            responseLanguage: rest.responseLanguage,
+            responseStyle: rest.responseStyle,
+            writingScript: rest.writingScript,
+          });
+          return {
+            ...(rest.responseLanguage !== undefined ? { response_language: prefs.responseLanguage } : {}),
+            ...(rest.responseStyle !== undefined ? { response_style: prefs.responseStyle } : {}),
+            ...(rest.writingScript !== undefined ? { writing_script: prefs.writingScript } : {}),
+          };
+        })()
         : {}),
       ...(rest.dailyDigestEnabled !== undefined ? { daily_digest_enabled: Boolean(rest.dailyDigestEnabled) } : {}),
       ...(rest.dailyDigestHour !== undefined ? { daily_digest_hour: Math.max(0, Math.min(23, Number(rest.dailyDigestHour) || 8)) } : {}),

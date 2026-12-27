@@ -643,17 +643,25 @@ function formatScriptLabel(script: DetectedScriptType): string {
 
 function isToggleAllowedForClassification(
   classification: LegacyCommentClassification,
-  cfg: CommentDecisionInput['config']
+  cfg: CommentDecisionInput['config'],
+  intent?: CommentIntent,
+  legacyClassification?: LegacyCommentClassification
 ): boolean {
+  if (legacyClassification === 'link_request' || classification === 'link_request') {
+    return cfg.autoReplyLinkRequests !== false;
+  }
+  if (
+    classification === 'purchase_intent' ||
+    intent === 'PURCHASE_INTENT' ||
+    intent === 'PRICE_INQUIRY'
+  ) {
+    return cfg.autoReplyPurchaseIntent !== false;
+  }
   switch (classification) {
     case 'positive':
       return cfg.autoReplyPositive !== false;
     case 'question':
       return cfg.autoReplyQuestions !== false;
-    case 'link_request':
-      return cfg.autoReplyLinkRequests !== false;
-    case 'purchase_intent':
-      return cfg.autoReplyPurchaseIntent ?? true;
     default:
       return false;
   }
@@ -894,10 +902,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sarcasmConfidence: 0,
       confidence: rawConfidence,
       responseStrategy: 'HUMAN_REVIEW',
-      action: 'FLAG',
+      action: flagNegative ? 'FLAG' : 'SKIP',
       shouldAutoReply: false,
       shouldFlagForReview: flagNegative,
-      requiresHumanReview: true,
+      requiresHumanReview: flagNegative,
       reviewReason: reason,
       suggestedReply: input.suggestedReply || '',
       structuredReply: null,
@@ -921,10 +929,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sarcasmConfidence: 0,
       confidence: rawConfidence,
       responseStrategy: 'HUMAN_REVIEW',
-      action: 'FLAG',
+      action: flagNegative ? 'FLAG' : 'SKIP',
       shouldAutoReply: false,
       shouldFlagForReview: flagNegative,
-      requiresHumanReview: true,
+      requiresHumanReview: flagNegative,
       reviewReason:
         input.reviewReason || 'Constructive feedback with negative tone — routed for owner review.',
       suggestedReply: input.suggestedReply || '',
@@ -1066,10 +1074,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         sarcasmConfidence,
         confidence: rawConfidence,
         responseStrategy: 'HUMAN_REVIEW',
-        action: 'FLAG',
+        action: flagNegative ? 'FLAG' : 'SKIP',
         shouldAutoReply: false,
         shouldFlagForReview: flagNegative,
-        requiresHumanReview: true,
+        requiresHumanReview: flagNegative,
         reviewReason:
           input.reviewReason || 'Negative sarcastic comment — routed for human review to avoid escalating.',
         suggestedReply: input.suggestedReply || '',
@@ -1209,7 +1217,12 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
 
   // High confidence (0.85–1.00): check workspace toggle & model reply eligibility
   const cleanReply = (effectiveSuggestedReply || '').trim();
-  const toggleAllowed = isToggleAllowedForClassification(classification, input.config);
+  const toggleAllowed = isToggleAllowedForClassification(
+    classification,
+    input.config,
+    intent,
+    input.legacyClassification
+  );
   const canAutoReply =
     toggleAllowed &&
     Boolean(effectiveShouldAutoReplyModel) &&
@@ -1456,6 +1469,8 @@ export interface AnalyzeReplySlopInput {
   responseStrategy: CommentResponseStrategy;
   languageCode: DetectedLanguageCode;
   detectedScript: DetectedScriptType;
+  expectedLanguage?: DetectedLanguageCode;
+  expectedScript?: 'native' | 'romanized' | 'latin';
   recentReplies?: string[];
   legacyClassification?: LegacyCommentClassification;
 }
@@ -1518,25 +1533,46 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
   );
   reasons.push(...naturalnessIssues);
 
-  // Native-script mismatch check (customer wrote pure native regional script)
-  if (input.detectedScript === 'native' && input.languageCode !== 'en') {
-    const scriptRegex = NATIVE_SCRIPT_REGEX_BY_LANG[input.languageCode];
+  // Target language & script obey explicit owner preferences when provided,
+  // falling back to detected customer language/script in auto/match modes.
+  const targetLang = input.expectedLanguage ?? input.languageCode;
+  const targetScript: 'native' | 'romanized' | 'latin' =
+    input.expectedScript ??
+    (input.detectedScript === 'native'
+      ? 'native'
+      : input.detectedScript === 'romanized'
+        ? 'romanized'
+        : 'latin');
+
+  // Native-script mismatch check
+  if (targetScript === 'native' && targetLang !== 'en' && targetLang !== 'unknown') {
+    const scriptRegex = NATIVE_SCRIPT_REGEX_BY_LANG[targetLang];
     if (scriptRegex && !scriptRegex.test(reply)) {
-      reasons.push(`script mismatch: customer wrote native ${formatLanguageLabel(input.languageCode)} script`);
+      reasons.push(`script mismatch: expected native ${formatLanguageLabel(targetLang)} script`);
     }
   }
 
   // Romanized regional language-mismatch check (e.g. Romanized Telugu answered in pure English)
-  if (input.detectedScript === 'romanized' && input.languageCode !== 'en' && input.languageCode !== 'unknown') {
+  if (targetScript === 'romanized' && targetLang !== 'en' && targetLang !== 'unknown') {
     const replyLang = analyzeMessageLanguage(reply);
     const matchesTarget =
-      replyLang.primaryLanguage === input.languageCode ||
-      replyLang.detectedLanguages.includes(input.languageCode);
+      replyLang.primaryLanguage === targetLang ||
+      replyLang.detectedLanguages.includes(targetLang);
     if (!matchesTarget) {
-      const targetLabel = formatLanguageLabel(input.languageCode);
+      const targetLabel = formatLanguageLabel(targetLang);
       reasons.push(
-        `language mismatch: customer wrote Romanized ${targetLabel} — reply in natural spoken ${targetLabel}+English code-mix, not pure English`
+        `language mismatch: expected Romanized ${targetLabel} — reply in natural spoken ${targetLabel}+English code-mix, not pure English`
       );
+    }
+  }
+
+  // Explicit English preference mismatch check (reject unexpected non-Latin regional script)
+  if (input.expectedLanguage === 'en') {
+    const hasRegionalNativeScript = Object.values(NATIVE_SCRIPT_REGEX_BY_LANG).some(
+      (re) => re && re.test(reply)
+    );
+    if (hasRegionalNativeScript) {
+      reasons.push('language mismatch: expected English, but reply contains non-Latin regional script');
     }
   }
 
@@ -1564,6 +1600,8 @@ export interface ValidateDeSlopInput {
   responseStrategy: CommentResponseStrategy;
   languageCode: DetectedLanguageCode;
   detectedScript: DetectedScriptType;
+  expectedLanguage?: DetectedLanguageCode;
+  expectedScript?: 'native' | 'romanized' | 'latin';
   allowedFactsText?: string;
   recentReplies?: string[];
   originalIssueCount: number;
@@ -1649,6 +1687,8 @@ export function validateDeSlopPreservation(input: ValidateDeSlopInput): {
     responseStrategy: input.responseStrategy,
     languageCode: input.languageCode,
     detectedScript: input.detectedScript,
+    expectedLanguage: input.expectedLanguage,
+    expectedScript: input.expectedScript,
     recentReplies: input.recentReplies,
   });
   if (refinedIssues.length > input.originalIssueCount) {
@@ -1680,6 +1720,12 @@ export interface DeSlopRunInput {
   responseStrategy: CommentResponseStrategy;
   languageCode: DetectedLanguageCode;
   detectedScript: DetectedScriptType;
+  expectedLanguage?: DetectedLanguageCode;
+  expectedScript?: 'native' | 'romanized' | 'latin';
+  responseStyle?: string;
+  brandPersona?: string;
+  customInstructions?: string;
+  threadChainingEnabled?: boolean;
   allowedFactsText?: string;
   recentReplies?: string[];
   legacyClassification?: LegacyCommentClassification;
@@ -1707,6 +1753,15 @@ export async function runDeSlopHumanizationLayer(
     return { replyText: original, deSlopApplied: false, deSlopReasons: [], llmCalled: false };
   }
 
+  const targetLang = input.expectedLanguage ?? input.languageCode;
+  const targetScript: 'native' | 'romanized' | 'latin' =
+    input.expectedScript ??
+    (input.detectedScript === 'native'
+      ? 'native'
+      : input.detectedScript === 'romanized'
+        ? 'romanized'
+        : 'latin');
+
   const reasons = analyzeReplySlop({
     replyText: original,
     commentText: input.commentText,
@@ -1714,6 +1769,8 @@ export async function runDeSlopHumanizationLayer(
     responseStrategy: input.responseStrategy,
     languageCode: input.languageCode,
     detectedScript: input.detectedScript,
+    expectedLanguage: input.expectedLanguage,
+    expectedScript: input.expectedScript,
     recentReplies: input.recentReplies,
     legacyClassification: input.legacyClassification,
   });
@@ -1723,8 +1780,8 @@ export async function runDeSlopHumanizationLayer(
   }
 
   const fallbackCleaned = stripOuterQuotesAndMarkdown(original);
-  const languageLabel = formatLanguageLabel(input.languageCode);
-  const scriptLabel = formatScriptLabel(input.detectedScript);
+  const targetLangLabel = formatLanguageLabel(targetLang);
+  const targetScriptLabel = formatScriptLabel(targetScript);
   const recentBlock =
     input.recentReplies && input.recentReplies.length > 0
       ? input.recentReplies
@@ -1737,10 +1794,23 @@ export async function runDeSlopHumanizationLayer(
   const toolBrandRule = isToolAsk
     ? '\n- CRITICAL: Sound like the real creator personally replying to a friend (start with a casual greeting like "Hey bro!" / "Heyy!" / "Yo!", answer in first person "yeah I\'m using...", and casually refer them to exact "unool.co"). NEVER shorten to bare "unool" and NEVER use ad/promo slogans like "powered by".'
     : '';
+  const personaLine = input.brandPersona?.trim()
+    ? `\n- Brand Editorial Persona (keep tone consistent, never override intent): "${input.brandPersona.trim()}"`
+    : '';
+  const boundaryLine = input.customInstructions?.trim()
+    ? `\n- Owner Boundary Instructions & Prohibitions (MUST obey): "${input.customInstructions.trim()}"`
+    : '';
+  const styleLine = input.responseStyle?.trim()
+    ? `\n- Response style preference: ${input.responseStyle.trim()}`
+    : '';
+  const chainingLine =
+    input.threadChainingEnabled === false
+      ? '\n- Thread chaining is DISABLED: Do NOT end with a follow-up question or conversation hook.'
+      : '';
   const deSlopPrompt = `Refine this social media comment reply so it sounds like a real human brand owner typing from their phone.
 
 Comment: "${input.commentText}"
-Detected language/script: ${languageLabel} (${scriptLabel})
+Target response language/script: ${targetLangLabel} (${targetScriptLabel})
 Intent: ${input.intent} | Sentiment: ${input.sentiment} | Strategy: ${input.responseStrategy}
 Original draft: "${original}"
 Issues to fix: ${reasons.join('; ')}
@@ -1749,9 +1819,9 @@ Recent replies to avoid repeating:
 ${recentBlock}
 
 RULES:
-- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.${toolBrandRule}
+- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.${toolBrandRule}${personaLine}${boundaryLine}${styleLine}${chainingLine}
 - Keep the tone matched to strategy "${input.responseStrategy}". When strategy is PLAYFUL_WITTY_SARCASM, THANK_AND_ACKNOWLEDGE, NATURAL_ACKNOWLEDGE, or WARM_GREETING, keep/elevate crunchy, humorous, charismatic, playfully sarcastic-flirty energy (concise, classy, screenshot-worthy, never insulting, defensive, creepy, or boring corporate fluff). For all other strategies, do NOT turn neutral/informational/negative replies sarcastic.
-- Match the commenter's language and script (${languageLabel}, ${scriptLabel}). If the customer wrote pure native script, reply in that SAME native script. If the customer wrote Romanized ${languageLabel} (English letters), you MUST reply in natural spoken ${languageLabel} + English code-mix (the way a normal human talks) — NEVER reply in pure English.
+- Write in ${targetLangLabel} using ${targetScriptLabel} script. If target script is Native, reply in native ${targetLangLabel} script. If target script is Romanized, reply in natural spoken Romanized ${targetLangLabel} + English code-mix — NEVER reply in pure English. If target language is English, reply in natural English (no non-Latin regional script).
 - Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Theek hai/Okay" compliment openers).
 - Return ONLY valid JSON: { "refinedReply": "the single refined reply text", "preservedMeaning": true }`;
 
@@ -1788,6 +1858,8 @@ RULES:
       responseStrategy: input.responseStrategy,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      expectedLanguage: input.expectedLanguage,
+      expectedScript: input.expectedScript,
       allowedFactsText: input.allowedFactsText,
       recentReplies: input.recentReplies,
       originalIssueCount: reasons.length,

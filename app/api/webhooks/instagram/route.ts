@@ -534,6 +534,28 @@ async function processCommentEvent(
     return;
   }
 
+  // ── Thread Continuity Chaining Guard: skip nested reply-to-reply comments when disabled ──
+  if (commentEvent.parentId && automationConfig.threadChainingEnabled === false) {
+    logger.info('Thread Continuity Chaining disabled — skipping nested reply comment', {
+      workspaceId: connection.workspace_id,
+      commentId: commentEvent.commentId,
+      parentId: commentEvent.parentId,
+    });
+    await logCommentEvent(connection.workspace_id, commentEvent, {
+      classification: 'unrelated',
+      confidence: 1,
+      suggestedReply: '',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: false,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Thread Continuity Chaining disabled — skipped nested reply comment',
+    });
+    return;
+  }
+
   // ── Hybrid Deterministic Keyword Campaign Engine (Priority Waterfall) ─────
   // Runs before QStash/AI fallback when the workspace has active matching campaigns.
   const activeCommentCampaigns = await loadActiveWorkspaceCampaigns(
@@ -678,6 +700,7 @@ async function processCommentEvent(
         commentText: commentEvent.text,
         commenterUsername: commentEvent.username,
         commenterId: commenterFromId,
+        parentId: commentEvent.parentId,
         commentTimestamp: commentEvent.timestamp,
       });
 
@@ -691,9 +714,11 @@ async function processCommentEvent(
   }
 
   // ── Enforce monthly ig_comments_per_month plan quota ────────────────────
+  let canAutoHideSpamOnPlan = false;
   try {
     const { getPlanContext } = await import('@/lib/middleware/plan-enforcement-middleware');
     const planCtx = await getPlanContext(connection.user_id || '', connection.workspace_id);
+    canAutoHideSpamOnPlan = Boolean(planCtx?.features?.auto_hide_spam);
     const monthlyIgLimit = planCtx?.limits?.ig_comments_per_month;
     if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
       const monthStart = new Date();
@@ -800,6 +825,7 @@ async function processCommentEvent(
         commentText: commentEvent.text,
         commenterUsername: commentEvent.username,
         commenterId: commenterFromId,
+        parentId: commentEvent.parentId,
         commentTimestamp: commentEvent.timestamp,
         delaySeconds,
       });
@@ -1029,10 +1055,11 @@ async function processCommentEvent(
     await flagCommentForReview(connection.workspace_id, commentEvent, result, result.leadScore);
   }
 
-  // ── autoHideSpam: hide spam comments via Graph API if enabled ──────────────
+  // ── autoHideSpam: quarantine spam comments via Graph API when flagSpam is ON ──
   if (
     result.classification === 'spam' &&
-    automationConfig.autoHideSpam &&
+    automationConfig.flagSpam !== false &&
+    (automationConfig.autoHideSpam || canAutoHideSpamOnPlan) &&
     commentEvent.commentId &&
     !commentEvent.commentId.startsWith('test_')
   ) {
@@ -2047,6 +2074,9 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       brandPersona: automationConfig.brandPersona,
       customInstructions: automationConfig.customInstructions,
       creatorVoiceContext: adaptiveStoryCtx,
+      responseLanguage: automationConfig.responseLanguage,
+      responseStyle: automationConfig.responseStyle,
+      writingScript: automationConfig.writingScript,
       triggerSurface: triggerSurface === 'story_reply' ? 'story_reply' : 'dm_keyword',
       reactionOnlyNoDmFallback: triggerSurface !== 'story_reply',
       onReplySent: async () => {
@@ -2419,6 +2449,7 @@ async function loadAutomationConfig(
         brandPersona: data.brand_persona || undefined,
         flagNegative: data.flag_negative ?? true,
         flagSpam: data.flag_spam ?? true,
+        autoHideSpam: data.auto_hide_spam ?? false,
         maxRepliesPerHour: data.max_replies_per_hour ?? 30,
         jitterMinSeconds: data.jitter_min_seconds ?? 25,
         jitterMaxSeconds: data.jitter_max_seconds ?? 120,

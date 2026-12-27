@@ -25,8 +25,8 @@ const mockClassifyAndGenerate = vi.fn();
 vi.mock('@/lib/ai/providers/GroqProvider', () => {
   return {
     GroqProvider: class MockGroqProvider {
-      async generateObject() {
-        const val = await mockClassifyAndGenerate();
+      async generateObject(...args: unknown[]) {
+        const val = await mockClassifyAndGenerate(...args);
         return { ok: true, value: val };
       }
       generateStructuredJSON = mockClassifyAndGenerate;
@@ -694,6 +694,106 @@ describe('InstagramCommentAutomation', () => {
       expect(res.shouldAutoReply).toBe(true);
       expect(res.shouldEscalate).toBe(false);
       expect(res.suggestedReply.toLowerCase()).toContain('unool.co');
+    });
+
+    it('enforces threadChainingEnabled in comment prompt and suppresses threadHook when false', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'positive',
+        confidence: 0.96,
+        suggestedReply: 'Appreciate you! Which part stood out most?',
+        suggestedDM: null,
+        threadHook: 'Which part stood out most?',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Positive comment',
+      });
+
+      const enabledRes = await automation.classifyAndGenerateReply(
+        { commentId: 'cmt_tc_1', mediaId: 'm1', text: 'Super helpful reel!', username: 'alex', timestamp: '2026-12-27T06:00:00Z' },
+        'Creator guide',
+        { ...baseConfig, threadChainingEnabled: true }
+      );
+      const enabledPrompt = String(mockClassifyAndGenerate.mock.calls[0]?.[0] || '');
+      expect(enabledPrompt).toContain('THREAD CONTINUITY CHAINING — ENABLED');
+      expect(enabledRes.threadHook).toBe('Which part stood out most?');
+
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'positive',
+        confidence: 0.96,
+        suggestedReply: 'Appreciate you!',
+        suggestedDM: null,
+        threadHook: 'Should not survive',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Positive comment',
+      });
+
+      const disabledRes = await automation.classifyAndGenerateReply(
+        { commentId: 'cmt_tc_2', mediaId: 'm1', text: 'Super helpful reel!', username: 'alex', timestamp: '2026-12-27T06:00:00Z' },
+        'Creator guide',
+        { ...baseConfig, threadChainingEnabled: false }
+      );
+      const disabledPrompt = String(mockClassifyAndGenerate.mock.calls[0]?.[0] || '');
+      expect(disabledPrompt).toContain('THREAD CONTINUITY CHAINING — DISABLED');
+      expect(disabledRes.threadHook).toBeNull();
+    });
+
+    it('deterministically sets shouldSendDM=true on link_request when linkUrl is configured and autoReplyLinkRequests is ON', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        confidence: 0.95,
+        suggestedReply: 'Check your DM!',
+        suggestedDM: 'Here is the link: https://example.unool.co/kit',
+        threadHook: null,
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldSendDM: false, // LLM omitted shouldSendDM
+        shouldFlagForReview: false,
+        reasoning: 'Requested resource link',
+      });
+
+      const res = await automation.classifyAndGenerateReply(
+        { commentId: 'cmt_lr_1', mediaId: 'm1', text: 'link please', username: 'maya', timestamp: '2026-12-27T06:00:00Z' },
+        'Guide drop',
+        { ...baseConfig, autoReplyLinkRequests: true, linkUrl: 'https://example.unool.co/kit' }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldSendDM).toBe(true);
+    });
+
+    it('keeps productName as account identity and injects brandPersona and customInstructions separately in DM prompt', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.94,
+        suggestedReply: 'Happy to share details!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Product question',
+      });
+
+      await automation.classifyAndReplyDM(
+        makeDmEvent('Tell me about your guide'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          brandPersona: 'Warm, concise founder tone',
+          customInstructions: 'Never mention competitor apps',
+        },
+        [],
+        1,
+        '@usha_brand'
+      );
+      const dmPrompt = String(mockClassifyAndGenerate.mock.calls[0]?.[0] || '');
+      expect(dmPrompt).toContain('You are @usha_brand');
+      expect(dmPrompt).toContain('Brand Editorial Persona / Voice');
+      expect(dmPrompt).toContain('Warm, concise founder tone');
+      expect(dmPrompt).toContain('Never mention competitor apps');
     });
   });
 });

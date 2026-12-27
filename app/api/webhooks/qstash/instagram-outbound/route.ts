@@ -254,8 +254,10 @@ async function handleJob(params: InstagramOutboundJobParams) {
       }
 
       // Enforce monthly ig_comments_per_month plan quota
+      let canAutoHideSpamOnPlan = false;
       try {
         const planCtx = await getPlanContext(connection.user_id || '', workspaceId);
+        canAutoHideSpamOnPlan = Boolean(planCtx?.features?.auto_hide_spam);
         const monthlyIgLimit = planCtx?.limits?.ig_comments_per_month;
         if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
           const monthStart = new Date();
@@ -291,6 +293,35 @@ async function handleJob(params: InstagramOutboundJobParams) {
         logger.info('Instagram automation disabled — skipping queued comment_reply job', { workspaceId, commentId });
         await markJobSent(workspaceId, jobType, targetId);
         return NextResponse.json({ success: true, action: 'automation_disabled' }, { status: 200 });
+      }
+
+      // Respect Thread Continuity Chaining toggle on queued nested replies
+      if (params.parentId && cfg?.thread_chaining_enabled === false) {
+        logger.info('Thread Continuity Chaining disabled — skipping queued nested reply comment', {
+          workspaceId,
+          commentId,
+          parentId: params.parentId,
+        });
+        await persistCommentLog({
+          workspaceId,
+          commentId,
+          mediaId,
+          commentText,
+          commenterUsername,
+          fields: {
+            classification: 'unrelated',
+            confidence: 1,
+            auto_replied: false,
+            delivery_status: 'sent',
+            flagged_for_review: false,
+            suggested_reply: '',
+            reasoning: 'Thread Continuity Chaining disabled — skipped nested reply comment',
+            lead_score: 0,
+            thread_hook: null,
+          },
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'skipped_thread_chaining_disabled' }, { status: 200 });
       }
 
       const canReply = await velocityThrottle.canReply(workspaceId, cfg?.max_replies_per_hour || 30);
@@ -421,6 +452,35 @@ async function handleJob(params: InstagramOutboundJobParams) {
         const effectiveReasoning = classified.reviewReason || classified.reasoning;
         if (classified.shouldFlagForReview) {
           await flagCommentForDeadLetter(workspaceId, params, effectiveReasoning, classified.suggestedReply);
+        }
+        // Quarantine spam comments via Graph API when flagSpam is ON and workspace has auto-hide enabled/entitled
+        if (
+          classified.classification === 'spam' &&
+          cfg?.flag_spam !== false &&
+          (cfg?.auto_hide_spam === true || canAutoHideSpamOnPlan) &&
+          commentId &&
+          !commentId.startsWith('test_')
+        ) {
+          try {
+            const hideHost = resolveInstagramApiHost(accessToken);
+            const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
+            const hideRes = await fetch(
+              `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: hideParams.toString(),
+              }
+            );
+            if (hideRes.ok) {
+              logger.info('Spam comment hidden via Graph API in QStash worker', { commentId });
+            } else {
+              const hideErr = await hideRes.text();
+              logger.warn('Failed to hide spam comment in QStash worker', { commentId, error: hideErr });
+            }
+          } catch (hideErr) {
+            logger.warn('Error hiding spam comment in QStash worker', { commentId, error: hideErr });
+          }
         }
         await persistCommentLog({
           workspaceId,
@@ -657,6 +717,9 @@ async function handleJob(params: InstagramOutboundJobParams) {
           brandPersona: cfg?.brand_persona || undefined,
           customInstructions: cfg?.custom_instructions || undefined,
           creatorVoiceContext: adaptiveStoryCtx,
+          responseLanguage: cfg?.response_language || 'auto',
+          responseStyle: cfg?.response_style || 'natural_code_mixed',
+          writingScript: cfg?.writing_script || 'match_customer',
           triggerSurface: params.triggerSurface === 'story_reply' ? 'story_reply' : 'dm_keyword',
           reactionOnlyNoDmFallback: params.triggerSurface !== 'story_reply',
           onReplySent: async () => {
@@ -904,6 +967,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
           autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
           linkUrl: resolvedLinkUrl,
+          brandPersona: cfg?.brand_persona || undefined,
+          customInstructions: cfg?.custom_instructions || undefined,
           flagNegative: cfg?.flag_negative ?? true,
           flagSpam: cfg?.flag_spam ?? true,
           maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,

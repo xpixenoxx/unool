@@ -6,6 +6,14 @@ import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { logger } from '@/lib/logger';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import {
+  buildMultilingualPromptBlock,
+  deriveConversationLanguageContext,
+  normalizeMultilingualPreferences,
+  type MultilingualResponseStyle,
+  type MultilingualWritingScript,
+  type SupportedResponseLanguage,
+} from '@/lib/services/automation/multilingualEngine';
+import {
   StoryEngagementConfigSchema,
   createDefaultStoryEngagementConfig,
   type StoryEngagementConfig,
@@ -636,9 +644,22 @@ export async function classifyAndReplyStoryMessage(params: {
   brandPersona?: string;
   customInstructions?: string;
   creatorVoiceContext?: string;
+  responseLanguage?: SupportedResponseLanguage;
+  responseStyle?: MultilingualResponseStyle;
+  writingScript?: MultilingualWritingScript;
 }): Promise<StoryReplyClassification> {
-  const { groqApiKey, dmEvent, storyContext, brandUsername, brandPersona, customInstructions, creatorVoiceContext } =
-    params;
+  const {
+    groqApiKey,
+    dmEvent,
+    storyContext,
+    brandUsername,
+    brandPersona,
+    customInstructions,
+    creatorVoiceContext,
+    responseLanguage,
+    responseStyle,
+    writingScript,
+  } = params;
 
   const inboundText = (dmEvent.text || '').trim();
 
@@ -686,6 +707,13 @@ export async function classifyAndReplyStoryMessage(params: {
 
   const brandLabel = brandUsername ? `@${brandUsername.replace(/^@/, '')}` : 'the creator';
   const toneNote = storyContext.engagementConfig.replyToneNote?.trim();
+  const multilingualPrefs = normalizeMultilingualPreferences({
+    responseLanguage,
+    responseStyle,
+    writingScript,
+  });
+  const storyLangCtx = deriveConversationLanguageContext(inboundText, [], multilingualPrefs);
+  const storyMultilingualBlock = buildMultilingualPromptBlock(storyLangCtx, 'dm', multilingualPrefs);
 
   const prompt = `You are replying as ${brandLabel} to an Instagram follower who tapped "Send message" directly on one of your Instagram Stories.
 
@@ -702,7 +730,7 @@ VIEWER'S MESSAGE ON THIS STORY
 From: @${dmEvent.senderUsername || dmEvent.senderId}
 Message: "${inboundText}"
 
-${brandPersona ? `Creator Persona: ${brandPersona}\n` : ''}${toneNote ? `Story-Specific Tone Note: ${toneNote}\n` : ''}${customInstructions ? `Brand Guidelines: ${customInstructions}\n` : ''}${creatorVoiceContext ? `${creatorVoiceContext}\n` : ''}
+${brandPersona ? `Creator Persona: ${brandPersona}\n` : ''}${toneNote ? `Story-Specific Tone Note: ${toneNote}\n` : ''}${customInstructions ? `Brand Guidelines: ${customInstructions}\n` : ''}${creatorVoiceContext ? `${creatorVoiceContext}\n` : ''}${storyMultilingualBlock}
 ═══════════════════════════════════════════════════════════
 STRICT TONE & INTENT RULES
 ═══════════════════════════════════════════════════════════
@@ -859,6 +887,9 @@ export async function processStoryReplyInbound(params: {
   brandPersona?: string;
   customInstructions?: string;
   creatorVoiceContext?: string;
+  responseLanguage?: SupportedResponseLanguage;
+  responseStyle?: MultilingualResponseStyle;
+  writingScript?: MultilingualWritingScript;
   triggerSurface?: 'story_reply' | 'dm_keyword';
   reactionOnlyNoDmFallback?: boolean;
   onReplySent?: () => Promise<void>;
@@ -875,6 +906,9 @@ export async function processStoryReplyInbound(params: {
     brandPersona,
     customInstructions,
     creatorVoiceContext,
+    responseLanguage,
+    responseStyle,
+    writingScript,
     triggerSurface = 'story_reply',
     reactionOnlyNoDmFallback = false,
     onReplySent,
@@ -1221,6 +1255,9 @@ export async function processStoryReplyInbound(params: {
     brandPersona,
     customInstructions,
     creatorVoiceContext,
+    responseLanguage,
+    responseStyle,
+    writingScript,
   });
 
   if (classified.sentiment === 'spam') {

@@ -151,31 +151,37 @@ export async function POST(request: NextRequest) {
 
     const automationConfig: AutomationConfig = (rawConfig && globalAutomationEnabled)
       ? {
-          enabled: rawConfig.enabled ?? true,
-          autoReplyPositive: rawConfig.auto_reply_positive ?? true,
-          autoReplyQuestions: rawConfig.auto_reply_questions ?? true,
-          autoReplyLinkRequests: rawConfig.auto_reply_link_requests ?? true,
-          autoReplyPurchaseIntent: rawConfig.auto_reply_purchase_intent ?? true,
-          linkUrl: resolvedWorkspaceLinkUrl,
-          customInstructions: rawConfig.custom_instructions,
-          brandPersona: rawConfig.brand_persona,
-          flagNegative: rawConfig.flag_negative ?? true,
-          flagSpam: rawConfig.flag_spam ?? true,
-          maxRepliesPerHour: rawConfig.max_replies_per_hour ?? 30,
-          jitterMinSeconds: rawConfig.jitter_min_seconds ?? 5,
-          jitterMaxSeconds: rawConfig.jitter_max_seconds ?? 30,
-          threadChainingEnabled: rawConfig.thread_chaining_enabled ?? true,
-          dmTemplate: rawConfig.dm_template,
-          autoHideSpam: rawConfig.auto_hide_spam ?? false,
-          dmAutoReplyEnabled: rawConfig.dm_auto_reply_enabled ?? false,
-          dmWelcomeMessage: rawConfig.dm_welcome_message,
-          dmKnowledgeBase: rawConfig.dm_knowledge_base,
-          dmEscalationEnabled: rawConfig.dm_escalation_enabled ?? false,
-          dmMaxRepliesPerHour: rawConfig.dm_max_replies_per_hour ?? 20,
-          requireFollowForDm: rawConfig.require_follow_for_dm ?? false,
-          followAskMessage: rawConfig.follow_ask_message || undefined,
-          followVerifiedMessage: rawConfig.follow_verified_message || undefined,
-        }
+        enabled: rawConfig.enabled ?? true,
+        autoReplyPositive: rawConfig.auto_reply_positive ?? true,
+        autoReplyQuestions: rawConfig.auto_reply_questions ?? true,
+        autoReplyLinkRequests: rawConfig.auto_reply_link_requests ?? true,
+        autoReplyPurchaseIntent: rawConfig.auto_reply_purchase_intent ?? true,
+        linkUrl: resolvedWorkspaceLinkUrl,
+        customInstructions: rawConfig.custom_instructions,
+        brandPersona: rawConfig.brand_persona,
+        flagNegative: rawConfig.flag_negative ?? true,
+        flagSpam: rawConfig.flag_spam ?? true,
+        maxRepliesPerHour: rawConfig.max_replies_per_hour ?? 30,
+        jitterMinSeconds: rawConfig.jitter_min_seconds ?? 5,
+        jitterMaxSeconds: rawConfig.jitter_max_seconds ?? 30,
+        threadChainingEnabled: rawConfig.thread_chaining_enabled ?? true,
+        dmTemplate: rawConfig.dm_template,
+        autoHideSpam: rawConfig.auto_hide_spam ?? false,
+        dmAutoReplyEnabled: rawConfig.dm_auto_reply_enabled ?? false,
+        dmWelcomeMessage: rawConfig.dm_welcome_message,
+        dmKnowledgeBase: rawConfig.dm_knowledge_base,
+        dmEscalationEnabled: rawConfig.dm_escalation_enabled ?? false,
+        dmMaxRepliesPerHour: rawConfig.dm_max_replies_per_hour ?? 20,
+        requireFollowForDm: rawConfig.require_follow_for_dm ?? false,
+        followAskMessage: rawConfig.follow_ask_message || undefined,
+        followVerifiedMessage: rawConfig.follow_verified_message || undefined,
+        aiConfidenceThreshold: rawConfig.ai_confidence_threshold ?? 0,
+        adaptiveVoiceEnabled: rawConfig.adaptive_voice_enabled ?? false,
+        autoStopOnLowQuality: rawConfig.auto_stop_on_low_quality ?? false,
+        responseLanguage: rawConfig.response_language || 'auto',
+        responseStyle: rawConfig.response_style || 'natural_code_mixed',
+        writingScript: rawConfig.writing_script || 'match_customer',
+      }
       : DEFAULT_AUTOMATION_CONFIG;
 
     if (!automationConfig.enabled) {
@@ -190,7 +196,7 @@ export async function POST(request: NextRequest) {
     const automation = new InstagramCommentAutomation(groqApiKey);
 
     // ── Step-by-step diagnostic log ──────────────────────────────────────
-    const diagnostics: Array<{ step: string; status: string; detail?: string; [key: string]: any }> = [];
+    const diagnostics: Array<{ step: string; status: string; detail?: string;[key: string]: any }> = [];
 
     // Step 0: Connection info
     diagnostics.push({
@@ -477,7 +483,7 @@ export async function POST(request: NextRequest) {
             const res = await fetch(endpoint);
             const resText = await res.text();
             let resData: any = null;
-            try { resData = JSON.parse(resText); } catch {}
+            try { resData = JSON.parse(resText); } catch { }
 
             if (res.ok && resData) {
               const items = resData.data || resData.comments?.data || [];
@@ -590,7 +596,7 @@ export async function POST(request: NextRequest) {
               const cData = await cRes.json();
               rawUsername = cData.from?.username || cData.username || '';
             }
-          } catch {}
+          } catch { }
         }
 
         const commenterUsername = (rawUsername || 'instagram_user').toLowerCase().trim();
@@ -683,7 +689,7 @@ export async function POST(request: NextRequest) {
         if (result.shouldAutoReply && finalReply && finalReply !== 'SKIP') {
           try {
             finalReply = ContentHumanizer.humanize(finalReply, 'instagram').humanized || finalReply;
-          } catch {}
+          } catch { }
           finalReply = ContentGuard.sanitizeOutput(finalReply);
         }
 
@@ -814,8 +820,8 @@ export async function POST(request: NextRequest) {
           } else {
             const dmText = result.suggestedDM
               ? (automationConfig.linkUrl && activeLinkUrl !== automationConfig.linkUrl
-                  ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
-                  : result.suggestedDM)
+                ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
+                : result.suggestedDM)
               : `Hey @${commentEvent.username}! Here's the link: ${activeLinkUrl}`;
             const dmRes = await automation.sendDmForComment(
               accessToken,
@@ -833,9 +839,10 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        // autoHideSpam: hide spam comments if enabled
+        // autoHideSpam: hide spam comments if flagSpam is ON and auto-hide is enabled
         if (
           result.classification === 'spam' &&
+          automationConfig.flagSpam !== false &&
           automationConfig.autoHideSpam &&
           commentId &&
           !commentId.startsWith('test_')
@@ -881,8 +888,8 @@ export async function POST(request: NextRequest) {
       detail: totalCommentsExamined > 0
         ? `Found and examined ${totalCommentsExamined} comments across ${mediaItems.length} posts.`
         : (isMetaWithheld
-            ? `Meta Withheld Comments in Development Mode: Instagram reports ${postsWithCommentsCount} post(s) have comments, but Meta Graph API returned 0 comment objects. The commenter must have an accepted Tester role in your Meta App at developers.facebook.com or facebook.com/settings -> Developer Invites.`
-            : `All ${mediaItems.length} posts have 0 comments according to Instagram.`),
+          ? `Meta Withheld Comments in Development Mode: Instagram reports ${postsWithCommentsCount} post(s) have comments, but Meta Graph API returned 0 comment objects. The commenter must have an accepted Tester role in your Meta App at developers.facebook.com or facebook.com/settings -> Developer Invites.`
+          : `All ${mediaItems.length} posts have 0 comments according to Instagram.`),
       metaWithheld: isMetaWithheld,
       postsWithCommentsCount,
       guidance: isMetaWithheld ? [

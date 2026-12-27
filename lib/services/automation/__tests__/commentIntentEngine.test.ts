@@ -2408,4 +2408,196 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       }
     });
   });
+
+  describe('Real-time protocol toggle & de-slop override enforcement', () => {
+    it('enforces autoReplyPositive, autoReplyQuestions, autoReplyLinkRequests, and autoReplyPurchaseIntent strictly', () => {
+      const praiseOff = resolveCommentDecision({
+        commentText: 'Amazing reel!',
+        legacyClassification: 'positive',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        confidence: 0.96,
+        suggestedReply: 'Thank you!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, autoReplyPositive: false },
+      });
+      expect(praiseOff.shouldAutoReply).toBe(false);
+      expect(praiseOff.action).toBe('SKIP');
+
+      const questionOff = resolveCommentDecision({
+        commentText: 'What size is this?',
+        legacyClassification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'Medium size.',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, autoReplyQuestions: false },
+      });
+      expect(questionOff.shouldAutoReply).toBe(false);
+
+      // link_request cannot be bypassed when model emits PURCHASE_INTENT
+      const linkOff = resolveCommentDecision({
+        commentText: 'Send me the link please',
+        legacyClassification: 'link_request',
+        intent: 'PURCHASE_INTENT',
+        sentiment: 'NEUTRAL',
+        confidence: 0.96,
+        suggestedReply: 'Check your DM!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, autoReplyLinkRequests: false, autoReplyPurchaseIntent: true },
+      });
+      expect(linkOff.shouldAutoReply).toBe(false);
+
+      // PRICE_INQUIRY with legacyClassification='question' obeys autoReplyPurchaseIntent
+      const purchaseOff = resolveCommentDecision({
+        commentText: 'Price entha?',
+        legacyClassification: 'question',
+        intent: 'PRICE_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'It is ₹1,499.',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'te',
+        detectedScript: 'romanized',
+        config: { ...baseConfig, autoReplyQuestions: true, autoReplyPurchaseIntent: false },
+      });
+      expect(purchaseOff.shouldAutoReply).toBe(false);
+    });
+
+    it('returns SKIP for non-abuse negative comments when flagNegative is false and respects flagSpam', () => {
+      const negativeUnflagged = resolveCommentDecision({
+        commentText: 'Not happy with the quality at all.',
+        legacyClassification: 'negative',
+        intent: 'NEGATIVE_FEEDBACK',
+        sentiment: 'NEGATIVE',
+        confidence: 0.94,
+        suggestedReply: '',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, flagNegative: false },
+      });
+      expect(negativeUnflagged.action).toBe('SKIP');
+      expect(negativeUnflagged.shouldAutoReply).toBe(false);
+      expect(negativeUnflagged.shouldFlagForReview).toBe(false);
+      expect(negativeUnflagged.requiresHumanReview).toBe(false);
+
+      const spamFlagged = resolveCommentDecision({
+        commentText: 'DM for crypto signals 100x guaranteed',
+        legacyClassification: 'spam',
+        intent: 'SPAM',
+        sentiment: 'NEUTRAL',
+        confidence: 0.99,
+        suggestedReply: 'SKIP',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, flagSpam: true },
+      });
+      expect(spamFlagged.action).toBe('FLAG');
+      expect(spamFlagged.shouldFlagForReview).toBe(true);
+
+      const spamSkipped = resolveCommentDecision({
+        commentText: 'DM for crypto signals 100x guaranteed',
+        legacyClassification: 'spam',
+        intent: 'SPAM',
+        sentiment: 'NEUTRAL',
+        confidence: 0.99,
+        suggestedReply: 'SKIP',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, flagSpam: false },
+      });
+      expect(spamSkipped.action).toBe('SKIP');
+      expect(spamSkipped.shouldFlagForReview).toBe(false);
+      expect(spamSkipped.requiresHumanReview).toBe(false);
+    });
+
+    it('honors owner expectedLanguage/expectedScript in analyzeReplySlop and passes voice/boundary/chaining rules to De-Slop', async () => {
+      // Customer wrote native Telugu, owner forced English -> English reply must NOT be flagged
+      const enOverrideIssues = analyzeReplySlop({
+        replyText: 'Glad that helped — shipped fresh this morning!',
+        commentText: 'చాలా బాగుంది!',
+        intent: 'COMPLIMENT',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'native',
+        expectedLanguage: 'en',
+        expectedScript: 'latin',
+      });
+      expect(enOverrideIssues.some((r) => r.includes('script mismatch') || r.includes('language mismatch'))).toBe(false);
+
+      // Owner forced English, reply contains native Telugu script -> MUST flag language mismatch
+      const teScriptMismatch = analyzeReplySlop({
+        replyText: 'చాలా థాంక్స్ అండీ!',
+        commentText: 'చాలా బాగుంది!',
+        intent: 'COMPLIMENT',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'native',
+        expectedLanguage: 'en',
+        expectedScript: 'latin',
+      });
+      expect(teScriptMismatch.some((r) => r.includes('expected English'))).toBe(true);
+
+      // Customer wrote native Telugu, owner forced Romanized Telugu -> Romanized reply passes
+      const romanizedOverrideIssues = analyzeReplySlop({
+        replyText: 'Chala thanks bro! Meeku nachinanduku happy ga undi.',
+        commentText: 'చాలా బాగుంది!',
+        intent: 'COMPLIMENT',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'native',
+        expectedLanguage: 'te',
+        expectedScript: 'romanized',
+      });
+      expect(romanizedOverrideIssues.some((r) => r.includes('script mismatch') || r.includes('language mismatch'))).toBe(false);
+
+      // De-Slop refinement prompt receives brandPersona, customInstructions, responseStyle, and threadChainingEnabled=false
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          refinedReply: 'Glad that landed cleanly.',
+          preservedMeaning: true,
+        },
+      });
+      const refined = await runDeSlopHumanizationLayer({
+        groq: { generateObject: mockGenerateObject },
+        replyText: 'Thank you for sharing your thoughts!',
+        commentText: 'Awesome post!',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        expectedLanguage: 'en',
+        expectedScript: 'latin',
+        responseStyle: 'professional',
+        brandPersona: 'Warm founder voice',
+        customInstructions: 'Never mention competitors',
+        threadChainingEnabled: false,
+      });
+      expect(refined.llmCalled).toBe(true);
+      const deSlopPrompt = String(mockGenerateObject.mock.calls[0]?.[0] || '');
+      expect(deSlopPrompt).toContain('Warm founder voice');
+      expect(deSlopPrompt).toContain('Never mention competitors');
+      expect(deSlopPrompt).toContain('professional');
+      expect(deSlopPrompt).toContain('Thread chaining is DISABLED');
+    });
+  });
 });

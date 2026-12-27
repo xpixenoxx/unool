@@ -82,6 +82,7 @@ export async function POST(request: NextRequest) {
 
       const resolvedLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
         configuredLinkUrl: data?.link_url || undefined,
+        mediaId: typeof mediaId === 'string' ? mediaId.trim() || undefined : undefined,
         userId: user.id,
       });
 

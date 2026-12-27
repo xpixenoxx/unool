@@ -40,6 +40,7 @@ const {
     dmAutoReplyEnabled: true,
     requireFollowForDm: false,
     configuredLinkUrl: 'https://unool.co/link' as string | null,
+    threadChainingEnabled: true,
     profiles: [] as unknown[],
     brandPages: [] as unknown[],
     existingDmLogs: [] as unknown[],
@@ -228,7 +229,7 @@ vi.mock('@supabase/supabase-js', () => ({
             max_replies_per_hour: 30,
             jitter_min_seconds: 1,
             jitter_max_seconds: 2,
-            thread_chaining_enabled: true,
+            thread_chaining_enabled: controlState.threadChainingEnabled,
             dm_auto_reply_enabled: controlState.dmAutoReplyEnabled,
             dm_escalation_enabled: true,
             dm_max_replies_per_hour: 20,
@@ -904,6 +905,7 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     supabaseCalls.length = 0;
     controlState.dmAutoReplyEnabled = true;
     controlState.requireFollowForDm = false;
+    controlState.threadChainingEnabled = true;
     controlState.existingDmLogs = [];
     controlState.dmHistoryLogs = [];
     controlState.existingCommentLogs = [];
@@ -1032,6 +1034,49 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     expect(mockSendPrivateMessage).toHaveBeenCalledTimes(1);
     const flagged = supabaseCalls.find(c => c.table === 'instagram_flagged_dms' && c.op === 'upsert');
     expect(flagged).toBeDefined();
+  });
+
+  it('skips nested reply comments when thread_chaining_enabled is false and processes them when true', async () => {
+    controlState.threadChainingEnabled = false;
+    const nestedPayload = makeCommentPayload('comment_nested_off', 'reply_user', 'user_reply_1');
+    (nestedPayload.entry[0].changes[0].value as any).parent_id = 'comment_parent_1';
+
+    const resOff = await POST(makeSignedRequest(nestedPayload));
+    expect(resOff.status).toBe(200);
+    expect(mockClassifyAndGenerateReply).not.toHaveBeenCalled();
+
+    const skippedLog = supabaseCalls.find(
+      c =>
+        c.table === 'instagram_comment_logs' &&
+        (c.data as any)?.comment_id === 'comment_nested_off'
+    );
+    expect(skippedLog).toBeDefined();
+    expect((skippedLog?.data as any)?.reasoning).toContain('Thread Continuity Chaining disabled');
+
+    vi.clearAllMocks();
+    supabaseCalls.length = 0;
+    controlState.threadChainingEnabled = true;
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'question',
+      confidence: 0.94,
+      suggestedReply: 'It is ₹1,499!',
+      suggestedDM: null,
+      threadHook: 'Want the link?',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Nested price question',
+    });
+    mockPostPublicReply.mockResolvedValueOnce({ replyId: 'nested_reply_ok' });
+
+    const nestedPayloadOn = makeCommentPayload('comment_nested_on', 'reply_user', 'user_reply_1');
+    (nestedPayloadOn.entry[0].changes[0].value as any).parent_id = 'comment_parent_1';
+
+    const resOn = await POST(makeSignedRequest(nestedPayloadOn));
+    expect(resOn.status).toBe(200);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledTimes(1);
+    expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
   });
 });
 

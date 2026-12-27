@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { registerClientCacheReset } from '@/lib/utils/clientCache';
 import {
   MAX_POST_CONTEXT_LENGTH,
@@ -46,7 +47,6 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
   const [posts, setPosts] = useState<InstagramPostItem[]>([]);
   const [contextsByMedia, setContextsByMedia] = useState<Record<string, PostAutomationContextRecord>>({});
   const [selectedMediaId, setSelectedMediaId] = useState<string>('');
-  const [manualMediaId, setManualMediaId] = useState<string>('');
   const [postContext, setPostContext] = useState<string>('');
   const [automationEnabled, setAutomationEnabled] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -112,14 +112,14 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
       setPosts(loadedPosts);
       setContextsByMedia(map);
 
-      const initialMediaId =
-        selectedMediaId ||
-        loadedPosts[0]?.id ||
-        Object.keys(map)[0] ||
-        '';
-      if (initialMediaId) {
+      if (loadedPosts.length > 0) {
+        const hasSelected = loadedPosts.some((p) => p.id === selectedMediaId);
+        const initialMediaId = hasSelected ? selectedMediaId : loadedPosts[0].id;
         setSelectedMediaId(initialMediaId);
         hydrateEditorForMedia(initialMediaId, map);
+      } else {
+        setSelectedMediaId('');
+        hydrateEditorForMedia('', map);
       }
     } catch {
       onToast('Failed to load post contexts', 'error');
@@ -133,10 +133,7 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
 
-  const activeMediaId = useMemo(
-    () => (selectedMediaId || manualMediaId.trim()),
-    [selectedMediaId, manualMediaId]
-  );
+  const activeMediaId = selectedMediaId;
 
   const selectedPost = useMemo(
     () => posts.find((p) => p.id === activeMediaId) || null,
@@ -155,7 +152,6 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
 
   const handleSelectPost = (mediaId: string) => {
     setSelectedMediaId(mediaId);
-    setManualMediaId('');
     hydrateEditorForMedia(mediaId, contextsByMedia);
   };
 
@@ -308,153 +304,167 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
         <div style={{ fontSize: 13, color: '#8B7355', padding: '12px 0' }}>
           Loading Instagram posts and saved contexts…
         </div>
+      ) : posts.length === 0 ? (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            textAlign: 'center',
+            gap: 10,
+            padding: '24px 18px',
+            borderRadius: 12,
+            background: '#FAF6EE',
+            border: '1px dashed #E2D5BE',
+          }}
+        >
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#3D2B1F' }}>
+            No posts to attach a post context
+          </div>
+          <p style={{ fontSize: 12.5, color: '#6E5A47', margin: 0, maxWidth: 420, lineHeight: 1.45 }}>
+            Publish an Instagram post or Reel first, then come back here to add post-specific context for AI replies.
+          </p>
+          <Link
+            href="/dashboard/studio"
+            className="un-btn un-btn-primary"
+            style={{
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              marginTop: 4,
+            }}
+          >
+            Publish a New Post
+          </Link>
+        </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* Post Selector */}
-          {posts.length > 0 ? (
-            <div>
-              <label className="un-label">Select Instagram Post or Reel</label>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                  gap: 10,
-                  maxHeight: 220,
-                  overflowY: 'auto',
-                  padding: 2,
-                }}
-              >
-                {posts.map((post) => {
-                  const isSelected = activeMediaId === post.id;
-                  const ctx = contextsByMedia[post.id];
-                  const isActive = Boolean(ctx?.automation_enabled && ctx?.post_context?.trim());
-                  const hasDraftText = Boolean(ctx?.post_context?.trim());
-                  return (
-                    <button
-                      key={post.id}
-                      type="button"
-                      onClick={() => handleSelectPost(post.id)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        textAlign: 'left',
-                        padding: 8,
-                        borderRadius: 12,
-                        border: isSelected ? '1.5px solid #B45309' : '1px solid #E8DFCE',
-                        background: isSelected ? '#FFFBEB' : '#FFFEFC',
-                        cursor: 'pointer',
-                        width: '100%',
-                        minWidth: 0,
-                      }}
-                    >
-                      {post.thumbnail_url || post.media_url ? (
-                        <img
-                          src={post.thumbnail_url || post.media_url}
-                          alt={post.caption || 'Instagram post'}
+          <div>
+            <label className="un-label">Select Instagram Post or Reel</label>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                gap: 10,
+                maxHeight: 220,
+                overflowY: 'auto',
+                padding: 2,
+              }}
+            >
+              {posts.map((post) => {
+                const isSelected = activeMediaId === post.id;
+                const ctx = contextsByMedia[post.id];
+                const isActive = Boolean(ctx?.automation_enabled && ctx?.post_context?.trim());
+                const hasDraftText = Boolean(ctx?.post_context?.trim());
+                return (
+                  <button
+                    key={post.id}
+                    type="button"
+                    onClick={() => handleSelectPost(post.id)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      textAlign: 'left',
+                      padding: 8,
+                      borderRadius: 12,
+                      border: isSelected ? '1.5px solid #B45309' : '1px solid #E8DFCE',
+                      background: isSelected ? '#FFFBEB' : '#FFFEFC',
+                      cursor: 'pointer',
+                      width: '100%',
+                      minWidth: 0,
+                    }}
+                  >
+                    {post.thumbnail_url || post.media_url ? (
+                      <img
+                        src={post.thumbnail_url || post.media_url}
+                        alt={post.caption || 'Instagram post'}
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 8,
+                          objectFit: 'cover',
+                          flexShrink: 0,
+                          background: '#F5EFE2',
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 8,
+                          background: '#F5EFE2',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: '#8B7355',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {post.media_type === 'VIDEO' ? 'REEL' : 'POST'}
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: '#3D2B1F',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {post.caption?.trim() || `Media ${post.id.slice(-6)}`}
+                      </div>
+                      <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <span
                           style={{
-                            width: 44,
-                            height: 44,
-                            borderRadius: 8,
-                            objectFit: 'cover',
-                            flexShrink: 0,
-                            background: '#F5EFE2',
-                          }}
-                        />
-                      ) : (
-                        <div
-                          style={{
-                            width: 44,
-                            height: 44,
-                            borderRadius: 8,
-                            background: '#F5EFE2',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: 10,
+                            fontSize: 9.5,
                             fontWeight: 700,
-                            color: '#8B7355',
-                            flexShrink: 0,
+                            padding: '1px 5px',
+                            borderRadius: 4,
+                            background: '#F5EFE2',
+                            color: '#6E5A47',
                           }}
                         >
                           {post.media_type === 'VIDEO' ? 'REEL' : 'POST'}
-                        </div>
-                      )}
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div
+                        </span>
+                        <span
                           style={{
-                            fontSize: 12,
-                            fontWeight: 600,
-                            color: '#3D2B1F',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: 999,
+                            background: isActive ? '#ECFDF5' : hasDraftText ? '#F1F5F9' : '#F1F5F9',
+                            color: isActive ? '#047857' : hasDraftText ? '#475569' : '#64748B',
                           }}
                         >
-                          {post.caption?.trim() || `Media ${post.id.slice(-6)}`}
-                        </div>
-                        <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                          <span
-                            style={{
-                              fontSize: 9.5,
-                              fontWeight: 700,
-                              padding: '1px 5px',
-                              borderRadius: 4,
-                              background: '#F5EFE2',
-                              color: '#6E5A47',
-                            }}
-                          >
-                            {post.media_type === 'VIDEO' ? 'REEL' : 'POST'}
+                          {isActive ? 'Context Active' : hasDraftText ? 'Context Paused' : 'Default AI'}
+                        </span>
+                        {post.timestamp && (
+                          <span style={{ fontSize: 10, color: '#8B7355' }}>
+                            {new Date(post.timestamp).toLocaleString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
                           </span>
-                          <span
-                            style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              padding: '1px 6px',
-                              borderRadius: 999,
-                              background: isActive ? '#ECFDF5' : hasDraftText ? '#F1F5F9' : '#F1F5F9',
-                              color: isActive ? '#047857' : hasDraftText ? '#475569' : '#64748B',
-                            }}
-                          >
-                            {isActive ? 'Context Active' : hasDraftText ? 'Context Paused' : 'Default AI'}
-                          </span>
-                          {post.timestamp && (
-                            <span style={{ fontSize: 10, color: '#8B7355' }}>
-                              {new Date(post.timestamp).toLocaleString(undefined, {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                          )}
-                        </div>
+                        )}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          ) : (
-            <div className="un-field" style={{ marginBottom: 0 }}>
-              <label className="un-label" htmlFor="post-context-media-id">
-                Instagram Media ID
-              </label>
-              <input
-                id="post-context-media-id"
-                type="text"
-                className="un-input"
-                placeholder="Enter your published Instagram post or Reel media ID"
-                value={manualMediaId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setManualMediaId(nextId);
-                  setSelectedMediaId('');
-                  hydrateEditorForMedia(nextId.trim(), contextsByMedia);
-                }}
-              />
-            </div>
-          )}
+          </div>
 
           {/* Selected Post Confirmation Banner */}
           {activeMediaId && (
