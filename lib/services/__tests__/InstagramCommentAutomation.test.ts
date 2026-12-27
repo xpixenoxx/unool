@@ -795,5 +795,38 @@ describe('InstagramCommentAutomation', () => {
       expect(dmPrompt).toContain('Warm, concise founder tone');
       expect(dmPrompt).toContain('Never mention competitor apps');
     });
+
+    it('sendPrivateMessageWithTag uses /me/messages for IG tokens and returns null on HTTP 400 when fallback disabled', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch');
+      try {
+        fetchSpy.mockResolvedValueOnce(
+          new Response(JSON.stringify({ message_id: 'mid_ha_123' }), { status: 200 })
+        );
+        const okRes = await automation.sendPrivateMessageWithTag(
+          'IGqxTEST_TOKEN',
+          'ig_biz_999',
+          'recipient_456',
+          'Thanks for waiting — here is your update!',
+          { useHumanAgentTag: true, allowStandardFallback: false }
+        );
+        expect(okRes).toEqual({ messageId: 'mid_ha_123' });
+        expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('graph.instagram.com');
+        expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/me/messages');
+
+        fetchSpy.mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: { message: 'Outside allowed window' } }), { status: 400 })
+        );
+        const failRes = await automation.sendPrivateMessageWithTag(
+          'IGqxTEST_TOKEN',
+          'ig_biz_999',
+          'recipient_456',
+          'Too late reply',
+          { useHumanAgentTag: true, allowStandardFallback: false }
+        );
+        expect(failRes).toBeNull();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
   });
 });

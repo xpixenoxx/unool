@@ -17,6 +17,10 @@ import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import {
+  loadAdaptiveAiContext,
+  recordAiReplyFeedback,
+} from '@/lib/services/automation/voiceContextLoader';
+import {
   formatFollowGatePublicAsk,
   ensureFollowerLinkPublicReply,
   resolveCommenterFollowStatus,
@@ -564,6 +568,9 @@ export async function POST(request: NextRequest) {
       const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
 
       const recentReplies = await lexicalEntropyGuard.getRecentReplies(workspaceId, 15, media.id);
+      const adaptiveCtx = automationConfig.adaptiveVoiceEnabled
+        ? await loadAdaptiveAiContext(workspaceId, 'comment')
+        : null;
       const mediaLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
         configuredLinkUrl: rawConfig?.link_url,
         brandUsername,
@@ -574,6 +581,12 @@ export async function POST(request: NextRequest) {
         linkUrl: mediaLinkUrl,
         postContext: optionalPostContext,
         requirePostContext: false,
+        ...(adaptiveCtx?.combinedPromptBlock
+          ? {
+              creatorVoiceContext: adaptiveCtx.combinedPromptBlock,
+              allowedFactsText: adaptiveCtx.allowedFactsText,
+            }
+          : {}),
       };
 
       for (const item of rawComments) {
@@ -684,6 +697,18 @@ export async function POST(request: NextRequest) {
           effectiveMediaConfig,
           recentReplies
         );
+
+        if (result.stoppedByQualityGate) {
+          void recordAiReplyFeedback({
+            workspaceId,
+            channel: 'comment',
+            inboundText: commentText,
+            aiDraft: result.suggestedReply,
+            action: 'quality_stopped',
+            qualityScore: result.qualityScore ?? null,
+            stopReason: result.stopReason || 'Quality gate stopped weak reply',
+          });
+        }
 
         let finalReply = result.suggestedReply;
         if (result.shouldAutoReply && finalReply && finalReply !== 'SKIP') {

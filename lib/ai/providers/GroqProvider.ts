@@ -110,14 +110,19 @@ export class GroqProvider implements AIProvider {
     const isGptOss = isGroqEndpoint && model.includes('gpt-oss');
     const isReasoningModel =
       isGroqEndpoint &&
-      (model.includes('gpt-oss') || model.includes('qwen3') || model.includes('deepseek-r1'));
+      (model.includes('gpt-oss') ||
+        model.includes('qwen') ||
+        model.includes('deepseek-r1'));
     // Reasoning models consume internal reasoning tokens before generating output JSON/text,
     // but Groq counts prompt_tokens + max_tokens toward its on-demand 8,000 TPM limit.
     const GROQ_REASONING_TPM_SAFE_BUDGET = 7400;
     const estimatedPromptTokens = Math.ceil((systemPrompt.length + prompt.length) / 3.2) + 120;
     const rawReasoningMax = Math.max(requestedMaxTokens, 6000);
+    const remainingBudget = GROQ_REASONING_TPM_SAFE_BUDGET - estimatedPromptTokens;
     const maxTokens = isReasoningModel
-      ? Math.max(1200, Math.min(rawReasoningMax, GROQ_REASONING_TPM_SAFE_BUDGET - estimatedPromptTokens))
+      ? remainingBudget >= 1200
+        ? Math.min(rawReasoningMax, remainingBudget)
+        : Math.max(400, remainingBudget)
       : requestedMaxTokens;
     const temperature = options?.temperature ?? 0.7;
 
@@ -274,21 +279,86 @@ export class GroqProvider implements AIProvider {
     const activeModel = options?.model || this.defaultModel || 'openai/gpt-oss-120b';
     const isGroqReasoningModel =
       !this.baseUrl.includes('api.openai.com') &&
-      (activeModel.includes('gpt-oss') || activeModel.includes('qwen3') || activeModel.includes('deepseek-r1'));
+      (activeModel.includes('gpt-oss') ||
+        activeModel.includes('qwen') ||
+        activeModel.includes('deepseek-r1'));
+
+    const tryOpenAiFallback = async (
+      fallbackPrompt: string
+    ): Promise<Result<z.infer<T>, AIError> | null> => {
+      if (this.baseUrl.includes('api.openai.com')) return null;
+      const openAiKey = process.env.OPENAI_API_KEY?.trim();
+      if (!openAiKey || !openAiKey.startsWith('sk-')) return null;
+
+      const openAiModel = process.env.AI_OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+      const openAiTarget = resolveAiGatewayEndpoint('openai', 'https://api.openai.com/v1', {
+        cacheTtlSeconds: 180,
+        skipCache: options?.skipCache,
+      });
+
+      logger.warn('All Groq attempts failed — failing over to OpenAI', {
+        failedGroqModel: activeModel,
+        openAiModel,
+      });
+
+      try {
+        const res = await fetch(`${openAiTarget.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${openAiKey}`,
+            ...openAiTarget.extraHeaders,
+          },
+          body: JSON.stringify({
+            model: openAiModel,
+            messages: [
+              ...(strictSystemPrompt ? [{ role: 'system', content: strictSystemPrompt }] : []),
+              { role: 'user', content: fallbackPrompt },
+            ],
+            max_tokens: Math.min(Math.max(options?.maxTokens || 2000, 1200), 4000),
+            temperature: options?.temperature ?? 0.7,
+            response_format: { type: 'json_object' },
+          }),
+          signal: AbortSignal.timeout(25_000),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({} as Record<string, any>));
+          logger.warn('OpenAI failover request failed', {
+            status: res.status,
+            openAiModel,
+            error: errData?.error?.message || `HTTP ${res.status}`,
+          });
+          return null;
+        }
+
+        const data = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const contentText = data?.choices?.[0]?.message?.content || '';
+        return ok(parseAndValidateObject(contentText, schema));
+      } catch (openAiErr) {
+        logger.warn('OpenAI failover exception', {
+          openAiModel,
+          error: openAiErr instanceof Error ? openAiErr.message : String(openAiErr),
+        });
+        return null;
+      }
+    };
 
     const tryNonReasoningFallback = async (
       fallbackPrompt: string,
       allowAnyGroqModel = false
     ): Promise<Result<z.infer<T>, AIError> | null> => {
       if (this.baseUrl.includes('api.openai.com')) return null;
-      if (!allowAnyGroqModel && !isGroqReasoningModel) return null;
+      if (!allowAnyGroqModel && !isGroqReasoningModel) return tryOpenAiFallback(fallbackPrompt);
 
       const envFallback = process.env.AI_GROQ_FALLBACK_MODEL?.trim();
       const rawCandidates: Array<{ model: string; responseFormatJson: boolean; maxTokens: number }> = [
-        ...(envFallback ? [{ model: envFallback, responseFormatJson: true, maxTokens: 2400 }] : []),
-        { model: 'llama-3.3-70b-versatile', responseFormatJson: true, maxTokens: 2400 },
+        ...(envFallback ? [{ model: envFallback, responseFormatJson: true, maxTokens: 2000 }] : []),
+        { model: 'qwen/qwen3.8-27b', responseFormatJson: true, maxTokens: 2000 },
         { model: 'openai/gpt-oss-20b', responseFormatJson: false, maxTokens: 4000 },
-        { model: 'llama-3.1-8b-instant', responseFormatJson: true, maxTokens: 2400 },
+        { model: 'llama-3.3-70b-versatile', responseFormatJson: true, maxTokens: 2400 },
         { model: 'openai/gpt-oss-120b', responseFormatJson: false, maxTokens: 6000 },
       ];
 
@@ -298,8 +368,6 @@ export class GroqProvider implements AIProvider {
         seen.add(cand.model);
         return true;
       });
-
-      if (candidates.length === 0) return null;
 
       let lastError: AIError | null = null;
       for (const cand of candidates) {
@@ -340,6 +408,9 @@ export class GroqProvider implements AIProvider {
           };
         }
       }
+
+      const openAiAttempt = await tryOpenAiFallback(fallbackPrompt);
+      if (openAiAttempt) return openAiAttempt;
 
       return err(
         lastError || {
@@ -412,6 +483,9 @@ export class GroqProvider implements AIProvider {
         const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt, true);
         if (fallbackAttempt) return fallbackAttempt;
       }
+
+      const openAiAttempt = await tryOpenAiFallback(enhancedPrompt);
+      if (openAiAttempt) return openAiAttempt;
 
       return err(result.error);
     }

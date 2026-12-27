@@ -20,7 +20,7 @@ import {
 } from '@/lib/services/InstagramCommentAutomation';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
-import { humanizedSleep } from '@/lib/services/automation/jitter';
+import { getHumanizedDelaySeconds, humanizedSleep } from '@/lib/services/automation/jitter';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
@@ -653,9 +653,13 @@ async function processCommentEvent(
     }
   }
 
-  // ── Phase 4: Durable Outbound Queue Dispatch via QStash ──────────────────
+  // ── Phase 4: Durable Outbound Queue Dispatch via QStash (with exact Poisson latency) ──
   if (queueService.isAvailable()) {
     try {
+      const jitterDelaySec = getHumanizedDelaySeconds(
+        automationConfig.jitterMinSeconds ?? 25,
+        automationConfig.jitterMaxSeconds ?? 120
+      );
       const jobId = `job_cmt_${commentEvent.commentId}`;
       await supabaseAdmin.from('instagram_outbound_jobs').upsert({
         workspace_id: connection.workspace_id,
@@ -681,7 +685,10 @@ async function processCommentEvent(
         auto_replied: false,
         delivery_status: 'queued',
         flagged_for_review: false,
-        reasoning: 'Enqueued for durable background dispatch',
+        reasoning:
+          jitterDelaySec > 0
+            ? `Enqueued for durable background dispatch (natural delay: ${jitterDelaySec}s)`
+            : 'Enqueued for durable background dispatch',
       }, { onConflict: 'comment_id', ignoreDuplicates: true });
       if (preQueueLogErr) {
         logger.warn('Failed to pre-persist queued comment log', {
@@ -702,10 +709,15 @@ async function processCommentEvent(
         commenterId: commenterFromId,
         parentId: commentEvent.parentId,
         commentTimestamp: commentEvent.timestamp,
+        ...(jitterDelaySec > 0 ? { delaySeconds: jitterDelaySec } : {}),
       });
 
       if (msgId) {
-        logger.info('Dispatched Instagram comment to QStash queue', { commentId: commentEvent.commentId, msgId });
+        logger.info('Dispatched Instagram comment to QStash queue with Poisson jitter', {
+          commentId: commentEvent.commentId,
+          msgId,
+          delaySeconds: jitterDelaySec,
+        });
         return; // Webhook acknowledged, processing continues asynchronously in worker
       }
     } catch (queueErr) {
@@ -976,8 +988,10 @@ async function processCommentEvent(
       });
       result.shouldFlagForReview = true;
     } else {
-      // ── Fast jitter delay (1-2s) so response feels natural but runs well within serverless limits
-      await humanizedSleep(1, 2);
+      // ── Safe bounded jitter delay on synchronous fallback when QStash is unavailable
+      const syncMin = Math.min(Math.max(0, automationConfig.jitterMinSeconds ?? 1), 8);
+      const syncMax = Math.min(Math.max(syncMin, automationConfig.jitterMaxSeconds ?? 2), 12);
+      await humanizedSleep(syncMin, syncMax);
 
       // Post ONE public reply (either "Follow @author & DM link" OR "Check your DM" OR normal reply)
       const replyResult = await automation.postPublicReply(
@@ -1257,7 +1271,6 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     : [];
   const firstAttachment = attachments[0];
   const attachmentType = typeof firstAttachment?.type === 'string' ? firstAttachment.type : undefined;
-  const attachmentUrl = typeof firstAttachment?.payload?.url === 'string' ? firstAttachment.payload.url : undefined;
   const replyToStory = (message as any)?.reply_to?.story as Record<string, unknown> | undefined;
   const attachmentStoryId =
     typeof firstAttachment?.payload?.story_id === 'string'
@@ -1326,8 +1339,12 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const isEmojiOnlyReaction = classifyStoryEmojiReaction(dmEvent.text).isEmojiOnly;
   const isStoryEmojiReaction = triggerSurface === 'story_reply' && isEmojiOnlyReaction;
 
-  const hasAudioAttachment = attachmentType === 'audio' && Boolean(attachmentUrl);
-  const hasImageAttachment = attachmentType === 'image';
+  const audioAttachment = attachments.find(
+    (a) => a?.type === 'audio' && typeof a?.payload?.url === 'string' && a.payload.url.trim().length > 0
+  );
+  const hasAudioAttachment = Boolean(audioAttachment);
+  const audioAttachmentUrl = hasAudioAttachment ? (audioAttachment!.payload.url as string) : undefined;
+  const hasImageAttachment = attachments.some((a) => a?.type === 'image') || attachmentType === 'image';
 
   if ((!dmEvent.text && !hasAudioAttachment && !hasImageAttachment) || !dmEvent.senderId) {
     logger.debug('Skipping empty DM event');
@@ -1564,16 +1581,22 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     return;
   }
 
-  // ── Multimodal DM Handling: Voice Notes (Groq Whisper) & Image Screenshots ──
-  if (hasAudioAttachment && attachmentUrl) {
-    if (automationConfig.voiceNoteTranscriptionEnabled && groqApiKey) {
-      const transcribed = await transcribeInstagramVoiceNote(attachmentUrl, groqApiKey);
+  // ── Multimodal DM Handling: Voice Notes (Groq Whisper / Cloudflare Workers AI) & Image Screenshots ──
+  if (hasAudioAttachment && audioAttachmentUrl) {
+    let transcriptionError: string | undefined;
+    if (automationConfig.voiceNoteTranscriptionEnabled) {
+      const transcribed = await transcribeInstagramVoiceNote(audioAttachmentUrl, groqApiKey);
       if (transcribed.ok && transcribed.transcript) {
         dmEvent.text = `[Voice Note]: ${transcribed.transcript}`;
+      } else {
+        transcriptionError = transcribed.error || 'empty transcript';
       }
     }
     if (!dmEvent.text) {
       dmEvent.text = '[Voice Note attached]';
+      const voiceNoteReason = automationConfig.voiceNoteTranscriptionEnabled
+        ? `Inbound Voice Note transcription failed (${transcriptionError || 'empty transcript'}) — routed to Triage for manual review`
+        : 'Inbound Voice Note received — enable Voice Note Transcription in settings or reply manually';
       await logDmEvent(connection.workspace_id, dmEvent, {
         classification: 'question',
         confidence: 1,
@@ -1581,7 +1604,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         leadScore: 1,
         shouldAutoReply: false,
         shouldEscalate: true,
-        reasoning: 'Inbound Voice Note — routed to Triage Queue for review',
+        reasoning: voiceNoteReason,
       });
       await supabaseAdmin.from('instagram_flagged_dms').upsert(
         {
@@ -1593,7 +1616,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           classification: 'question',
           ai_suggested_reply: null,
           lead_score: 1,
-          reasoning: 'Inbound Voice Note received — enable Voice Note Transcription in settings or reply manually',
+          reasoning: voiceNoteReason,
           status: 'pending',
         },
         { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }

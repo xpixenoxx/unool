@@ -126,11 +126,17 @@ export async function POST(request: NextRequest) {
       // Use defaults
     }
 
-    // Load Adaptive Creator Voice & Learned Exemplars context for simulator transparency
-    const adaptiveCtx = await loadAdaptiveAiContext(
-      workspaceId,
-      isDmSimulation ? 'dm' : 'comment'
-    );
+    // Load Adaptive Creator Voice & Learned Exemplars context only when enabled (mirrors real-time webhook)
+    const adaptiveCtx = automationConfig.adaptiveVoiceEnabled
+      ? await loadAdaptiveAiContext(workspaceId, isDmSimulation ? 'dm' : 'comment')
+      : {
+          voiceFingerprintBlock: '',
+          brandMaterialsFacts: '',
+          learnedExemplarsBlock: '',
+          combinedPromptBlock: '',
+          allowedFactsText: '',
+          exemplarCount: 0,
+        };
     if (adaptiveCtx.combinedPromptBlock) {
       automationConfig.creatorVoiceContext = adaptiveCtx.combinedPromptBlock;
       automationConfig.allowedFactsText = adaptiveCtx.allowedFactsText;

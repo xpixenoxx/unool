@@ -279,8 +279,11 @@ export async function PUT(request: NextRequest) {
       flag_negative: rest.flagNegative ?? true,
       flag_spam: rest.flagSpam ?? true,
       max_replies_per_hour: rest.maxRepliesPerHour ?? 30,
-      jitter_min_seconds: rest.jitterMinSeconds ?? 25,
-      jitter_max_seconds: rest.jitterMaxSeconds ?? 120,
+      jitter_min_seconds: Math.max(0, Math.min(300, Number(rest.jitterMinSeconds ?? 25) || 0)),
+      jitter_max_seconds: Math.max(
+        Math.max(0, Math.min(300, Number(rest.jitterMinSeconds ?? 25) || 0)),
+        Math.min(300, Number(rest.jitterMaxSeconds ?? 120) || 0)
+      ),
       thread_chaining_enabled: rest.threadChainingEnabled ?? true,
       dm_template: rest.dmTemplate || null,
       auto_hide_spam: rest.autoHideSpam ?? false,
@@ -294,7 +297,13 @@ export async function PUT(request: NextRequest) {
         typeof rest.followAskMessage === 'string' ? rest.followAskMessage.trim() || null : null,
       follow_verified_message:
         typeof rest.followVerifiedMessage === 'string' ? rest.followVerifiedMessage.trim() || null : null,
-      ...(rest.aiConfidenceThreshold !== undefined ? { ai_confidence_threshold: Math.max(0, Math.min(95, Number(rest.aiConfidenceThreshold) || 0)) } : {}),
+      ...(rest.aiConfidenceThreshold !== undefined
+        ? (() => {
+            const rawConf = Number(rest.aiConfidenceThreshold) || 0;
+            const pct = rawConf > 0 && rawConf <= 1 ? Math.round(rawConf * 100) : Math.round(rawConf);
+            return { ai_confidence_threshold: Math.max(0, Math.min(95, pct)) };
+          })()
+        : {}),
       ...(rest.adaptiveVoiceEnabled !== undefined ? { adaptive_voice_enabled: Boolean(rest.adaptiveVoiceEnabled) } : {}),
       ...(rest.autoStopOnLowQuality !== undefined ? { auto_stop_on_low_quality: Boolean(rest.autoStopOnLowQuality) } : {}),
       ...(rest.activeHoursEnabled !== undefined ? { active_hours_enabled: Boolean(rest.activeHoursEnabled) } : {}),

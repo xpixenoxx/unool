@@ -886,7 +886,10 @@ export default function AutomationClient({
                                 min={5}
                                 max={60}
                                 value={config.maxRepliesPerHour}
-                                onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value) })}
+                                onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value, 10) }, 'debounced')}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
                               />
                               <span className="un-slider-pill">{config.maxRepliesPerHour} / hr</span>
                             </div>
@@ -901,7 +904,19 @@ export default function AutomationClient({
                                 min={5}
                                 max={60}
                                 value={config.jitterMinSeconds}
-                                onChange={e => updateConfig({ jitterMinSeconds: parseInt(e.target.value) })}
+                                onChange={e => {
+                                  const nextMin = parseInt(e.target.value, 10);
+                                  updateConfig(
+                                    {
+                                      jitterMinSeconds: nextMin,
+                                      jitterMaxSeconds: Math.max(nextMin, config.jitterMaxSeconds ?? 120),
+                                    },
+                                    'debounced'
+                                  );
+                                }}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
                               />
                               <span className="un-slider-pill">{config.jitterMinSeconds}s</span>
                               <span style={{ color: '#A69279', fontWeight: 700 }}>–</span>
@@ -911,12 +926,23 @@ export default function AutomationClient({
                                 min={60}
                                 max={300}
                                 value={config.jitterMaxSeconds}
-                                onChange={e => updateConfig({ jitterMaxSeconds: parseInt(e.target.value) })}
+                                onChange={e => {
+                                  const nextMax = parseInt(e.target.value, 10);
+                                  updateConfig(
+                                    {
+                                      jitterMaxSeconds: Math.max(nextMax, config.jitterMinSeconds ?? 5),
+                                    },
+                                    'debounced'
+                                  );
+                                }}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
                               />
                               <span className="un-slider-pill">{config.jitterMaxSeconds}s</span>
                             </div>
                             <div style={{ fontSize: 12, color: '#8B7355', marginTop: 8 }}>
-                              Introduces randomized delay between detection and posting, preserving natural creator timing profiles.
+                              Introduces randomized delay between detection and posting via non-blocking QStash scheduling, preserving natural creator timing profiles.
                             </div>
                           </div>
                         </div>
@@ -972,7 +998,7 @@ export default function AutomationClient({
                                 <input
                                   type="checkbox"
                                   checked={Boolean((config as any)[key])}
-                                  onChange={e => updateConfig({ [key]: e.target.checked } as any)}
+                                  onChange={e => updateConfig({ [key]: e.target.checked } as any, 'immediate')}
                                 />
                                 <div className="un-capsule-track" />
                                 <div className="un-capsule-thumb" />
@@ -989,13 +1015,24 @@ export default function AutomationClient({
                                 min={0}
                                 max={90}
                                 step={5}
-                                value={Math.round((config.aiConfidenceThreshold ?? 0) * 100)}
-                                onChange={e => updateConfig({ aiConfidenceThreshold: parseInt(e.target.value, 10) / 100 })}
+                                value={
+                                  (config.aiConfidenceThreshold ?? 0) > 1
+                                    ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                    : Math.round((config.aiConfidenceThreshold ?? 0) * 100)
+                                }
+                                onChange={e => updateConfig({ aiConfidenceThreshold: parseInt(e.target.value, 10) }, 'debounced')}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
                               />
                               <span className="un-slider-pill">
-                                {Math.round((config.aiConfidenceThreshold ?? 0) * 100) === 0
-                                  ? 'Off'
-                                  : `${Math.round((config.aiConfidenceThreshold ?? 0) * 100)}%`}
+                                {(() => {
+                                  const confPct =
+                                    (config.aiConfidenceThreshold ?? 0) > 1
+                                      ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                      : Math.round((config.aiConfidenceThreshold ?? 0) * 100);
+                                  return confPct === 0 ? 'Off' : `${confPct}%`;
+                                })()}
                               </span>
                             </div>
                           </div>

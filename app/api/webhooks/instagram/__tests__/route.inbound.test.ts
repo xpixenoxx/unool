@@ -105,6 +105,7 @@ vi.mock('@/lib/feature-flags-server', () => ({
 
 vi.mock('@/lib/services/automation/jitter', () => ({
   humanizedSleep: vi.fn().mockResolvedValue(undefined),
+  getHumanizedDelaySeconds: vi.fn((min = 25, max = 120) => Math.max(min, Math.min(max, Math.round((min + max) / 2)))),
 }));
 
 vi.mock('@/lib/services/automation/velocity', () => ({
@@ -443,8 +444,11 @@ describe('Inbound DM processing', () => {
     vi.mocked(velocityThrottle.canReply).mockResolvedValue(true);
     vi.mocked(velocityThrottle.recordReply).mockResolvedValue(undefined);
 
-    const { humanizedSleep } = await import('@/lib/services/automation/jitter');
+    const { humanizedSleep, getHumanizedDelaySeconds } = await import('@/lib/services/automation/jitter');
     vi.mocked(humanizedSleep).mockResolvedValue(undefined);
+    vi.mocked(getHumanizedDelaySeconds).mockImplementation((min = 25, max = 120) =>
+      Math.max(min, Math.min(max, Math.round((min + max) / 2)))
+    );
 
     const { ContentGuard } = await import('@/lib/ai/ContentGuard');
     vi.mocked(ContentGuard.validateComment).mockReturnValue({
@@ -917,8 +921,11 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     const { velocityThrottle } = await import('@/lib/services/automation/velocity');
     vi.mocked(velocityThrottle.canReply).mockResolvedValue(true);
     vi.mocked(velocityThrottle.recordReply).mockResolvedValue(undefined);
-    const { humanizedSleep } = await import('@/lib/services/automation/jitter');
+    const { humanizedSleep, getHumanizedDelaySeconds } = await import('@/lib/services/automation/jitter');
     vi.mocked(humanizedSleep).mockResolvedValue(undefined);
+    vi.mocked(getHumanizedDelaySeconds).mockImplementation((min = 25, max = 120) =>
+      Math.max(min, Math.min(max, Math.round((min + max) / 2)))
+    );
     const { ContentHumanizer } = await import('@/lib/ai/engines/ContentHumanizer');
     vi.mocked(ContentHumanizer.humanize).mockImplementation((text: string) => ({ humanized: text }) as any);
     const { lexicalEntropyGuard } = await import('@/lib/services/automation/lexical');
@@ -1077,6 +1084,30 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     expect(resOn.status).toBe(200);
     expect(mockClassifyAndGenerateReply).toHaveBeenCalledTimes(1);
     expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes randomized Poisson jitter delaySeconds into QStash when enqueuing live comments', async () => {
+    const { queueService } = await import('@/lib/services/QueueService');
+    const origIsAvailable = queueService.isAvailable.bind(queueService);
+    const origEnqueue = queueService.enqueueInstagramOutboundTask.bind(queueService);
+    const isAvailSpy = vi.spyOn(queueService, 'isAvailable').mockReturnValue(true);
+    const enqueueSpy = vi.spyOn(queueService, 'enqueueInstagramOutboundTask').mockResolvedValue('qstash_msg_jitter_1');
+
+    try {
+      const res = await POST(
+        makeSignedRequest(makeCommentPayload('comment_jitter_qstash', 'fan_user', 'user_fan_1'))
+      );
+      expect(res.status).toBe(200);
+      expect(enqueueSpy).toHaveBeenCalledTimes(1);
+      const args = enqueueSpy.mock.calls[0]?.[0];
+      expect(args?.delaySeconds).toBeGreaterThanOrEqual(1);
+      expect(args?.delaySeconds).toBeLessThanOrEqual(2);
+    } finally {
+      isAvailSpy.mockRestore();
+      enqueueSpy.mockRestore();
+      void origIsAvailable;
+      void origEnqueue;
+    }
   });
 });
 

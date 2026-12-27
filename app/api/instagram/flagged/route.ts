@@ -157,6 +157,19 @@ export async function GET(request: NextRequest) {
     // 2. Fetch flagged DMs (unless type === 'comments')
     if (type !== 'comments') {
       try {
+        let humanAgentTagApproved = false;
+        try {
+          const { data: wsCfg } = await supabaseAdmin
+            .from('instagram_automation_config')
+            .select('human_agent_tag_approved')
+            .eq('workspace_id', workspaceId)
+            .maybeSingle();
+          humanAgentTagApproved = Boolean(wsCfg?.human_agent_tag_approved);
+        } catch {
+          humanAgentTagApproved = false;
+        }
+        const windowLimitHours = humanAgentTagApproved ? 168 : 24;
+
         let dmQuery = supabaseAdmin
           .from('instagram_flagged_dms')
           .select('*')
@@ -175,7 +188,7 @@ export async function GET(request: NextRequest) {
           for (const row of dms) {
             const normalizedStatus = row.status === 'dismissed' ? 'rejected' : row.status;
             const ageHours = (Date.now() - Date.parse(row.created_at)) / (1000 * 60 * 60);
-            const hoursLeft = Math.max(0, Math.round((24 - ageHours) * 10) / 10);
+            const hoursLeft = Math.max(0, Math.round((windowLimitHours - ageHours) * 10) / 10);
             const windowStatus: 'open' | 'expiring_soon' | 'expired' =
               hoursLeft <= 0 ? 'expired' : hoursLeft <= 6 ? 'expiring_soon' : 'open';
             items.push({

@@ -160,9 +160,13 @@ export function resolveConfidenceThresholds(
 
   let autoApproveMin = clampThreshold(baseAuto, 0.85);
   if (cfg?.aiConfidenceThreshold && cfg.aiConfidenceThreshold > 0) {
+    const thresholdFraction =
+      cfg.aiConfidenceThreshold <= 1
+        ? cfg.aiConfidenceThreshold
+        : cfg.aiConfidenceThreshold / 100;
     autoApproveMin = Math.max(
       autoApproveMin,
-      clampThreshold(cfg.aiConfidenceThreshold / 100, 0.85)
+      clampThreshold(thresholdFraction, 0.85)
     );
   }
   const contextualEvalMin = Math.min(

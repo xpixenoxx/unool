@@ -469,6 +469,20 @@ export function detectReplyNaturalnessIssues(
 }
 
 /**
+ * Normalizes a confidence threshold into an integer percentage (0..100).
+ * Accepts either a decimal fraction (0..1, e.g. 0.75) or percentage (1..100, e.g. 75).
+ */
+export function normalizeConfidenceThresholdPct(raw?: number | null): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    return 0;
+  }
+  if (raw <= 1) {
+    return Math.round(raw * 100);
+  }
+  return Math.min(100, Math.round(raw));
+}
+
+/**
  * Evaluates a candidate AI reply for human naturalness, factual grounding, novelty,
  * and confidence. Returns `shouldStop=true` when sending the reply would hurt the
  * creator's brand (hallucinated price/code, severe AI slop, low confidence, or repetition).
@@ -485,6 +499,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     minConfidencePct = 0,
     enforceStopOnLowQuality = false,
   } = input;
+  const normalizedMinConfidencePct = normalizeConfidenceThresholdPct(minConfidencePct);
 
   const raw = (replyText || '').trim();
   if (!raw || raw === 'SKIP') {
@@ -610,7 +625,8 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     (publicEmailMatch && !allowedLowerForPii.includes(publicEmailMatch[0].toLowerCase())) ||
     (publicPhoneMatch && !allowedLowerForPii.includes(publicPhoneMatch[0].replace(/\D/g, '')))
   );
-  const failedConfidenceThreshold = minConfidencePct > 0 && confidencePct < minConfidencePct;
+  const failedConfidenceThreshold =
+    normalizedMinConfidencePct > 0 && confidencePct < normalizedMinConfidencePct;
   const failedQualityThreshold = enforceStopOnLowQuality && clampedScore < minQualityScore;
   const failedHallucinationGuard = enforceStopOnLowQuality && hallucinatedFacts.length > 0;
 
@@ -624,7 +640,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   } else if (failedHallucinationGuard) {
     stopReason = hallucinatedFacts[0];
   } else if (failedConfidenceThreshold) {
-    stopReason = `AI confidence ${confidencePct}% below threshold (${minConfidencePct}%) — routed to Triage for human review.`;
+    stopReason = `AI confidence ${confidencePct}% below threshold (${normalizedMinConfidencePct}%) — routed to Triage for human review.`;
   } else if (failedQualityThreshold) {
     stopReason = `AI reply quality score ${clampedScore}/100 below safe bar (${issues.slice(0, 2).join('; ')}) — stopped and routed to Triage.`;
   }

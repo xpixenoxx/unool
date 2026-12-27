@@ -131,7 +131,7 @@ export async function POST(
 
     if (isDm) {
       // Check optional HUMAN_AGENT approval flag before sending outside 24h window
-      let useHumanAgentTag = false;
+      let humanAgentApproved = false;
       try {
         const { data: wsCfg } = await supabaseAdmin
           .from('instagram_automation_config')
@@ -139,13 +139,28 @@ export async function POST(
           .eq('workspace_id', workspaceId)
           .maybeSingle();
 
-        const dmAgeHours = (Date.now() - Date.parse(item.created_at)) / (1000 * 60 * 60);
-        useHumanAgentTag = Boolean(wsCfg?.human_agent_tag_approved && dmAgeHours >= 23);
+        humanAgentApproved = Boolean(wsCfg?.human_agent_tag_approved);
       } catch {
-        useHumanAgentTag = false;
+        humanAgentApproved = false;
       }
 
-      // Send DM reply (use HUMAN_AGENT tag ONLY when explicitly approved & >23h old)
+      const dmAgeHours = (Date.now() - Date.parse(item.created_at)) / (1000 * 60 * 60);
+      if (Number.isFinite(dmAgeHours) && dmAgeHours > 168) {
+        return NextResponse.json(
+          { error: 'Meta 7-day HUMAN_AGENT messaging window has expired for this DM.' },
+          { status: 400 }
+        );
+      }
+      if (Number.isFinite(dmAgeHours) && dmAgeHours >= 24 && !humanAgentApproved) {
+        return NextResponse.json(
+          { error: 'Meta 24-hour DM reply window has expired. Enable HUMAN_AGENT only if approved by Meta App Review.' },
+          { status: 400 }
+        );
+      }
+
+      const useHumanAgentTag = Boolean(humanAgentApproved && Number.isFinite(dmAgeHours) && dmAgeHours >= 23);
+
+      // Send DM reply (use HUMAN_AGENT tag ONLY when explicitly approved & >=23h old)
       const dmResult =
         useHumanAgentTag && typeof automation.sendPrivateMessageWithTag === 'function'
           ? await automation.sendPrivateMessageWithTag(
@@ -153,7 +168,7 @@ export async function POST(
               connection.platform_user_id,
               item.sender_id,
               replyText,
-              { useHumanAgentTag: true }
+              { useHumanAgentTag: true, allowStandardFallback: dmAgeHours < 24 }
             )
           : await automation.sendPrivateMessage(
               accessToken,

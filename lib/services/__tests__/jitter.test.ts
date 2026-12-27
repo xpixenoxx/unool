@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { getHumanizedDelayMs } from '../automation/jitter';
+import { getHumanizedDelayMs, getHumanizedDelaySeconds } from '../automation/jitter';
 import { VelocityThrottle } from '../automation/velocity';
 import { LexicalEntropyGuard } from '../automation/lexical';
 
@@ -47,6 +47,29 @@ describe('getHumanizedDelayMs', () => {
       const delay = getHumanizedDelayMs();
       expect(Number.isInteger(delay)).toBe(true);
     }
+  });
+
+  it('scales getHumanizedDelaySeconds smoothly for 5-60s, 60-300s, equal bounds, and reversed bounds', () => {
+    const narrowSamples: number[] = [];
+    for (let i = 0; i < 200; i++) {
+      const sec = getHumanizedDelaySeconds(5, 60);
+      expect(sec).toBeGreaterThanOrEqual(5);
+      expect(sec).toBeLessThanOrEqual(60);
+      expect(Number.isInteger(sec)).toBe(true);
+      narrowSamples.push(sec);
+    }
+    const maxHits = narrowSamples.filter((s) => s === 60).length;
+    expect(maxHits).toBeLessThan(80); // Not heavily clamped at ceiling
+    expect(new Set(narrowSamples).size).toBeGreaterThan(8);
+
+    for (let i = 0; i < 100; i++) {
+      const wide = getHumanizedDelaySeconds(60, 300);
+      expect(wide).toBeGreaterThanOrEqual(60);
+      expect(wide).toBeLessThanOrEqual(300);
+    }
+
+    expect(getHumanizedDelaySeconds(15, 15)).toBe(15);
+    expect(getHumanizedDelaySeconds(60, 10)).toBe(60);
   });
 });
 

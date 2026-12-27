@@ -93,6 +93,7 @@ vi.mock('@/lib/services/automation/lexical', () => ({
 
 vi.mock('@/lib/services/automation/jitter', () => ({
   humanizedSleep: async () => undefined,
+  getHumanizedDelaySeconds: (min = 25, max = 120) => Math.max(min, Math.min(max, Math.round((min + max) / 2))),
 }));
 
 vi.mock('@/lib/services/automation/linkResolver', () => ({

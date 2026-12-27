@@ -41,6 +41,7 @@ export async function GET(request: NextRequest) {
 
     let sent = 0;
     let skipped = 0;
+    let failed = 0;
 
     for (const row of eligible) {
       const workspaceId = row.workspace_id;
@@ -90,7 +91,7 @@ export async function GET(request: NextRequest) {
       }
 
       const topAction = intel.nextBestActions[0];
-      await resend.emails.send({
+      const sendRes = await resend.emails.send({
         from: 'Unool SignalDM <digest@unool.co>',
         to: owner.email,
         subject: `While you slept: ${intel.todayPulse.dmsSentToday} DMs, ${intel.todayPulse.leadsCapturedToday} leads captured`,
@@ -117,10 +118,18 @@ export async function GET(request: NextRequest) {
           <p style="margin-top:20px"><a href="${appUrl}/dashboard/automation" style="display:inline-block;padding:12px 20px;background:#3D2B1F;color:#fff;text-decoration:none;border-radius:10px;font-weight:600">Open Command Center</a></p>
         </div>`,
       });
-      sent++;
+      if (sendRes?.error) {
+        logger.warn('Failed to send daily wins digest email', {
+          workspaceId,
+          error: sendRes.error.message || String(sendRes.error),
+        });
+        failed++;
+      } else {
+        sent++;
+      }
     }
 
-    return NextResponse.json({ success: true, checked: eligible.length, sent, skipped });
+    return NextResponse.json({ success: true, checked: eligible.length, sent, skipped, failed });
   } catch (error) {
     logger.error('GET /api/cron/daily-wins-digest error', {
       error: error instanceof Error ? error : new Error(String(error)),

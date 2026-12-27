@@ -37,13 +37,21 @@ const testSchema = z.object({
 
 describe('GroqProvider JSON schema hardening & recovery', () => {
   const originalFetch = globalThis.fetch;
+  const originalOpenAiKey = process.env.OPENAI_API_KEY;
+  const originalOpenAiModel = process.env.AI_OPENAI_MODEL;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.AI_OPENAI_MODEL;
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    if (originalOpenAiKey !== undefined) process.env.OPENAI_API_KEY = originalOpenAiKey;
+    else delete process.env.OPENAI_API_KEY;
+    if (originalOpenAiModel !== undefined) process.env.AI_OPENAI_MODEL = originalOpenAiModel;
+    else delete process.env.AI_OPENAI_MODEL;
   });
 
   it('appends concrete "content" schema when prompt lacks explicit keys and enforces max_tokens >= 6000 with reasoning_effort=low for gpt-oss', async () => {
@@ -173,7 +181,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(sentBodies[1].reasoning_effort).toBe('low');
   });
 
-  it('falls back to llama-3.3-70b-versatile when gpt-oss returns empty content on initial and retry attempts', async () => {
+  it('falls back to qwen/qwen3.8-27b when gpt-oss returns empty content on initial and retry attempts', async () => {
     const sentBodies: Array<Record<string, unknown>> = [];
     const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body || '{}'));
@@ -198,8 +206,8 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
             {
               message: {
                 content: JSON.stringify({
-                  content: 'Instagram caption from llama fallback',
-                  characterCount: 37,
+                  content: 'Instagram caption from qwen fallback',
+                  characterCount: 36,
                   hashtags: ['#BuildInPublic'],
                   mediaSuggestions: [],
                   firstCommentHint: 'What shipped cleanly for you this year?',
@@ -219,16 +227,16 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
 
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.value.content).toBe('Instagram caption from llama fallback');
+      expect(res.value.content).toBe('Instagram caption from qwen fallback');
     }
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(sentBodies[2].model).toBe('llama-3.3-70b-versatile');
+    expect(sentBodies[2].model).toBe('qwen/qwen3.8-27b');
     expect(sentBodies[2].response_format).toEqual({ type: 'json_object' });
     expect(sentBodies[2].reasoning_effort).toBeUndefined();
-    expect(sentBodies[2].max_tokens).toBe(2400);
+    expect(sentBodies[2].max_tokens).toBe(6000);
   });
 
-  it('falls through to openai/gpt-oss-20b when llama-3.3-70b-versatile returns 404 model not found / no access', async () => {
+  it('falls through to openai/gpt-oss-20b when qwen/qwen3.8-27b returns 404 model not found / no access', async () => {
     const sentBodies: Array<Record<string, unknown>> = [];
     const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body || '{}'));
@@ -244,7 +252,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
           }),
         } as unknown as Response;
       }
-      if (body.model === 'llama-3.3-70b-versatile') {
+      if (body.model === 'qwen/qwen3.8-27b') {
         return {
           ok: false,
           status: 404,
@@ -252,7 +260,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
           json: async () => ({
             error: {
               code: 'model_not_found',
-              message: "The model 'llama-3.3-70b-versatile' does not exist or you do not have access to it.",
+              message: "The model 'qwen/qwen3.8-27b' does not exist or you do not have access to it.",
             },
           }),
         } as unknown as Response;
@@ -290,7 +298,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
       expect(res.value.content).toBe('Story reply from gpt-oss-20b fallback');
     }
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(sentBodies[2].model).toBe('llama-3.3-70b-versatile');
+    expect(sentBodies[2].model).toBe('qwen/qwen3.8-27b');
     expect(sentBodies[3].model).toBe('openai/gpt-oss-20b');
     expect(sentBodies[3].response_format).toBeUndefined();
     expect(sentBodies[3].max_tokens).toBe(6000);
@@ -390,7 +398,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(estimatedPromptTokens + Number(sentBody!.max_tokens)).toBeLessThanOrEqual(7400);
   });
 
-  it('falls back to llama-3.3-70b-versatile when gpt-oss returns HTTP 413 TPM request too large', async () => {
+  it('falls back to qwen/qwen3.8-27b when gpt-oss returns HTTP 413 TPM request too large', async () => {
     const sentBodies: Array<Record<string, unknown>> = [];
     globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body || '{}'));
@@ -441,7 +449,110 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     }
     expect(sentBodies).toHaveLength(2);
     expect(sentBodies[0].model).toBe('openai/gpt-oss-120b');
-    expect(sentBodies[1].model).toBe('llama-3.3-70b-versatile');
+    expect(sentBodies[1].model).toBe('qwen/qwen3.8-27b');
+  });
+
+  it('lowers max_tokens below 1200 (floor 400) for ultra-large prompts to stay under Groq 8000 TPM', async () => {
+    let sentBody: Record<string, unknown> | null = null;
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body || '{}'));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Ultra-large prompt handled',
+                  characterCount: 26,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 6600, completion_tokens: 100, total_tokens: 6700 },
+        }),
+      } as unknown as Response;
+    });
+
+    const ultraPrompt = 'B'.repeat(21_000); // ~6,563 + 120 = ~6,683 estimated tokens -> remaining ~717
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject(ultraPrompt, testSchema, { maxTokens: 2000 });
+
+    expect(res.ok).toBe(true);
+    expect(sentBody!.max_tokens).toBeLessThan(1200);
+    expect(sentBody!.max_tokens).toBeGreaterThanOrEqual(400);
+  });
+
+  it('fails over automatically to OpenAI (gpt-4o-mini) when all Groq models fail', async () => {
+    process.env.OPENAI_API_KEY = 'sk-test-openai';
+    process.env.AI_OPENAI_MODEL = 'gpt-4o-mini';
+
+    const calls: Array<{ url: string; auth: string; model: string }> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const headers = (init?.headers || {}) as Record<string, string>;
+      const body = JSON.parse(String(init?.body || '{}'));
+      calls.push({
+        url: String(url),
+        auth: headers.Authorization || '',
+        model: String(body.model || ''),
+      });
+      if (String(url).includes('api.groq.com')) {
+        return {
+          ok: false,
+          status: calls.length === 1 ? 413 : 404,
+          headers: new Headers(),
+          json: async () => ({
+            error: {
+              message:
+                calls.length === 1
+                  ? 'Request too large on tokens per minute (TPM): Limit 8000'
+                  : `The model '${body.model}' does not exist or you do not have access to it.`,
+            },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Answered via OpenAI failover',
+                  characterCount: 28,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 1500, completion_tokens: 50, total_tokens: 1550 },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('How much?', testSchema, { maxTokens: 2000 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Answered via OpenAI failover');
+    }
+    const lastCall = calls[calls.length - 1];
+    expect(lastCall.url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(lastCall.auth).toBe('Bearer sk-test-openai');
+    expect(lastCall.model).toBe('gpt-4o-mini');
+    expect(calls.some((c) => c.model === 'llama-3.1-8b-instant')).toBe(false);
   });
 });
 

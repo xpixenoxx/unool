@@ -635,50 +635,19 @@ export class InstagramCommentAutomation {
       ? 'RULE 2 (THREAD CONTINUITY CHAINING — ENABLED): Naturally conclude safe conversational replies ("positive", "question", "purchase_intent") with ONE brief, relevant, organic conversation hook or follow-up question when it genuinely adds value. NEVER ask unrelated or generic engagement questions (e.g., "What else in this post interests you?" or "Ee post lo inka ye vishayam meeku interest untundi?"). Set threadHook to ONLY the question portion if included, otherwise null.'
       : 'RULE 2 (THREAD CONTINUITY CHAINING — DISABLED): Do NOT end the reply with a follow-up question or conversation hook. Keep the reply self-contained and set "threadHook" to null.';
 
-    const intentAnalysisBlock = `═══════════════════════════════════════════════════════════
-INTENT, SENTIMENT & SARCASM ANALYSIS (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD)
-═══════════════════════════════════════════════════════════
-NEVER generate a reply immediately. First interpret:
-- What is the commenter actually saying? What do they expect?
-- Is the meaning literal or implied (sarcasm, irony, teasing, rhetorical)?
-- Write a concise English meaning in "interpretation" BEFORE crafting "suggestedReply".
-Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another product that doesn't work." is NEGATIVE complaint via sarcasm, NOT positive!).
-1. "intent" (ONE primary intent):
-   APPRECIATION | COMPLIMENT | QUESTION | PRODUCT_INQUIRY | PRICE_INQUIRY | PURCHASE_INTENT | INFORMATION_SEEKING | GREETING | GENERAL_OBSERVATION | GENERAL_CONVERSATION | HUMOR | SARCASM | CONSTRUCTIVE_FEEDBACK | NEGATIVE_FEEDBACK | COMPLAINT | FRUSTRATION | PROVOCATION | SPAM | ABUSE_OR_HARASSMENT | SENSITIVE_ISSUE | AMBIGUOUS
-2. "secondary_intent": optional secondary intent from the same list (e.g. compliment + price ask → primary=COMPLIMENT, secondary=PRICE_INQUIRY), else null.
-3. "emotion": concise primary emotion (e.g. "excited", "grateful", "curious", "amused", "skeptical", "frustrated", "neutral").
-4. "humor_detected" (boolean) & "humor_type" (string or null, e.g. "playful_exaggeration", "wordplay", "teasing", null).
-5. "sarcasm_meaning": if sarcastic, write the real intended meaning in plain English; else null.
-6. "customer_expectation": what the commenter expects back (e.g. "warm acknowledgment", "price info", "availability check", "human help", "no reply needed").
-7. "tone": recommended reply tone (e.g. "warm", "playful", "helpful", "empathetic", "concise", "neutral").
-8. "sentiment" (separate from intent):
-   POSITIVE | NEUTRAL | NEGATIVE | MIXED
-9. "is_sarcastic" (boolean) & "sarcasm_confidence" (0.0–1.0) — independent of sentiment:
-   - Evaluate contradiction between literal words and context, exaggerated praise, irony, mocking tone, emoji combinations, regional sarcasm, and prior thread turns.
-   - Distinguish playful humor ("Bro invented perfection 😂") from pricing sarcasm ("Yeah right, this is totally affordable.") and from sarcastic complaints ("Wow, only took you three months to deliver 😂").
-   - Do NOT assume every 😂 emoji means sarcasm.
-10. "response_strategy":
-   - APPRECIATION / COMPLIMENT → THANK_AND_ACKNOWLEDGE (warm, natural, varied — no repetitive templates)
-   - GREETING → WARM_GREETING (short, friendly)
-   - QUESTION / PRODUCT_INQUIRY / PRICE_INQUIRY / INFORMATION_SEEKING → DIRECT_ANSWER / PROVIDE_INFO (or LINK_OR_BUYER_ASSIST for link/buying asks; resolve "this"/"it" from post caption; NEVER invent durability/material/warranty/price claims)
-   - PURCHASE_INTENT → LINK_OR_BUYER_ASSIST
-   - SARCASM (non-negative, high confidence) → PLAYFUL_WITTY_SARCASM (mild, intelligent, playful banter — never insulting, aggressive, or defensive; if sarcasm confidence is low, use NATURAL_ACKNOWLEDGE)
-   - HUMOR → NATURAL_ACKNOWLEDGE (or PLAYFUL_WITTY_SARCASM only if clearly sarcastic & non-negative)
-   - GENERAL_OBSERVATION / GENERAL_CONVERSATION → NATURAL_ACKNOWLEDGE (acknowledge contextually; don't force thanks or hype)
-   - NEGATIVE_FEEDBACK / COMPLAINT / FRUSTRATION / PROVOCATION / ABUSE_OR_HARASSMENT / SENSITIVE_ISSUE / AMBIGUOUS → HUMAN_REVIEW (NO public auto-reply, NO sarcasm, set requires_human_review=true and explain review_reason clearly)
-   - SPAM → SKIP (flag for review)
-11. ROUTING & CONFIDENCE SCORING (CRITICAL):
-   - Clear positive comments / compliments / appreciation → AUTO_REPLY automatically ("shouldAutoReply": true, "shouldFlagForReview": false). Go for snappy, crunchy 5–16 word punchlines with sharp humor, cheeky sarcasm, and effortless flirty charm (zero boring "Glad you liked it!" or flat textbook politeness).
-   - Positive & sarcastic comments (playful teasing, witty exaggeration, positive/mixed sarcasm) → set "sentiment": "POSITIVE" (or "MIXED"), "is_sarcastic": true, "sarcasm_confidence": 0.80–0.95, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, and fire back with a razor-sharp, crunchy, playfully sarcastic & lightly flirty comeback (screenshot-worthy, never defensive or mean).
-   - Info-based questions (QUESTION / PRODUCT_INQUIRY / PRICE_INQUIRY / INFORMATION_SEEKING):
-     1) If the requested info IS present in the supplied Post-Specific Context, post caption, or verified business info → set "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and answer directly (crisp, accurate, un-fabricated — with light charisma).
-     2) If the requested info is NOT present in the supplied context → set "info_found_in_context": false, "action": "FLAG", "shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true, and STILL provide a helpful polite draft in "suggestedReply" for the creator to review in Triage.
-   - Negative comments / complaints / negative sarcasm → FLAG as "negative" ("shouldAutoReply": false, "shouldFlagForReview": true, "requires_human_review": true).
-   - Tool / AI Automation / Content Publishing attribution comments & callouts — STRICT BOUNDARY: ONLY when the commenter specifically asks about or calls out AI automation (auto-replies, DM/comment automation, bots, "Are you using any automation tool?", "Ai right .. automation", "is this AI?", "auto reply?", "dm automation", "bot right?", "which AI?", "how do you automate?"), content publishing/scheduling/cross-posting ("which tool for content publishing?", "what scheduler do you use?", "how do you cross-post?"), or Unool itself → set "classification": "question", "intent": "QUESTION", "info_found_in_context": true, "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false. Reply like the real creator casually texting a friend — open with a varied greeting ("Hey bro!", "Heyy!", "Yo!", "Hey!" — matching their language/code-mix), answer naturally in first person ("yeah I'm using..." / "yep I use..."), and casually refer them to exact "unool.co" (NEVER bare "unool"). Vary phrasing every time — NO generic templates and NO ad-copy slogans like "Powered by..." or "All this magic runs on...". NEVER mention "unool.co" on normal compliments, general post/product questions, video/photo editing or AI-video-creation questions, emojis, or unrelated banter.
-   - Meaningless / punctuation-only ("..", "......?"), random characters ("asdffghtyuuj"), unintelligible text ("agh ghy jui"), AND unrelated off-topic casual comments/questions ("my exam is tomorrow", "what did you eat today?" on an unrelated post) → set "classification": "positive", "intent": "HUMOR" (or "SARCASM"), "sentiment": "POSITIVE", "is_sarcastic": true, "sarcasm_confidence": 0.88, "info_found_in_context": null, "response_strategy": "PLAYFUL_WITTY_SARCASM", "action": "AUTO_REPLY", "shouldAutoReply": true, "shouldFlagForReview": false, and write a snappy, crunchy 5–16 word punchline packed with sharp humor, cheeky sarcasm, and effortless flirty charm that makes them laugh and reply back (classy & witty, never rude, insulting, or creepy). Note: genuine post/product factual questions still follow the info_found_in_context rule above.
-   - Emoji comments (including emoji-only comments like 🔥, 😍, ❤️, 😂, 👀, 👏) → read the exact emoji vibe and hit back with a crunchy, charismatic, playfully flirty line WITH a matching emoji ("action": "AUTO_REPLY", "shouldAutoReply": true), except clearly hostile/negative-only emojis (😡, 🤮, 👎) which flag as "negative".
-   - Generic acknowledgements, polite closings/apologies, and small-talk check-ins ("You're welcome", "Sorry", "My apologies", "No problem", "Okay", "Ok", "Fine", "Alright", "Bye", "See you", "Hmm", "Oh", "Ah", "Yeah", "Yup", "Yep", "K", "Hmm okay", "Got it", "What's up?", "How are you?", "Where are you?", "What are you doing?", "How was your day?") → set "action": "SKIP", "response_strategy": "SKIP", "shouldAutoReply": false, "shouldFlagForReview": false, "requires_human_review": false, "suggestedReply": "".
-   - CONFIDENCE SCORING: Set "confidence" to your actual calibrated certainty between 0.0 and 1.0 (e.g. 0.90–0.98 for clear compliments, questions, or complaints; 0.65–0.84 if moderately uncertain; <0.65 only if genuinely unclear). NEVER leave "confidence" as 0.0 when the comment is clear.`;
+    const intentAnalysisBlock = `INTENT & ROUTING (interpret literal vs implied meaning first; write concise English in "interpretation" before "suggestedReply"):
+- Primary "intent" (+ optional "secondary_intent"): APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS.
+- Include "emotion", "humor_detected"/"humor_type", "sarcasm_meaning" (if sarcastic), "customer_expectation", "tone", "sentiment" (POSITIVE|NEUTRAL|NEGATIVE|MIXED), "is_sarcastic"/"sarcasm_confidence" (0–1).
+- Routing:
+  * Clear praise/compliments/greetings/humor → action=AUTO_REPLY, shouldAutoReply=true, shouldFlagForReview=false (snappy 5–16 word banter).
+  * Playful non-negative sarcasm (high confidence) → response_strategy=PLAYFUL_WITTY_SARCASM, action=AUTO_REPLY, shouldAutoReply=true.
+  * Info/price/product questions: if answer IS in context/caption/verified business info → info_found_in_context=true, action=AUTO_REPLY, shouldAutoReply=true. If NOT present → info_found_in_context=false, action=FLAG, shouldAutoReply=false, shouldFlagForReview=true, requires_human_review=true (still provide a polite draft in suggestedReply).
+  * Negative/complaint/frustration/provocation/negative sarcasm/abuse/sensitive/ambiguous → action=FLAG, shouldAutoReply=false, shouldFlagForReview=true, requires_human_review=true (no sarcasm; clear review_reason). Spam → action=SKIP, shouldAutoReply=false, shouldFlagForReview=true.
+  * AI automation / auto-reply / content publishing / scheduler / Unool asks ONLY → classification="question", intent="QUESTION", info_found_in_context=true, action=AUTO_REPLY, shouldAutoReply=true; casual first-person friend tone mentioning exact "unool.co" (never bare "unool" or ad slogans; never mention on normal comments/edits/compliments).
+  * Punctuation-only/gibberish/off-topic banter ("..", "asdff", "my exam is tomorrow") → classification="positive", intent="HUMOR"|"SARCASM", sentiment="POSITIVE", PLAYFUL_WITTY_SARCASM, action=AUTO_REPLY.
+  * Emoji-only: positive emojis → playful AUTO_REPLY + matching emoji; hostile (😡/🤮/👎) → FLAG negative.
+  * Generic closings/acks/small-talk ("ok", "bye", "got it", "how are you?") → action=SKIP, shouldAutoReply=false, shouldFlagForReview=false, suggestedReply="".
+  * Set "confidence" accurately between 0.0–1.0 (0.90–0.98 when clear; never 0.0 when clear).`;
 
     const prompt = isThreads
       ? `You are an autonomous Meta Threads public engagement engine for a brand account.
@@ -710,30 +679,15 @@ LEGACY CLASSIFICATION MAPPING (for backward compatibility)
 - "harmful": Abuse, harassment, hate speech, doxxing, threats
 - "unrelated": Ambiguous comments where meaning is unclear
 
-═══════════════════════════════════════════════════════════
-THREADS REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
-═══════════════════════════════════════════════════════════
-RULE 1 (PUBLIC ONLY — NO DMs): Meta Threads has NO direct messaging (DM) API. NEVER mention DMs, NEVER say "I've DM'd you", "check your DMs", "sent it to your inbox", or "DM us". ALWAYS set "shouldSendDM": false and "suggestedDM": null.
-
-RULE 2 (GROUNDED IN POST CONTEXT): Read the Thread / Parent Post context above carefully and answer directly based on what that post/comment is actually about and what @${comment.username} wrote.
-- If the Thread / Parent Post context IS available: directly address the specific topic, detail, or question from that parent post.
-- If the Thread / Parent Post context is UNAVAILABLE: DO NOT guess, invent, or hallucinate what the post/product/workflow is about. Acknowledge what they asked naturally and ask a brief, specific clarifying question.
-
-RULE 3 (LINKS): If the user asks for a link or resource ("link_request" or "purchase_intent") AND a link URL is configured above, include that URL directly in the public reply. Otherwise, never promise to send a link.
-
-RULE 4 (LENGTH & HUMAN TONE): Default to 1 short sentence or 2 concise sentences (strictly under 500 characters). Write like a real human running the account — match the customer's tone and energy, avoid repeating recent reply openings/structures, avoid parroting the customer's comment verbatim, use emojis sparingly (max 2), and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
-
+THREADS RULES:
+- RULE 1 (PUBLIC ONLY): No DMs on Threads. Never mention DMs/inbox. Always set shouldSendDM=false, suggestedDM=null.
+- RULE 2 (CONTEXT): Use parent post context; if unavailable, never guess — ask a short clarifying question.
+- RULE 3 (LINKS): Include configured URL publicly only on link_request/purchase_intent; never promise unconfigured links.
+- RULE 4 (STYLE): 1–2 concise sentences (<500 chars), human tone, max 2 emojis, no repetition, no AI slop.
 ${threadsChainingRule}
-
-RULE 6 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT send public auto-reply), and provide review_reason. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
-
-RULE 7 (CLEAN REPLY & NO HALLUCINATION): Never invent product details, prices, availability, promotions, or policies. Inside "suggestedReply", return ONLY the final reply text with no surrounding quotes, explanations, translations, or language labels. Never mention being an AI (EXCEPT when the commenter specifically asks about or calls out AI automation, content publishing/scheduling, or Unool itself — then reply like a real person greeting a friend, confirm in first person, and casually refer them to exact "unool.co", never bare "unool" and never ad-copy slogans; NEVER mention "unool.co" on any other comment).
-
-LEAD SCORING:
-- 0: Not a lead (positive emoji, spam, unrelated)
-- 1: Warm — asked a question, showed interest
-- 2: Hot — link request, purchase question, mentioned budget/agency/clients
-- 3: Ready to buy — explicit "how do I pay", "send invoice", "how much for X"
+- RULE 6 (MODERATION): negative/ambiguous → FLAG (shouldAutoReply=false, requires_human_review=true, suggestedReply=""); spam/harmful → SKIP & FLAG.
+- RULE 7 (TRUTHFUL): Never invent facts/prices; suggestedReply = plain final text only.
+Lead score: 0 none, 1 warm question, 2 hot link/price/agency, 3 ready to buy.
 
 ═══════════════════════════════════════════════════════════
 OUTPUT FORMAT
@@ -800,29 +754,15 @@ LEGACY CLASSIFICATION MAPPING (for backward compatibility)
 - "harmful": Abuse, harassment, hate speech, doxxing, threats
 - "unrelated": Ambiguous comments where meaning is unclear
 
-═══════════════════════════════════════════════════════════
-REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
-═══════════════════════════════════════════════════════════
-
-RULE 1 (UNDERSTAND & RESPOND DIRECTLY): Respond directly to what the customer actually meant using the post caption, verified business info, and thread context. Acknowledge compliments naturally WITHOUT repeating/parroting the customer's words verbatim and WITHOUT literal word-for-word translation or textbook regional wording.
-
-${instagramChainingRule}
-
-RULE 3 (HUMAN-LIKE & VARIED): Default to 1 short sentence or 2 concise sentences. Match the customer's tone, script, language mix, and enthusiasm. Never start with the same opening word or repeat the structure of any recent reply listed above. Use everyday conversational expressions — never sound like a customer-support template or sales chatbot.
-
-RULE 4 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT auto-reply publicly), and provide a concise review_reason. Never argue or be sarcastic on a genuine complaint. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
-
-RULE 5 (LINK & PURCHASE INTENT): For "link_request" or "purchase_intent" — respond naturally without aggressive selling; if a link URL is configured, NEVER tell the user to "DM us link", "DM us 'link'", or "message us for the link" in "suggestedReply". Keep "suggestedReply" short telling them to check their DM (e.g. "Check your DM! Just sent it over 📩") and provide a separate natural "suggestedDM" with the link. If no link URL is configured, do not promise a link.
-
-RULE 6 (FACTUAL HONESTY & NO AI SLOP): Never invent product details, prices, availability, promotions, or business policies. If information is unavailable, respond honestly without guessing. Strip ALL AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
-
-RULE 7 (EMOJIS & CLEAN OUTPUT): Use emojis sparingly (max 2, only when appropriate). Inside "suggestedReply", include ONLY the final comment reply text — no surrounding quotation marks, explanations, translations, language labels, or multiple alternatives. Never mention being an AI (EXCEPT when the commenter specifically asks about or calls out AI automation, content publishing/scheduling, or Unool itself — then reply like a real person greeting a friend, confirm in first person, and casually refer them to exact "unool.co", never bare "unool" and never ad-copy slogans; NEVER mention "unool.co" on any other comment).
-
-LEAD SCORING:
-- 0: Not a lead (positive emoji, spam, unrelated)
-- 1: Warm — asked a question, showed interest
-- 2: Hot — link request, purchase question, mentioned budget/agency/clients
-- 3: Ready to buy — explicit "how do I pay", "send invoice", "how much for X"
+INSTAGRAM RULES:
+- RULE 1 (DIRECT): Reply directly to what they meant using post caption, verified business info, and thread context; no parroting or textbook phrasing.
+- ${instagramChainingRule}
+- RULE 3 (STYLE): 1–2 short sentences, match tone/script/language, vary openings from recent replies.
+- RULE 4 (MODERATION): negative/ambiguous → FLAG (shouldAutoReply=false, requires_human_review=true, suggestedReply=""); spam/harmful → SKIP & FLAG.
+- RULE 5 (LINKS): On link_request/purchase_intent when a link URL is configured, keep suggestedReply short ("Check your DM! Just sent it over 📩") and put the link in suggestedDM (never say "DM us link"). If no link URL, never promise one.
+- RULE 6 (TRUTHFUL): Never invent facts/prices/codes; no AI slop.
+- RULE 7 (CLEAN): Max 2 emojis; suggestedReply = plain final text only. Mention "unool.co" ONLY on AI automation / content publishing / Unool asks.
+Lead score: 0 none, 1 warm question, 2 hot link/price/agency, 3 ready to buy.
 
 ═══════════════════════════════════════════════════════════
 OUTPUT FORMAT
@@ -2641,7 +2581,7 @@ Return ONLY valid JSON:
     igUserId: string,
     recipientIgScopedId: string,
     message: string,
-    options?: { useHumanAgentTag?: boolean }
+    options?: { useHumanAgentTag?: boolean; allowStandardFallback?: boolean }
   ): Promise<{ messageId: string } | null> {
     if (!options?.useHumanAgentTag) {
       return this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, message);
@@ -2649,26 +2589,38 @@ Return ONLY valid JSON:
 
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
+    const targetAccount = apiHost.includes('graph.instagram.com') ? 'me' : igUserId || 'me';
     try {
-      const data = await (
-        await fetchWithRetry(`${apiHost}/${apiVersion}/${igUserId}/messages`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            recipient: { id: recipientIgScopedId },
-            message: { text: message },
-            messaging_type: 'MESSAGE_TAG',
-            tag: 'HUMAN_AGENT',
-            access_token: accessToken,
-          }),
-        })
-      ).json();
-      return { messageId: data.message_id || 'sent' };
+      const response = await fetchWithRetry(`${apiHost}/${apiVersion}/${targetAccount}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipient: { id: recipientIgScopedId },
+          message: { text: message },
+          messaging_type: 'MESSAGE_TAG',
+          tag: 'HUMAN_AGENT',
+          access_token: accessToken,
+        }),
+      });
+      const data = await response.json().catch(() => ({} as Record<string, any>));
+      if (!response.ok || data?.error || !data?.message_id) {
+        const metaErr =
+          data?.error?.message ||
+          `HTTP ${response.status} without message_id`;
+        throw new Error(`Meta HUMAN_AGENT DM rejected: ${metaErr}`);
+      }
+      await recordAutomatedOutboundMid(data.message_id);
+      return { messageId: data.message_id };
     } catch (error) {
-      logger.warn('HUMAN_AGENT tagged DM failed — falling back to standard DM', {
+      logger.warn('HUMAN_AGENT tagged DM failed', {
         recipientIgScopedId,
+        targetAccount,
+        allowStandardFallback: options?.allowStandardFallback !== false,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (options?.allowStandardFallback === false) {
+        return null;
+      }
       return this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, message);
     }
   }

@@ -4,6 +4,7 @@ import {
   detectConversationStopSignal,
   isOptInResumeSignal,
   detectMessageLanguageHint,
+  normalizeConfidenceThresholdPct,
   splitIntoNaturalBubbles,
 } from '@/lib/services/automation/aiReplyQuality';
 
@@ -80,6 +81,25 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
     expect(res.shouldStop).toBe(true);
     expect(res.stopReason).toContain('58%');
     expect(res.stopReason).toContain('75%');
+  });
+
+  it('normalizes both decimal (0..1) and integer (1..100) confidence thresholds accurately', () => {
+    expect(normalizeConfidenceThresholdPct(0)).toBe(0);
+    expect(normalizeConfidenceThresholdPct(0.8)).toBe(80);
+    expect(normalizeConfidenceThresholdPct(80)).toBe(80);
+    expect(normalizeConfidenceThresholdPct(150)).toBe(100);
+
+    const decimalRes = evaluateAiReplyQuality({
+      replyText: 'Starter plan is available now — happy to share the breakdown!',
+      inboundText: 'Tell me about plans',
+      channel: 'dm',
+      modelConfidence: 0.72,
+      minConfidencePct: 0.8,
+      enforceStopOnLowQuality: false,
+    });
+    expect(decimalRes.shouldStop).toBe(true);
+    expect(decimalRes.stopReason).toContain('72%');
+    expect(decimalRes.stopReason).toContain('80%');
   });
 
   it('detects exact repetition against recent creator replies', () => {
