@@ -1411,7 +1411,7 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
    - First interpret what the sender actually meant (literal vs implied meaning, sarcasm, frustration, primary & secondary intent) before replying.
    - Magnetic, crunchy, sharp-witted, humorously sarcastic, and effortlessly playful-flirty on casual/greeting/playful turns — like a viral founder or creator typing from their phone (classy and charming, NEVER rude, insulting, creepy, or cringe). Never let brand personality override intent (stay empathetic/serious/escalate on real complaints, support issues, refund/payment/delivery disputes, threats, or medical/legal/financial issues).
    - Short and mobile-native: 1 to 3 sentences max. 1 or 2 natural emojis max. No emoji walls.
-   - ZERO corporate boilerplate: never say "Thank you for reaching out", "Thank you for sharing your thoughts!", "We truly appreciate your feedback.", "We're delighted to hear that!", "That's a great question!", "We understand your concern.", "We value your support.", "I hope this helps", "Feel free to reach out for further assistance", or "I'm here to assist you".
+   - ZERO corporate boilerplate: never say "Thank you for reaching out", "Thank you for sharing your thoughts!", "We truly appreciate your feedback.", "We're delighted to hear that!", "That's a great question!", "We understand your concern.", "We value your support.", "I hope this helps", "Feel free to reach out for further assistance", "Let me know if you need anything else", "Let me know if you need any more info", or "I'm here to assist you".
    - Strip all AI slop: "delve", "leverage", "seamlessly", "game-changer", "robust", "transformative", "elevate", "tapestry".
    - Never fabricate product durability, material, warranty, care claims, prices, or offers not present in Product & Brand Knowledge.
 
@@ -1611,9 +1611,9 @@ Return ONLY valid JSON:
       .filter((m) => m.role === 'assistant')
       .map((m) => m.text);
 
-    // Intelligent Quality-Stop Gate BEFORE De-Slop (stops identity leaks / hallucinated prices in 1 LLM call)
+    // Pre-De-Slop hard safety guard (0 extra LLM calls on identity leaks, raw JSON, low confidence, or hallucinated prices/codes)
     if (classifiedDm.suggestedReply && classifiedDm.suggestedReply !== 'SKIP') {
-      const dmQuality = evaluateAiReplyQuality({
+      const preQuality = evaluateAiReplyQuality({
         replyText: classifiedDm.suggestedReply,
         inboundText: dm.text,
         channel: 'dm',
@@ -1621,21 +1621,26 @@ Return ONLY valid JSON:
         allowedFactsText: dmFactsCorpus,
         recentReplies: priorAiReplies,
         minConfidencePct: config.aiConfidenceThreshold ?? 0,
-        enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
+        enforceStopOnLowQuality: false,
       });
-      classifiedDm.qualityScore = dmQuality.score;
-      classifiedDm.qualityIssues = dmQuality.issues;
-      classifiedDm.suggestedReply = dmQuality.cleanedReply;
-      if (dmQuality.shouldStop && classifiedDm.shouldAutoReply) {
+      classifiedDm.qualityScore = preQuality.score;
+      classifiedDm.qualityIssues = preQuality.issues;
+      classifiedDm.suggestedReply = preQuality.cleanedReply;
+
+      const hasHardHallucination =
+        Boolean(config.autoStopOnLowQuality) && preQuality.hallucinatedFacts.length > 0;
+      if ((preQuality.shouldStop || hasHardHallucination) && classifiedDm.shouldAutoReply) {
+        const stopReason = preQuality.stopReason || preQuality.hallucinatedFacts[0];
         classifiedDm.shouldAutoReply = false;
         classifiedDm.shouldEscalate = config.dmEscalationEnabled ?? true;
         classifiedDm.stoppedByQualityGate = true;
-        classifiedDm.stopReason = dmQuality.stopReason;
-        classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${dmQuality.stopReason}]`;
+        classifiedDm.stopReason = stopReason;
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${stopReason}]`;
       }
     }
 
-    // De-Slop Humanization Layer for safe outbound DMs (0 extra LLM calls if already natural)
+    // De-Slop Humanization Layer BEFORE final quality score cutoff so robotic closers / repetition
+    // (e.g. "Let me know if you need anything else.") get cleaned instead of escalating valid answers.
     if (
       classifiedDm.shouldAutoReply &&
       !classifiedDm.stoppedByQualityGate &&
@@ -1671,6 +1676,35 @@ Return ONLY valid JSON:
       classifiedDm.suggestedReply = dmDeSlop.replyText;
       classifiedDm.deSlopApplied = dmDeSlop.deSlopApplied;
       classifiedDm.deSlopReasons = dmDeSlop.deSlopReasons;
+    }
+
+    // Final Quality-Stop Gate AFTER De-Slop (matches comment pipeline order)
+    if (
+      classifiedDm.shouldAutoReply &&
+      !classifiedDm.stoppedByQualityGate &&
+      classifiedDm.suggestedReply &&
+      classifiedDm.suggestedReply !== 'SKIP'
+    ) {
+      const finalDmQuality = evaluateAiReplyQuality({
+        replyText: classifiedDm.suggestedReply,
+        inboundText: dm.text,
+        channel: 'dm',
+        modelConfidence: classifiedDm.confidence,
+        allowedFactsText: dmFactsCorpus,
+        recentReplies: priorAiReplies,
+        minConfidencePct: config.aiConfidenceThreshold ?? 0,
+        enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
+      });
+      classifiedDm.qualityScore = finalDmQuality.score;
+      classifiedDm.qualityIssues = finalDmQuality.issues;
+      classifiedDm.suggestedReply = finalDmQuality.cleanedReply;
+      if (finalDmQuality.shouldStop) {
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = config.dmEscalationEnabled ?? true;
+        classifiedDm.stoppedByQualityGate = true;
+        classifiedDm.stopReason = finalDmQuality.stopReason;
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${finalDmQuality.stopReason}]`;
+      }
     }
 
     return classifiedDm;

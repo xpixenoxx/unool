@@ -828,5 +828,70 @@ describe('InstagramCommentAutomation', () => {
         fetchSpy.mockRestore();
       }
     });
+
+    it('runs De-Slop before final Quality-Stop on DMs so valid factual answers with robotic closers get cleaned instead of escalated', async () => {
+      mockClassifyAndGenerate
+        .mockResolvedValueOnce({
+          classification: 'question',
+          confidence: 0.94,
+          suggestedReply: 'Hey! Returns are accepted within 5 days of delivery 😊 Let me know if you need anything else.',
+          leadScore: 0,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Answered from knowledge base',
+        })
+        .mockResolvedValueOnce({
+          refinedReply: 'Returns are accepted within 5 days of delivery 😊',
+          preservedMeaning: true,
+        });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('What about return policy?'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          autoStopOnLowQuality: true,
+          dmKnowledgeBase: 'World wide shipping available\nno cod\nreturn request accepted within 5 days',
+        },
+        [
+          { role: 'user', text: 'Is world wide shipping available for the product?' },
+          { role: 'assistant', text: 'Yes, we ship worldwide 🌎 Let me know if you need any more info!' },
+        ],
+        2
+      );
+
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(2);
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.stoppedByQualityGate).toBeFalsy();
+      expect(res.deSlopApplied).toBe(true);
+      expect(res.suggestedReply).toBe('Returns are accepted within 5 days of delivery 😊');
+    });
+
+    it('still hard-stops hallucinated DM prices before calling De-Slop', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.92,
+        suggestedReply: 'You can buy it for ₹999 with code FAKE50!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Guessed price',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Any discount?'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          autoStopOnLowQuality: true,
+          dmKnowledgeBase: 'Product price is 250 rs',
+        }
+      );
+
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1); // De-Slop NOT called
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.stoppedByQualityGate).toBe(true);
+    });
   });
 });
