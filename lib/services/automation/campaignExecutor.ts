@@ -71,9 +71,12 @@ function interpolateTemplate(
   let out = template || '';
   for (const [k, v] of Object.entries(vars)) {
     const val = (v ?? '').trim();
-    out = out.replace(new RegExp(`\\{\\{?${k}\\}?\\}`, 'gi'), val);
+    const pattern = val.startsWith('@')
+      ? new RegExp(`@?\\{\\{?${k}\\}?\\}`, 'gi')
+      : new RegExp(`\\{\\{?${k}\\}?\\}`, 'gi');
+    out = out.replace(pattern, val);
   }
-  return out.replace(/\s{2,}/g, ' ').trim();
+  return out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 async function claimUniqueCoupon(
@@ -567,17 +570,31 @@ export async function executeMatchedCampaign(
 
     // Step A: Follow-Gate check inside DM campaign
     if (campaign.require_follow && profile?.isUserFollowBusiness === false) {
-      const askText = interpolateTemplate(
-        campaign.follow_ask_text ||
-          `Hey {username}! 👋 Follow ${cleanBrand} first and tap "I Followed! ✅" below to unlock your link 👇`,
-        { username: resolvedUsername ? `@${resolvedUsername}` : 'there', brand: cleanBrand }
-      );
-      const gateRes = await automation.sendQuickReplyMessage(
+      const cleanSenderHandle = resolvedUsername ? `@${resolvedUsername.replace(/^@+/, '')}` : '';
+      const isRetry =
+        /^CONFIRM_CAMPAIGN_FOLLOW:/i.test(inboundText) ||
+        /i(?:'ve|’ve|ve|\s+have)?\s*followed/i.test(inboundText);
+      const defaultAsk =
+        `Hey ${cleanSenderHandle || 'there'}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following ${cleanBrand} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!`;
+      const askText = isRetry
+        ? `Hold on, detective! 🕵️ We couldn't spot your follow just yet!\n\nMake sure you're following ${cleanBrand} and give it another try. Hit I've Followed! once you're in. 👀`
+        : interpolateTemplate(campaign.follow_ask_text || defaultAsk, {
+            username: cleanSenderHandle || 'there',
+            brand: cleanBrand,
+            author: cleanBrand,
+          });
+      const gateRes = await automation.sendButtonTemplateMessage(
         accessToken,
         igUserId,
         platformUserId,
         askText,
-        [{ title: 'I Followed! ✅', payload: `CONFIRM_CAMPAIGN_FOLLOW:${campaign.id}:${enrollmentId || ''}` }]
+        [
+          {
+            type: 'postback',
+            title: "I've Followed!",
+            payload: `CONFIRM_CAMPAIGN_FOLLOW:${campaign.id}:${enrollmentId || ''}`,
+          },
+        ]
       );
       dmSent = Boolean(gateRes);
       if (enrollmentId) {

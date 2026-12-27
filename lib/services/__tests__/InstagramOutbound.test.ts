@@ -520,6 +520,79 @@ describe('sendQuickReplyMessage', () => {
   });
 });
 
+describe('sendButtonTemplateMessage', () => {
+  let automation: InstagramCommentAutomation;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    automation = new InstagramCommentAutomation('mock-groq-key');
+  });
+
+  it('sends button template payload with postback button to graph.instagram.com', async () => {
+    mockFetch.mockResolvedValueOnce(makeJsonResponse({ message_id: 'btn_msg_123' }));
+
+    const result = await automation.sendButtonTemplateMessage(
+      INSTAGRAM_LOGIN_TOKEN,
+      'ig_user_111',
+      'recipient_222',
+      'Are you following @creator yet?',
+      [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }]
+    );
+
+    expect(result).toEqual({ messageId: 'btn_msg_123' });
+    const [calledUrl, calledInit] = mockFetch.mock.calls[0];
+    expect(calledUrl).toContain('graph.instagram.com');
+    const parsed = JSON.parse(calledInit.body as string);
+    expect(parsed.recipient).toEqual({ id: 'recipient_222' });
+    expect(parsed.message.attachment.type).toBe('template');
+    expect(parsed.message.attachment.payload).toEqual({
+      template_type: 'button',
+      text: 'Are you following @creator yet?',
+      buttons: [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }],
+    });
+  });
+
+  it('falls back to quick replies when button template is rejected', async () => {
+    mockFetch
+      .mockRejectedValueOnce(makeThrowingError(400, 'Button template not supported'))
+      .mockResolvedValueOnce(makeJsonResponse({ message_id: 'qr_fallback_123' }));
+
+    const result = await automation.sendButtonTemplateMessage(
+      INSTAGRAM_LOGIN_TOKEN,
+      'ig_user_111',
+      'recipient_222',
+      'Are you following @creator yet?',
+      [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }]
+    );
+
+    expect(result).toEqual({ messageId: 'qr_fallback_123' });
+    const parsedFallback = JSON.parse(mockFetch.mock.calls[1][1].body as string);
+    expect(parsedFallback.message.quick_replies).toEqual([
+      { content_type: 'text', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' },
+    ]);
+  });
+
+  it('falls back to plain text DM when both button template and quick replies are rejected', async () => {
+    mockFetch
+      .mockRejectedValueOnce(makeThrowingError(400, 'Button template not supported'))
+      .mockRejectedValueOnce(makeThrowingError(400, 'Quick replies not supported'))
+      .mockResolvedValueOnce(makeJsonResponse({ message_id: 'plain_fallback_789' }));
+
+    const result = await automation.sendButtonTemplateMessage(
+      INSTAGRAM_LOGIN_TOKEN,
+      'ig_user_111',
+      'recipient_222',
+      'Are you following @creator yet?',
+      [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }]
+    );
+
+    expect(result).toEqual({ messageId: 'plain_fallback_789' });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    const parsedPlain = JSON.parse(mockFetch.mock.calls[2][1].body as string);
+    expect(parsedPlain.message).toEqual({ text: 'Are you following @creator yet?' });
+  });
+});
+
 // ─── API version tests ────────────────────────────────────────────────────────
 
 describe('API version routing', () => {

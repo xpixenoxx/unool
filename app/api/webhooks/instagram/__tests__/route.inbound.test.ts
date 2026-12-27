@@ -169,6 +169,7 @@ vi.mock('@/lib/services/InstagramCommentAutomation', async (importOriginal) => {
       async processDmFollowGate(...args: unknown[]) { return mockProcessDmFollowGate(...args); }
       async checkUserFollowsBusiness() { return true; }
       async sendQuickReplyMessage() { return { messageId: 'qr_mock_id' }; }
+      async sendButtonTemplateMessage() { return { messageId: 'btn_mock_id' }; }
     },
   };
 });
@@ -870,6 +871,44 @@ describe('Follow-to-Unlock Gate in Inbound DM Webhook', () => {
     );
     expect((dmLogUpsert?.data as any)?.sender_username).toBe('fan_handle');
     expect((dmLogUpsert?.data as any)?.auto_replied).toBe(true);
+  });
+
+  it('routes Button Template postback payload CONFIRM_FOLLOW into processDmFollowGate', async () => {
+    controlState.requireFollowForDm = true;
+    mockProcessDmFollowGate.mockResolvedValueOnce({
+      handled: true,
+      action: 'follow_confirmed',
+      replyText: "Yayyy! You're officially part of the crew! https://creatorhub.unool.co/vip-kit",
+      isFollowing: true,
+      messageId: 'btn_unlock_01',
+      resolvedUsername: 'fan_handle',
+    });
+
+    const postbackPayload = {
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig_account_111',
+          messaging: [
+            {
+              sender: { id: 'user_pb_01' },
+              recipient: { id: 'ig_account_111' },
+              timestamp: Date.now(),
+              postback: {
+                mid: 'msg_pb_01',
+                title: "I've Followed!",
+                payload: 'CONFIRM_FOLLOW',
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const res = await POST(makeSignedRequest(postbackPayload));
+    expect(res.status).toBe(200);
+    expect(mockProcessDmFollowGate).toHaveBeenCalledTimes(1);
+    expect(mockProcessDmFollowGate.mock.calls[0][0].dmEvent.text).toBe('CONFIRM_FOLLOW');
   });
 
   it('marks auto_replied=false, escalates, and queues flagged DM when follow-gate Meta send fails', async () => {

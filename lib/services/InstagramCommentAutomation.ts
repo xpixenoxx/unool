@@ -254,6 +254,13 @@ export interface GenericTemplateButton {
   payload?: string;
 }
 
+export interface ButtonTemplateButton {
+  type: 'postback' | 'web_url';
+  title: string;
+  payload?: string;
+  url?: string;
+}
+
 export interface GenericTemplateElement {
   title: string;
   subtitle?: string;
@@ -2108,6 +2115,90 @@ Return ONLY valid JSON:
   }
 
   /**
+   * Sends an Instagram Button Template DM (`template_type: 'button'`, Layout B).
+   *
+   * Renders persistent full-width stacked buttons inside the message bubble (up to 640 chars,
+   * max 3 buttons). Falls back cleanly to Quick Replies (for postback buttons) and then to
+   * plain text DM if Meta rejects the button template for an account or API version.
+   */
+  async sendButtonTemplateMessage(
+    accessToken: string,
+    igUserId: string,
+    recipientIgScopedId: string,
+    text: string,
+    buttons: ButtonTemplateButton[]
+  ): Promise<{ messageId: string } | null> {
+    const apiHost = resolveInstagramApiHost(accessToken);
+    const apiVersion = API_VERSIONS.instagram;
+    const cleanButtons = buttons.slice(0, 3).map((b) =>
+      b.type === 'web_url'
+        ? { type: 'web_url' as const, title: b.title.slice(0, 20), url: b.url || '' }
+        : {
+            type: 'postback' as const,
+            title: b.title.slice(0, 20),
+            payload: b.payload || b.title.slice(0, 20),
+          }
+    );
+
+    const body = JSON.stringify({
+      recipient: { id: recipientIgScopedId },
+      message: {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'button',
+            text: text.slice(0, 640),
+            buttons: cleanButtons,
+          },
+        },
+      },
+      access_token: accessToken,
+    });
+
+    try {
+      const data = await (
+        await fetchWithRetry(`${apiHost}/${apiVersion}/${igUserId || 'me'}/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        })
+      ).json();
+
+      const messageId = data.message_id || data.id || 'sent';
+      await recordAutomatedOutboundMid(messageId);
+      logger.info('Instagram Button Template DM sent successfully', {
+        recipientIgScopedId,
+        messageId,
+        apiHost,
+      });
+      return { messageId };
+    } catch (err) {
+      const errorObj = err instanceof Error ? err : new Error(String(err));
+      const metaCode = (err as any)?.statusCode;
+      logger.warn('Button template send failed — falling back to quick reply / plain text DM', {
+        recipientIgScopedId,
+        apiHost,
+        errorType: errorObj.name,
+        errorMessage: errorObj.message,
+        httpStatus: metaCode,
+      });
+      const postbackButtons = cleanButtons.filter(
+        (b): b is { type: 'postback'; title: string; payload: string } => b.type === 'postback'
+      );
+      if (postbackButtons.length > 0) {
+        return await this.sendQuickReplyMessage(
+          accessToken,
+          igUserId,
+          recipientIgScopedId,
+          text,
+          postbackButtons.map((b) => ({ title: b.title, payload: b.payload }))
+        );
+      }
+      return await this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, text);
+    }
+  }
+
+  /**
    * Verifies whether an incoming DM sender follows the creator/brand Instagram account.
    *
    * Flow:
@@ -2138,11 +2229,22 @@ Return ONLY valid JSON:
       }
     }
     const resolvedUsername = dmEvent.senderUsername;
+    const cleanSenderUsername = (dmEvent.senderUsername || '').replace(/^@+/, '').trim();
+
+    const interpolateFollowTemplate = (
+      template: string,
+      opts: { username?: string; fallbackName: string; brand: string; link?: string }
+    ): string =>
+      template
+        .replace(/@\{\{?username\}?\}/gi, opts.username ? `@${opts.username}` : opts.fallbackName)
+        .replace(/\{\{?username\}?\}/gi, opts.username || opts.fallbackName)
+        .replace(/@?\{\{?(?:brand|author)\}?\}/gi, opts.brand)
+        .replace(/\{\{?link\}?\}/gi, opts.link || '');
 
     const text = (dmEvent.text || '').trim();
     const isConfirmationText =
-      /^(i\s*followed|confirm_follow|done\s*following|already\s*followed|followed\s*you|followed)/i.test(text) ||
-      text.toLowerCase().includes('i followed') ||
+      /^(i(?:'ve|’ve|ve|\s+have)?\s*followed|confirm_follow|done\s*following|already\s*followed|followed\s*you|followed)/i.test(text) ||
+      /i(?:'ve|’ve|ve|\s+have)?\s*followed/i.test(text) ||
       text === 'CONFIRM_FOLLOW';
 
     const logs = previousLogs || [];
@@ -2153,6 +2255,10 @@ Return ONLY valid JSON:
       const lower = reply.toLowerCase();
       if (
         lower.includes('thanks for following') ||
+        lower.includes('thanks for the follow') ||
+        lower.includes('your follow is verified') ||
+        lower.includes('officially part of the crew') ||
+        lower.includes('officially unlocked') ||
         lower.includes("you're all set") ||
         lower.includes("you're officially in") ||
         lower.includes('welcome to the inner circle') ||
@@ -2165,7 +2271,7 @@ Return ONLY valid JSON:
       if (config.followVerifiedMessage?.trim()) {
         const staticChunks = config.followVerifiedMessage
           .trim()
-          .split(/\{username\}|\{brand\}|\{link\}/)
+          .split(/\{\{?(?:username|brand|author|link)\}?\}/gi)
           .map(s => s.trim().toLowerCase())
           .filter(s => s.length >= 6);
         if (staticChunks.some(chunk => lower.includes(chunk))) {
@@ -2181,7 +2287,7 @@ Return ONLY valid JSON:
       if (config.followAskMessage?.trim()) {
         const customAskChunks = config.followAskMessage
           .trim()
-          .split(/\{username\}|\{brand\}/)
+          .split(/\{\{?(?:username|brand|author)\}?\}/gi)
           .map(s => s.trim().toLowerCase())
           .filter(s => s.length >= 6);
         if (customAskChunks.some(chunk => lower.includes(chunk))) {
@@ -2191,6 +2297,10 @@ Return ONLY valid JSON:
       return (
         lower.includes('make sure you hit "follow"') ||
         lower.includes("couldn't verify your follow") ||
+        lower.includes("couldn't spot your follow") ||
+        lower.includes('are you following') ||
+        lower.includes("i've followed") ||
+        lower.includes("i’ve followed") ||
         lower.includes('confirm_follow') ||
         reply.includes('I Followed') ||
         lower.includes('follow')
@@ -2241,13 +2351,13 @@ Return ONLY valid JSON:
 
         // User claimed they followed or clicked confirmation, or sent another DM while still not following
         const remindText =
-          `We couldn't verify your follow yet! 🧐 Make sure you hit "Follow" on ${cleanBrand}, then tap "I Followed! ✅" below!`;
-        const sendRes = await this.sendQuickReplyMessage(
+          `Hold on, detective! 🕵️ We couldn't spot your follow just yet!\n\nMake sure you're following ${cleanBrand} and give it another try. Hit I've Followed! once you're in. 👀`;
+        const sendRes = await this.sendButtonTemplateMessage(
           accessToken,
           igUserId,
           dmEvent.senderId,
           remindText,
-          [{ title: 'I Followed! ✅', payload: 'CONFIRM_FOLLOW' }]
+          [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }]
         );
         return {
           handled: true,
@@ -2260,19 +2370,22 @@ Return ONLY valid JSON:
       }
 
       // Initial follow prompt
-      const promptTemplate =
-        config.followAskMessage?.trim() ||
-        `Hey ${dmEvent.senderUsername ? `@${dmEvent.senderUsername}` : 'there'}! 👋 To unlock this, make sure to follow ${cleanBrand}! Tap the button below once you've followed 👇`;
-      const promptText = promptTemplate
-        .replace(/{username}/g, dmEvent.senderUsername || 'friend')
-        .replace(/@?{brand}/g, cleanBrand);
+      const defaultPrompt =
+        `Hey ${cleanSenderUsername ? `@${cleanSenderUsername}` : 'there'}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following ${cleanBrand} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!`;
+      const promptText = config.followAskMessage?.trim()
+        ? interpolateFollowTemplate(config.followAskMessage.trim(), {
+            username: cleanSenderUsername,
+            fallbackName: 'there',
+            brand: cleanBrand,
+          })
+        : defaultPrompt;
 
-      const sendRes = await this.sendQuickReplyMessage(
+      const sendRes = await this.sendButtonTemplateMessage(
         accessToken,
         igUserId,
         dmEvent.senderId,
         promptText,
-        [{ title: 'I Followed! ✅', payload: 'CONFIRM_FOLLOW' }]
+        [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }]
       );
 
       return {
@@ -2293,21 +2406,26 @@ Return ONLY valid JSON:
 
     if (shouldDeliverUnlock) {
       const targetLink = config.linkUrl?.trim() || '';
-      const defaultVerified = targetLink
-        ? `Thanks for following ${cleanBrand}! 🎉 You're all set! Here is your exclusive access: ${targetLink} ✨ Let me know if you need anything else!`
-        : `Thanks for following ${cleanBrand}! 🎉 You're officially in! What can I help you with today?`;
+      const usernameMention = cleanSenderUsername ? `@${cleanSenderUsername}` : 'friend';
+      const baseVerified =
+        `Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, ${usernameMention}! Your follow is verified, and the good stuff is officially unlocked. 🔓✨`;
+      const defaultVerified = targetLink ? `${baseVerified}\n\n${targetLink}` : baseVerified;
 
       const customVerifiedTemplate = config.followVerifiedMessage?.trim();
-      let verifiedText = (customVerifiedTemplate || defaultVerified)
-        .replace(/{username}/g, dmEvent.senderUsername || 'friend')
-        .replace(/@?{brand}/g, cleanBrand)
-        .replace(/{link}/g, targetLink);
+      let verifiedText = customVerifiedTemplate
+        ? interpolateFollowTemplate(customVerifiedTemplate, {
+            username: cleanSenderUsername,
+            fallbackName: 'friend',
+            brand: cleanBrand,
+            link: targetLink,
+          })
+        : defaultVerified;
 
-      // If creator set a custom verified message without a {link} placeholder, append the resolved link automatically
+      // If creator set a custom verified message without a {link}/{{link}} placeholder, append the resolved link automatically
       if (
         customVerifiedTemplate &&
         targetLink &&
-        !customVerifiedTemplate.includes('{link}') &&
+        !/\{\{?link\}?\}/i.test(customVerifiedTemplate) &&
         !verifiedText.includes(targetLink)
       ) {
         verifiedText = `${verifiedText.trim()}\n\n${targetLink}`;

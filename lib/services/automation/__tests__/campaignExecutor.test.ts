@@ -178,4 +178,70 @@ describe('campaignExecutor — follower comment replies get BOTH public reply an
     expect(postPublicReply.mock.calls[0][3]).toContain('@dino_saur2926');
     expect(sendDmForComment).not.toHaveBeenCalled();
   });
+
+  it('sends Button Template follow-check and detective retry copy on DM surface for non-followers', async () => {
+    const sendSenderAction = vi.fn().mockResolvedValue(undefined);
+    const sendButtonTemplateMessage = vi.fn().mockResolvedValue({ messageId: 'btn_camp_1' });
+
+    const initialRes = await executeMatchedCampaign({
+      workspaceId: 'ws_1',
+      connectionId: 'conn_1',
+      igUserId: 'ig_brand_1',
+      brandUsername: 'dino_saur2926',
+      accessToken: 'tok_1',
+      automation: {
+        sendSenderAction,
+        sendButtonTemplateMessage,
+      } as any,
+      campaign: makeCampaign({ trigger_surface: 'dm_keyword', require_follow: true }),
+      surface: 'dm_keyword',
+      triggerEventId: 'dm_evt_1',
+      platformUserId: 'igsid_visitor',
+      username: 'swiha_sri',
+      inboundText: 'link',
+      profile: { id: 'igsid_visitor', isUserFollowBusiness: false },
+    });
+
+    expect(initialRes.executed).toBe(true);
+    expect(initialRes.dmSent).toBe(true);
+    expect(sendButtonTemplateMessage).toHaveBeenCalledTimes(1);
+    const [, , , initialText, initialButtons] = sendButtonTemplateMessage.mock.calls[0];
+    expect(initialText).toContain('Hey @swiha_sri!');
+    expect(initialText).toContain('Are you following @dino_saur2926 yet?');
+    expect(initialText).toContain('\n\n');
+    expect(initialButtons).toEqual([
+      {
+        type: 'postback',
+        title: "I've Followed!",
+        payload: 'CONFIRM_CAMPAIGN_FOLLOW:camp_1:enroll_1',
+      },
+    ]);
+
+    const retryRes = await executeMatchedCampaign({
+      workspaceId: 'ws_1',
+      connectionId: 'conn_1',
+      igUserId: 'ig_brand_1',
+      brandUsername: 'dino_saur2926',
+      accessToken: 'tok_1',
+      automation: {
+        sendSenderAction,
+        sendButtonTemplateMessage,
+      } as any,
+      campaign: makeCampaign({ trigger_surface: 'dm_keyword', require_follow: true }),
+      surface: 'dm_keyword',
+      triggerEventId: 'dm_evt_2',
+      platformUserId: 'igsid_visitor',
+      username: 'swiha_sri',
+      inboundText: 'CONFIRM_CAMPAIGN_FOLLOW:camp_1:enroll_1',
+      profile: { id: 'igsid_visitor', isUserFollowBusiness: false },
+    });
+
+    expect(retryRes.executed).toBe(true);
+    expect(retryRes.dmSent).toBe(true);
+    expect(sendButtonTemplateMessage).toHaveBeenCalledTimes(2);
+    const retryText = sendButtonTemplateMessage.mock.calls[1][3];
+    expect(retryText).toContain('Hold on, detective!');
+    expect(retryText).toContain("We couldn't spot your follow just yet!");
+    expect(retryText).toContain('@dino_saur2926');
+  });
 });

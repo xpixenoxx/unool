@@ -512,9 +512,18 @@ describe('InstagramCommentAutomation', () => {
       expect(res1.resolvedUsername).toBe('new_fan');
       expect(turn1Dm.senderUsername).toBe('new_fan');
       expect(res1.replyText).toContain('@new_fan');
+      expect(res1.replyText).toContain('Before we unlock the good stuff');
+      expect(res1.replyText).toContain('Are you following @creatorhub yet?');
+
+      const promptSendBody = JSON.parse(fetchMock.mock.calls[1][1]!.body as string);
+      expect(promptSendBody.message.attachment.type).toBe('template');
+      expect(promptSendBody.message.attachment.payload.template_type).toBe('button');
+      expect(promptSendBody.message.attachment.payload.buttons).toEqual([
+        { type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' },
+      ]);
 
       const res2 = await automation.processDmFollowGate({
-        dmEvent: { ...turn1Dm, messageId: 'dm_turn_2', text: 'hello still waiting' },
+        dmEvent: { ...turn1Dm, messageId: 'dm_turn_2', text: "I've Followed!" },
         config: gateConfig,
         accessToken: 'IGqxTEST_TOKEN',
         igUserId: 'brand_ig_1',
@@ -535,9 +544,111 @@ describe('InstagramCommentAutomation', () => {
       if (!res2.handled) throw new Error('Expected res2.handled to be true');
       expect(res2.action).toBe('remind_follow');
       expect(res2.isFollowing).toBe(false);
+      expect(res2.replyText).toContain("Hold on, detective!");
+      expect(res2.replyText).toContain("We couldn't spot your follow just yet!");
+      const remindSendBody = JSON.parse(fetchMock.mock.calls[3][1]!.body as string);
+      expect(remindSendBody.message.attachment.payload.template_type).toBe('button');
+      expect(remindSendBody.message.attachment.payload.buttons).toEqual([
+        { type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' },
+      ]);
       // Every new inbound DM triggers a fresh Graph API follow-status check
       const lookupCalls = fetchMock.mock.calls.filter(c => String(c[0]).includes('is_user_follow_business'));
       expect(lookupCalls).toHaveLength(2);
+    });
+
+    it('delivers new crew unlock copy on "I\'ve Followed!", does not loop afterward, and avoids @@ in {{username}}/{{author}} templates', async () => {
+      const fetchMock = vi.mocked(global.fetch);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'igsid_200', username: 'crew_fan', is_user_follow_business: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ message_id: 'crew_unlock_1' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'igsid_200', username: 'crew_fan', is_user_follow_business: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'igsid_201', username: 'double_brace_fan', is_user_follow_business: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ message_id: 'double_brace_prompt' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+
+      const link = 'https://creatorhub.unool.co/crew-kit';
+      const defaultGateConfig: AutomationConfig = {
+        ...baseConfig,
+        dmAutoReplyEnabled: true,
+        requireFollowForDm: true,
+        linkUrl: link,
+      };
+
+      const unlockRes = await automation.processDmFollowGate({
+        dmEvent: makeDmEvent("I've Followed!", 'igsid_200'),
+        config: defaultGateConfig,
+        accessToken: 'IGqxTEST_TOKEN',
+        igUserId: 'brand_ig_1',
+        brandUsername: 'creatorhub',
+        previousLogs: [],
+      });
+
+      expect(unlockRes.handled).toBe(true);
+      if (!unlockRes.handled) throw new Error('Expected unlockRes.handled to be true');
+      expect(unlockRes.action).toBe('follow_confirmed');
+      expect(unlockRes.replyText).toContain("Yayyy! You're officially part of the crew!");
+      expect(unlockRes.replyText).toContain('@dm_sender');
+      expect(unlockRes.replyText).toContain('Your follow is verified');
+      expect(unlockRes.replyText).toContain(link);
+
+      // Post-unlock message without structured follow_status must NOT loop
+      const afterUnlockRes = await automation.processDmFollowGate({
+        dmEvent: makeDmEvent('Awesome thanks!', 'igsid_200'),
+        config: defaultGateConfig,
+        accessToken: 'IGqxTEST_TOKEN',
+        igUserId: 'brand_ig_1',
+        brandUsername: 'creatorhub',
+        previousLogs: [
+          {
+            message_text: "I've Followed!",
+            ai_reply: unlockRes.replyText,
+            auto_replied: true,
+          },
+        ],
+      });
+      expect(afterUnlockRes.handled).toBe(false);
+      expect(afterUnlockRes.isFollowing).toBe(true);
+
+      // Double-brace template with leading @ must NOT produce @@
+      const customPromptRes = await automation.processDmFollowGate({
+        dmEvent: { ...makeDmEvent('link', 'igsid_201'), senderUsername: undefined },
+        config: {
+          ...defaultGateConfig,
+          followAskMessage: 'Hey @{{username}}! Are you following @{{author}} yet?',
+        },
+        accessToken: 'IGqxTEST_TOKEN',
+        igUserId: 'brand_ig_1',
+        brandUsername: '@creatorhub',
+        previousLogs: [],
+      });
+      expect(customPromptRes.handled).toBe(true);
+      if (!customPromptRes.handled) throw new Error('Expected customPromptRes.handled to be true');
+      expect(customPromptRes.replyText).toBe('Hey @double_brace_fan! Are you following @creatorhub yet?');
+      expect(customPromptRes.replyText).not.toContain('@@');
     });
 
     it('unlocks once followed with subdomain/slug link (even when custom message omits {link}) and does NOT loop afterward', async () => {
