@@ -17,6 +17,7 @@ import {
   type DmEvent,
   type AutomationConfig,
 } from '../InstagramCommentAutomation';
+import { hasGenuineComplaintOrNegativeCue } from '@/lib/services/automation/commentIntentEngine';
 
 // ─── Mock Groq Provider ──────────────────────────────────────────────────────
 
@@ -892,6 +893,92 @@ describe('InstagramCommentAutomation', () => {
       expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1); // De-Slop NOT called
       expect(res.shouldAutoReply).toBe(false);
       expect(res.stoppedByQualityGate).toBe(true);
+    });
+
+    it('detects native-script Telugu/Hindi negative criticism cues without false positives on neutral/positive Telugu', () => {
+      expect(
+        hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు')
+      ).toBe(true);
+      expect(
+        hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇంట దరిద్రమే శేడ్సే క్కడా శోడ్లేగు నేను')
+      ).toBe(true);
+      expect(hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇలాంటి చత షర్ట్స్')).toBe(true);
+      expect(hasGenuineComplaintOrNegativeCue('इतने घटिया कपड़े क्यों बेचते हो')).toBe(true);
+
+      expect(
+        hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇండియాలో ఆంధ్రప్రదేశ్‌కి షిప్ చేస్తారా?')
+      ).toBe(false);
+      expect(hasGenuineComplaintOrNegativeCue('చాలా బాగుంది')).toBe(false);
+    });
+
+    it('overrides LLM question misclassification on insulting Telugu voice notes to negative + Triage', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.91,
+        suggestedReply: 'అవును, సరళ ధరలో షర్ట్స్ మా వద్ద ఉన్నాయి 😊 లింక్ కావాలంటే చెప్పండి!',
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Answered product inquiry',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('[Voice Note]: ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          dmEscalationEnabled: true,
+          flagNegative: true,
+        }
+      );
+
+      expect(res.classification).toBe('negative');
+      expect(res.sentiment).toBe('NEGATIVE');
+      expect(res.intent).toBe('NEGATIVE_FEEDBACK');
+      expect(res.suggestedReply).toBe('SKIP');
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.leadScore).toBeLessThanOrEqual(1);
+      expect(res.reasoning).toContain('Negative Criticism Guard');
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+    });
+
+    it('preserves empathetic negative DM reply while ensuring Triage escalation when flagNegative is enabled', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate
+        .mockResolvedValueOnce({
+          classification: 'negative',
+          intent: 'NEGATIVE_FEEDBACK',
+          sentiment: 'NEGATIVE',
+          confidence: 0.9,
+          suggestedReply: 'ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.',
+          leadScore: 0,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Empathetic reply to negative voice note',
+        })
+        .mockResolvedValueOnce({
+          refinedReply: 'ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.',
+          preservedMeaning: true,
+        });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('[Voice Note]: ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          dmEscalationEnabled: true,
+          flagNegative: true,
+        }
+      );
+
+      expect(res.classification).toBe('negative');
+      expect(res.sentiment).toBe('NEGATIVE');
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(true);
     });
   });
 });

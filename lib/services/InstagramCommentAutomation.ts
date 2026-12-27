@@ -27,6 +27,7 @@ import {
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
   ensureUnoolCoAttributionReply,
+  hasGenuineComplaintOrNegativeCue,
   isSensitiveOrDisputeMessage,
   isSkippableLowValueComment,
   isToolAttributionQuestion,
@@ -1472,7 +1473,7 @@ CLASSIFICATION CATEGORIES
 - "purchase_intent": Inquiring about plans, pricing, or buying.
   ${hasLink ? `Share the creator's link naturally: "${targetLink}"` : 'NO link configured — ask what they are interested in and offer to share more details personally.'}
 - "support": Legitimate technical issue or complaint about their account.
-- "negative": Angry criticism or frustration. (Respond with empathy, offer to help personally).
+- "negative": Angry criticism, insults, disgust, or rhetorical insulting questions about the product (even if phrased as a question like "Do you only sell such pathetic/trash shirts?" or in Telugu/Hindi such as "ఇలాంటి దరిద్రమైన షర్ట్స్ ఏ దొరుకుతాయా?"). NEVER classify insulting/sarcastic criticism as "question" and NEVER send a cheerful sales pitch or smiling emoji (😊). Note: [Voice Note] transcripts may have minor phonetic speech-to-text typos (e.g. శేర్ట్సే for షర్ట్స్, చత for చెత్త) — judge intent from the spoken meaning. (Respond with empathy, offer to help personally).
 - "unrelated": Off-topic question. (Redirect warmly and naturally — no robotic deflection).
 - "spam": Bot links, scams, crypto spam. (Set suggestedReply to "SKIP" and shouldAutoReply to false).
 - "harmful": Harassment, threats, abuse. (Set suggestedReply to "SKIP", shouldAutoReply to false, shouldEscalate to true).
@@ -1551,6 +1552,7 @@ Return ONLY valid JSON:
       rawDm.intent === 'SENSITIVE_ISSUE' ||
       rawDm.intent === 'ABUSE_OR_HARASSMENT' ||
       rawDm.classification === 'harmful';
+    const hasNegativeCriticismCue = hasGenuineComplaintOrNegativeCue(dm.text);
 
     const classifiedDm: ClassifiedDM = {
       ...rawDm,
@@ -1570,6 +1572,34 @@ Return ONLY valid JSON:
       classifiedDm.shouldEscalate = true;
       classifiedDm.reasoning = `${classifiedDm.reasoning} [Safety Escalation: sensitive medical/legal/payment/refund/delivery dispute]`;
     } else if (
+      hasNegativeCriticismCue &&
+      rawDm.classification !== 'harmful' &&
+      rawDm.classification !== 'spam'
+    ) {
+      classifiedDm.classification = 'negative';
+      classifiedDm.sentiment = 'NEGATIVE';
+      classifiedDm.isSarcastic = false;
+      classifiedDm.sarcasmConfidence = 0;
+      classifiedDm.leadScore = Math.min(classifiedDm.leadScore ?? 0, 1);
+      if (
+        !['COMPLAINT', 'NEGATIVE_FEEDBACK', 'FRUSTRATION', 'SENSITIVE_ISSUE', 'ABUSE_OR_HARASSMENT'].includes(
+          String(classifiedDm.intent || '')
+        )
+      ) {
+        classifiedDm.intent = 'NEGATIVE_FEEDBACK';
+      }
+
+      const llmMissedNegative =
+        rawDm.classification !== 'negative' && rawDm.sentiment !== 'NEGATIVE';
+      if (llmMissedNegative) {
+        classifiedDm.suggestedReply = 'SKIP';
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = config.dmEscalationEnabled ?? true;
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Negative Criticism Guard: overrode ${rawDm.classification} -> negative and routed to Triage instead of sending mismatched reply]`;
+      } else if ((config.flagNegative ?? true) && (config.dmEscalationEnabled ?? true)) {
+        classifiedDm.shouldEscalate = true;
+      }
+    } else if (
       isToolAttributionQuestion(dm.text) &&
       rawDm.classification !== 'spam' &&
       rawDm.classification !== 'harmful'
@@ -1581,6 +1611,14 @@ Return ONLY valid JSON:
         classifiedDm.suggestedReply,
         dm.text
       );
+    }
+
+    if (
+      classifiedDm.classification === 'negative' &&
+      (config.flagNegative ?? true) &&
+      (config.dmEscalationEnabled ?? true)
+    ) {
+      classifiedDm.shouldEscalate = true;
     }
 
     const allowedDmSources = [

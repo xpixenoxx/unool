@@ -194,7 +194,21 @@ const HUMOR_REGEX =
   /\b(?:haha+|hahaha+|lol|lmao|rofl|dead\s+😂|joke|funny|hilarious|bro\s+really)\b/i;
 
 const GENUINE_COMPLAINT_CUE_REGEX =
-  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
+  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|waste\s+product|cheap\s+quality|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|bagoledu|bagoledhu|daridram|daridramaina|daridrame|chetta|chetha|chandalam|chandalamaina|dandaga|mosam|panikiradu|panikirani|bokkalo|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
+
+const NATIVE_INDIC_NEGATIVE_CUE_REGEX =
+  /(?:దరిద్ర|చెత్త|ఇలాంటి\s+చత|చత\s+(?:షర్ట్|శేర్ట్|శర్ట్|ప్రొడక్ట్|క్వాలిటీ|బట్ట)|చండాల|బాలేదు|బాగోలేదు|బాగుండలేదు|బాలేద|దండగ|మోసం|ఫ్రాడ్|నకిలీ|పనికిరాని|పనికిరాదు|వేస్ట్|ఘోరమైన|చెత్తగా|వరస్ట్|बकवास|घटिया|बेकार|फालतू|खराब|बदतर|धोखा|फ्रॉड|नकली|कचरा|वाहित|கேவலம்|மோசம்|குப்பை|நல்லா\s*இல்ல|வேஸ்ட்|ஏமாற்று|ಕೆಟ್ಟ|ಕಳಪೆ|ಚೆನ್ನಾಗಿಲ್ಲ|ವೇಸ್ಟ್|ಮೋಸ|മോശം|വൃത്തികേട്|കൊള്ളില്ല|വേസ്റ്റ്|തട്ടിപ്പ്|বাজে|ফালতু|খারাপ|জঘন্য|প্রতারণা|भंगार|घाणेरड|फसवणूक)/u;
+
+/**
+ * Checks whether a message contains genuine complaint, disgust, or harsh negative
+ * criticism cues across English, Romanized Indic, and native Indic scripts
+ * (including common phonetic speech-to-text spellings in Telugu voice notes).
+ */
+export function hasGenuineComplaintOrNegativeCue(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  return GENUINE_COMPLAINT_CUE_REGEX.test(raw) || NATIVE_INDIC_NEGATIVE_CUE_REGEX.test(raw);
+}
 
 const SKIPPABLE_NEUTRAL_EMOJI_REGEX =
   /[\u{1F44D}\u{1F44C}\u{1F64F}\u{1F642}\u{1F60A}\u{1F44B}\u{270C}\u{FE0F}\u{1F3FB}-\u{1F3FF}]/gu;
@@ -695,7 +709,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
 
   const flagNegative = input.config.flagNegative !== false;
   const flagSpam = input.config.flagSpam !== false;
-  const hasGenuineComplaintCue = GENUINE_COMPLAINT_CUE_REGEX.test(text);
+  const hasGenuineComplaintCue = hasGenuineComplaintOrNegativeCue(text);
   const hasSensitiveIssueCue = isSensitiveOrDisputeMessage(text);
   const hasAbuseCue = ABUSE_CUE_REGEX.test(text);
   const hasPlayfulConsumerSarcasm = SARCASM_PLAYFUL_CONSUMER_REGEX.test(text);
