@@ -19,6 +19,7 @@ interface DiscordTokenPayload {
   webhookId?: string;
   webhookName?: string;
   guildName?: string;
+  botOnly?: boolean;
 }
 
 const MIME_TO_EXTENSION: Record<string, string> = {
@@ -113,10 +114,55 @@ export function formatDiscordConnectionLabels(input: {
   };
 }
 
-export const DISCORD_BOT_PERMISSIONS = '125056';
+export const DISCORD_BOT_PERMISSIONS = '2251799813810304';
 // 64 (ADD_REACTIONS) + 1024 (VIEW_CHANNEL) + 2048 (SEND_MESSAGES) +
 // 8192 (MANAGE_MESSAGES) + 16384 (EMBED_LINKS) + 32768 (ATTACH_FILES) +
-// 65536 (READ_MESSAGE_HISTORY) = 125056
+// 65536 (READ_MESSAGE_HISTORY) + 2251799813685248 (PIN_MESSAGES, bit 51) = 2251799813810304
+
+export interface DiscordGuildChannel {
+  id: string;
+  name: string;
+  type: number;
+  kind: 'text' | 'announcement' | 'voice';
+  position: number;
+  parentId: string | null;
+  canPin: boolean;
+}
+
+export type DiscordGuildChannelsResult =
+  | {
+      ok: true;
+      channels: DiscordGuildChannel[];
+    }
+  | {
+      ok: false;
+      status: number;
+      code?: number;
+      error: string;
+      missingBotToken?: boolean;
+      missingPermissions?: boolean;
+      rateLimited?: boolean;
+    };
+
+export type DiscordChannelDetailsResult =
+  | {
+      ok: true;
+      id: string;
+      name: string;
+      type: number;
+      guildId: string | null;
+      kind: 'text' | 'announcement' | 'voice' | 'other';
+      canPin: boolean;
+    }
+  | {
+      ok: false;
+      status: number;
+      code?: number;
+      error: string;
+      missingBotToken?: boolean;
+      missingPermissions?: boolean;
+      rateLimited?: boolean;
+    };
 
 export interface DiscordStreamAuthor {
   id: string;
@@ -630,10 +676,16 @@ export class DiscordAdapter implements PlatformAdapter {
 
   async publish(tokenData: string, input: PublishInput): Promise<PublishResult> {
     const { webhookUrl, channelId, guildId } = this.parseToken(tokenData);
-    
-    if (!webhookUrl) {
+    const botToken = this.getBotToken();
+    const useBotChannel = !webhookUrl && Boolean(channelId && botToken);
+
+    if (!webhookUrl && !useBotChannel) {
       throw new Error('Discord webhook URL is missing from connection.');
     }
+
+    const targetUrl = useBotChannel
+      ? `https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`
+      : `${webhookUrl}?wait=true`;
 
     return platformFetch('discord', async () => {
       const content = input.content || '';
@@ -689,10 +741,12 @@ export class DiscordAdapter implements PlatformAdapter {
         formData.append('payload_json', JSON.stringify(payload));
 
         try {
-          postRes = await fetchWithRetry(`${webhookUrl}?wait=true`, {
+          const init: RequestInit = {
             method: 'POST',
             body: formData,
-          });
+            ...(useBotChannel ? { headers: { Authorization: `Bot ${botToken}` } } : {}),
+          };
+          postRes = await fetchWithRetry(targetUrl, init);
         } catch (err) {
           if (err instanceof APIError && err.statusCode === 413) {
             logger.error('Discord publish failed: payload too large', { status: 413 });
@@ -703,9 +757,10 @@ export class DiscordAdapter implements PlatformAdapter {
           throw err;
         }
       } else {
-        postRes = await fetchWithRetry(`${webhookUrl}?wait=true`, {
+        postRes = await fetchWithRetry(targetUrl, {
           method: 'POST',
           headers: {
+            ...(useBotChannel ? { Authorization: `Bot ${botToken}` } : {}),
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
@@ -1106,6 +1161,216 @@ export class DiscordAdapter implements PlatformAdapter {
       action === 'add' ? 'PUT' : 'DELETE',
       'Bot lacks Add Reactions permission in this Discord channel. Reconnect Discord to grant updated permissions.'
     );
+  }
+
+  /**
+   * Lists Text (0), Announcement (5), and Voice (2) channels for a Discord guild via Bot token.
+   */
+  async fetchGuildChannels(guildId: string): Promise<DiscordGuildChannelsResult> {
+    const cleanGuildId = (guildId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanGuildId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord server ID.' };
+    }
+
+    const botToken = this.getBotToken();
+    if (!botToken) {
+      return {
+        ok: false,
+        status: 503,
+        missingBotToken: true,
+        error: 'DISCORD_BOT_TOKEN is not configured on the server.',
+      };
+    }
+
+    try {
+      const res = await fetch(
+        `https://discord.com/api/v10/guilds/${encodeURIComponent(cleanGuildId)}/channels`,
+        {
+          headers: { Authorization: `Bot ${botToken}` },
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+
+      if (res.ok) {
+        const rawList = await res.json();
+        const channels: DiscordGuildChannel[] = Array.isArray(rawList)
+          ? rawList
+              .filter(
+                (ch: any) =>
+                  ch &&
+                  typeof ch.id === 'string' &&
+                  typeof ch.name === 'string' &&
+                  (ch.type === 0 || ch.type === 5 || ch.type === 2)
+              )
+              .map((ch: any) => {
+                const kind: 'text' | 'announcement' | 'voice' =
+                  ch.type === 5 ? 'announcement' : ch.type === 2 ? 'voice' : 'text';
+                return {
+                  id: ch.id,
+                  name: ch.name,
+                  type: ch.type,
+                  kind,
+                  position: typeof ch.position === 'number' ? ch.position : 0,
+                  parentId: typeof ch.parent_id === 'string' ? ch.parent_id : null,
+                  canPin: ch.type === 0 || ch.type === 5,
+                };
+              })
+              .sort((a, b) => {
+                const aRank = a.kind === 'voice' ? 1 : 0;
+                const bRank = b.kind === 'voice' ? 1 : 0;
+                if (aRank !== bRank) return aRank - bRank;
+                if (a.position !== b.position) return a.position - b.position;
+                return a.name.localeCompare(b.name);
+              })
+          : [];
+        return { ok: true, channels };
+      }
+
+      const rawText = await res.text().catch(() => '');
+      let parsed: { code?: number; message?: string } = {};
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // non-JSON response
+      }
+      const code = typeof parsed.code === 'number' ? parsed.code : undefined;
+
+      if (res.status === 403 || code === 50001 || code === 50013) {
+        return {
+          ok: false,
+          status: 403,
+          code,
+          missingPermissions: true,
+          error:
+            parsed.message ||
+            'Bot lacks access to list channels in this Discord server. Reconnect Discord to grant updated permissions.',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: 429,
+          code,
+          rateLimited: true,
+          error: 'Discord rate limit reached. Please retry in a few seconds.',
+        };
+      }
+
+      return {
+        ok: false,
+        status: res.status,
+        code,
+        error: parsed.message || `Discord API error (${res.status}).`,
+      };
+    } catch (err) {
+      logger.warn('Discord fetchGuildChannels failed', {
+        guildId: cleanGuildId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Failed to reach Discord API.',
+      };
+    }
+  }
+
+  /**
+   * Fetches metadata (name, type, guildId) for a single Discord channel via Bot token.
+   */
+  async fetchChannelDetails(channelId: string): Promise<DiscordChannelDetailsResult> {
+    const cleanChannelId = (channelId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanChannelId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord channel ID.' };
+    }
+
+    const botToken = this.getBotToken();
+    if (!botToken) {
+      return {
+        ok: false,
+        status: 503,
+        missingBotToken: true,
+        error: 'DISCORD_BOT_TOKEN is not configured on the server.',
+      };
+    }
+
+    try {
+      const res = await fetch(
+        `https://discord.com/api/v10/channels/${encodeURIComponent(cleanChannelId)}`,
+        {
+          headers: { Authorization: `Bot ${botToken}` },
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+
+      if (res.ok) {
+        const ch = (await res.json()) as {
+          id?: string;
+          name?: string;
+          type?: number;
+          guild_id?: string;
+        };
+        const type = typeof ch.type === 'number' ? ch.type : 0;
+        const kind: 'text' | 'announcement' | 'voice' | 'other' =
+          type === 5 ? 'announcement' : type === 2 ? 'voice' : type === 0 ? 'text' : 'other';
+        return {
+          ok: true,
+          id: typeof ch.id === 'string' ? ch.id : cleanChannelId,
+          name: typeof ch.name === 'string' ? ch.name : '',
+          type,
+          guildId: typeof ch.guild_id === 'string' ? ch.guild_id : null,
+          kind,
+          canPin: type === 0 || type === 5,
+        };
+      }
+
+      const rawText = await res.text().catch(() => '');
+      let parsed: { code?: number; message?: string } = {};
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // non-JSON response
+      }
+      const code = typeof parsed.code === 'number' ? parsed.code : undefined;
+
+      if (res.status === 403 || code === 50001 || code === 50013) {
+        return {
+          ok: false,
+          status: 403,
+          code,
+          missingPermissions: true,
+          error:
+            parsed.message ||
+            'Bot lacks access to this Discord channel. Reconnect Discord to grant updated permissions.',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: 429,
+          code,
+          rateLimited: true,
+          error: 'Discord rate limit reached. Please retry in a few seconds.',
+        };
+      }
+
+      return {
+        ok: false,
+        status: res.status,
+        code,
+        error: parsed.message || `Discord API error (${res.status}).`,
+      };
+    } catch (err) {
+      logger.warn('Discord fetchChannelDetails failed', {
+        channelId: cleanChannelId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Failed to reach Discord API.',
+      };
+    }
   }
 
   private parseToken(tokenData: string): DiscordTokenPayload {

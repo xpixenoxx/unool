@@ -14,13 +14,38 @@ interface DiscordConnection {
   guildName?: string;
   channelId?: string;
   channelName?: string;
+  channelType?: number;
   channelUrl?: string;
+}
+
+interface ManagedServerChannel {
+  id: string;
+  name: string;
+  type: number;
+  kind: 'text' | 'announcement' | 'voice';
+  position: number;
+  parentId: string | null;
+  canPin: boolean;
+  connected: boolean;
+  connectionId: string | null;
+}
+
+interface ManagedServer {
+  guildId: string;
+  guildName: string;
+  avatarUrl: string | null;
+  connectedCount: number;
+  channels: ManagedServerChannel[];
+  error: string | null;
+  missingPermissions: boolean;
+  missingBotToken: boolean;
 }
 
 interface StreamState {
   loading: boolean;
   loadingMore: boolean;
   messages: DiscordStreamMessage[];
+  channelType: number | null;
   error: string | null;
   missingPermissions: boolean;
   missingBotToken: boolean;
@@ -39,6 +64,7 @@ const DEFAULT_STREAM_STATE: StreamState = {
   loading: false,
   loadingMore: false,
   messages: [],
+  channelType: null,
   error: null,
   missingPermissions: false,
   missingBotToken: false,
@@ -69,10 +95,32 @@ function formatRelativeTime(iso: string): string {
 }
 
 function getChannelLabel(conn: DiscordConnection): string {
-  if (conn.channelName) return `#${conn.channelName.replace(/^#+/, '')}`;
+  const prefix = conn.channelType === 2 ? '🔊 ' : conn.channelType === 5 ? '📢 ' : '#';
+  if (conn.channelName) {
+    const clean = conn.channelName.replace(/^#+/, '');
+    return conn.channelType === 2 || conn.channelType === 5 ? `${prefix}${clean}` : `#${clean}`;
+  }
   if (conn.username) return conn.username;
   if (conn.channelId) return `#${conn.channelId.slice(-4)}`;
   return 'Discord channel';
+}
+
+function getSystemMessageText(msg: DiscordStreamMessage): string | null {
+  if (msg.type === 0 || msg.type === 19) return null;
+  if (msg.type === 6) {
+    return `📌 ${msg.author.displayName} pinned a message to this channel`;
+  }
+  if (msg.type === 7) {
+    return `👋 ${msg.author.displayName} joined the server`;
+  }
+  if (msg.type === 8 || msg.type === 9 || msg.type === 10 || msg.type === 11) {
+    return `🚀 ${msg.author.displayName} boosted the server`;
+  }
+  return msg.content || `System event from ${msg.author.displayName}`;
+}
+
+function isStandardMessage(msg: DiscordStreamMessage): boolean {
+  return msg.type === 0 || msg.type === 19;
 }
 
 function getServerLabel(conn: DiscordConnection): string {
@@ -100,6 +148,12 @@ export default function DiscordStreamsClient({
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [emojiPickerKey, setEmojiPickerKey] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [managerOpen, setManagerOpen] = useState(false);
+  const [managedServers, setManagedServers] = useState<ManagedServer[]>([]);
+  const [managerLoading, setManagerLoading] = useState(false);
+  const [managerError, setManagerError] = useState<string | null>(null);
+  const [managerBusyKey, setManagerBusyKey] = useState<string | null>(null);
+  const [confirmRemoveConnId, setConfirmRemoveConnId] = useState<string | null>(null);
   const openIdsRef = useRef<string[]>([]);
   const replyInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
@@ -158,6 +212,93 @@ export default function DiscordStreamsClient({
       setConnectionsLoading(false);
     }
   }, [workspaceId]);
+
+  const loadManagedServers = useCallback(async () => {
+    if (!workspaceId) return;
+    setManagerLoading(true);
+    setManagerError(null);
+    try {
+      const res = await fetch(
+        `/api/discord/servers?workspaceId=${encodeURIComponent(workspaceId)}`,
+        { cache: 'no-store' }
+      );
+      const data = await res.json();
+      if (!data?.ok) {
+        setManagerError(data?.error || 'Failed to load Discord servers.');
+        return;
+      }
+      setManagedServers(Array.isArray(data.servers) ? data.servers : []);
+    } catch (err) {
+      setManagerError(err instanceof Error ? err.message : 'Network error loading Discord servers.');
+    } finally {
+      setManagerLoading(false);
+    }
+  }, [workspaceId]);
+
+  const handleToggleManager = () => {
+    const next = !managerOpen;
+    setManagerOpen(next);
+    if (next) {
+      void loadManagedServers();
+    }
+  };
+
+  const handleAddManagedChannel = async (guildId: string, channelId: string) => {
+    if (!workspaceId || managerBusyKey) return;
+    setManagerBusyKey(`add:${guildId}:${channelId}`);
+    setManagerError(null);
+    try {
+      const res = await fetch('/api/discord/servers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId, guildId, channelId }),
+      });
+      const data = await res.json();
+      if (!data?.ok) {
+        setManagerError(data?.error || 'Failed to add channel.');
+        return;
+      }
+      const addedId: string | undefined = data?.connection?.id;
+      await Promise.all([loadConnections(), loadManagedServers()]);
+      if (addedId) {
+        setOpenIds((prev) => (prev.includes(addedId) ? prev : [...prev, addedId]));
+      }
+    } catch (err) {
+      setManagerError(err instanceof Error ? err.message : 'Network error adding channel.');
+    } finally {
+      setManagerBusyKey(null);
+    }
+  };
+
+  const handleRemoveManagedChannel = async (connectionId: string) => {
+    if (!workspaceId || managerBusyKey) return;
+    setManagerBusyKey(`del:${connectionId}`);
+    setManagerError(null);
+    try {
+      const qs = new URLSearchParams({ workspaceId, connectionId });
+      const res = await fetch(`/api/discord/servers?${qs.toString()}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!data?.ok) {
+        setManagerError(data?.error || 'Failed to remove channel.');
+        return;
+      }
+      setConfirmRemoveConnId(null);
+      setOpenIds((prev) => prev.filter((id) => id !== connectionId));
+      await Promise.all([loadConnections(), loadManagedServers()]);
+    } catch (err) {
+      setManagerError(err instanceof Error ? err.message : 'Network error removing channel.');
+    } finally {
+      setManagerBusyKey(null);
+    }
+  };
+
+  const handleOpenManagedChannel = (connectionId: string) => {
+    setOpenIds((prev) => (prev.includes(connectionId) ? prev : [...prev, connectionId]));
+    setServerFilter('all');
+    setManagerOpen(false);
+  };
 
   const fetchStream = useCallback(
     async (connectionId: string, opts?: { before?: string; silent?: boolean }) => {
@@ -221,6 +362,7 @@ export default function DiscordStreamsClient({
               loading: false,
               loadingMore: false,
               messages: merged,
+              channelType: typeof data.channelType === 'number' ? data.channelType : existing.channelType,
               error: null,
               missingPermissions: false,
               missingBotToken: false,
@@ -587,6 +729,21 @@ export default function DiscordStreamsClient({
                 Refresh All
               </button>
 
+              <button
+                type="button"
+                onClick={handleToggleManager}
+                className="un-btn un-btn-secondary"
+                style={{
+                  padding: '6px 12px',
+                  fontSize: 12,
+                  background: managerOpen ? '#EEF2FF' : undefined,
+                  borderColor: managerOpen ? '#818CF8' : undefined,
+                  color: managerOpen ? '#3730A3' : undefined,
+                }}
+              >
+                {managerOpen ? 'Hide Server Manager' : 'Manage Servers & Channels'}
+              </button>
+
               <a
                 href={buildConnectUrl()}
                 className="un-btn un-btn-primary"
@@ -675,6 +832,304 @@ export default function DiscordStreamsClient({
 
       {/* ── Body ── */}
       <div style={{ maxWidth: 1440, margin: '24px auto 0', padding: '0 24px' }}>
+        {managerOpen && (
+          <section
+            className="un-card"
+            style={{
+              marginBottom: 20,
+              padding: 16,
+              background: '#FFFDF9',
+              border: '1px solid #E8DFD0',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                marginBottom: 12,
+                paddingBottom: 10,
+                borderBottom: '1px solid #F0EAE0',
+              }}
+            >
+              <div>
+                <h3 className="un-editorial-font" style={{ fontSize: 18, color: '#3D2B1F', margin: 0 }}>
+                  Manage Discord Servers &amp; Channels
+                </h3>
+                <p style={{ fontSize: 12, color: '#8B7355', margin: '2px 0 0' }}>
+                  Add or remove channels across your connected servers. Pinning is supported on lowercase Text &amp; Announcement channels (not Voice channels).
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => void loadManagedServers()}
+                  disabled={managerLoading}
+                  className="un-btn un-btn-secondary"
+                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                >
+                  {managerLoading ? 'Refreshing...' : 'Refresh List'}
+                </button>
+                <a
+                  href={buildConnectUrl()}
+                  className="un-btn un-btn-primary"
+                  style={{ padding: '5px 12px', fontSize: 11.5, textDecoration: 'none' }}
+                >
+                  + Connect Another Server
+                </a>
+              </div>
+            </div>
+
+            {managerError && (
+              <div
+                style={{
+                  padding: '8px 12px',
+                  marginBottom: 12,
+                  borderRadius: 8,
+                  border: '1px solid #FECACA',
+                  background: '#FEF2F2',
+                  color: '#B91C1C',
+                  fontSize: 12,
+                }}
+              >
+                {managerError}
+              </div>
+            )}
+
+            {managerLoading && managedServers.length === 0 ? (
+              <div style={{ padding: '24px 0', textAlign: 'center', fontSize: 12.5, color: '#8B7355' }}>
+                Loading servers and channels...
+              </div>
+            ) : managedServers.length === 0 ? (
+              <div style={{ padding: '20px 0', textAlign: 'center', fontSize: 12.5, color: '#8B7355' }}>
+                No connected Discord servers found yet. Click &ldquo;+ Connect Another Server&rdquo; above to add one.
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
+                {managedServers.map((srv) => (
+                  <div
+                    key={srv.guildId}
+                    style={{
+                      borderRadius: 10,
+                      border: '1px solid #EBE5D8',
+                      background: '#FAF6EE',
+                      padding: 12,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      {srv.avatarUrl ? (
+                        <img
+                          src={srv.avatarUrl}
+                          alt={srv.guildName}
+                          width={32}
+                          height={32}
+                          style={{ borderRadius: 8, objectFit: 'cover', flexShrink: 0 }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 8,
+                            background: '#5865F2',
+                            color: '#FFF',
+                            fontWeight: 800,
+                            fontSize: 13,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {srv.guildName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: '#3D2B1F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {srv.guildName}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#8B7355' }}>
+                          {srv.connectedCount} connected · {srv.channels.length} total channels
+                        </div>
+                      </div>
+                    </div>
+
+                    {srv.error && (
+                      <div
+                        style={{
+                          padding: '6px 9px',
+                          borderRadius: 7,
+                          border: `1px solid ${srv.missingPermissions ? '#FDE68A' : '#FECACA'}`,
+                          background: srv.missingPermissions ? '#FFFBEB' : '#FEF2F2',
+                          color: srv.missingPermissions ? '#92400E' : '#B91C1C',
+                          fontSize: 11.5,
+                        }}
+                      >
+                        {srv.error}
+                        {srv.missingPermissions && (
+                          <>
+                            {' '}
+                            <a
+                              href={buildConnectUrl()}
+                              style={{ fontWeight: 700, color: '#92400E', textDecoration: 'underline' }}
+                            >
+                              Reconnect Discord
+                            </a>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 260, overflowY: 'auto' }}>
+                      {srv.channels.map((ch) => {
+                        const icon = ch.kind === 'voice' ? '🔊' : ch.kind === 'announcement' ? '📢' : '#';
+                        const isAdding = managerBusyKey === `add:${srv.guildId}:${ch.id}`;
+                        const isRemoving = Boolean(ch.connectionId && managerBusyKey === `del:${ch.connectionId}`);
+                        const isConfirmingRemove = Boolean(ch.connectionId && confirmRemoveConnId === ch.connectionId);
+
+                        return (
+                          <div
+                            key={ch.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '6px 9px',
+                              borderRadius: 8,
+                              background: ch.connected ? '#FFFFFF' : '#FFFDF9',
+                              border: `1px solid ${ch.connected ? '#C7D2FE' : '#EFE8DC'}`,
+                            }}
+                          >
+                            <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
+                              <span style={{ fontSize: ch.kind === 'text' ? 13 : 12, color: ch.kind === 'text' ? '#8B7355' : undefined, fontWeight: 700 }}>
+                                {icon}
+                              </span>
+                              <span style={{ fontSize: 12.5, fontWeight: ch.connected ? 700 : 500, color: '#3D2B1F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {ch.name}
+                              </span>
+                              {ch.kind === 'voice' && (
+                                <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 5px', borderRadius: 6, background: '#F5EFE6', color: '#8B7355', flexShrink: 0 }}>
+                                  Voice
+                                </span>
+                              )}
+                              {ch.kind === 'announcement' && (
+                                <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 5px', borderRadius: 6, background: '#EEF2FF', color: '#4338CA', flexShrink: 0 }}>
+                                  News
+                                </span>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                              {ch.connected && ch.connectionId ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenManagedChannel(ch.connectionId!)}
+                                    style={{
+                                      background: '#EEF2FF',
+                                      color: '#3730A3',
+                                      border: '1px solid #C7D2FE',
+                                      borderRadius: 6,
+                                      padding: '2px 8px',
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    Open Stream
+                                  </button>
+                                  {isConfirmingRemove ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(managerBusyKey)}
+                                        onClick={() => void handleRemoveManagedChannel(ch.connectionId!)}
+                                        style={{
+                                          background: '#DC2626',
+                                          color: '#FFF',
+                                          border: 'none',
+                                          borderRadius: 6,
+                                          padding: '2px 7px',
+                                          fontSize: 10.5,
+                                          fontWeight: 700,
+                                          cursor: managerBusyKey ? 'wait' : 'pointer',
+                                        }}
+                                      >
+                                        {isRemoving ? '...' : 'Confirm'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRemoveConnId(null)}
+                                        style={{
+                                          background: '#F5EFE6',
+                                          color: '#6B5744',
+                                          border: 'none',
+                                          borderRadius: 6,
+                                          padding: '2px 6px',
+                                          fontSize: 10.5,
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRemoveConnId(ch.connectionId!)}
+                                      style={{
+                                        background: 'none',
+                                        color: '#B91C1C',
+                                        border: '1px solid #FECACA',
+                                        borderRadius: 6,
+                                        padding: '2px 7px',
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      Remove
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(managerBusyKey)}
+                                  onClick={() => void handleAddManagedChannel(srv.guildId, ch.id)}
+                                  style={{
+                                    background: '#FFFDF9',
+                                    color: '#3D2B1F',
+                                    border: '1px solid #E8DFD0',
+                                    borderRadius: 6,
+                                    padding: '2px 8px',
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    cursor: managerBusyKey ? 'wait' : 'pointer',
+                                  }}
+                                >
+                                  {isAdding ? 'Adding...' : '+ Add Channel'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {connectionsError && (
           <div className="un-card" style={{ borderColor: '#FECACA', background: '#FEF2F2', color: '#B91C1C', padding: 14, marginBottom: 16, fontSize: 13 }}>
             {connectionsError}
@@ -715,6 +1170,12 @@ export default function DiscordStreamsClient({
           >
             {openConnections.map((conn) => {
               const st = streams[conn.id] || DEFAULT_STREAM_STATE;
+              const effectiveChannelType = st.channelType ?? conn.channelType ?? null;
+              const isVoiceChannel = effectiveChannelType === 2;
+              const effectiveConn: DiscordConnection =
+                effectiveChannelType !== null && conn.channelType !== effectiveChannelType
+                  ? { ...conn, channelType: effectiveChannelType }
+                  : conn;
               const q = st.search.trim().toLowerCase();
               const filteredMessages = st.messages.filter((m) => {
                 if (st.filter === 'pinned' && !m.pinned) return false;
@@ -758,8 +1219,16 @@ export default function DiscordStreamsClient({
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <span style={{ fontWeight: 700, fontSize: 14, color: '#3D2B1F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {getChannelLabel(conn)}
+                          {getChannelLabel(effectiveConn)}
                         </span>
+                        {isVoiceChannel && (
+                          <span
+                            title="Discord does not allow pinning messages in Voice channels"
+                            style={{ fontSize: 9.5, fontWeight: 700, background: '#F5EFE6', color: '#8B7355', border: '1px solid #E8DFD0', padding: '1px 6px', borderRadius: 8, flexShrink: 0 }}
+                          >
+                            🔊 Voice
+                          </span>
+                        )}
                         <span style={{ fontSize: 10.5, fontWeight: 700, background: '#EEF2FF', color: '#4338CA', border: '1px solid #C7D2FE', padding: '1px 6px', borderRadius: 10 }}>
                           {filteredMessages.length}
                         </span>
@@ -963,12 +1432,22 @@ export default function DiscordStreamsClient({
                             )}
                           </div>
 
-                          {/* Content */}
-                          {msg.content && (
-                            <div style={{ fontSize: 12.5, color: '#3D2B1F', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.45, marginTop: 4 }}>
-                              {msg.content}
-                            </div>
-                          )}
+                          {/* Content or clean system message label */}
+                          {(() => {
+                            const sysText = getSystemMessageText(msg);
+                            if (sysText) {
+                              return (
+                                <div style={{ fontSize: 12, fontStyle: 'italic', color: '#7C6855', marginTop: 4 }}>
+                                  {sysText}
+                                </div>
+                              );
+                            }
+                            return msg.content ? (
+                              <div style={{ fontSize: 12.5, color: '#3D2B1F', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.45, marginTop: 4 }}>
+                                {msg.content}
+                              </div>
+                            ) : null;
+                          })()}
 
                           {/* Attachments */}
                           {msg.attachments.length > 0 && (
@@ -1090,25 +1569,28 @@ export default function DiscordStreamsClient({
                             const isPickerOpen = emojiPickerKey === msgKey;
                             const isConfirmingDelete = confirmDeleteKey === msgKey;
                             const isMsgBusy = Boolean(busyActionKey?.startsWith(`${msgKey}:`));
+                            const canReplyAndPin = isStandardMessage(msg);
                             return (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8, paddingTop: 6, borderTop: '1px solid #F5EFE6' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartReply(conn.id, msg)}
-                                    style={{
-                                      background: 'none',
-                                      border: 'none',
-                                      padding: '2px 6px',
-                                      borderRadius: 6,
-                                      fontSize: 11,
-                                      fontWeight: 600,
-                                      color: '#4338CA',
-                                      cursor: 'pointer',
-                                    }}
-                                  >
-                                    ↩ Reply
-                                  </button>
+                                  {canReplyAndPin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartReply(conn.id, msg)}
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        padding: '2px 6px',
+                                        borderRadius: 6,
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        color: '#4338CA',
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      ↩ Reply
+                                    </button>
+                                  )}
 
                                   <button
                                     type="button"
@@ -1128,29 +1610,31 @@ export default function DiscordStreamsClient({
                                     😊 React
                                   </button>
 
-                                  <button
-                                    type="button"
-                                    disabled={Boolean(busyActionKey)}
-                                    onClick={() =>
-                                      void handleMessageAction(
-                                        conn.id,
-                                        msg.id,
-                                        msg.pinned ? 'unpin' : 'pin'
-                                      )
-                                    }
-                                    style={{
-                                      background: 'none',
-                                      border: 'none',
-                                      padding: '2px 6px',
-                                      borderRadius: 6,
-                                      fontSize: 11,
-                                      fontWeight: 600,
-                                      color: msg.pinned ? '#B45309' : '#6B5744',
-                                      cursor: busyActionKey ? 'wait' : 'pointer',
-                                    }}
-                                  >
-                                    {msg.pinned ? '📌 Unpin' : '📌 Pin'}
-                                  </button>
+                                  {canReplyAndPin && !isVoiceChannel && (
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyActionKey)}
+                                      onClick={() =>
+                                        void handleMessageAction(
+                                          conn.id,
+                                          msg.id,
+                                          msg.pinned ? 'unpin' : 'pin'
+                                        )
+                                      }
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        padding: '2px 6px',
+                                        borderRadius: 6,
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        color: msg.pinned ? '#B45309' : '#6B5744',
+                                        cursor: busyActionKey ? 'wait' : 'pointer',
+                                      }}
+                                    >
+                                      {msg.pinned ? '📌 Unpin' : '📌 Pin'}
+                                    </button>
+                                  )}
 
                                   {isConfirmingDelete ? (
                                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
@@ -1372,7 +1856,7 @@ export default function DiscordStreamsClient({
                         placeholder={
                           st.replyTo
                             ? `Reply to ${st.replyTo.author.displayName}...`
-                            : `Message ${getChannelLabel(conn)}...`
+                            : `Message ${getChannelLabel(effectiveConn)}...`
                         }
                         disabled={st.sending}
                         style={{

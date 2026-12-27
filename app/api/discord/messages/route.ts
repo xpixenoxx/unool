@@ -16,6 +16,8 @@ interface ResolvedDiscordConnection {
   channelId?: string;
   guildName?: string;
   channelName?: string;
+  channelType?: number;
+  metadata: Record<string, unknown>;
 }
 
 async function resolveWorkspaceDiscordConnection(
@@ -51,6 +53,7 @@ async function resolveWorkspaceDiscordConnection(
   let channelId = typeof meta.channel_id === 'string' ? meta.channel_id : undefined;
   let guildName = typeof meta.guild_name === 'string' ? meta.guild_name : undefined;
   const channelName = typeof meta.channel_name === 'string' ? meta.channel_name : undefined;
+  const channelType = typeof meta.channel_type === 'number' ? meta.channel_type : undefined;
 
   const puid = typeof conn.platform_user_id === 'string' ? conn.platform_user_id : '';
   if ((!guildId || !channelId) && puid.includes(':')) {
@@ -81,7 +84,7 @@ async function resolveWorkspaceDiscordConnection(
 
   return {
     ok: true,
-    connection: { connectionId, guildId, channelId, guildName, channelName },
+    connection: { connectionId, guildId, channelId, guildName, channelName, channelType, metadata: meta },
   };
 }
 
@@ -124,6 +127,7 @@ export async function GET(request: NextRequest) {
     }
 
     const { guildId, channelId, guildName, channelName } = resolved.connection;
+    let channelType = resolved.connection.channelType;
     if (!channelId) {
       return NextResponse.json(
         {
@@ -134,6 +138,28 @@ export async function GET(request: NextRequest) {
         },
         { status: 200, headers: NO_STORE_HEADERS }
       );
+    }
+
+    // Backfill channel_type on legacy connections so Voice channels are detected automatically
+    if (channelType === undefined && typeof discordAdapter.fetchChannelDetails === 'function') {
+      try {
+        const chDetails = await discordAdapter.fetchChannelDetails(channelId);
+        if (chDetails.ok) {
+          channelType = chDetails.type;
+          const nextMeta: Record<string, unknown> = {
+            ...resolved.connection.metadata,
+            channel_type: chDetails.type,
+            ...(chDetails.name && !channelName ? { channel_name: chDetails.name } : {}),
+          };
+          await supabaseAdmin
+            .from('platform_connections')
+            .update({ metadata: nextMeta, updated_at: new Date().toISOString() })
+            .eq('id', connectionId)
+            .eq('workspace_id', workspaceId);
+        }
+      } catch {
+        // Non-fatal backfill
+      }
     }
 
     const result = await discordAdapter.fetchChannelMessages(channelId, {
@@ -172,6 +198,7 @@ export async function GET(request: NextRequest) {
         guildId: guildId || null,
         channelId,
         channelName: channelName || null,
+        channelType: typeof channelType === 'number' ? channelType : null,
         guildName: guildName || null,
         channelUrl: channelUrl || null,
         messages: result.messages,

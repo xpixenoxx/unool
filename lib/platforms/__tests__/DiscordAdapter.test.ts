@@ -283,15 +283,15 @@ describe('DiscordAdapter multi-server & multi-channel connections', () => {
     }
   });
 
-  it('adds bot scope and upgraded permissions=125056 when DISCORD_BOT_TOKEN is configured', () => {
+  it('adds bot scope and upgraded permissions=2251799813810304 (includes PIN_MESSAGES) when DISCORD_BOT_TOKEN is configured', () => {
     const prevToken = process.env.DISCORD_BOT_TOKEN;
     process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
     try {
-      expect(DISCORD_BOT_PERMISSIONS).toBe('125056');
+      expect(DISCORD_BOT_PERMISSIONS).toBe('2251799813810304');
       expect(adapter.authConfig.scopes).toEqual(['identify', 'guilds', 'bot', 'webhook.incoming']);
       const url = new URL(adapter.getAuthUrl('state_1', 'https://unool.co/api/auth/platform/callback'));
       expect(url.searchParams.get('scope')).toBe('identify guilds bot webhook.incoming');
-      expect(url.searchParams.get('permissions')).toBe('125056');
+      expect(url.searchParams.get('permissions')).toBe('2251799813810304');
     } finally {
       if (prevToken === undefined) {
         delete process.env.DISCORD_BOT_TOKEN;
@@ -891,6 +891,177 @@ describe('DiscordAdapter message monitoring & stream helpers', () => {
         expect(res.missingPermissions).toBe(true);
         expect(res.code).toBe(50013);
       }
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+});
+
+describe('DiscordAdapter guild channel management & bot-only publish', () => {
+  const adapter = new DiscordAdapter();
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    mockValidateUrlForFetch.mockReset();
+    mockValidateUrlForFetch.mockResolvedValue({ allowed: true });
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('fetchGuildChannels filters to Text/Announcement/Voice, computes canPin, and sorts Text/Announcement before Voice', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            { id: '100000000000000004', name: 'General', type: 2, position: 0, parent_id: null },
+            { id: '100000000000000001', name: 'cat', type: 4, position: 0 },
+            { id: '100000000000000003', name: 'general', type: 0, position: 2, parent_id: '100000000000000001' },
+            { id: '100000000000000002', name: 'announcements', type: 5, position: 1, parent_id: null },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const res = await adapter.fetchGuildChannels('500000000000000004');
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.channels.map((c) => c.name)).toEqual(['announcements', 'general', 'General']);
+        expect(res.channels[0]).toMatchObject({ kind: 'announcement', canPin: true, type: 5 });
+        expect(res.channels[1]).toMatchObject({ kind: 'text', canPin: true, type: 0 });
+        expect(res.channels[2]).toMatchObject({ kind: 'voice', canPin: false, type: 2 });
+      }
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'https://discord.com/api/v10/guilds/500000000000000004/channels'
+      );
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('fetchChannelDetails returns normalized metadata and rejects invalid snowflakes', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      expect((await adapter.fetchChannelDetails('bad')).ok).toBe(false);
+
+      global.fetch = vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: '300000000000000002',
+            name: 'general',
+            type: 0,
+            guild_id: '500000000000000004',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      ) as unknown as typeof fetch;
+
+      const res = await adapter.fetchChannelDetails('300000000000000002');
+      expect(res).toEqual({
+        ok: true,
+        id: '300000000000000002',
+        name: 'general',
+        type: 0,
+        guildId: '500000000000000004',
+        kind: 'text',
+        canPin: true,
+      });
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('publish sends text posts via Bot token when webhookUrl is empty (botOnly channel)', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'msg_bot_1' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const botOnlyToken = JSON.stringify({
+        accessToken: '',
+        webhookUrl: '',
+        botOnly: true,
+        channelId: '300000000000000002',
+        guildId: '500000000000000004',
+      });
+
+      const res = await adapter.publish(botOnlyToken, { content: 'Hello from bot channel!' });
+      expect(res.platformPostId).toBe('msg_bot_1');
+      expect(res.platformUrl).toBe(
+        'https://discord.com/channels/500000000000000004/300000000000000002/msg_bot_1'
+      );
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('https://discord.com/api/v10/channels/300000000000000002/messages');
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bot bot_test_token');
+      expect((init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+      expect(JSON.parse(String(init?.body))).toEqual({ content: 'Hello from bot channel!' });
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('publish uploads multipart media attachments via Bot token without URLs in content', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const mediaUrl = 'https://cdn.example.com/photo.jpg';
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+            status: 200,
+            headers: { 'Content-Type': 'image/jpeg' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'msg_bot_media_1' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const botOnlyToken = JSON.stringify({
+        accessToken: '',
+        webhookUrl: '',
+        botOnly: true,
+        channelId: '300000000000000002',
+        guildId: '500000000000000004',
+      });
+
+      const res = await adapter.publish(botOnlyToken, {
+        content: 'Bot media post',
+        mediaUrls: [mediaUrl],
+      });
+      expect(res.platformPostId).toBe('msg_bot_media_1');
+
+      const [url, init] = fetchMock.mock.calls[1];
+      expect(url).toBe('https://discord.com/api/v10/channels/300000000000000002/messages');
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bot bot_test_token');
+      expect(init?.body).toBeInstanceOf(FormData);
+      const rawPayload = String((init?.body as FormData).get('payload_json'));
+      expect(rawPayload).not.toContain(mediaUrl);
+      expect(JSON.parse(rawPayload)).toEqual({
+        content: 'Bot media post',
+        attachments: [{ id: 0, filename: 'image-1.jpg' }],
+      });
     } finally {
       if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
       else process.env.DISCORD_BOT_TOKEN = prev;

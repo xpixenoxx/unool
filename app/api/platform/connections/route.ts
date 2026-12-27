@@ -124,6 +124,7 @@ export async function GET(request: NextRequest) {
       guildName?: string;
       channelId?: string;
       channelName?: string;
+      channelType?: number;
       channelUrl?: string;
       scopes?: string[];
     }
@@ -197,6 +198,8 @@ export async function GET(request: NextRequest) {
         let discordGuildName = typeof rowMeta.guild_name === 'string' ? rowMeta.guild_name : undefined;
         let discordChannelName =
           typeof rowMeta.channel_name === 'string' ? rowMeta.channel_name : undefined;
+        let discordChannelType =
+          typeof rowMeta.channel_type === 'number' ? rowMeta.channel_type : undefined;
         let hydratedUsername = row.username || undefined;
         let hydratedDisplayName = (row.display_name as string | null) || undefined;
 
@@ -232,7 +235,7 @@ export async function GET(request: NextRequest) {
             }
           }
 
-          if (!discordChannelName && discordChannelId) {
+          if ((!discordChannelName || discordChannelType === undefined) && discordChannelId) {
             const botToken = (config.DISCORD_BOT_TOKEN || process.env.DISCORD_BOT_TOKEN || '').trim();
             if (botToken) {
               try {
@@ -244,9 +247,12 @@ export async function GET(request: NextRequest) {
                   }
                 );
                 if (chRes.ok) {
-                  const chData = (await chRes.json()) as { name?: string };
+                  const chData = (await chRes.json()) as { name?: string; type?: number };
                   if (typeof chData?.name === 'string' && chData.name.trim()) {
                     discordChannelName = chData.name.trim();
+                  }
+                  if (typeof chData?.type === 'number') {
+                    discordChannelType = chData.type;
                   }
                 }
                 if (!discordGuildName && discordGuildId) {
@@ -264,17 +270,22 @@ export async function GET(request: NextRequest) {
                     }
                   }
                 }
-                if (discordChannelName) {
-                  const formatted = formatDiscordConnectionLabels({
-                    guildName: discordGuildName,
-                    channelName: discordChannelName,
-                    channelId: discordChannelId,
-                  });
-                  hydratedUsername = formatted.username;
-                  hydratedDisplayName = formatted.displayName;
+                if (discordChannelName || discordChannelType !== undefined) {
+                  const formatted = discordChannelName
+                    ? formatDiscordConnectionLabels({
+                        guildName: discordGuildName,
+                        channelName: discordChannelName,
+                        channelId: discordChannelId,
+                      })
+                    : null;
+                  if (formatted) {
+                    hydratedUsername = formatted.username;
+                    hydratedDisplayName = formatted.displayName;
+                  }
                   const nextMeta: Record<string, unknown> = {
                     ...rowMeta,
-                    channel_name: discordChannelName,
+                    ...(discordChannelName ? { channel_name: discordChannelName } : {}),
+                    ...(discordChannelType !== undefined ? { channel_type: discordChannelType } : {}),
                     ...(discordGuildName ? { guild_name: discordGuildName } : {}),
                     ...(discordGuildId ? { guild_id: discordGuildId } : {}),
                     ...(discordChannelId ? { channel_id: discordChannelId } : {}),
@@ -282,8 +293,9 @@ export async function GET(request: NextRequest) {
                   await supabaseAdmin
                     .from('platform_connections')
                     .update({
-                      username: formatted.username,
-                      display_name: formatted.displayName,
+                      ...(formatted
+                        ? { username: formatted.username, display_name: formatted.displayName }
+                        : {}),
                       metadata: nextMeta,
                       updated_at: new Date().toISOString(),
                     })
@@ -321,6 +333,7 @@ export async function GET(request: NextRequest) {
           guildName: discordGuildName,
           channelId: discordChannelId,
           channelName: discordChannelName,
+          channelType: discordChannelType,
           channelUrl: discordChannelUrl,
           scopes: Array.isArray(row.scopes) ? (row.scopes as string[]) : undefined,
         };
