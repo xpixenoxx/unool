@@ -115,6 +115,67 @@ describe('Cloudflare Edge Bindings, AI Gateway, Edge KV Debouncer & Workers AI W
     );
   });
 
+  it('uses redirect: manual, follows allowed Meta CDN redirects, and blocks non-Meta SSRF redirects', async () => {
+    const mockAiRun = vi.fn().mockResolvedValue({ text: 'Price entha bro?' });
+    __setCloudflareRuntimeForTests({
+      env: { AI: { run: mockAiRun } },
+    });
+
+    const fetchCalls: Array<{ url: string; redirect?: RequestRedirect }> = [];
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      fetchCalls.push({ url: String(url), redirect: init?.redirect });
+      if (String(url).includes('lookaside.fbsbx.com')) {
+        return {
+          ok: false,
+          status: 302,
+          headers: {
+            get: (name: string) =>
+              name.toLowerCase() === 'location'
+                ? 'https://scontent.cdninstagram.com/v/voice-note.m4a'
+                : null,
+          },
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) =>
+            name.toLowerCase() === 'content-type' ? 'application/octet-stream' : '16',
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const okRes = await transcribeInstagramVoiceNote(
+      'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=voice1',
+      ''
+    );
+    expect(okRes.ok).toBe(true);
+    expect(okRes.transcript).toBe('Price entha bro?');
+    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls[0].redirect).toBe('manual');
+    expect(fetchCalls[1].redirect).toBe('manual');
+    expect(fetchCalls[1].url).toBe('https://scontent.cdninstagram.com/v/voice-note.m4a');
+
+    // Now test SSRF redirect block
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 302,
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === 'location' ? 'https://evil.example.com/pwn.m4a' : null,
+      },
+    } as unknown as Response) as unknown as typeof fetch;
+
+    const blockedRes = await transcribeInstagramVoiceNote(
+      'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=voice2',
+      ''
+    );
+    expect(blockedRes.ok).toBe(false);
+    expect(blockedRes.error).toMatch(/Blocked redirect to non-Meta/i);
+  });
+
   it('delegates background telemetry to Cloudflare waitUntil when running on Workers', async () => {
     const waitUntilSpy = vi.fn();
     __setCloudflareRuntimeForTests({ waitUntil: waitUntilSpy });

@@ -64,10 +64,46 @@ export async function transcribeInstagramVoiceNote(
   }
 
   try {
-    const audioRes = await fetch(audioUrl, {
-      signal: AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS),
-      redirect: 'error',
-    });
+    const MAX_REDIRECT_HOPS = 3;
+    let currentUrl = audioUrl;
+    let audioRes: Response | null = null;
+
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+      // Cloudflare Workers rejects `redirect: 'error'` without the `fetch_redirect_error`
+      // compatibility flag, and Meta's `lookaside.*` URLs commonly 302 to `*.cdninstagram.com`.
+      const res = await fetch(currentUrl, {
+        signal: AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS),
+        redirect: 'manual',
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) {
+          return { ok: false, transcript: '', error: `Audio redirect (${res.status}) missing location header` };
+        }
+        if (hop === MAX_REDIRECT_HOPS) {
+          return { ok: false, transcript: '', error: 'Too many redirects fetching audio attachment' };
+        }
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(location, currentUrl).toString();
+        } catch {
+          return { ok: false, transcript: '', error: 'Invalid redirect URL for audio attachment' };
+        }
+        if (!isAllowedMetaAudioUrl(nextUrl)) {
+          return { ok: false, transcript: '', error: 'Blocked redirect to non-Meta audio URL' };
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      audioRes = res;
+      break;
+    }
+
+    if (!audioRes) {
+      return { ok: false, transcript: '', error: 'Failed to resolve audio attachment' };
+    }
     if (!audioRes.ok) {
       return { ok: false, transcript: '', error: `Audio fetch failed (${audioRes.status})` };
     }
@@ -82,14 +118,29 @@ export async function transcribeInstagramVoiceNote(
       return { ok: false, transcript: '', error: 'Audio payload empty or too large' };
     }
 
-    const contentType = audioRes.headers.get('content-type') || 'audio/mp4';
-    const ext = contentType.includes('ogg')
-      ? 'ogg'
-      : contentType.includes('mpeg')
-        ? 'mp3'
-        : contentType.includes('wav')
-          ? 'wav'
-          : 'm4a';
+    const rawMime = (audioRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    let contentType = 'audio/mp4';
+    let ext = 'm4a';
+    if (rawMime.includes('ogg')) {
+      contentType = 'audio/ogg';
+      ext = 'ogg';
+    } else if (rawMime.includes('mpeg') || rawMime.includes('mp3')) {
+      contentType = 'audio/mpeg';
+      ext = 'mp3';
+    } else if (rawMime.includes('wav')) {
+      contentType = 'audio/wav';
+      ext = 'wav';
+    } else if (rawMime.includes('webm')) {
+      contentType = 'audio/webm';
+      ext = 'webm';
+    } else if (rawMime.includes('flac')) {
+      contentType = 'audio/flac';
+      ext = 'flac';
+    } else {
+      // Normalize Meta's `video/mp4` / `application/octet-stream` voice notes for Whisper
+      contentType = 'audio/mp4';
+      ext = 'm4a';
+    }
 
     // 1. Primary: Groq Whisper (optionally via Cloudflare AI Gateway)
     if (apiKey) {
