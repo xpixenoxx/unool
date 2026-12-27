@@ -1588,6 +1588,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       const voiceAccessToken = await getOrRefreshAccessToken(connection);
       const transcribed = await transcribeInstagramVoiceNote(audioAttachmentUrl, groqApiKey, {
         metaAccessToken: voiceAccessToken || undefined,
+        languageHint: automationConfig.responseLanguage,
       });
       if (transcribed.ok && transcribed.transcript) {
         dmEvent.text = `[Voice Note]: ${transcribed.transcript}`;

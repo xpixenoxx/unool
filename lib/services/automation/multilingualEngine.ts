@@ -363,6 +363,14 @@ const ROMANIZED_PATTERNS: Record<
     /\bpampinchandi\b/,
     /\btelusa\b/,
     /\barey\b/,
+    /\bchestara\b/,
+    /\bchestaru\b/,
+    /\bchesthara\b/,
+    /\bchestharu\b/,
+    /\bpampistara\b/,
+    /\bpampisthara\b/,
+    /\bistara\b/,
+    /\bisthara\b/,
   ],
   hi: [
     /\bmujhe\b/,
@@ -668,8 +676,14 @@ export function analyzeMessageLanguage(text: string): MessageLanguageAnalysis {
     };
   }
 
+  // Strip system wrappers (e.g. "[Voice Note]: ") before script/language scoring
+  // so English wrapper tokens never pollute native-script voice note detection.
+  const normalizedInput = trimmed
+    .replace(/^\[(?:voice note|story mention|shared reel)\]\s*:?\s*/i, '')
+    .trim();
+
   // Strip URLs, @mentions, emojis, and punctuation to inspect actual text signal
-  const cleanedForSignal = trimmed
+  const cleanedForSignal = normalizedInput
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/@[\w.]+/g, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -688,18 +702,18 @@ export function analyzeMessageLanguage(text: string): MessageLanguageAnalysis {
     };
   }
 
-  const hasRegionalCommercialIntent = REGIONAL_COMMERCIAL_INTENT_REGEX.test(trimmed);
+  const hasRegionalCommercialIntent = REGIONAL_COMMERCIAL_INTENT_REGEX.test(normalizedInput);
   const detectedSet = new Set<DetectedLanguageCode>();
   let nativeLang: DetectedLanguageCode | null = null;
   let hasNonAsciiScript = false;
 
-  if (DEVANAGARI_REGEX.test(trimmed)) {
-    nativeLang = detectDevanagariLanguage(trimmed);
+  if (DEVANAGARI_REGEX.test(normalizedInput)) {
+    nativeLang = detectDevanagariLanguage(normalizedInput);
     detectedSet.add(nativeLang);
     hasNonAsciiScript = true;
   } else {
     for (const check of NATIVE_SCRIPT_CHECKS) {
-      if (check.regex.test(trimmed)) {
+      if (check.regex.test(normalizedInput)) {
         nativeLang = check.code;
         detectedSet.add(check.code);
         hasNonAsciiScript = true;

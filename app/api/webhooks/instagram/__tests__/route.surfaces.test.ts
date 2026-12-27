@@ -591,7 +591,7 @@ describe('Instagram Webhook New Surfaces & Safeguards', () => {
     expect(mockTranscribeVoiceNote).toHaveBeenCalledWith(
       'https://cdn.instagram.com/voice.mp4',
       'groq_key',
-      { metaAccessToken: 'decrypted_ig_token' }
+      { metaAccessToken: 'decrypted_ig_token', languageHint: 'auto' }
     );
     expect(mockClassifyAndReplyDM).toHaveBeenCalled();
     expect(mockSendPrivateMessage).toHaveBeenCalled();

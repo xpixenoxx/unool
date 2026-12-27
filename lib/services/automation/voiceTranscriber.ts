@@ -6,11 +6,54 @@ export interface VoiceTranscriptionResult {
   ok: boolean;
   transcript: string;
   provider?: 'groq_whisper' | 'cloudflare_workers_ai';
+  detectedLanguage?: string;
   error?: string;
 }
 
 export interface VoiceTranscriptionOptions {
   metaAccessToken?: string;
+  languageHint?: string;
+}
+
+const VALID_WHISPER_LANGUAGES = new Set([
+  'en',
+  'te',
+  'hi',
+  'ta',
+  'kn',
+  'ml',
+  'bn',
+  'mr',
+  'ar',
+  'es',
+  'pt',
+  'fr',
+]);
+
+function normalizeWhisperLanguageHint(raw?: string): string | undefined {
+  const code = (raw || '').trim().toLowerCase();
+  if (!code || code === 'auto') return undefined;
+  return VALID_WHISPER_LANGUAGES.has(code) ? code : undefined;
+}
+
+const DEVANAGARI_SCRIPT_REGEX = /[\u0900-\u097F]/;
+const PHONETIC_TELUGU_IN_DEVANAGARI_REGEX =
+  /(?:चैस्तार|चेस्तार|चेस्तुन्न|चेस्तावा|शिप्चाहस|चेप्पंड|चेप्पु|पंपंड|पंपिंच|कावालि|कावाली|बागुंद|बावुंद|उंदा|उंदि|उंदी|लेदु|लेदू|अवुनु|अवुतुंद|एक्कड|एप्पुडु|एंदुकु|नाकु|नाकू|मीरु|मीरू|नेनु|नेनू|नुव्वु|इक्कड|अक्कड|वस्तुंद|ओस्तुंद|कोन्चेम|चाला|आंद्र|अंद्र)/u;
+const TELUGU_LO_PARTICLE_REGEX = /(?:^|\s)लो(?:\s|$)/u;
+const TELUGU_LO_CONTEXT_REGEX = /(?:इंडिया|आंध्र|तेलंगाना|हैदराबाद|शिप|डिलीवरी|की|तारा)/u;
+
+/**
+ * Detects when Whisper auto-detect mislabels spoken Telugu as Hindi and writes
+ * Telugu words phonetically in Devanagari script (e.g. "इंडिया लो ... शिप चैस्तारा").
+ */
+export function isPhoneticTeluguInDevanagari(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed || !DEVANAGARI_SCRIPT_REGEX.test(trimmed)) return false;
+  if (PHONETIC_TELUGU_IN_DEVANAGARI_REGEX.test(trimmed)) return true;
+  if (TELUGU_LO_PARTICLE_REGEX.test(trimmed) && TELUGU_LO_CONTEXT_REGEX.test(trimmed)) {
+    return true;
+  }
+  return false;
 }
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
@@ -307,41 +350,97 @@ export async function transcribeInstagramVoiceNote(
     }
 
     const providerErrors: string[] = [];
+    const forcedLanguage = normalizeWhisperLanguageHint(options?.languageHint);
 
-    // 1. Primary: Groq Whisper (optionally via Cloudflare AI Gateway)
+    // 1. Primary: Groq Whisper (`whisper-large-v3` 32-layer decoder for accurate
+    // Indic/Telugu recognition), falling back to `whisper-large-v3-turbo`.
     if (apiKey) {
-      const formData = new FormData();
-      formData.append('file', new Blob([audioBuffer], { type: contentType }), `voice-note.${ext}`);
-      formData.append('model', 'whisper-large-v3-turbo');
-      formData.append('response_format', 'json');
-
       const gw = resolveAiGatewayEndpoint('groq', 'https://api.groq.com/openai/v1', {
         skipCache: true,
       });
 
-      const whisperRes = await fetch(`${gw.baseUrl}/audio/transcriptions`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          ...gw.extraHeaders,
-        },
-        body: formData,
-      });
-
-      if (whisperRes.ok) {
-        const json = (await whisperRes.json()) as { text?: string };
-        const transcript = (json?.text || '').trim();
-        if (transcript) {
-          return { ok: true, transcript, provider: 'groq_whisper' };
+      const runGroqWhisper = async (
+        model: 'whisper-large-v3' | 'whisper-large-v3-turbo',
+        language?: string
+      ): Promise<{ transcript: string; detectedLanguage?: string } | null> => {
+        const formData = new FormData();
+        formData.append('file', new Blob([audioBuffer], { type: contentType }), `voice-note.${ext}`);
+        formData.append('model', model);
+        formData.append('response_format', 'verbose_json');
+        formData.append('temperature', '0');
+        if (language) {
+          formData.append('language', language);
         }
-      } else {
+
+        const whisperRes = await fetch(`${gw.baseUrl}/audio/transcriptions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            ...gw.extraHeaders,
+          },
+          body: formData,
+        });
+
+        if (whisperRes.ok) {
+          const json = (await whisperRes.json()) as { text?: string; language?: string };
+          const transcript = (json?.text || '').trim();
+          if (transcript) {
+            return {
+              transcript,
+              detectedLanguage:
+                typeof json?.language === 'string' && json.language.trim()
+                  ? json.language.trim().toLowerCase()
+                  : language,
+            };
+          }
+          providerErrors.push(`groq:${model}:empty`);
+          return null;
+        }
+
         const errText = await whisperRes.text();
         const compactErr = errText.slice(0, 120).replace(/\s+/g, ' ').trim();
-        providerErrors.push(`groq:${whisperRes.status}:${compactErr}`);
-        logger.warn('Groq Whisper voice note transcription failed — checking Cloudflare Workers AI fallback', {
+        providerErrors.push(`groq:${model}:${whisperRes.status}:${compactErr}`);
+        logger.warn('Groq Whisper voice note transcription failed', {
+          model,
           status: whisperRes.status,
           error: errText.slice(0, 200),
         });
+        return null;
+      };
+
+      const groqModels: Array<'whisper-large-v3' | 'whisper-large-v3-turbo'> = [
+        'whisper-large-v3',
+        'whisper-large-v3-turbo',
+      ];
+
+      for (const model of groqModels) {
+        const primary = await runGroqWhisper(model, forcedLanguage);
+        if (!primary) continue;
+
+        // Auto-mode rescue: Whisper occasionally writes spoken Telugu phonetically in
+        // Devanagari script. Retry once with `language=te` on the same audio buffer.
+        if (!forcedLanguage && isPhoneticTeluguInDevanagari(primary.transcript)) {
+          logger.info(
+            'Detected phonetic Telugu transcribed in Devanagari — retrying Whisper with language=te',
+            { model }
+          );
+          const rescued = await runGroqWhisper(model, 'te');
+          if (rescued?.transcript) {
+            return {
+              ok: true,
+              transcript: rescued.transcript,
+              provider: 'groq_whisper',
+              detectedLanguage: 'te',
+            };
+          }
+        }
+
+        return {
+          ok: true,
+          transcript: primary.transcript,
+          provider: 'groq_whisper',
+          ...(primary.detectedLanguage ? { detectedLanguage: primary.detectedLanguage } : {}),
+        };
       }
     }
 
@@ -350,10 +449,16 @@ export async function transcribeInstagramVoiceNote(
       try {
         const cfResult = (await workersAi.run('@cf/openai/whisper-large-v3-turbo', {
           audio: arrayBufferToBase64(audioBuffer),
+          ...(forcedLanguage ? { language: forcedLanguage } : {}),
         })) as { text?: string } | null;
         const transcript = (cfResult?.text || '').trim();
         if (transcript) {
-          return { ok: true, transcript, provider: 'cloudflare_workers_ai' };
+          return {
+            ok: true,
+            transcript,
+            provider: 'cloudflare_workers_ai',
+            ...(forcedLanguage ? { detectedLanguage: forcedLanguage } : {}),
+          };
         }
       } catch (cfErr) {
         const msg = cfErr instanceof Error ? cfErr.message : String(cfErr);

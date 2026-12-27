@@ -10,6 +10,7 @@ import {
 } from '@/lib/services/automation/dmDebouncer';
 import {
   isAllowedMetaAudioUrl,
+  isPhoneticTeluguInDevanagari,
   transcribeInstagramVoiceNote,
 } from '@/lib/services/automation/voiceTranscriber';
 
@@ -310,5 +311,176 @@ describe('Cloudflare Edge Bindings, AI Gateway, Edge KV Debouncer & Workers AI W
 
     await runEdgeWaitUntil(Promise.resolve('done'));
     expect(waitUntilSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('detects phonetic Telugu written in Devanagari without false-positiving on genuine Hindi', () => {
+    expect(isPhoneticTeluguInDevanagari('इंडिया लो आंद्रवन देश की शिप चैस्तारा')).toBe(true);
+    expect(isPhoneticTeluguInDevanagari('इंडिया ला अंद्रब्रदेश की शिप्चाहस तारा')).toBe(true);
+
+    expect(isPhoneticTeluguInDevanagari('मुझे इस प्रोडक्ट की कीमत बताइए')).toBe(false);
+    expect(isPhoneticTeluguInDevanagari('क्या आप इंडिया में डिलीवरी करते हैं?')).toBe(false);
+  });
+
+  it('uses Groq whisper-large-v3 with verbose_json and temperature=0, forwarding non-auto language hints', async () => {
+    const groqCalls: Array<{
+      model: string | null;
+      responseFormat: string | null;
+      temperature: string | null;
+      language: string | null;
+    }> = [];
+
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/audio/transcriptions')) {
+        const fd = init?.body as FormData;
+        groqCalls.push({
+          model: fd.get('model') as string | null,
+          responseFormat: fd.get('response_format') as string | null,
+          temperature: fd.get('temperature') as string | null,
+          language: fd.get('language') as string | null,
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            text: 'ఇండియాలో ఆంధ్రప్రదేశ్‌కి షిప్ చేస్తారా?',
+            language: 'telugu',
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'audio/mp4' : '16'),
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const hinted = await transcribeInstagramVoiceNote(
+      'https://cdn.instagram.com/audio/te.m4a',
+      'groq_test_key',
+      { languageHint: 'te' }
+    );
+    expect(hinted.ok).toBe(true);
+    expect(hinted.provider).toBe('groq_whisper');
+    expect(groqCalls[0]).toEqual({
+      model: 'whisper-large-v3',
+      responseFormat: 'verbose_json',
+      temperature: '0',
+      language: 'te',
+    });
+
+    const autoRes = await transcribeInstagramVoiceNote(
+      'https://cdn.instagram.com/audio/auto.m4a',
+      'groq_test_key',
+      { languageHint: 'auto' }
+    );
+    expect(autoRes.ok).toBe(true);
+    expect(groqCalls[1]).toEqual({
+      model: 'whisper-large-v3',
+      responseFormat: 'verbose_json',
+      temperature: '0',
+      language: null,
+    });
+  });
+
+  it('rescues Devanagari phonetic Telugu in auto mode by retrying whisper-large-v3 with language=te', async () => {
+    const groqCalls: Array<{ model: string | null; language: string | null }> = [];
+    let attempt = 0;
+
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/audio/transcriptions')) {
+        attempt += 1;
+        const fd = init?.body as FormData;
+        groqCalls.push({
+          model: fd.get('model') as string | null,
+          language: fd.get('language') as string | null,
+        });
+        if (attempt === 1) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              text: 'इंडिया लो आंद्रवन देश की शिप चैस्तारा',
+              language: 'hindi',
+            }),
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            text: 'ఇండియాలో ఆంధ్రప్రదేశ్‌కి షిప్ చేస్తారా?',
+            language: 'telugu',
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'audio/mp4' : '16'),
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const res = await transcribeInstagramVoiceNote(
+      'https://cdn.instagram.com/audio/te-auto.m4a',
+      'groq_test_key',
+      { languageHint: 'auto' }
+    );
+    expect(res.ok).toBe(true);
+    expect(res.transcript).toBe('ఇండియాలో ఆంధ్రప్రదేశ్‌కి షిప్ చేస్తారా?');
+    expect(res.detectedLanguage).toBe('te');
+    expect(groqCalls).toEqual([
+      { model: 'whisper-large-v3', language: null },
+      { model: 'whisper-large-v3', language: 'te' },
+    ]);
+  });
+
+  it('falls back to whisper-large-v3-turbo when whisper-large-v3 returns HTTP 429 or 500', async () => {
+    const modelsTried: Array<string | null> = [];
+
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/audio/transcriptions')) {
+        const fd = init?.body as FormData;
+        const model = fd.get('model') as string | null;
+        modelsTried.push(model);
+        if (model === 'whisper-large-v3') {
+          return {
+            ok: false,
+            status: 429,
+            text: async () => 'Rate limit exceeded',
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            text: 'Yes we ship worldwide',
+            language: 'english',
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'audio/mp4' : '16'),
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const res = await transcribeInstagramVoiceNote(
+      'https://cdn.instagram.com/audio/fb.m4a',
+      'groq_test_key'
+    );
+    expect(res.ok).toBe(true);
+    expect(res.provider).toBe('groq_whisper');
+    expect(res.transcript).toBe('Yes we ship worldwide');
+    expect(modelsTried).toEqual(['whisper-large-v3', 'whisper-large-v3-turbo']);
   });
 });
