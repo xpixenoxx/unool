@@ -63,6 +63,48 @@ import {
 } from '@/lib/services/automation/voiceContextLoader';
 import { appendDmToBurstBuffer } from '@/lib/services/automation/dmDebouncer';
 import { transcribeInstagramVoiceNote } from '@/lib/services/automation/voiceTranscriber';
+import { analyzeMessageLanguage } from '@/lib/services/automation/multilingualEngine';
+
+const INDIC_VOICE_FALLBACK_LANGUAGES = new Set(['te', 'hi', 'ta', 'kn', 'ml', 'bn', 'mr']);
+
+async function inferRecentIndicLanguageHint(
+  workspaceId: string,
+  senderId: string
+): Promise<string | undefined> {
+  try {
+    const { data: senderRows } = await supabaseAdmin
+      .from('instagram_dm_logs')
+      .select('message_text')
+      .eq('workspace_id', workspaceId)
+      .eq('sender_id', senderId)
+      .order('created_at', { ascending: false })
+      .limit(10);
+
+    for (const row of senderRows || []) {
+      const lang = analyzeMessageLanguage(String(row?.message_text || '')).primaryLanguage;
+      if (INDIC_VOICE_FALLBACK_LANGUAGES.has(lang)) {
+        return lang;
+      }
+    }
+
+    const { data: workspaceRows } = await supabaseAdmin
+      .from('instagram_dm_logs')
+      .select('message_text')
+      .eq('workspace_id', workspaceId)
+      .order('created_at', { ascending: false })
+      .limit(10);
+
+    for (const row of workspaceRows || []) {
+      const lang = analyzeMessageLanguage(String(row?.message_text || '')).primaryLanguage;
+      if (INDIC_VOICE_FALLBACK_LANGUAGES.has(lang)) {
+        return lang;
+      }
+    }
+  } catch {
+    // Non-blocking — fall back to pure Whisper auto-detect
+  }
+  return undefined;
+}
 import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
 import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 import { recordBudgetedNotification } from '@/lib/services/automation/notificationBudget';
@@ -1586,9 +1628,15 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     let transcriptionError: string | undefined;
     if (automationConfig.voiceNoteTranscriptionEnabled) {
       const voiceAccessToken = await getOrRefreshAccessToken(connection);
+      const isAutoLang =
+        !automationConfig.responseLanguage || automationConfig.responseLanguage === 'auto';
+      const fallbackLanguageHint = isAutoLang
+        ? await inferRecentIndicLanguageHint(connection.workspace_id, dmEvent.senderId)
+        : undefined;
       const transcribed = await transcribeInstagramVoiceNote(audioAttachmentUrl, groqApiKey, {
         metaAccessToken: voiceAccessToken || undefined,
         languageHint: automationConfig.responseLanguage,
+        ...(fallbackLanguageHint ? { fallbackLanguageHint } : {}),
       });
       if (transcribed.ok && transcribed.transcript) {
         dmEvent.text = `[Voice Note]: ${transcribed.transcript}`;

@@ -11,6 +11,7 @@ import {
 import {
   isAllowedMetaAudioUrl,
   isPhoneticTeluguInDevanagari,
+  isPhoneticTeluguInUrduOrArabic,
   transcribeInstagramVoiceNote,
 } from '@/lib/services/automation/voiceTranscriber';
 
@@ -482,5 +483,154 @@ describe('Cloudflare Edge Bindings, AI Gateway, Edge KV Debouncer & Workers AI W
     expect(res.provider).toBe('groq_whisper');
     expect(res.transcript).toBe('Yes we ship worldwide');
     expect(modelsTried).toEqual(['whisper-large-v3', 'whisper-large-v3-turbo']);
+  });
+
+  it('detects phonetic Telugu written in Urdu/Arabic script without false-positiving on genuine Arabic', () => {
+    expect(isPhoneticTeluguInUrduOrArabic('اصل بالے دو')).toBe(true);
+    expect(isPhoneticTeluguInUrduOrArabic('شرٹس اصل بالے دو')).toBe(true);
+
+    expect(isPhoneticTeluguInUrduOrArabic('مرحبا كم السعر؟')).toBe(false);
+    expect(isPhoneticTeluguInUrduOrArabic('هل الشحن متوفر؟')).toBe(false);
+  });
+
+  it('rescues Urdu-script phonetic Telugu in auto mode even without a fallbackLanguageHint', async () => {
+    const groqCalls: Array<{ model: string | null; language: string | null }> = [];
+    let attempt = 0;
+
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/audio/transcriptions')) {
+        attempt += 1;
+        const fd = init?.body as FormData;
+        groqCalls.push({
+          model: fd.get('model') as string | null,
+          language: fd.get('language') as string | null,
+        });
+        if (attempt === 1) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              text: 'شرٹس اصل بالے دو',
+              language: 'urdu',
+            }),
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            text: 'షర్ట్స్ అస్సలు బాలేదు',
+            language: 'telugu',
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'audio/mp4' : '16'),
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const res = await transcribeInstagramVoiceNote(
+      'https://cdn.instagram.com/audio/ur-te.m4a',
+      'groq_test_key',
+      { languageHint: 'auto' }
+    );
+    expect(res.ok).toBe(true);
+    expect(res.transcript).toBe('షర్ట్స్ అస్సలు బాలేదు');
+    expect(res.detectedLanguage).toBe('te');
+    expect(groqCalls).toEqual([
+      { model: 'whisper-large-v3', language: null },
+      { model: 'whisper-large-v3', language: 'te' },
+    ]);
+  });
+
+  it('uses fallbackLanguageHint to rescue unsupported/low-confidence auto transcripts without overriding confident English', async () => {
+    const groqCalls: Array<{ language: string | null }> = [];
+    let attempt = 0;
+
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/audio/transcriptions')) {
+        attempt += 1;
+        const fd = init?.body as FormData;
+        groqCalls.push({ language: fd.get('language') as string | null });
+        if (attempt === 1) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              text: 'Iyalau, Noru',
+              language: 'malay',
+              segments: [{ avg_logprob: -0.92 }],
+            }),
+          } as unknown as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            text: 'అస్సలు బాలేదు',
+            language: 'telugu',
+            segments: [{ avg_logprob: -0.3 }],
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'audio/mp4' : '16'),
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const rescued = await transcribeInstagramVoiceNote(
+      'https://cdn.instagram.com/audio/lowconf.m4a',
+      'groq_test_key',
+      { languageHint: 'auto', fallbackLanguageHint: 'te' }
+    );
+    expect(rescued.ok).toBe(true);
+    expect(rescued.transcript).toBe('అస్సలు బాలేదు');
+    expect(rescued.detectedLanguage).toBe('te');
+    expect(groqCalls).toEqual([{ language: null }, { language: 'te' }]);
+
+    // Confident English must NOT be overridden
+    const enCalls: Array<{ language: string | null }> = [];
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/audio/transcriptions')) {
+        const fd = init?.body as FormData;
+        enCalls.push({ language: fd.get('language') as string | null });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            text: "Hey, I'm in Canada.",
+            language: 'english',
+            segments: [{ avg_logprob: -0.22 }],
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'audio/mp4' : '16'),
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const enRes = await transcribeInstagramVoiceNote(
+      'https://cdn.instagram.com/audio/en.m4a',
+      'groq_test_key',
+      { languageHint: 'auto', fallbackLanguageHint: 'te' }
+    );
+    expect(enRes.ok).toBe(true);
+    expect(enRes.transcript).toBe("Hey, I'm in Canada.");
+    expect(enCalls).toEqual([{ language: null }]);
   });
 });

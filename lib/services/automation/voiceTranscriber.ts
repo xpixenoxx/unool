@@ -13,6 +13,7 @@ export interface VoiceTranscriptionResult {
 export interface VoiceTranscriptionOptions {
   metaAccessToken?: string;
   languageHint?: string;
+  fallbackLanguageHint?: string;
 }
 
 const VALID_WHISPER_LANGUAGES = new Set([
@@ -30,17 +31,52 @@ const VALID_WHISPER_LANGUAGES = new Set([
   'fr',
 ]);
 
+const INDIC_RESCUE_LANGUAGES = new Set(['te', 'hi', 'ta', 'kn', 'ml', 'bn', 'mr']);
+const CORE_AUTO_LANGUAGES = new Set(['en', 'te', 'hi', 'ta', 'kn', 'ml', 'bn', 'mr']);
+
+const WHISPER_LANGUAGE_NAME_MAP: Record<string, string> = {
+  english: 'en',
+  en: 'en',
+  telugu: 'te',
+  te: 'te',
+  hindi: 'hi',
+  hi: 'hi',
+  tamil: 'ta',
+  ta: 'ta',
+  kannada: 'kn',
+  kn: 'kn',
+  malayalam: 'ml',
+  ml: 'ml',
+  bengali: 'bn',
+  bn: 'bn',
+  marathi: 'mr',
+  mr: 'mr',
+  urdu: 'ur',
+  ur: 'ur',
+  arabic: 'ar',
+  ar: 'ar',
+};
+
 function normalizeWhisperLanguageHint(raw?: string): string | undefined {
   const code = (raw || '').trim().toLowerCase();
   if (!code || code === 'auto') return undefined;
   return VALID_WHISPER_LANGUAGES.has(code) ? code : undefined;
 }
 
+function normalizeWhisperDetectedLanguage(raw?: string): string | undefined {
+  const code = (raw || '').trim().toLowerCase();
+  if (!code) return undefined;
+  return WHISPER_LANGUAGE_NAME_MAP[code] || code;
+}
+
 const DEVANAGARI_SCRIPT_REGEX = /[\u0900-\u097F]/;
+const ARABIC_URDU_SCRIPT_REGEX = /[\u0600-\u06FF]/;
 const PHONETIC_TELUGU_IN_DEVANAGARI_REGEX =
   /(?:चैस्तार|चेस्तार|चेस्तुन्न|चेस्तावा|शिप्चाहस|चेप्पंड|चेप्पु|पंपंड|पंपिंच|कावालि|कावाली|बागुंद|बावुंद|उंदा|उंदि|उंदी|लेदु|लेदू|अवुनु|अवुतुंद|एक्कड|एप्पुडु|एंदुकु|नाकु|नाकू|मीरु|मीरू|नेनु|नेनू|नुव्वु|इक्कड|अक्कड|वस्तुंद|ओस्तुंद|कोन्चेम|चाला|आंद्र|अंद्र)/u;
 const TELUGU_LO_PARTICLE_REGEX = /(?:^|\s)लो(?:\s|$)/u;
 const TELUGU_LO_CONTEXT_REGEX = /(?:इंडिया|आंध्र|तेलंगाना|हैदराबाद|शिप|डिलीवरी|की|तारा)/u;
+const PHONETIC_TELUGU_IN_URDU_ARABIC_REGEX =
+  /(?:بالے\s*دو|بالیدو|بالی\s*دو|اصل\s+بال|انڈیا\s*لو|چیستار|چستار|کاوالی|چپندی|باگوندی|لیدو|اوندا|اوندھی|پمپندی|ناکو|میرو|نینو|داریدرام|چیتا|شرٹس\s+اصل)/u;
 
 /**
  * Detects when Whisper auto-detect mislabels spoken Telugu as Hindi and writes
@@ -54,6 +90,55 @@ export function isPhoneticTeluguInDevanagari(text: string): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * Detects when Whisper auto-detect mislabels short spoken Telugu (e.g. "assalu baledu")
+ * as Urdu/Arabic script (e.g. "اصل بالے دو" / "شرٹس اصل بالے دو").
+ */
+export function isPhoneticTeluguInUrduOrArabic(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed || !ARABIC_URDU_SCRIPT_REGEX.test(trimmed)) return false;
+  return PHONETIC_TELUGU_IN_URDU_ARABIC_REGEX.test(trimmed);
+}
+
+function resolveAutoRescueLanguage(
+  primary: { transcript: string; detectedLanguage?: string; avgLogprob?: number },
+  fallbackLanguage?: string
+): string | undefined {
+  if (
+    isPhoneticTeluguInDevanagari(primary.transcript) ||
+    isPhoneticTeluguInUrduOrArabic(primary.transcript)
+  ) {
+    return 'te';
+  }
+
+  const fallback = normalizeWhisperLanguageHint(fallbackLanguage);
+  if (!fallback || !INDIC_RESCUE_LANGUAGES.has(fallback)) {
+    return undefined;
+  }
+
+  const detected = normalizeWhisperDetectedLanguage(primary.detectedLanguage);
+  if (detected === fallback) return undefined;
+
+  // Never override confident English transcripts for bilingual users.
+  if (
+    detected === 'en' &&
+    (primary.avgLogprob === undefined || primary.avgLogprob >= -0.55)
+  ) {
+    return undefined;
+  }
+
+  if (
+    detected === 'ur' ||
+    detected === 'ar' ||
+    (detected && !CORE_AUTO_LANGUAGES.has(detected)) ||
+    (primary.avgLogprob !== undefined && primary.avgLogprob < -0.65)
+  ) {
+    return fallback;
+  }
+
+  return undefined;
 }
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
@@ -362,7 +447,7 @@ export async function transcribeInstagramVoiceNote(
       const runGroqWhisper = async (
         model: 'whisper-large-v3' | 'whisper-large-v3-turbo',
         language?: string
-      ): Promise<{ transcript: string; detectedLanguage?: string } | null> => {
+      ): Promise<{ transcript: string; detectedLanguage?: string; avgLogprob?: number } | null> => {
         const formData = new FormData();
         formData.append('file', new Blob([audioBuffer], { type: contentType }), `voice-note.${ext}`);
         formData.append('model', model);
@@ -382,15 +467,29 @@ export async function transcribeInstagramVoiceNote(
         });
 
         if (whisperRes.ok) {
-          const json = (await whisperRes.json()) as { text?: string; language?: string };
+          const json = (await whisperRes.json()) as {
+            text?: string;
+            language?: string;
+            segments?: Array<{ avg_logprob?: number }>;
+          };
           const transcript = (json?.text || '').trim();
           if (transcript) {
+            const logprobs = Array.isArray(json?.segments)
+              ? json.segments
+                  .map((s) => s?.avg_logprob)
+                  .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+              : [];
+            const avgLogprob =
+              logprobs.length > 0
+                ? logprobs.reduce((sum, val) => sum + val, 0) / logprobs.length
+                : undefined;
             return {
               transcript,
               detectedLanguage:
                 typeof json?.language === 'string' && json.language.trim()
                   ? json.language.trim().toLowerCase()
                   : language,
+              ...(avgLogprob !== undefined ? { avgLogprob } : {}),
             };
           }
           providerErrors.push(`groq:${model}:empty`);
@@ -417,20 +516,28 @@ export async function transcribeInstagramVoiceNote(
         const primary = await runGroqWhisper(model, forcedLanguage);
         if (!primary) continue;
 
-        // Auto-mode rescue: Whisper occasionally writes spoken Telugu phonetically in
-        // Devanagari script. Retry once with `language=te` on the same audio buffer.
-        if (!forcedLanguage && isPhoneticTeluguInDevanagari(primary.transcript)) {
+        // Auto-mode rescue: catch phonetic Telugu in Devanagari/Urdu/Arabic script
+        // and unsupported/low-confidence auto-detections using recent Indic context.
+        const rescueLanguage = !forcedLanguage
+          ? resolveAutoRescueLanguage(primary, options?.fallbackLanguageHint)
+          : undefined;
+        if (rescueLanguage) {
           logger.info(
-            'Detected phonetic Telugu transcribed in Devanagari — retrying Whisper with language=te',
-            { model }
+            'Rescuing auto-detected Whisper voice transcript with candidate Indic language',
+            {
+              model,
+              detectedLanguage: primary.detectedLanguage,
+              avgLogprob: primary.avgLogprob,
+              rescueLanguage,
+            }
           );
-          const rescued = await runGroqWhisper(model, 'te');
+          const rescued = await runGroqWhisper(model, rescueLanguage);
           if (rescued?.transcript) {
             return {
               ok: true,
               transcript: rescued.transcript,
               provider: 'groq_whisper',
-              detectedLanguage: 'te',
+              detectedLanguage: rescueLanguage,
             };
           }
         }
