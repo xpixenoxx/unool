@@ -2382,7 +2382,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       result.suggestedReply &&
       result.suggestedReply !== 'SKIP' &&
       result.classification !== 'harmful' &&
-      result.classification !== 'spam'
+      result.classification !== 'spam' &&
+      result.classification !== 'negative'
     ) {
       let handoffReply = result.suggestedReply;
       try {
@@ -2625,7 +2626,7 @@ async function flagCommentForReview(
         reasoning: classification.reasoning,
         status: 'pending',
         lead_score: leadScore,
-        priority: leadScore >= 2 ? 'high' : 'normal',
+        priority: (leadScore >= 2 || classification.classification === 'negative' || classification.classification === 'harmful') ? 'high' : 'normal',
       },
       { onConflict: 'comment_id', ignoreDuplicates: true }
     );

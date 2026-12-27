@@ -1615,9 +1615,9 @@ Return ONLY valid JSON:
 
     if (
       classifiedDm.classification === 'negative' &&
-      (config.flagNegative ?? true) &&
-      (config.dmEscalationEnabled ?? true)
+      (config.flagNegative ?? true)
     ) {
+      classifiedDm.shouldAutoReply = false;
       classifiedDm.shouldEscalate = true;
     }
 

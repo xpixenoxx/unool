@@ -946,24 +946,19 @@ describe('InstagramCommentAutomation', () => {
       expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
     });
 
-    it('preserves empathetic negative DM reply while ensuring Triage escalation when flagNegative is enabled', async () => {
+    it('holds recognized negative DM reply as Triage draft without auto-replying when flagNegative is enabled', async () => {
       mockClassifyAndGenerate.mockClear();
-      mockClassifyAndGenerate
-        .mockResolvedValueOnce({
-          classification: 'negative',
-          intent: 'NEGATIVE_FEEDBACK',
-          sentiment: 'NEGATIVE',
-          confidence: 0.9,
-          suggestedReply: 'ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.',
-          leadScore: 0,
-          shouldAutoReply: true,
-          shouldEscalate: false,
-          reasoning: 'Empathetic reply to negative voice note',
-        })
-        .mockResolvedValueOnce({
-          refinedReply: 'ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.',
-          preservedMeaning: true,
-        });
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'negative',
+        intent: 'NEGATIVE_FEEDBACK',
+        sentiment: 'NEGATIVE',
+        confidence: 0.9,
+        suggestedReply: 'ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Empathetic reply to negative voice note',
+      });
 
       const res = await automation.classifyAndReplyDM(
         makeDmEvent('[Voice Note]: ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు'),
@@ -977,8 +972,9 @@ describe('InstagramCommentAutomation', () => {
 
       expect(res.classification).toBe('negative');
       expect(res.sentiment).toBe('NEGATIVE');
-      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldAutoReply).toBe(false);
       expect(res.shouldEscalate).toBe(true);
+      expect(res.suggestedReply).toBe('ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.');
     });
   });
 });

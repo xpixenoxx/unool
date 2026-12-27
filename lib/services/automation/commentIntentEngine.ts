@@ -768,7 +768,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   } else if (
     hasGenuineComplaintCue &&
     !hasPlayfulConsumerSarcasm &&
-    (intent === 'SARCASM' || intent === 'HUMOR' || sentiment === 'NEGATIVE')
+    !(isSarcastic && sentiment === 'POSITIVE' && (intent === 'COMPLIMENT' || intent === 'APPRECIATION')) &&
+    intent !== 'ABUSE_OR_HARASSMENT' &&
+    intent !== 'SENSITIVE_ISSUE' &&
+    intent !== 'SPAM'
   ) {
     intent = /\b(?:order|waiting\s+for\s+(?:my\s+)?order|refund|delivery|charged|broken|damaged|experience|never\s+buying|doesn'?t\s+work|not\s+working)\b/i.test(text)
       ? 'COMPLAINT'

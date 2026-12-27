@@ -451,7 +451,14 @@ async function handleJob(params: InstagramOutboundJobParams) {
         logger.info('AI classified comment as not needing auto-reply', { commentId, classification: classified.classification });
         const effectiveReasoning = classified.reviewReason || classified.reasoning;
         if (classified.shouldFlagForReview) {
-          await flagCommentForDeadLetter(workspaceId, params, effectiveReasoning, classified.suggestedReply);
+          await flagCommentForDeadLetter(
+            workspaceId,
+            params,
+            effectiveReasoning,
+            classified.suggestedReply,
+            classified.classification,
+            classified.leadScore
+          );
         }
         // Quarantine spam comments via Graph API when flagSpam is ON and workspace has auto-hide enabled/entitled
         if (
@@ -1022,7 +1029,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           handoffReply &&
           handoffReply !== 'SKIP' &&
           classified.classification !== 'harmful' &&
-          classified.classification !== 'spam'
+          classified.classification !== 'spam' &&
+          classified.classification !== 'negative'
         ) {
           try {
             const humanized = ContentHumanizer.humanize(handoffReply, 'instagram');
@@ -1043,7 +1051,14 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
 
         if (classified.shouldEscalate) {
-          await flagDmForDeadLetter(workspaceId, params, classified.reasoning, classified.suggestedReply);
+          await flagDmForDeadLetter(
+            workspaceId,
+            params,
+            classified.reasoning,
+            classified.suggestedReply,
+            classified.classification,
+            classified.leadScore
+          );
         }
         await supabaseAdmin
           .from('instagram_dm_logs')
@@ -1086,6 +1101,16 @@ async function handleJob(params: InstagramOutboundJobParams) {
       }
 
       // CONFIRMED SUCCESS: Update all tables
+      if (classified.shouldEscalate) {
+        await flagDmForDeadLetter(
+          workspaceId,
+          params,
+          classified.reasoning,
+          finalReply,
+          classified.classification,
+          classified.leadScore
+        );
+      }
       await markJobSent(workspaceId, jobType, targetId);
       await supabaseAdmin
         .from('instagram_dm_logs')
@@ -1093,6 +1118,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           classification: classified.classification,
           confidence: classified.confidence,
           auto_replied: true,
+          escalated: classified.shouldEscalate,
           delivery_status: 'sent',
           reply_sent_at: new Date().toISOString(),
           ai_reply: finalReply,
@@ -1264,22 +1290,32 @@ async function flagCommentForDeadLetter(
   workspaceId: string,
   params: InstagramOutboundJobParams,
   reasoning: string,
-  suggestedReply?: string
+  suggestedReply?: string,
+  classification?: string,
+  leadScore?: number
 ) {
   if (!params.commentId) return;
   try {
+    const resolvedClassification = classification || 'question';
+    const resolvedLeadScore = leadScore ?? 1;
+    const priority =
+      leadScore !== undefined
+        ? (leadScore >= 2 || resolvedClassification === 'negative' || resolvedClassification === 'harmful'
+            ? 'high'
+            : 'normal')
+        : 'high';
     await supabaseAdmin.from('instagram_flagged_comments').upsert({
       workspace_id: workspaceId,
       comment_id: params.commentId,
       media_id: params.mediaId || '',
       comment_text: params.commentText || '',
       commenter_username: params.commenterUsername || '',
-      classification: 'question',
+      classification: resolvedClassification,
       suggested_reply: suggestedReply || '',
       reasoning,
       status: 'pending',
-      priority: 'high',
-      lead_score: 1,
+      priority,
+      lead_score: resolvedLeadScore,
     }, { onConflict: 'comment_id', ignoreDuplicates: false });
   } catch (err) {
     logger.warn('Failed to insert dead-letter comment into flagged_comments', { error: err });
@@ -1290,7 +1326,9 @@ async function flagDmForDeadLetter(
   workspaceId: string,
   params: InstagramOutboundJobParams,
   reasoning: string,
-  suggestedReply?: string
+  suggestedReply?: string,
+  classification?: string,
+  leadScore?: number
 ) {
   if (!params.messageId || !params.senderId) return;
   try {
@@ -1300,9 +1338,9 @@ async function flagDmForDeadLetter(
       sender_id: params.senderId,
       sender_username: params.senderUsername || '',
       message_text: params.dmText || '',
-      classification: 'question',
-      ai_suggested_reply: suggestedReply || null,
-      lead_score: 1,
+      classification: classification || 'question',
+      ai_suggested_reply: suggestedReply && suggestedReply !== 'SKIP' ? suggestedReply : null,
+      lead_score: leadScore ?? 1,
       reasoning,
       status: 'pending',
     }, { onConflict: 'workspace_id,message_id', ignoreDuplicates: false });

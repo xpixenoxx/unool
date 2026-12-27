@@ -2528,6 +2528,28 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(spamSkipped.requiresHumanReview).toBe(false);
     });
 
+    it('overrides LLM PRODUCT_INQUIRY/NEUTRAL misclassification of insulting Telugu comment to negative + Triage FLAG', () => {
+      const overridden = resolveCommentDecision({
+        commentText: 'ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు',
+        legacyClassification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.91,
+        suggestedReply: 'అవును, సరళ ధరలో షర్ట్స్ మా వద్ద ఉన్నాయి 😊',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'te',
+        detectedScript: 'native',
+        config: { ...baseConfig, flagNegative: true },
+      });
+      expect(overridden.classification).toBe('negative');
+      expect(overridden.intent).toBe('NEGATIVE_FEEDBACK');
+      expect(overridden.sentiment).toBe('NEGATIVE');
+      expect(overridden.shouldAutoReply).toBe(false);
+      expect(overridden.shouldFlagForReview).toBe(true);
+      expect(overridden.action).toBe('FLAG');
+    });
+
     it('honors owner expectedLanguage/expectedScript in analyzeReplySlop and passes voice/boundary/chaining rules to De-Slop', async () => {
       // Customer wrote native Telugu, owner forced English -> English reply must NOT be flagged
       const enOverrideIssues = analyzeReplySlop({
