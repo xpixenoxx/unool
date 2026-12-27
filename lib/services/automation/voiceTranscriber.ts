@@ -9,27 +9,167 @@ export interface VoiceTranscriptionResult {
   error?: string;
 }
 
+export interface VoiceTranscriptionOptions {
+  metaAccessToken?: string;
+}
+
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
 const AUDIO_FETCH_TIMEOUT_MS = 10_000; // 10s strict SSRF / hang defense
+const MAX_REDIRECT_HOPS = 5;
+
+const ALLOWED_META_DOMAINS = [
+  'cdninstagram.com',
+  'fbsbx.com',
+  'fbcdn.net',
+  'fbcdn.com',
+  'igcdn.com',
+  'instagram.com',
+  'facebook.com',
+  'facebook.net',
+  'fb.com',
+  'meta.com',
+  'whatsapp.net',
+] as const;
+
+const META_AKAMAI_HOST_PATTERN =
+  /^(?:fbcdn|igcdn|instagram|scontent|video|lookaside|external)[a-z0-9-]*\.akamaihd\.net$/;
+
+const META_AUTH_GATE_DOMAINS = ['facebook.com', 'instagram.com', 'meta.com'] as const;
+const META_AUTH_GATE_PATH_PATTERN =
+  /^\/(?:login|accounts\/login|unsupportedbrowser|checkpoint|recover|cookie)(?:\/|$)/i;
+
+const BROWSER_AUDIO_HEADERS: Record<string, string> = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'audio/*, video/mp4, application/octet-stream, */*;q=0.8',
+};
+
+function matchesDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
 
 export function isAllowedMetaAudioUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    return (
-      host === 'cdninstagram.com' ||
-      host.endsWith('.cdninstagram.com') ||
-      host === 'fbsbx.com' ||
-      host.endsWith('.fbsbx.com') ||
-      host === 'fbcdn.net' ||
-      host.endsWith('.fbcdn.net') ||
-      host === 'cdn.instagram.com' ||
-      host === 'lookaside.instagram.com'
-    );
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (ALLOWED_META_DOMAINS.some((domain) => matchesDomain(host, domain))) {
+      return true;
+    }
+    return META_AKAMAI_HOST_PATTERN.test(host);
   } catch {
     return false;
   }
+}
+
+function formatSafeUrlHost(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.protocol}//${parsed.hostname}`;
+  } catch {
+    return 'invalid-url';
+  }
+}
+
+function isMetaAuthOrGateRedirect(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!META_AUTH_GATE_DOMAINS.some((domain) => matchesDomain(host, domain))) {
+      return false;
+    }
+    return META_AUTH_GATE_PATH_PATTERN.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+interface MetaAudioFetchResult {
+  response?: Response;
+  finalUrl: string;
+  authGate?: boolean;
+  error?: string;
+}
+
+async function fetchMetaAudioWithRedirects(
+  audioUrl: string,
+  accessToken?: string
+): Promise<MetaAudioFetchResult> {
+  const initialHost = new URL(audioUrl).hostname.toLowerCase().replace(/\.$/, '');
+  let currentUrl = audioUrl;
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    const currentHost = new URL(currentUrl).hostname.toLowerCase().replace(/\.$/, '');
+    const headers: Record<string, string> = { ...BROWSER_AUDIO_HEADERS };
+    // Never leak Meta access tokens across cross-origin redirect hops.
+    if (accessToken && currentHost === initialHost) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+
+    // Cloudflare Workers rejects `redirect: 'error'` without the `fetch_redirect_error`
+    // compatibility flag, and Meta's `lookaside.*` URLs commonly 302 to regional CDNs.
+    const res = await fetch(currentUrl, {
+      signal: AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS),
+      redirect: 'manual',
+      headers,
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) {
+        return {
+          finalUrl: currentUrl,
+          error: `Audio redirect (${res.status}) missing location header`,
+        };
+      }
+      if (hop === MAX_REDIRECT_HOPS) {
+        return {
+          finalUrl: currentUrl,
+          error: 'Too many redirects fetching audio attachment',
+        };
+      }
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, currentUrl).toString();
+      } catch {
+        return {
+          finalUrl: currentUrl,
+          error: 'Invalid redirect URL for audio attachment',
+        };
+      }
+      if (!isAllowedMetaAudioUrl(nextUrl)) {
+        const fromHost = formatSafeUrlHost(currentUrl);
+        const toHost = formatSafeUrlHost(nextUrl);
+        logger.warn('Blocked redirect to non-Meta audio URL', {
+          fromHost,
+          toHost,
+          status: res.status,
+        });
+        return {
+          finalUrl: currentUrl,
+          error: `Blocked redirect to non-Meta audio URL (${toHost})`,
+        };
+      }
+      if (isMetaAuthOrGateRedirect(nextUrl)) {
+        const nextParsed = new URL(nextUrl);
+        return {
+          finalUrl: nextUrl,
+          authGate: true,
+          error: `Meta redirected audio URL to auth/gate page (${nextParsed.hostname}${nextParsed.pathname})`,
+        };
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    return { response: res, finalUrl: currentUrl };
+  }
+
+  return {
+    finalUrl: currentUrl,
+    error: 'Failed to resolve audio attachment',
+  };
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -51,7 +191,8 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
  */
 export async function transcribeInstagramVoiceNote(
   audioUrl: string,
-  groqApiKeyOverride?: string
+  groqApiKeyOverride?: string,
+  options?: VoiceTranscriptionOptions
 ): Promise<VoiceTranscriptionResult> {
   const apiKey = groqApiKeyOverride || config.GROQ_API_KEY || process.env.GROQ_API_KEY;
   const workersAi = await getWorkersAi();
@@ -60,52 +201,64 @@ export async function transcribeInstagramVoiceNote(
     return { ok: false, transcript: '', error: 'GROQ_API_KEY and Cloudflare Workers AI not configured' };
   }
   if (!audioUrl || !isAllowedMetaAudioUrl(audioUrl)) {
-    return { ok: false, transcript: '', error: 'Blocked non-Meta or invalid audio attachment URL' };
+    return {
+      ok: false,
+      transcript: '',
+      error: `Blocked non-Meta or invalid audio attachment URL (${formatSafeUrlHost(audioUrl)})`,
+    };
   }
 
   try {
-    const MAX_REDIRECT_HOPS = 3;
-    let currentUrl = audioUrl;
-    let audioRes: Response | null = null;
+    // Attempt without Authorization first (signed Meta CDN URLs usually succeed directly,
+    // and some edge nodes reject unexpected Authorization headers).
+    let fetchResult = await fetchMetaAudioWithRedirects(audioUrl);
 
-    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-      // Cloudflare Workers rejects `redirect: 'error'` without the `fetch_redirect_error`
-      // compatibility flag, and Meta's `lookaside.*` URLs commonly 302 to `*.cdninstagram.com`.
-      const res = await fetch(currentUrl, {
-        signal: AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS),
-        redirect: 'manual',
+    const metaAccessToken = options?.metaAccessToken?.trim();
+    const shouldRetryWithAuth =
+      Boolean(metaAccessToken) &&
+      (fetchResult.authGate === true ||
+        fetchResult.response?.status === 401 ||
+        fetchResult.response?.status === 403);
+
+    if (shouldRetryWithAuth && metaAccessToken) {
+      logger.info('Retrying Meta audio fetch with Authorization header', {
+        host: formatSafeUrlHost(audioUrl),
+        previousStatus: fetchResult.response?.status,
+        authGate: Boolean(fetchResult.authGate),
       });
-
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location) {
-          return { ok: false, transcript: '', error: `Audio redirect (${res.status}) missing location header` };
-        }
-        if (hop === MAX_REDIRECT_HOPS) {
-          return { ok: false, transcript: '', error: 'Too many redirects fetching audio attachment' };
-        }
-        let nextUrl: string;
-        try {
-          nextUrl = new URL(location, currentUrl).toString();
-        } catch {
-          return { ok: false, transcript: '', error: 'Invalid redirect URL for audio attachment' };
-        }
-        if (!isAllowedMetaAudioUrl(nextUrl)) {
-          return { ok: false, transcript: '', error: 'Blocked redirect to non-Meta audio URL' };
-        }
-        currentUrl = nextUrl;
-        continue;
-      }
-
-      audioRes = res;
-      break;
+      fetchResult = await fetchMetaAudioWithRedirects(audioUrl, metaAccessToken);
     }
 
-    if (!audioRes) {
-      return { ok: false, transcript: '', error: 'Failed to resolve audio attachment' };
+    if (fetchResult.error || !fetchResult.response) {
+      return {
+        ok: false,
+        transcript: '',
+        error: fetchResult.error || 'Failed to resolve audio attachment',
+      };
     }
+
+    const audioRes = fetchResult.response;
+    const finalSafeHost = formatSafeUrlHost(fetchResult.finalUrl);
     if (!audioRes.ok) {
-      return { ok: false, transcript: '', error: `Audio fetch failed (${audioRes.status})` };
+      return {
+        ok: false,
+        transcript: '',
+        error: `Audio fetch failed (${audioRes.status} from ${finalSafeHost})`,
+      };
+    }
+
+    const rawMime = (audioRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (
+      rawMime.startsWith('text/') ||
+      rawMime === 'application/json' ||
+      rawMime === 'application/xhtml+xml' ||
+      rawMime === 'application/xml'
+    ) {
+      return {
+        ok: false,
+        transcript: '',
+        error: `Meta returned non-audio content (${rawMime} from ${finalSafeHost})`,
+      };
     }
 
     const contentLength = Number(audioRes.headers.get('content-length') || '0');
@@ -118,7 +271,18 @@ export async function transcribeInstagramVoiceNote(
       return { ok: false, transcript: '', error: 'Audio payload empty or too large' };
     }
 
-    const rawMime = (audioRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const headerPreview = new TextDecoder()
+      .decode(new Uint8Array(audioBuffer, 0, Math.min(64, audioBuffer.byteLength)))
+      .trim()
+      .toLowerCase();
+    if (headerPreview.startsWith('<!doctype html') || headerPreview.startsWith('<html')) {
+      return {
+        ok: false,
+        transcript: '',
+        error: `Meta returned HTML page instead of audio (${finalSafeHost})`,
+      };
+    }
+
     let contentType = 'audio/mp4';
     let ext = 'm4a';
     if (rawMime.includes('ogg')) {
@@ -141,6 +305,8 @@ export async function transcribeInstagramVoiceNote(
       contentType = 'audio/mp4';
       ext = 'm4a';
     }
+
+    const providerErrors: string[] = [];
 
     // 1. Primary: Groq Whisper (optionally via Cloudflare AI Gateway)
     if (apiKey) {
@@ -170,6 +336,8 @@ export async function transcribeInstagramVoiceNote(
         }
       } else {
         const errText = await whisperRes.text();
+        const compactErr = errText.slice(0, 120).replace(/\s+/g, ' ').trim();
+        providerErrors.push(`groq:${whisperRes.status}:${compactErr}`);
         logger.warn('Groq Whisper voice note transcription failed — checking Cloudflare Workers AI fallback', {
           status: whisperRes.status,
           error: errText.slice(0, 200),
@@ -188,13 +356,22 @@ export async function transcribeInstagramVoiceNote(
           return { ok: true, transcript, provider: 'cloudflare_workers_ai' };
         }
       } catch (cfErr) {
+        const msg = cfErr instanceof Error ? cfErr.message : String(cfErr);
+        providerErrors.push(`cf_ai:${msg}`);
         logger.warn('Cloudflare Workers AI Whisper fallback failed', {
-          error: cfErr instanceof Error ? cfErr.message : String(cfErr),
+          error: msg,
         });
       }
     }
 
-    return { ok: false, transcript: '', error: 'Empty transcript returned from all Whisper providers' };
+    return {
+      ok: false,
+      transcript: '',
+      error:
+        providerErrors.length > 0
+          ? `Transcription providers failed (${providerErrors.join('; ')})`
+          : 'Empty transcript returned from all Whisper providers',
+    };
   } catch (err) {
     logger.warn('transcribeInstagramVoiceNote exception', {
       error: err instanceof Error ? err.message : String(err),

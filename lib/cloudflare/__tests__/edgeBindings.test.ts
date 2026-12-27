@@ -8,7 +8,10 @@ import {
   appendDmToBurstBuffer,
   drainDmBurstBufferIfLatest,
 } from '@/lib/services/automation/dmDebouncer';
-import { transcribeInstagramVoiceNote } from '@/lib/services/automation/voiceTranscriber';
+import {
+  isAllowedMetaAudioUrl,
+  transcribeInstagramVoiceNote,
+} from '@/lib/services/automation/voiceTranscriber';
 
 describe('Cloudflare Edge Bindings, AI Gateway, Edge KV Debouncer & Workers AI Whisper', () => {
   const originalGwUrl = process.env.CLOUDFLARE_AI_GATEWAY_URL;
@@ -121,10 +124,30 @@ describe('Cloudflare Edge Bindings, AI Gateway, Edge KV Debouncer & Workers AI W
       env: { AI: { run: mockAiRun } },
     });
 
-    const fetchCalls: Array<{ url: string; redirect?: RequestRedirect }> = [];
+    const fetchCalls: Array<{
+      url: string;
+      redirect?: RequestRedirect;
+      headers?: Record<string, string>;
+    }> = [];
     global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-      fetchCalls.push({ url: String(url), redirect: init?.redirect });
+      fetchCalls.push({
+        url: String(url),
+        redirect: init?.redirect,
+        headers: (init?.headers || {}) as Record<string, string>,
+      });
       if (String(url).includes('lookaside.fbsbx.com')) {
+        return {
+          ok: false,
+          status: 302,
+          headers: {
+            get: (name: string) =>
+              name.toLowerCase() === 'location'
+                ? 'https://scontent.instagram.com/v/voice-hop.m4a'
+                : null,
+          },
+        } as unknown as Response;
+      }
+      if (String(url).includes('scontent.instagram.com')) {
         return {
           ok: false,
           status: 302,
@@ -153,18 +176,20 @@ describe('Cloudflare Edge Bindings, AI Gateway, Edge KV Debouncer & Workers AI W
     );
     expect(okRes.ok).toBe(true);
     expect(okRes.transcript).toBe('Price entha bro?');
-    expect(fetchCalls).toHaveLength(2);
+    expect(fetchCalls).toHaveLength(3);
     expect(fetchCalls[0].redirect).toBe('manual');
-    expect(fetchCalls[1].redirect).toBe('manual');
-    expect(fetchCalls[1].url).toBe('https://scontent.cdninstagram.com/v/voice-note.m4a');
+    expect(fetchCalls[0].headers?.['User-Agent']).toMatch(/Mozilla\/5\.0/);
+    expect(fetchCalls[0].headers?.Accept).toMatch(/audio\/\*/);
+    expect(fetchCalls[1].url).toBe('https://scontent.instagram.com/v/voice-hop.m4a');
+    expect(fetchCalls[2].url).toBe('https://scontent.cdninstagram.com/v/voice-note.m4a');
 
-    // Now test SSRF redirect block
+    // Now test SSRF redirect block reports rejected host (without leaking query strings)
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 302,
       headers: {
         get: (name: string) =>
-          name.toLowerCase() === 'location' ? 'https://evil.example.com/pwn.m4a' : null,
+          name.toLowerCase() === 'location' ? 'https://evil.example.com/pwn.m4a?secret=1' : null,
       },
     } as unknown as Response) as unknown as typeof fetch;
 
@@ -173,7 +198,110 @@ describe('Cloudflare Edge Bindings, AI Gateway, Edge KV Debouncer & Workers AI W
       ''
     );
     expect(blockedRes.ok).toBe(false);
-    expect(blockedRes.error).toMatch(/Blocked redirect to non-Meta/i);
+    expect(blockedRes.error).toBe('Blocked redirect to non-Meta audio URL (https://evil.example.com)');
+  });
+
+  it('validates expanded Meta audio host allowlist and blocks lookalike/SSRF hosts', () => {
+    expect(isAllowedMetaAudioUrl('https://scontent.instagram.com/v/note.m4a')).toBe(true);
+    expect(isAllowedMetaAudioUrl('https://lookaside.facebook.com/media/1')).toBe(true);
+    expect(isAllowedMetaAudioUrl('https://mmg.whatsapp.net/v/audio.ogg')).toBe(true);
+    expect(isAllowedMetaAudioUrl('https://fbcdn-video-a-a.akamaihd.net/v/note.mp4')).toBe(true);
+
+    expect(isAllowedMetaAudioUrl('https://evil.example.com/pwn.m4a')).toBe(false);
+    expect(isAllowedMetaAudioUrl('https://evil.akamaihd.net/pwn.m4a')).toBe(false);
+    expect(isAllowedMetaAudioUrl('https://cdninstagram.com.evil.com/pwn.m4a')).toBe(false);
+    expect(isAllowedMetaAudioUrl('http://cdn.instagram.com/note.m4a')).toBe(false);
+    expect(isAllowedMetaAudioUrl('http://169.254.169.254/latest/meta-data')).toBe(false);
+  });
+
+  it('retries once with Authorization on initial Meta host after login redirect and strips auth on cross-origin hops', async () => {
+    const mockAiRun = vi.fn().mockResolvedValue({ text: 'Yes COD available?' });
+    __setCloudflareRuntimeForTests({
+      env: { AI: { run: mockAiRun } },
+    });
+
+    const recorded: Array<{ url: string; auth?: string }> = [];
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const headers = (init?.headers || {}) as Record<string, string>;
+      recorded.push({ url: String(url), auth: headers.Authorization });
+
+      if (String(url).includes('lookaside.fbsbx.com')) {
+        if (!headers.Authorization) {
+          return {
+            ok: false,
+            status: 302,
+            headers: {
+              get: (name: string) =>
+                name.toLowerCase() === 'location'
+                  ? 'https://www.facebook.com/login/?next=https://lookaside.fbsbx.com'
+                  : null,
+            },
+          } as unknown as Response;
+        }
+        return {
+          ok: false,
+          status: 302,
+          headers: {
+            get: (name: string) =>
+              name.toLowerCase() === 'location'
+                ? 'https://scontent.cdninstagram.com/v/auth-note.m4a'
+                : null,
+          },
+        } as unknown as Response;
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === 'content-type' ? 'audio/mp4' : '16'),
+        },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const res = await transcribeInstagramVoiceNote(
+      'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=voice3',
+      '',
+      { metaAccessToken: 'meta_tok_123' }
+    );
+    expect(res.ok).toBe(true);
+    expect(res.transcript).toBe('Yes COD available?');
+    expect(recorded).toEqual([
+      { url: 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=voice3', auth: undefined },
+      {
+        url: 'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=voice3',
+        auth: 'Bearer meta_tok_123',
+      },
+      { url: 'https://scontent.cdninstagram.com/v/auth-note.m4a', auth: undefined },
+    ]);
+  });
+
+  it('rejects text/html responses cleanly without invoking Whisper', async () => {
+    const mockAiRun = vi.fn();
+    __setCloudflareRuntimeForTests({
+      env: { AI: { run: mockAiRun } },
+    });
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : '100',
+      },
+      arrayBuffer: async () => new TextEncoder().encode('<html>login</html>').buffer,
+    }) as unknown as typeof fetch;
+
+    const res = await transcribeInstagramVoiceNote(
+      'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset=voice4',
+      ''
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe(
+      'Meta returned non-audio content (text/html from https://lookaside.fbsbx.com)'
+    );
+    expect(mockAiRun).not.toHaveBeenCalled();
   });
 
   it('delegates background telemetry to Cloudflare waitUntil when running on Workers', async () => {
