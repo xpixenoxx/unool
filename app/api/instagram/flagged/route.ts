@@ -68,6 +68,7 @@ export async function GET(request: NextRequest) {
         logger.warn('Failed to fetch flagged comments', { error: commentErr, workspaceId });
       } else if (comments) {
         for (const row of comments) {
+          const isUrgent = row.classification === 'negative' || row.classification === 'harmful';
           items.push({
             id: row.id,
             item_type: 'comment',
@@ -80,7 +81,7 @@ export async function GET(request: NextRequest) {
             reasoning: row.reasoning,
             status: row.status,
             lead_score: row.lead_score || 0,
-            priority: row.priority || (row.lead_score >= 2 ? 'high' : 'normal'),
+            priority: (row.priority === 'high' || isUrgent || (row.lead_score || 0) >= 2) ? 'high' : 'normal',
             owner_reply: row.owner_reply,
             created_at: row.created_at,
           });
@@ -187,6 +188,7 @@ export async function GET(request: NextRequest) {
         if (!dmErr && dms) {
           for (const row of dms) {
             const normalizedStatus = row.status === 'dismissed' ? 'rejected' : row.status;
+            const isUrgent = row.classification === 'negative' || row.classification === 'harmful';
             const ageHours = (Date.now() - Date.parse(row.created_at)) / (1000 * 60 * 60);
             const hoursLeft = Math.max(0, Math.round((windowLimitHours - ageHours) * 10) / 10);
             const windowStatus: 'open' | 'expiring_soon' | 'expired' =
@@ -202,7 +204,7 @@ export async function GET(request: NextRequest) {
               reasoning: row.reasoning,
               status: normalizedStatus,
               lead_score: row.lead_score || 0,
-              priority: row.lead_score >= 2 ? 'high' : 'normal',
+              priority: (isUrgent || (row.lead_score || 0) >= 2) ? 'high' : 'normal',
               owner_reply: row.owner_reply,
               created_at: row.created_at,
               window_status: windowStatus,
@@ -229,12 +231,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Sort unified items: highest lead_score first, then newest
+    // Sort unified items: high priority first (negative/harmful & high-intent leads),
+    // then newest first so urgent DMs/comments are never buried behind older items.
     items.sort((a, b) => {
-      if (b.lead_score !== a.lead_score) {
-        return b.lead_score - a.lead_score;
+      const aHigh = a.priority === 'high' ? 1 : 0;
+      const bHigh = b.priority === 'high' ? 1 : 0;
+      if (bHigh !== aHigh) {
+        return bHigh - aHigh;
       }
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      const timeDiff = new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      if (timeDiff !== 0) {
+        return timeDiff;
+      }
+      return b.lead_score - a.lead_score;
     });
 
     const total = items.length;
