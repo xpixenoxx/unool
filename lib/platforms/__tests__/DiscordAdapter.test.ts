@@ -804,4 +804,96 @@ describe('DiscordAdapter message monitoring & stream helpers', () => {
       else process.env.DISCORD_BOT_TOKEN = prev;
     }
   });
+
+  it('pinChannelMessage, unpinChannelMessage, and deleteChannelMessage call correct Discord v10 endpoints', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      expect(await adapter.pinChannelMessage('300000000000000002', '200000000000000123')).toEqual({ ok: true });
+      expect(await adapter.unpinChannelMessage('300000000000000002', '200000000000000123')).toEqual({ ok: true });
+      expect(await adapter.deleteChannelMessage('300000000000000002', '200000000000000123')).toEqual({ ok: true });
+
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'https://discord.com/api/v10/channels/300000000000000002/pins/200000000000000123'
+      );
+      expect(fetchMock.mock.calls[0][1]?.method).toBe('PUT');
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        'https://discord.com/api/v10/channels/300000000000000002/pins/200000000000000123'
+      );
+      expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE');
+      expect(fetchMock.mock.calls[2][0]).toBe(
+        'https://discord.com/api/v10/channels/300000000000000002/messages/200000000000000123'
+      );
+      expect(fetchMock.mock.calls[2][1]?.method).toBe('DELETE');
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('toggleMessageReaction URL-encodes Unicode and custom emojis and validates inputs', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      expect(
+        await adapter.toggleMessageReaction('300000000000000002', '200000000000000123', '🔥', 'add')
+      ).toEqual({ ok: true });
+      expect(
+        await adapter.toggleMessageReaction('300000000000000002', '200000000000000123', 'hype:999888', 'remove')
+      ).toEqual({ ok: true });
+
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        `https://discord.com/api/v10/channels/300000000000000002/messages/200000000000000123/reactions/${encodeURIComponent('🔥')}/@me`
+      );
+      expect(fetchMock.mock.calls[0][1]?.method).toBe('PUT');
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        `https://discord.com/api/v10/channels/300000000000000002/messages/200000000000000123/reactions/${encodeURIComponent('hype:999888')}/@me`
+      );
+      expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE');
+
+      // Invalid emojis / snowflakes
+      expect((await adapter.toggleMessageReaction('bad', '200000000000000123', '🔥', 'add')).ok).toBe(false);
+      expect((await adapter.toggleMessageReaction('300000000000000002', '200000000000000123', '../x', 'add')).ok).toBe(false);
+      expect((await adapter.toggleMessageReaction('300000000000000002', '200000000000000123', ' ', 'add')).ok).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('pinChannelMessage maps Discord 403 / 50013 to missingPermissions=true', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      global.fetch = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 50013, message: 'Missing Permissions' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      ) as unknown as typeof fetch;
+
+      const res = await adapter.pinChannelMessage('300000000000000002', '200000000000000123');
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.missingPermissions).toBe(true);
+        expect(res.code).toBe(50013);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
 });

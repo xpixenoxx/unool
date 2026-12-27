@@ -206,6 +206,20 @@ export type DiscordSendMessageResult =
       rateLimited?: boolean;
     };
 
+export type DiscordActionResult =
+  | {
+      ok: true;
+    }
+  | {
+      ok: false;
+      status: number;
+      code?: number;
+      error: string;
+      missingBotToken?: boolean;
+      missingPermissions?: boolean;
+      rateLimited?: boolean;
+    };
+
 const DISCORD_SNOWFLAKE_REGEX = /^\d{15,22}$/;
 
 export function formatDiscordAvatarUrl(author: {
@@ -941,6 +955,157 @@ export class DiscordAdapter implements PlatformAdapter {
         error: err instanceof Error ? err.message : 'Failed to reach Discord API.',
       };
     }
+  }
+
+  private async runBotMessageAction(
+    url: string,
+    method: 'PUT' | 'DELETE',
+    missingPermMessage: string
+  ): Promise<DiscordActionResult> {
+    const botToken = this.getBotToken();
+    if (!botToken) {
+      return {
+        ok: false,
+        status: 503,
+        missingBotToken: true,
+        error: 'DISCORD_BOT_TOKEN is not configured on the server.',
+      };
+    }
+
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { Authorization: `Bot ${botToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (res.ok) {
+        return { ok: true };
+      }
+
+      const rawText = await res.text().catch(() => '');
+      let parsed: { code?: number; message?: string } = {};
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // non-JSON response
+      }
+      const code = typeof parsed.code === 'number' ? parsed.code : undefined;
+
+      if (res.status === 403 || code === 50001 || code === 50013) {
+        return {
+          ok: false,
+          status: 403,
+          code,
+          missingPermissions: true,
+          error: parsed.message || missingPermMessage,
+        };
+      }
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: 429,
+          code,
+          rateLimited: true,
+          error: 'Discord rate limit reached. Please retry in a few seconds.',
+        };
+      }
+
+      return {
+        ok: false,
+        status: res.status,
+        code,
+        error: parsed.message || `Discord API error (${res.status}).`,
+      };
+    } catch (err) {
+      logger.warn('Discord bot message action failed', {
+        method,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Failed to reach Discord API.',
+      };
+    }
+  }
+
+  /**
+   * Pins a message in a Discord channel via Bot token (requires MANAGE_MESSAGES).
+   */
+  async pinChannelMessage(channelId: string, messageId: string): Promise<DiscordActionResult> {
+    const cleanChannelId = (channelId || '').trim();
+    const cleanMessageId = (messageId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanChannelId) || !DISCORD_SNOWFLAKE_REGEX.test(cleanMessageId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord channel or message ID.' };
+    }
+    return this.runBotMessageAction(
+      `https://discord.com/api/v10/channels/${encodeURIComponent(cleanChannelId)}/pins/${encodeURIComponent(cleanMessageId)}`,
+      'PUT',
+      'Bot lacks Manage Messages permission to pin messages. Reconnect Discord to grant updated permissions.'
+    );
+  }
+
+  /**
+   * Unpins a message in a Discord channel via Bot token (requires MANAGE_MESSAGES).
+   */
+  async unpinChannelMessage(channelId: string, messageId: string): Promise<DiscordActionResult> {
+    const cleanChannelId = (channelId || '').trim();
+    const cleanMessageId = (messageId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanChannelId) || !DISCORD_SNOWFLAKE_REGEX.test(cleanMessageId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord channel or message ID.' };
+    }
+    return this.runBotMessageAction(
+      `https://discord.com/api/v10/channels/${encodeURIComponent(cleanChannelId)}/pins/${encodeURIComponent(cleanMessageId)}`,
+      'DELETE',
+      'Bot lacks Manage Messages permission to unpin messages. Reconnect Discord to grant updated permissions.'
+    );
+  }
+
+  /**
+   * Deletes a message in a Discord channel via Bot token (requires MANAGE_MESSAGES for others' messages).
+   */
+  async deleteChannelMessage(channelId: string, messageId: string): Promise<DiscordActionResult> {
+    const cleanChannelId = (channelId || '').trim();
+    const cleanMessageId = (messageId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanChannelId) || !DISCORD_SNOWFLAKE_REGEX.test(cleanMessageId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord channel or message ID.' };
+    }
+    return this.runBotMessageAction(
+      `https://discord.com/api/v10/channels/${encodeURIComponent(cleanChannelId)}/messages/${encodeURIComponent(cleanMessageId)}`,
+      'DELETE',
+      'Bot lacks Manage Messages permission to delete this message. Reconnect Discord to grant updated permissions.'
+    );
+  }
+
+  /**
+   * Adds or removes a bot reaction on a Discord message (requires ADD_REACTIONS + READ_MESSAGE_HISTORY).
+   */
+  async toggleMessageReaction(
+    channelId: string,
+    messageId: string,
+    emoji: string,
+    action: 'add' | 'remove'
+  ): Promise<DiscordActionResult> {
+    const cleanChannelId = (channelId || '').trim();
+    const cleanMessageId = (messageId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanChannelId) || !DISCORD_SNOWFLAKE_REGEX.test(cleanMessageId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord channel or message ID.' };
+    }
+    const cleanEmoji = (emoji || '').trim();
+    if (
+      !cleanEmoji ||
+      cleanEmoji.length > 64 ||
+      /[\/\s]/.test(cleanEmoji) ||
+      cleanEmoji.includes('..')
+    ) {
+      return { ok: false, status: 400, error: 'Invalid Discord reaction emoji.' };
+    }
+    return this.runBotMessageAction(
+      `https://discord.com/api/v10/channels/${encodeURIComponent(cleanChannelId)}/messages/${encodeURIComponent(cleanMessageId)}/reactions/${encodeURIComponent(cleanEmoji)}/@me`,
+      action === 'add' ? 'PUT' : 'DELETE',
+      'Bot lacks Add Reactions permission in this Discord channel. Reconnect Discord to grant updated permissions.'
+    );
   }
 
   private parseToken(tokenData: string): DiscordTokenPayload {

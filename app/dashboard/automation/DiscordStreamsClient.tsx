@@ -55,6 +55,7 @@ const DEFAULT_STREAM_STATE: StreamState = {
 
 const PAGE_LIMIT = 30;
 const AUTO_REFRESH_MS = 15_000;
+const QUICK_EMOJIS = ['👍', '❤️', '🔥', '🎉', '😂', '👀', '🙏', '✅'];
 
 function formatRelativeTime(iso: string): string {
   const diffSec = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
@@ -96,6 +97,9 @@ export default function DiscordStreamsClient({
   const [openIds, setOpenIds] = useState<string[]>([]);
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
+  const [emojiPickerKey, setEmojiPickerKey] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const openIdsRef = useRef<string[]>([]);
   const replyInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
@@ -393,6 +397,112 @@ export default function DiscordStreamsClient({
           sendMissingPermissions: false,
         },
       }));
+    }
+  };
+
+  const handleMessageAction = async (
+    connectionId: string,
+    messageId: string,
+    action: 'pin' | 'unpin' | 'delete' | 'react' | 'unreact',
+    emoji?: string
+  ) => {
+    if (!workspaceId) return;
+    const actionKey = `${connectionId}:${messageId}:${action}${emoji ? `:${emoji}` : ''}`;
+    if (busyActionKey) return;
+    setBusyActionKey(actionKey);
+    updateStreamField(connectionId, { sendError: null, sendMissingPermissions: false });
+
+    try {
+      const res = await fetch('/api/discord/messages/actions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          connectionId,
+          messageId,
+          action,
+          ...(emoji ? { emoji } : {}),
+        }),
+      });
+      const data = await res.json();
+
+      if (!data?.ok) {
+        updateStreamField(connectionId, {
+          sendError: data?.error || `Failed to ${action} message.`,
+          sendMissingPermissions: Boolean(data?.missingPermissions),
+        });
+        return;
+      }
+
+      if (action === 'delete') {
+        setConfirmDeleteKey(null);
+      }
+      if (action === 'react' || action === 'unreact') {
+        setEmojiPickerKey(null);
+      }
+
+      setStreams((prev) => {
+        const existing = prev[connectionId] || DEFAULT_STREAM_STATE;
+        let nextMessages = existing.messages;
+        let nextReplyTo = existing.replyTo;
+
+        if (action === 'pin' || action === 'unpin') {
+          nextMessages = existing.messages.map((m) =>
+            m.id === messageId ? { ...m, pinned: action === 'pin' } : m
+          );
+        } else if (action === 'delete') {
+          nextMessages = existing.messages.filter((m) => m.id !== messageId);
+          if (nextReplyTo?.id === messageId) nextReplyTo = null;
+        } else if ((action === 'react' || action === 'unreact') && emoji) {
+          nextMessages = existing.messages.map((m) => {
+            if (m.id !== messageId) return m;
+            const matchIdx = m.reactions.findIndex((rx) => {
+              const rxKey = rx.id ? `${rx.name}:${rx.id}` : rx.name || rx.emoji;
+              return rxKey === emoji;
+            });
+            if (action === 'react') {
+              if (matchIdx >= 0) {
+                const updated = [...m.reactions];
+                const cur = updated[matchIdx];
+                updated[matchIdx] = { ...cur, me: true, count: cur.me ? cur.count : cur.count + 1 };
+                return { ...m, reactions: updated };
+              }
+              return {
+                ...m,
+                reactions: [...m.reactions, { emoji, name: emoji, id: null, count: 1, me: true }],
+              };
+            }
+            if (matchIdx >= 0) {
+              const cur = m.reactions[matchIdx];
+              const nextCount = cur.me ? Math.max(0, cur.count - 1) : cur.count;
+              const updated =
+                nextCount === 0
+                  ? m.reactions.filter((_, idx) => idx !== matchIdx)
+                  : m.reactions.map((rx, idx) =>
+                      idx === matchIdx ? { ...rx, me: false, count: nextCount } : rx
+                    );
+              return { ...m, reactions: updated };
+            }
+            return m;
+          });
+        }
+
+        return {
+          ...prev,
+          [connectionId]: {
+            ...existing,
+            messages: nextMessages,
+            replyTo: nextReplyTo,
+          },
+        };
+      });
+    } catch (err) {
+      updateStreamField(connectionId, {
+        sendError: err instanceof Error ? err.message : `Network error performing ${action}.`,
+        sendMissingPermissions: false,
+      });
+    } finally {
+      setBusyActionKey(null);
     }
   };
 
@@ -933,51 +1043,221 @@ export default function DiscordStreamsClient({
                             </div>
                           )}
 
-                          {/* Reactions */}
+                          {/* Reactions (clickable to toggle) */}
                           {msg.reactions.length > 0 && (
                             <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>
-                              {msg.reactions.map((rx, idx) => (
-                                <span
-                                  key={`${rx.emoji}-${idx}`}
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 4,
-                                    padding: '2px 7px',
-                                    borderRadius: 10,
-                                    fontSize: 11,
-                                    fontWeight: 600,
-                                    background: rx.me ? '#EEF2FF' : '#FAF6EE',
-                                    border: `1px solid ${rx.me ? '#818CF8' : '#E8DFD0'}`,
-                                    color: '#3D2B1F',
-                                  }}
-                                >
-                                  <span>{rx.emoji}</span>
-                                  <span>{rx.count}</span>
-                                </span>
-                              ))}
+                              {msg.reactions.map((rx, idx) => {
+                                const rxApiEmoji = rx.id ? `${rx.name}:${rx.id}` : rx.name || rx.emoji;
+                                return (
+                                  <button
+                                    key={`${rxApiEmoji}-${idx}`}
+                                    type="button"
+                                    disabled={Boolean(busyActionKey)}
+                                    onClick={() =>
+                                      void handleMessageAction(
+                                        conn.id,
+                                        msg.id,
+                                        rx.me ? 'unreact' : 'react',
+                                        rxApiEmoji
+                                      )
+                                    }
+                                    title={rx.me ? 'Remove your reaction' : 'Add this reaction'}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4,
+                                      padding: '2px 7px',
+                                      borderRadius: 10,
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      background: rx.me ? '#EEF2FF' : '#FAF6EE',
+                                      border: `1px solid ${rx.me ? '#818CF8' : '#E8DFD0'}`,
+                                      color: '#3D2B1F',
+                                      cursor: busyActionKey ? 'wait' : 'pointer',
+                                    }}
+                                  >
+                                    <span>{rx.emoji}</span>
+                                    <span>{rx.count}</span>
+                                  </button>
+                                );
+                              })}
                             </div>
                           )}
 
                           {/* Message Actions */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, paddingTop: 6, borderTop: '1px solid #F5EFE6' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleStartReply(conn.id, msg)}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                padding: '2px 6px',
-                                borderRadius: 6,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: '#4338CA',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              ↩ Reply
-                            </button>
-                          </div>
+                          {(() => {
+                            const msgKey = `${conn.id}:${msg.id}`;
+                            const isPickerOpen = emojiPickerKey === msgKey;
+                            const isConfirmingDelete = confirmDeleteKey === msgKey;
+                            const isMsgBusy = Boolean(busyActionKey?.startsWith(`${msgKey}:`));
+                            return (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8, paddingTop: 6, borderTop: '1px solid #F5EFE6' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartReply(conn.id, msg)}
+                                    style={{
+                                      background: 'none',
+                                      border: 'none',
+                                      padding: '2px 6px',
+                                      borderRadius: 6,
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      color: '#4338CA',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    ↩ Reply
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={isMsgBusy}
+                                    onClick={() => setEmojiPickerKey(isPickerOpen ? null : msgKey)}
+                                    style={{
+                                      background: isPickerOpen ? '#EEF2FF' : 'none',
+                                      border: 'none',
+                                      padding: '2px 6px',
+                                      borderRadius: 6,
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      color: '#6B5744',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    😊 React
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(busyActionKey)}
+                                    onClick={() =>
+                                      void handleMessageAction(
+                                        conn.id,
+                                        msg.id,
+                                        msg.pinned ? 'unpin' : 'pin'
+                                      )
+                                    }
+                                    style={{
+                                      background: 'none',
+                                      border: 'none',
+                                      padding: '2px 6px',
+                                      borderRadius: 6,
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      color: msg.pinned ? '#B45309' : '#6B5744',
+                                      cursor: busyActionKey ? 'wait' : 'pointer',
+                                    }}
+                                  >
+                                    {msg.pinned ? '📌 Unpin' : '📌 Pin'}
+                                  </button>
+
+                                  {isConfirmingDelete ? (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyActionKey)}
+                                        onClick={() => void handleMessageAction(conn.id, msg.id, 'delete')}
+                                        style={{
+                                          background: '#DC2626',
+                                          color: '#FFF',
+                                          border: 'none',
+                                          padding: '2px 7px',
+                                          borderRadius: 6,
+                                          fontSize: 10.5,
+                                          fontWeight: 700,
+                                          cursor: busyActionKey ? 'wait' : 'pointer',
+                                        }}
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteKey(null)}
+                                        style={{
+                                          background: '#F5EFE6',
+                                          color: '#6B5744',
+                                          border: 'none',
+                                          padding: '2px 7px',
+                                          borderRadius: 6,
+                                          fontSize: 10.5,
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteKey(msgKey)}
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        padding: '2px 6px',
+                                        borderRadius: 6,
+                                        fontSize: 11,
+                                        fontWeight: 600,
+                                        color: '#B91C1C',
+                                        cursor: 'pointer',
+                                        marginLeft: 'auto',
+                                      }}
+                                    >
+                                      Delete
+                                    </button>
+                                  )}
+                                </div>
+
+                                {isPickerOpen && (
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      gap: 4,
+                                      flexWrap: 'wrap',
+                                      padding: '5px 6px',
+                                      borderRadius: 8,
+                                      background: '#FAF6EE',
+                                      border: '1px solid #E8DFD0',
+                                    }}
+                                  >
+                                    {QUICK_EMOJIS.map((em) => {
+                                      const existingRx = msg.reactions.find((r) => (r.name || r.emoji) === em);
+                                      return (
+                                        <button
+                                          key={em}
+                                          type="button"
+                                          disabled={Boolean(busyActionKey)}
+                                          onClick={() =>
+                                            void handleMessageAction(
+                                              conn.id,
+                                              msg.id,
+                                              existingRx?.me ? 'unreact' : 'react',
+                                              em
+                                            )
+                                          }
+                                          style={{
+                                            width: 28,
+                                            height: 28,
+                                            borderRadius: 6,
+                                            border: `1px solid ${existingRx?.me ? '#818CF8' : 'transparent'}`,
+                                            background: existingRx?.me ? '#EEF2FF' : '#FFFDF9',
+                                            cursor: busyActionKey ? 'wait' : 'pointer',
+                                            fontSize: 14,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                          }}
+                                        >
+                                          {em}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </article>
                       ))
                     )}
