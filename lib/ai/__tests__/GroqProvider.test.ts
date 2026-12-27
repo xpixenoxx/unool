@@ -231,7 +231,7 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     }
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(sentBodies[2].model).toBe('qwen/qwen3.8-27b');
-    expect(sentBodies[2].response_format).toEqual({ type: 'json_object' });
+    expect(sentBodies[2].response_format).toBeUndefined();
     expect(sentBodies[2].reasoning_effort).toBeUndefined();
     expect(sentBodies[2].max_tokens).toBe(6000);
   });
@@ -553,6 +553,80 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(lastCall.auth).toBe('Bearer sk-test-openai');
     expect(lastCall.model).toBe('gpt-4o-mini');
     expect(calls.some((c) => c.model === 'llama-3.1-8b-instant')).toBe(false);
+  });
+
+  it('recovers from Groq "Failed to generate JSON" error and strips <think> blocks from qwen/qwen3.8-27b', async () => {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentBodies.push(body);
+      if (sentBodies.length === 1) {
+        return {
+          ok: false,
+          status: 400,
+          headers: new Headers(),
+          json: async () => ({
+            error: {
+              code: 'json_validate_failed',
+              message: "Failed to generate JSON. Please adjust your prompt. See 'failed_generation' for more details.",
+            },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content:
+                  '<think>User asks about {skin tone} suitability.</think>\n{"content":"Best suited for dusky skin tones!","characterCount":33,"hashtags":[],"mediaSuggestions":[],"firstCommentHint":null}',
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 120, completion_tokens: 45, total_tokens: 165 },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Does it suit brown skin tone?', testSchema, { maxTokens: 2000 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Best suited for dusky skin tones!');
+    }
+    expect(sentBodies).toHaveLength(2);
+    expect(sentBodies[0].response_format).toEqual({ type: 'json_object' });
+    expect(sentBodies[1].response_format).toBeUndefined();
+  });
+
+  it('recovers directly from failed_generation when Groq returns "Failed to generate JSON"', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      headers: new Headers(),
+      json: async () => ({
+        error: {
+          message: "Failed to generate JSON. Please adjust your prompt. See 'failed_generation' for more details.",
+          failed_generation:
+            '{"content":"Recovered from failed_generation","characterCount":32,"hashtags":[],"mediaSuggestions":[],"firstCommentHint":null}',
+        },
+      }),
+    } as unknown as Response);
+    globalThis.fetch = fetchMock;
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('How much?', testSchema, { maxTokens: 2000 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Recovered from failed_generation');
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

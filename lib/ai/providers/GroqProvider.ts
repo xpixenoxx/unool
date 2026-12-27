@@ -20,7 +20,8 @@ function stripCodeFences(rawText: string): string {
 }
 
 function parseAndValidateObject<T extends z.ZodTypeAny>(rawText: string, schema: T): z.infer<T> {
-  const cleaned = stripCodeFences(rawText);
+  const withoutThink = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const cleaned = stripCodeFences(withoutThink);
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(cleaned) as Record<string, unknown>;
@@ -355,9 +356,10 @@ export class GroqProvider implements AIProvider {
 
       const envFallback = process.env.AI_GROQ_FALLBACK_MODEL?.trim();
       const rawCandidates: Array<{ model: string; responseFormatJson: boolean; maxTokens: number }> = [
-        ...(envFallback ? [{ model: envFallback, responseFormatJson: true, maxTokens: 2000 }] : []),
-        { model: 'qwen/qwen3.8-27b', responseFormatJson: true, maxTokens: 2000 },
+        ...(envFallback ? [{ model: envFallback, responseFormatJson: false, maxTokens: 2000 }] : []),
+        { model: 'qwen/qwen3.8-27b', responseFormatJson: false, maxTokens: 2000 },
         { model: 'openai/gpt-oss-20b', responseFormatJson: false, maxTokens: 4000 },
+        { model: 'allam-2-7b', responseFormatJson: false, maxTokens: 1600 },
         { model: 'llama-3.3-70b-versatile', responseFormatJson: true, maxTokens: 2400 },
         { model: 'openai/gpt-oss-120b', responseFormatJson: false, maxTokens: 6000 },
       ];
@@ -433,7 +435,10 @@ export class GroqProvider implements AIProvider {
 
     if (!result.ok) {
       const groqErr = result.error as GroqErrorWithGeneration;
-      const isJsonValidationError = /failed to validate json|json_validate_failed/i.test(groqErr.message);
+      const isJsonValidationError =
+        /failed to (?:validate|generate) json|json_validate_failed|failed_generation/i.test(
+          groqErr.message
+        ) || Boolean(groqErr.failedGeneration);
 
       if (isJsonValidationError && groqErr.failedGeneration) {
         try {
