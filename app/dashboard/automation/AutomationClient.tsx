@@ -6,6 +6,7 @@ import { useUserContext } from '@/lib/hooks/use-user-context';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
 import FacebookAutomationClient from './FacebookAutomationClient';
 import ThreadsAutomationClient from './ThreadsAutomationClient';
+import DiscordStreamsClient from './DiscordStreamsClient';
 import BrandMaterialsSection from './BrandMaterialsSection';
 import CampaignsPanel from './CampaignsPanel';
 import LeadsVaultPanel from './LeadsVaultPanel';
@@ -90,13 +91,13 @@ export default function AutomationClient({
     }
   }, [featureFlags.automationEnabled, router]);
 
-  const [platform, setPlatform] = useState<'instagram' | 'facebook' | 'threads'>('instagram');
+  const [platform, setPlatform] = useState<'instagram' | 'facebook' | 'threads' | 'discord'>('instagram');
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const p = params.get('platform');
-      if (p === 'instagram' || p === 'facebook' || p === 'threads') {
+      if (p === 'instagram' || p === 'facebook' || p === 'threads' || p === 'discord') {
         setPlatform(p);
       }
       const t = params.get('tab');
@@ -106,7 +107,7 @@ export default function AutomationClient({
     }
   }, []);
 
-  const handlePlatformChange = (p: 'instagram' | 'facebook' | 'threads') => {
+  const handlePlatformChange = (p: 'instagram' | 'facebook' | 'threads' | 'discord') => {
     setPlatform(p);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
@@ -549,6 +550,13 @@ export default function AutomationClient({
             >
               Threads
             </button>
+            <button
+              type="button"
+              className={`un-platform-tab ${platform === 'discord' ? 'active' : ''}`}
+              onClick={() => handlePlatformChange('discord')}
+            >
+              Discord
+            </button>
           </div>
         </div>
 
@@ -556,6 +564,8 @@ export default function AutomationClient({
           <FacebookAutomationClient workspaceId={workspaceId} userId={userId} />
         ) : platform === 'threads' ? (
           <ThreadsAutomationClient workspaceId={workspaceId} userId={userId} />
+        ) : platform === 'discord' ? (
+          <DiscordStreamsClient workspaceId={workspaceId} userId={userId} />
         ) : (
           (loading || !config) ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>

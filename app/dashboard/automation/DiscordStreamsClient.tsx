@@ -1,0 +1,1137 @@
+'use client';
+
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import type { DiscordStreamMessage } from '@/lib/platforms/DiscordAdapter';
+
+interface DiscordConnection {
+  id: string;
+  platform: string;
+  username?: string;
+  displayName?: string;
+  avatarUrl?: string;
+  status: string;
+  guildId?: string;
+  guildName?: string;
+  channelId?: string;
+  channelName?: string;
+  channelUrl?: string;
+}
+
+interface StreamState {
+  loading: boolean;
+  loadingMore: boolean;
+  messages: DiscordStreamMessage[];
+  error: string | null;
+  missingPermissions: boolean;
+  missingBotToken: boolean;
+  hasMore: boolean;
+  fetchedAt: string | null;
+  search: string;
+  filter: 'all' | 'pinned' | 'media';
+  draft: string;
+  replyTo: DiscordStreamMessage | null;
+  sending: boolean;
+  sendError: string | null;
+  sendMissingPermissions: boolean;
+}
+
+const DEFAULT_STREAM_STATE: StreamState = {
+  loading: false,
+  loadingMore: false,
+  messages: [],
+  error: null,
+  missingPermissions: false,
+  missingBotToken: false,
+  hasMore: false,
+  fetchedAt: null,
+  search: '',
+  filter: 'all',
+  draft: '',
+  replyTo: null,
+  sending: false,
+  sendError: null,
+  sendMissingPermissions: false,
+};
+
+const PAGE_LIMIT = 30;
+const AUTO_REFRESH_MS = 15_000;
+
+function formatRelativeTime(iso: string): string {
+  const diffSec = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+  if (!Number.isFinite(diffSec) || diffSec < 0) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function getChannelLabel(conn: DiscordConnection): string {
+  if (conn.channelName) return `#${conn.channelName.replace(/^#+/, '')}`;
+  if (conn.username) return conn.username;
+  if (conn.channelId) return `#${conn.channelId.slice(-4)}`;
+  return 'Discord channel';
+}
+
+function getServerLabel(conn: DiscordConnection): string {
+  return conn.guildName?.trim() || 'Discord Server';
+}
+
+function hexColor(num: number | null): string | undefined {
+  if (typeof num !== 'number' || !Number.isFinite(num)) return undefined;
+  return `#${num.toString(16).padStart(6, '0')}`;
+}
+
+export default function DiscordStreamsClient({
+  workspaceId,
+}: {
+  workspaceId: string;
+  userId?: string;
+}) {
+  const [connections, setConnections] = useState<DiscordConnection[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(true);
+  const [connectionsError, setConnectionsError] = useState<string | null>(null);
+  const [serverFilter, setServerFilter] = useState<string>('all');
+  const [openIds, setOpenIds] = useState<string[]>([]);
+  const [streams, setStreams] = useState<Record<string, StreamState>>({});
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const openIdsRef = useRef<string[]>([]);
+  const replyInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+
+  useEffect(() => {
+    openIdsRef.current = openIds;
+  }, [openIds]);
+
+  const buildConnectUrl = useCallback(
+    (reconnectConnectionId?: string) => {
+      const returnUrl = '/dashboard/automation?platform=discord';
+      const qs = new URLSearchParams({
+        platform: 'discord',
+        workspaceId,
+        returnUrl,
+      });
+      if (reconnectConnectionId) {
+        qs.set('reconnectConnectionId', reconnectConnectionId);
+      } else {
+        qs.set('addAccount', 'true');
+      }
+      return `/api/auth/platform/connect?${qs.toString()}`;
+    },
+    [workspaceId]
+  );
+
+  const loadConnections = useCallback(async () => {
+    if (!workspaceId) return;
+    setConnectionsLoading(true);
+    setConnectionsError(null);
+    try {
+      const res = await fetch(
+        `/api/platform/connections?workspaceId=${encodeURIComponent(workspaceId)}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) {
+        throw new Error(`Failed to load Discord connections (${res.status})`);
+      }
+      const data = await res.json();
+      const allAccounts: DiscordConnection[] = Array.isArray(data?.accounts)
+        ? data.accounts
+        : Array.isArray(data?.connections?.discord?.accounts)
+          ? data.connections.discord.accounts
+          : [];
+      const discordConns = allAccounts.filter(
+        (acc) => acc.platform?.toLowerCase() === 'discord' && acc.status !== 'not_connected'
+      );
+      setConnections(discordConns);
+      setOpenIds((prev) => {
+        const validPrev = prev.filter((id) => discordConns.some((c) => c.id === id));
+        if (validPrev.length > 0) return validPrev;
+        return discordConns.slice(0, 3).map((c) => c.id);
+      });
+    } catch (err) {
+      setConnectionsError(err instanceof Error ? err.message : 'Failed to load Discord connections');
+    } finally {
+      setConnectionsLoading(false);
+    }
+  }, [workspaceId]);
+
+  const fetchStream = useCallback(
+    async (connectionId: string, opts?: { before?: string; silent?: boolean }) => {
+      if (!workspaceId || !connectionId) return;
+      const isLoadMore = Boolean(opts?.before);
+
+      setStreams((prev) => {
+        const existing = prev[connectionId] || DEFAULT_STREAM_STATE;
+        return {
+          ...prev,
+          [connectionId]: {
+            ...existing,
+            loading: !isLoadMore && !opts?.silent,
+            loadingMore: isLoadMore,
+            error: isLoadMore ? existing.error : null,
+          },
+        };
+      });
+
+      try {
+        const qs = new URLSearchParams({
+          workspaceId,
+          connectionId,
+          limit: String(PAGE_LIMIT),
+        });
+        if (opts?.before) qs.set('before', opts.before);
+
+        const res = await fetch(`/api/discord/messages?${qs.toString()}`, { cache: 'no-store' });
+        const data = await res.json();
+
+        if (!data?.ok) {
+          setStreams((prev) => {
+            const existing = prev[connectionId] || DEFAULT_STREAM_STATE;
+            return {
+              ...prev,
+              [connectionId]: {
+                ...existing,
+                loading: false,
+                loadingMore: false,
+                error: data?.error || 'Failed to load channel messages.',
+                missingPermissions: Boolean(data?.missingPermissions),
+                missingBotToken: Boolean(data?.missingBotToken),
+              },
+            };
+          });
+          return;
+        }
+
+        const incoming: DiscordStreamMessage[] = Array.isArray(data.messages) ? data.messages : [];
+        setStreams((prev) => {
+          const existing = prev[connectionId] || DEFAULT_STREAM_STATE;
+          let merged = incoming;
+          if (isLoadMore) {
+            const seen = new Set(existing.messages.map((m) => m.id));
+            merged = [...existing.messages, ...incoming.filter((m) => !seen.has(m.id))];
+          }
+          return {
+            ...prev,
+            [connectionId]: {
+              ...existing,
+              loading: false,
+              loadingMore: false,
+              messages: merged,
+              error: null,
+              missingPermissions: false,
+              missingBotToken: false,
+              hasMore: isLoadMore ? incoming.length >= PAGE_LIMIT : incoming.length >= PAGE_LIMIT,
+              fetchedAt: data.fetchedAt || new Date().toISOString(),
+            },
+          };
+        });
+      } catch (err) {
+        setStreams((prev) => {
+          const existing = prev[connectionId] || DEFAULT_STREAM_STATE;
+          return {
+            ...prev,
+            [connectionId]: {
+              ...existing,
+              loading: false,
+              loadingMore: false,
+              error: err instanceof Error ? err.message : 'Network error loading Discord stream.',
+            },
+          };
+        });
+      }
+    },
+    [workspaceId]
+  );
+
+  useEffect(() => {
+    void loadConnections();
+  }, [loadConnections]);
+
+  // Initial fetch whenever a stream is opened
+  useEffect(() => {
+    for (const id of openIds) {
+      if (!streams[id]) {
+        void fetchStream(id);
+      }
+    }
+  }, [openIds, streams, fetchStream]);
+
+  // Auto-refresh every 15s (pauses when tab is hidden)
+  useEffect(() => {
+    if (!autoRefresh || openIds.length === 0) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      for (const id of openIdsRef.current) {
+        void fetchStream(id, { silent: true });
+      }
+    }, AUTO_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, openIds.length, fetchStream]);
+
+  const servers = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of connections) {
+      const label = getServerLabel(c);
+      if (!map.has(label)) map.set(label, label);
+    }
+    return Array.from(map.values());
+  }, [connections]);
+
+  const visibleConnections = useMemo(
+    () =>
+      serverFilter === 'all'
+        ? connections
+        : connections.filter((c) => getServerLabel(c) === serverFilter),
+    [connections, serverFilter]
+  );
+
+  const openConnections = useMemo(
+    () => visibleConnections.filter((c) => openIds.includes(c.id)),
+    [visibleConnections, openIds]
+  );
+
+  const toggleStream = (id: string) => {
+    setOpenIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const refreshAll = () => {
+    for (const id of openIds) {
+      void fetchStream(id);
+    }
+  };
+
+  const updateStreamField = (
+    id: string,
+    patch: Partial<
+      Pick<
+        StreamState,
+        'search' | 'filter' | 'draft' | 'replyTo' | 'sendError' | 'sendMissingPermissions'
+      >
+    >
+  ) => {
+    setStreams((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] || DEFAULT_STREAM_STATE), ...patch },
+    }));
+  };
+
+  const handleStartReply = (connectionId: string, message: DiscordStreamMessage) => {
+    updateStreamField(connectionId, { replyTo: message, sendError: null, sendMissingPermissions: false });
+    window.setTimeout(() => {
+      replyInputRefs.current[connectionId]?.focus();
+    }, 0);
+  };
+
+  const handleSendMessage = async (connectionId: string) => {
+    const current = streams[connectionId] || DEFAULT_STREAM_STATE;
+    const content = current.draft.trim();
+    if (!content || current.sending || !workspaceId) return;
+
+    setStreams((prev) => ({
+      ...prev,
+      [connectionId]: {
+        ...(prev[connectionId] || DEFAULT_STREAM_STATE),
+        sending: true,
+        sendError: null,
+        sendMissingPermissions: false,
+      },
+    }));
+
+    try {
+      const res = await fetch('/api/discord/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          connectionId,
+          content,
+          ...(current.replyTo ? { replyToMessageId: current.replyTo.id } : {}),
+        }),
+      });
+      const data = await res.json();
+
+      if (!data?.ok) {
+        setStreams((prev) => ({
+          ...prev,
+          [connectionId]: {
+            ...(prev[connectionId] || DEFAULT_STREAM_STATE),
+            sending: false,
+            sendError: data?.error || 'Failed to send message.',
+            sendMissingPermissions: Boolean(data?.missingPermissions),
+          },
+        }));
+        return;
+      }
+
+      const created: DiscordStreamMessage | undefined = data.message;
+      setStreams((prev) => {
+        const existing = prev[connectionId] || DEFAULT_STREAM_STATE;
+        const nextMessages = created
+          ? [created, ...existing.messages.filter((m) => m.id !== created.id)]
+          : existing.messages;
+        return {
+          ...prev,
+          [connectionId]: {
+            ...existing,
+            messages: nextMessages,
+            draft: '',
+            replyTo: null,
+            sending: false,
+            sendError: null,
+            sendMissingPermissions: false,
+            fetchedAt: new Date().toISOString(),
+          },
+        };
+      });
+    } catch (err) {
+      setStreams((prev) => ({
+        ...prev,
+        [connectionId]: {
+          ...(prev[connectionId] || DEFAULT_STREAM_STATE),
+          sending: false,
+          sendError: err instanceof Error ? err.message : 'Network error sending message.',
+          sendMissingPermissions: false,
+        },
+      }));
+    }
+  };
+
+  if (connectionsLoading) {
+    return (
+      <div style={{ textAlign: 'center', padding: '90px 0' }}>
+        <div className="un-spinner" />
+        <p style={{ color: '#8B7355', fontSize: 13.5, fontWeight: 600 }}>Loading Discord Streams...</p>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ padding: '0 0 60px' }}>
+      {/* ── Editorial Header ── */}
+      <div className="un-header" style={{ borderBottom: '1px solid #EBE5D8', background: '#FFFDF9' }}>
+        <div className="un-header-max">
+          <div className="un-top-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div
+                className="un-logo-jewel"
+                style={{ background: 'linear-gradient(135deg, #5865F2, #4752C4)', color: '#FFF' }}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.292a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.06.06 0 0 0-.031-.028ZM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418Zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418Z" />
+                </svg>
+              </div>
+              <div>
+                <div className="un-title un-editorial-font">Discord Streams</div>
+                <div className="un-subtitle">Monitor live Discord channels across all your servers in one view</div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 20,
+                  background: '#EEF2FF',
+                  border: '1px solid #C7D2FE',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#4338CA',
+                }}
+              >
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: connections.length > 0 ? '#10B981' : '#94A3B8',
+                  }}
+                />
+                {connections.length} {connections.length === 1 ? 'Channel' : 'Channels'}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setAutoRefresh((v) => !v)}
+                className="un-btn un-btn-secondary"
+                style={{
+                  padding: '6px 12px',
+                  fontSize: 12,
+                  background: autoRefresh ? '#ECFDF5' : undefined,
+                  borderColor: autoRefresh ? '#A7F3D0' : undefined,
+                  color: autoRefresh ? '#047857' : undefined,
+                }}
+              >
+                {autoRefresh ? 'Auto-Refresh: 15s' : 'Auto-Refresh: Off'}
+              </button>
+
+              <button
+                type="button"
+                onClick={refreshAll}
+                disabled={openIds.length === 0}
+                className="un-btn un-btn-secondary"
+                style={{ padding: '6px 12px', fontSize: 12 }}
+              >
+                Refresh All
+              </button>
+
+              <a
+                href={buildConnectUrl()}
+                className="un-btn un-btn-primary"
+                style={{ padding: '6px 14px', fontSize: 12, textDecoration: 'none' }}
+              >
+                + Connect Server / Channel
+              </a>
+            </div>
+          </div>
+
+          {/* ── Server Filter & Channel Column Toggles ── */}
+          {connections.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12 }}>
+              {servers.length > 1 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: '#8B7355', textTransform: 'uppercase', letterSpacing: '0.06em', marginRight: 4 }}>
+                    Servers:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setServerFilter('all')}
+                    className="un-btn un-btn-secondary"
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: 11.5,
+                      background: serverFilter === 'all' ? '#3D2B1F' : '#FFFDF9',
+                      color: serverFilter === 'all' ? '#FFFDF9' : '#6B5744',
+                      borderColor: serverFilter === 'all' ? '#3D2B1F' : '#E8DFD0',
+                    }}
+                  >
+                    All Servers ({connections.length})
+                  </button>
+                  {servers.map((srv) => (
+                    <button
+                      key={srv}
+                      type="button"
+                      onClick={() => setServerFilter(srv)}
+                      className="un-btn un-btn-secondary"
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: 11.5,
+                        background: serverFilter === srv ? '#3D2B1F' : '#FFFDF9',
+                        color: serverFilter === srv ? '#FFFDF9' : '#6B5744',
+                        borderColor: serverFilter === srv ? '#3D2B1F' : '#E8DFD0',
+                      }}
+                    >
+                      {srv}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#8B7355', textTransform: 'uppercase', letterSpacing: '0.06em', marginRight: 4 }}>
+                  Streams:
+                </span>
+                {visibleConnections.map((conn) => {
+                  const isOpen = openIds.includes(conn.id);
+                  return (
+                    <button
+                      key={conn.id}
+                      type="button"
+                      onClick={() => toggleStream(conn.id)}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 16,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        border: `1px solid ${isOpen ? '#5865F2' : '#E8DFD0'}`,
+                        background: isOpen ? '#EEF2FF' : '#FFFDF9',
+                        color: isOpen ? '#3730A3' : '#7C6855',
+                      }}
+                    >
+                      {isOpen ? '✓ ' : '+ '}
+                      {getChannelLabel(conn)}
+                      {servers.length > 1 ? ` · ${getServerLabel(conn)}` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Body ── */}
+      <div style={{ maxWidth: 1440, margin: '24px auto 0', padding: '0 24px' }}>
+        {connectionsError && (
+          <div className="un-card" style={{ borderColor: '#FECACA', background: '#FEF2F2', color: '#B91C1C', padding: 14, marginBottom: 16, fontSize: 13 }}>
+            {connectionsError}
+          </div>
+        )}
+
+        {connections.length === 0 ? (
+          <div className="un-card" style={{ textAlign: 'center', padding: '64px 24px' }}>
+            <h3 className="un-editorial-font" style={{ fontSize: 22, color: '#3D2B1F', marginBottom: 8 }}>
+              No Discord channels connected yet
+            </h3>
+            <p style={{ color: '#8B7355', fontSize: 13.5, maxWidth: 440, margin: '0 auto 22px' }}>
+              Connect your Discord server and pick a channel to monitor live messages, pinned announcements, attachments, and reactions right inside Unool.
+            </p>
+            <a
+              href={buildConnectUrl()}
+              className="un-btn un-btn-primary"
+              style={{ textDecoration: 'none', padding: '10px 20px' }}
+            >
+              Connect Discord Server
+            </a>
+          </div>
+        ) : openConnections.length === 0 ? (
+          <div className="un-card" style={{ textAlign: 'center', padding: '48px 24px' }}>
+            <p style={{ color: '#8B7355', fontSize: 14 }}>
+              Select one or more channel chips above to open live Discord stream columns.
+            </p>
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'flex',
+              gap: 16,
+              overflowX: 'auto',
+              paddingBottom: 16,
+              alignItems: 'flex-start',
+            }}
+          >
+            {openConnections.map((conn) => {
+              const st = streams[conn.id] || DEFAULT_STREAM_STATE;
+              const q = st.search.trim().toLowerCase();
+              const filteredMessages = st.messages.filter((m) => {
+                if (st.filter === 'pinned' && !m.pinned) return false;
+                if (st.filter === 'media' && m.attachments.length === 0 && m.embeds.length === 0) return false;
+                if (q) {
+                  const hay = `${m.content} ${m.author.displayName} ${m.author.username}`.toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
+              });
+              const oldestId = st.messages.length > 0 ? st.messages[st.messages.length - 1].id : undefined;
+
+              return (
+                <section
+                  key={conn.id}
+                  className="un-card"
+                  style={{
+                    flex: '1 0 360px',
+                    maxWidth: openConnections.length === 1 ? 820 : 460,
+                    minWidth: 340,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    maxHeight: 'calc(100vh - 240px)',
+                    padding: 0,
+                    overflow: 'hidden',
+                    background: '#FFFDF9',
+                  }}
+                >
+                  {/* Column Header */}
+                  <div
+                    style={{
+                      padding: '12px 14px',
+                      borderBottom: '1px solid #EBE5D8',
+                      background: '#FAF6EE',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontWeight: 700, fontSize: 14, color: '#3D2B1F', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {getChannelLabel(conn)}
+                        </span>
+                        <span style={{ fontSize: 10.5, fontWeight: 700, background: '#EEF2FF', color: '#4338CA', border: '1px solid #C7D2FE', padding: '1px 6px', borderRadius: 10 }}>
+                          {filteredMessages.length}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#8B7355', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {getServerLabel(conn)}
+                        {st.fetchedAt ? ` · Updated ${formatRelativeTime(st.fetchedAt)}` : ''}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={() => void fetchStream(conn.id)}
+                        disabled={st.loading}
+                        className="un-btn un-btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        title="Refresh channel"
+                      >
+                        {st.loading ? '...' : 'Refresh'}
+                      </button>
+                      {conn.channelUrl && (
+                        <a
+                          href={conn.channelUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="un-btn un-btn-secondary"
+                          style={{ padding: '4px 8px', fontSize: 11, textDecoration: 'none' }}
+                          title="Open in Discord"
+                        >
+                          ↗
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Filter Bar */}
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderBottom: '1px solid #F0EAE0',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      background: '#FFFDF9',
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={st.search}
+                      onChange={(e) => updateStreamField(conn.id, { search: e.target.value })}
+                      placeholder="Search messages or authors..."
+                      style={{
+                        width: '100%',
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        border: '1px solid #E8DFD0',
+                        fontSize: 12,
+                        color: '#3D2B1F',
+                        background: '#FDFBF7',
+                        outline: 'none',
+                      }}
+                    />
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      {(['all', 'pinned', 'media'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => updateStreamField(conn.id, { filter: f })}
+                          style={{
+                            padding: '2px 9px',
+                            borderRadius: 12,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            textTransform: 'capitalize',
+                            border: `1px solid ${st.filter === f ? '#3D2B1F' : '#E8DFD0'}`,
+                            background: st.filter === f ? '#3D2B1F' : '#FFFDF9',
+                            color: st.filter === f ? '#FFFDF9' : '#7C6855',
+                          }}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Messages Feed */}
+                  <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {st.error && (
+                      <div
+                        style={{
+                          padding: 12,
+                          borderRadius: 10,
+                          border: `1px solid ${st.missingPermissions ? '#FDE68A' : '#FECACA'}`,
+                          background: st.missingPermissions ? '#FFFBEB' : '#FEF2F2',
+                          color: st.missingPermissions ? '#92400E' : '#B91C1C',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                          {st.missingPermissions
+                            ? 'Updated Discord Permissions Needed'
+                            : st.missingBotToken
+                              ? 'Discord Bot Token Not Configured'
+                              : 'Could Not Load Messages'}
+                        </div>
+                        <div style={{ marginBottom: st.missingPermissions ? 10 : 0 }}>{st.error}</div>
+                        {st.missingPermissions && (
+                          <a
+                            href={buildConnectUrl(conn.id)}
+                            className="un-btn un-btn-primary"
+                            style={{ padding: '5px 12px', fontSize: 11.5, textDecoration: 'none', display: 'inline-block' }}
+                          >
+                            Reconnect Discord
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    {st.loading && st.messages.length === 0 ? (
+                      <div style={{ textAlign: 'center', padding: '32px 0', color: '#8B7355', fontSize: 12.5 }}>
+                        Loading messages...
+                      </div>
+                    ) : !st.error && filteredMessages.length === 0 ? (
+                      <div style={{ textAlign: 'center', padding: '32px 12px', color: '#A69279', fontSize: 12.5 }}>
+                        {st.messages.length === 0
+                          ? 'No messages in this channel yet.'
+                          : 'No messages match your filter.'}
+                      </div>
+                    ) : (
+                      filteredMessages.map((msg) => (
+                        <article
+                          key={msg.id}
+                          style={{
+                            padding: 10,
+                            borderRadius: 10,
+                            border: '1px solid #EFE8DC',
+                            background: msg.pinned ? '#FFFDF2' : '#FFFFFF',
+                          }}
+                        >
+                          {/* Referenced reply preview */}
+                          {msg.referencedMessage && (
+                            <div
+                              style={{
+                                fontSize: 11,
+                                color: '#7C6855',
+                                borderLeft: '2px solid #C7D2FE',
+                                paddingLeft: 8,
+                                marginBottom: 6,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              Replying to <strong>{msg.referencedMessage.authorName}</strong>:{' '}
+                              {msg.referencedMessage.content || '(attachment/embed)'}
+                            </div>
+                          )}
+
+                          {/* Author Header */}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                            <img
+                              src={msg.author.avatarUrl}
+                              alt={msg.author.displayName}
+                              width={28}
+                              height={28}
+                              style={{ borderRadius: '50%', flexShrink: 0, objectFit: 'cover' }}
+                            />
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                <span style={{ fontWeight: 700, fontSize: 12.5, color: '#3D2B1F' }}>
+                                  {msg.author.displayName}
+                                </span>
+                                {msg.author.isBot && (
+                                  <span style={{ fontSize: 9.5, fontWeight: 800, background: '#5865F2', color: '#FFF', padding: '1px 5px', borderRadius: 4 }}>
+                                    APP
+                                  </span>
+                                )}
+                                {msg.pinned && (
+                                  <span style={{ fontSize: 9.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '1px 5px', borderRadius: 6 }}>
+                                    Pinned
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 10.5, color: '#A69279' }}>
+                                {formatRelativeTime(msg.timestamp)}
+                                {msg.editedTimestamp ? ' (edited)' : ''}
+                              </div>
+                            </div>
+                            {msg.jumpUrl && (
+                              <a
+                                href={msg.jumpUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ fontSize: 11, color: '#5865F2', textDecoration: 'none', flexShrink: 0 }}
+                                title="Jump to message in Discord"
+                              >
+                                ↗
+                              </a>
+                            )}
+                          </div>
+
+                          {/* Content */}
+                          {msg.content && (
+                            <div style={{ fontSize: 12.5, color: '#3D2B1F', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.45, marginTop: 4 }}>
+                              {msg.content}
+                            </div>
+                          )}
+
+                          {/* Attachments */}
+                          {msg.attachments.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                              {msg.attachments.map((att) =>
+                                att.kind === 'image' ? (
+                                  <a key={att.id || att.url} href={att.url} target="_blank" rel="noopener noreferrer">
+                                    <img
+                                      src={att.url}
+                                      alt={att.filename}
+                                      style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 8, border: '1px solid #EFE8DC', display: 'block' }}
+                                    />
+                                  </a>
+                                ) : att.kind === 'video' ? (
+                                  <video
+                                    key={att.id || att.url}
+                                    src={att.url}
+                                    controls
+                                    style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 8, border: '1px solid #EFE8DC' }}
+                                  />
+                                ) : (
+                                  <a
+                                    key={att.id || att.url}
+                                    href={att.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ fontSize: 11.5, color: '#4338CA', textDecoration: 'underline' }}
+                                  >
+                                    📎 {att.filename}
+                                  </a>
+                                )
+                              )}
+                            </div>
+                          )}
+
+                          {/* Embeds */}
+                          {msg.embeds.length > 0 && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+                              {msg.embeds.map((em, idx) => (
+                                <div
+                                  key={idx}
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: 6,
+                                    background: '#FAF6EE',
+                                    borderLeft: `3px solid ${hexColor(em.color) || '#5865F2'}`,
+                                    fontSize: 11.5,
+                                  }}
+                                >
+                                  {em.title && (
+                                    <div style={{ fontWeight: 700, color: '#3D2B1F', marginBottom: 2 }}>
+                                      {em.url ? (
+                                        <a href={em.url} target="_blank" rel="noopener noreferrer" style={{ color: '#4338CA', textDecoration: 'none' }}>
+                                          {em.title}
+                                        </a>
+                                      ) : (
+                                        em.title
+                                      )}
+                                    </div>
+                                  )}
+                                  {em.description && (
+                                    <div style={{ color: '#6B5744', whiteSpace: 'pre-wrap' }}>{em.description}</div>
+                                  )}
+                                  {em.imageUrl && (
+                                    <img src={em.imageUrl} alt={em.title || 'Embed'} style={{ maxWidth: '100%', maxHeight: 160, borderRadius: 6, marginTop: 6 }} />
+                                  )}
+                                  {em.footerText && (
+                                    <div style={{ fontSize: 10, color: '#A69279', marginTop: 4 }}>{em.footerText}</div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Reactions */}
+                          {msg.reactions.length > 0 && (
+                            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>
+                              {msg.reactions.map((rx, idx) => (
+                                <span
+                                  key={`${rx.emoji}-${idx}`}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '2px 7px',
+                                    borderRadius: 10,
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    background: rx.me ? '#EEF2FF' : '#FAF6EE',
+                                    border: `1px solid ${rx.me ? '#818CF8' : '#E8DFD0'}`,
+                                    color: '#3D2B1F',
+                                  }}
+                                >
+                                  <span>{rx.emoji}</span>
+                                  <span>{rx.count}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Message Actions */}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, paddingTop: 6, borderTop: '1px solid #F5EFE6' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleStartReply(conn.id, msg)}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                padding: '2px 6px',
+                                borderRadius: 6,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: '#4338CA',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ↩ Reply
+                            </button>
+                          </div>
+                        </article>
+                      ))
+                    )}
+
+                    {/* Pagination */}
+                    {st.hasMore && oldestId && !st.error && (
+                      <button
+                        type="button"
+                        onClick={() => void fetchStream(conn.id, { before: oldestId })}
+                        disabled={st.loadingMore}
+                        className="un-btn un-btn-secondary"
+                        style={{ width: '100%', fontSize: 12, padding: '7px 12px', marginTop: 4 }}
+                      >
+                        {st.loadingMore ? 'Loading older messages...' : 'Load Older Messages'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Sticky Composer Footer */}
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderTop: '1px solid #EBE5D8',
+                      background: '#FAF6EE',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    {st.replyTo && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '5px 8px',
+                          borderRadius: 6,
+                          background: '#EEF2FF',
+                          borderLeft: '3px solid #5865F2',
+                          fontSize: 11,
+                          color: '#3730A3',
+                        }}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          Replying to <strong>{st.replyTo.author.displayName}</strong>:{' '}
+                          {st.replyTo.content || '(attachment/embed)'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateStreamField(conn.id, { replyTo: null })}
+                          aria-label="Cancel reply"
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#4338CA',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            fontSize: 12,
+                            padding: '0 4px',
+                            flexShrink: 0,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+
+                    {st.sendError && (
+                      <div
+                        style={{
+                          padding: '6px 8px',
+                          borderRadius: 6,
+                          border: `1px solid ${st.sendMissingPermissions ? '#FDE68A' : '#FECACA'}`,
+                          background: st.sendMissingPermissions ? '#FFFBEB' : '#FEF2F2',
+                          color: st.sendMissingPermissions ? '#92400E' : '#B91C1C',
+                          fontSize: 11.5,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span>{st.sendError}</span>
+                        {st.sendMissingPermissions && (
+                          <a
+                            href={buildConnectUrl(conn.id)}
+                            style={{ fontWeight: 700, color: '#92400E', textDecoration: 'underline' }}
+                          >
+                            Reconnect Discord
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+                      <textarea
+                        ref={(el) => {
+                          replyInputRefs.current[conn.id] = el;
+                        }}
+                        rows={1}
+                        maxLength={2000}
+                        value={st.draft}
+                        onChange={(e) => updateStreamField(conn.id, { draft: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSendMessage(conn.id);
+                          }
+                        }}
+                        placeholder={
+                          st.replyTo
+                            ? `Reply to ${st.replyTo.author.displayName}...`
+                            : `Message ${getChannelLabel(conn)}...`
+                        }
+                        disabled={st.sending}
+                        style={{
+                          flex: 1,
+                          resize: 'none',
+                          minHeight: 34,
+                          maxHeight: 96,
+                          padding: '7px 10px',
+                          borderRadius: 8,
+                          border: '1px solid #E8DFD0',
+                          fontSize: 12.5,
+                          color: '#3D2B1F',
+                          background: '#FFFDF9',
+                          outline: 'none',
+                          fontFamily: 'inherit',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleSendMessage(conn.id)}
+                        disabled={st.sending || !st.draft.trim()}
+                        className="un-btn un-btn-primary"
+                        style={{ padding: '7px 12px', fontSize: 12, flexShrink: 0 }}
+                      >
+                        {st.sending ? '...' : st.replyTo ? 'Reply' : 'Send'}
+                      </button>
+                    </div>
+                    {st.draft.length > 1500 && (
+                      <div style={{ fontSize: 10.5, color: st.draft.length >= 1950 ? '#B91C1C' : '#8B7355', textAlign: 'right' }}>
+                        {st.draft.length} / 2000
+                      </div>
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

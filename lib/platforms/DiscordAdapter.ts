@@ -113,6 +113,232 @@ export function formatDiscordConnectionLabels(input: {
   };
 }
 
+export const DISCORD_BOT_PERMISSIONS = '125056';
+// 64 (ADD_REACTIONS) + 1024 (VIEW_CHANNEL) + 2048 (SEND_MESSAGES) +
+// 8192 (MANAGE_MESSAGES) + 16384 (EMBED_LINKS) + 32768 (ATTACH_FILES) +
+// 65536 (READ_MESSAGE_HISTORY) = 125056
+
+export interface DiscordStreamAuthor {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string;
+  isBot: boolean;
+}
+
+export interface DiscordStreamAttachment {
+  id: string;
+  filename: string;
+  url: string;
+  contentType: string | null;
+  width: number | null;
+  height: number | null;
+  size: number;
+  kind: 'image' | 'video' | 'file';
+}
+
+export interface DiscordStreamEmbed {
+  title: string | null;
+  description: string | null;
+  url: string | null;
+  color: number | null;
+  thumbnailUrl: string | null;
+  imageUrl: string | null;
+  footerText: string | null;
+}
+
+export interface DiscordStreamReaction {
+  emoji: string;
+  name: string;
+  id: string | null;
+  count: number;
+  me: boolean;
+}
+
+export interface DiscordStreamMessage {
+  id: string;
+  channelId: string;
+  guildId: string | null;
+  content: string;
+  timestamp: string;
+  editedTimestamp: string | null;
+  pinned: boolean;
+  type: number;
+  author: DiscordStreamAuthor;
+  attachments: DiscordStreamAttachment[];
+  embeds: DiscordStreamEmbed[];
+  reactions: DiscordStreamReaction[];
+  referencedMessage: {
+    id: string;
+    authorName: string;
+    content: string;
+  } | null;
+  jumpUrl: string | null;
+}
+
+export type DiscordMessagesResult =
+  | {
+      ok: true;
+      messages: DiscordStreamMessage[];
+    }
+  | {
+      ok: false;
+      status: number;
+      code?: number;
+      error: string;
+      missingBotToken?: boolean;
+      missingPermissions?: boolean;
+      rateLimited?: boolean;
+    };
+
+export type DiscordSendMessageResult =
+  | {
+      ok: true;
+      message: DiscordStreamMessage;
+    }
+  | {
+      ok: false;
+      status: number;
+      code?: number;
+      error: string;
+      missingBotToken?: boolean;
+      missingPermissions?: boolean;
+      rateLimited?: boolean;
+    };
+
+const DISCORD_SNOWFLAKE_REGEX = /^\d{15,22}$/;
+
+export function formatDiscordAvatarUrl(author: {
+  id?: string;
+  avatar?: string | null;
+  discriminator?: string | null;
+}): string {
+  const id = (author.id || '').trim();
+  if (id && author.avatar) {
+    const ext = author.avatar.startsWith('a_') ? 'gif' : 'png';
+    return `https://cdn.discordapp.com/avatars/${id}/${author.avatar}.${ext}?size=64`;
+  }
+  if (author.discriminator && author.discriminator !== '0') {
+    const idx = parseInt(author.discriminator, 10) % 5;
+    if (Number.isFinite(idx)) {
+      return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
+    }
+  }
+  if (id && /^\d+$/.test(id)) {
+    try {
+      const idx = Number((BigInt(id) >> BigInt(22)) % BigInt(6));
+      return `https://cdn.discordapp.com/embed/avatars/${idx}.png`;
+    } catch {
+      return 'https://cdn.discordapp.com/embed/avatars/0.png';
+    }
+  }
+  return 'https://cdn.discordapp.com/embed/avatars/0.png';
+}
+
+export function normalizeDiscordMessage(
+  raw: Record<string, any>,
+  guildId?: string | null
+): DiscordStreamMessage {
+  const rawAuthor = raw.author || {};
+  const authorId = typeof rawAuthor.id === 'string' ? rawAuthor.id : '';
+  const username = typeof rawAuthor.username === 'string' ? rawAuthor.username : 'unknown';
+  const displayName =
+    (typeof rawAuthor.global_name === 'string' && rawAuthor.global_name.trim()) || username;
+  const channelId = typeof raw.channel_id === 'string' ? raw.channel_id : '';
+  const messageId = typeof raw.id === 'string' ? raw.id : '';
+  const resolvedGuildId = guildId || (typeof raw.guild_id === 'string' ? raw.guild_id : null) || null;
+
+  const attachments: DiscordStreamAttachment[] = Array.isArray(raw.attachments)
+    ? raw.attachments.map((att: any) => {
+        const contentType = typeof att?.content_type === 'string' ? att.content_type : null;
+        const filename = typeof att?.filename === 'string' ? att.filename : 'file';
+        const isImage =
+          (contentType && contentType.startsWith('image/')) ||
+          /\.(png|jpe?g|gif|webp)$/i.test(filename);
+        const isVideo =
+          (contentType && contentType.startsWith('video/')) ||
+          /\.(mp4|mov|webm|m4v)$/i.test(filename);
+        return {
+          id: typeof att?.id === 'string' ? att.id : '',
+          filename,
+          url: typeof att?.url === 'string' ? att.url : '',
+          contentType,
+          width: typeof att?.width === 'number' ? att.width : null,
+          height: typeof att?.height === 'number' ? att.height : null,
+          size: typeof att?.size === 'number' ? att.size : 0,
+          kind: isImage ? 'image' : isVideo ? 'video' : 'file',
+        };
+      })
+    : [];
+
+  const embeds: DiscordStreamEmbed[] = Array.isArray(raw.embeds)
+    ? raw.embeds.map((em: any) => ({
+        title: typeof em?.title === 'string' ? em.title : null,
+        description: typeof em?.description === 'string' ? em.description : null,
+        url: typeof em?.url === 'string' ? em.url : null,
+        color: typeof em?.color === 'number' ? em.color : null,
+        thumbnailUrl: typeof em?.thumbnail?.url === 'string' ? em.thumbnail.url : null,
+        imageUrl: typeof em?.image?.url === 'string' ? em.image.url : null,
+        footerText: typeof em?.footer?.text === 'string' ? em.footer.text : null,
+      }))
+    : [];
+
+  const reactions: DiscordStreamReaction[] = Array.isArray(raw.reactions)
+    ? raw.reactions.map((rx: any) => {
+        const name = typeof rx?.emoji?.name === 'string' ? rx.emoji.name : '';
+        const id = typeof rx?.emoji?.id === 'string' ? rx.emoji.id : null;
+        const emoji = id ? `:${name}:` : name;
+        return {
+          emoji,
+          name,
+          id,
+          count: typeof rx?.count === 'number' ? rx.count : 0,
+          me: Boolean(rx?.me),
+        };
+      })
+    : [];
+
+  const ref = raw.referenced_message;
+  const referencedMessage =
+    ref && typeof ref === 'object' && typeof ref.id === 'string'
+      ? {
+          id: ref.id,
+          authorName:
+            (typeof ref.author?.global_name === 'string' && ref.author.global_name.trim()) ||
+            (typeof ref.author?.username === 'string' ? ref.author.username : 'Member'),
+          content: typeof ref.content === 'string' ? ref.content : '',
+        }
+      : null;
+
+  const jumpUrl =
+    resolvedGuildId && channelId && messageId
+      ? `https://discord.com/channels/${resolvedGuildId}/${channelId}/${messageId}`
+      : null;
+
+  return {
+    id: messageId,
+    channelId,
+    guildId: resolvedGuildId,
+    content: typeof raw.content === 'string' ? raw.content : '',
+    timestamp: typeof raw.timestamp === 'string' ? raw.timestamp : new Date().toISOString(),
+    editedTimestamp: typeof raw.edited_timestamp === 'string' ? raw.edited_timestamp : null,
+    pinned: Boolean(raw.pinned),
+    type: typeof raw.type === 'number' ? raw.type : 0,
+    author: {
+      id: authorId,
+      username,
+      displayName,
+      avatarUrl: formatDiscordAvatarUrl(rawAuthor),
+      isBot: Boolean(rawAuthor.bot),
+    },
+    attachments,
+    embeds,
+    reactions,
+    referencedMessage,
+    jumpUrl,
+  };
+}
+
 export class DiscordAdapter implements PlatformAdapter {
   readonly platform = 'discord' as const;
 
@@ -145,8 +371,8 @@ export class DiscordAdapter implements PlatformAdapter {
       scope: this.authConfig.scopes.join(' '),
     });
     if (this.getBotToken()) {
-      // VIEW_CHANNEL (read-only) so Unool can resolve channel names automatically
-      params.set('permissions', '1024');
+      // Upgraded permissions so Unool can read, monitor, reply, pin, delete & react
+      params.set('permissions', DISCORD_BOT_PERMISSIONS);
     }
     return `https://discord.com/api/oauth2/authorize?${params.toString()}`;
   }
@@ -508,6 +734,213 @@ export class DiscordAdapter implements PlatformAdapter {
 
   async getEngagement(_tokenData: string, _platformPostId: string): Promise<Record<string, unknown>> {
     return { likes: 0, comments: 0, shares: 0 };
+  }
+
+  /**
+   * Fetches recent messages from a Discord channel using the configured Bot token.
+   */
+  async fetchChannelMessages(
+    channelId: string,
+    options: { guildId?: string | null; limit?: number; before?: string; after?: string } = {}
+  ): Promise<DiscordMessagesResult> {
+    const cleanChannelId = (channelId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanChannelId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord channel ID.' };
+    }
+    const botToken = this.getBotToken();
+    if (!botToken) {
+      return {
+        ok: false,
+        status: 503,
+        missingBotToken: true,
+        error: 'DISCORD_BOT_TOKEN is not configured on the server.',
+      };
+    }
+
+    const limit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 30)));
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (options.before && DISCORD_SNOWFLAKE_REGEX.test(options.before.trim())) {
+      params.set('before', options.before.trim());
+    }
+    if (options.after && DISCORD_SNOWFLAKE_REGEX.test(options.after.trim())) {
+      params.set('after', options.after.trim());
+    }
+
+    try {
+      const res = await fetch(
+        `https://discord.com/api/v10/channels/${encodeURIComponent(cleanChannelId)}/messages?${params.toString()}`,
+        {
+          headers: { Authorization: `Bot ${botToken}` },
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+
+      if (res.ok) {
+        const rawList = await res.json();
+        const messages = Array.isArray(rawList)
+          ? rawList.map((m) => normalizeDiscordMessage(m, options.guildId))
+          : [];
+        return { ok: true, messages };
+      }
+
+      const rawText = await res.text().catch(() => '');
+      let parsed: { code?: number; message?: string } = {};
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // non-JSON response
+      }
+      const code = typeof parsed.code === 'number' ? parsed.code : undefined;
+
+      if (res.status === 403 || code === 50001 || code === 50013) {
+        return {
+          ok: false,
+          status: 403,
+          code,
+          missingPermissions: true,
+          error:
+            parsed.message ||
+            'Bot lacks access or Read Message History permission in this Discord channel. Reconnect Discord to grant updated permissions.',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: 429,
+          code,
+          rateLimited: true,
+          error: 'Discord rate limit reached. Please retry in a few seconds.',
+        };
+      }
+
+      return {
+        ok: false,
+        status: res.status,
+        code,
+        error: parsed.message || `Discord API error (${res.status}).`,
+      };
+    } catch (err) {
+      logger.warn('Discord fetchChannelMessages failed', {
+        channelId: cleanChannelId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Failed to reach Discord API.',
+      };
+    }
+  }
+
+  /**
+   * Sends a new message or threaded inline reply to a Discord channel via Bot token.
+   */
+  async sendChannelMessage(
+    channelId: string,
+    options: { content: string; replyToMessageId?: string; guildId?: string | null }
+  ): Promise<DiscordSendMessageResult> {
+    const cleanChannelId = (channelId || '').trim();
+    if (!DISCORD_SNOWFLAKE_REGEX.test(cleanChannelId)) {
+      return { ok: false, status: 400, error: 'Invalid Discord channel ID.' };
+    }
+
+    const content = (options.content || '').trim();
+    if (!content) {
+      return { ok: false, status: 400, error: 'Message content cannot be empty.' };
+    }
+    if (content.length > 2000) {
+      return { ok: false, status: 400, error: 'Discord messages must be 2000 characters or fewer.' };
+    }
+
+    const replyToId = options.replyToMessageId?.trim() || '';
+    if (replyToId && !DISCORD_SNOWFLAKE_REGEX.test(replyToId)) {
+      return { ok: false, status: 400, error: 'Invalid reply target message ID.' };
+    }
+
+    const botToken = this.getBotToken();
+    if (!botToken) {
+      return {
+        ok: false,
+        status: 503,
+        missingBotToken: true,
+        error: 'DISCORD_BOT_TOKEN is not configured on the server.',
+      };
+    }
+
+    const bodyPayload: Record<string, unknown> = { content };
+    if (replyToId) {
+      bodyPayload.message_reference = {
+        message_id: replyToId,
+        fail_if_not_exists: false,
+      };
+    }
+
+    try {
+      const res = await fetch(
+        `https://discord.com/api/v10/channels/${encodeURIComponent(cleanChannelId)}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bot ${botToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+
+      if (res.ok) {
+        const rawMsg = await res.json();
+        return { ok: true, message: normalizeDiscordMessage(rawMsg, options.guildId) };
+      }
+
+      const rawText = await res.text().catch(() => '');
+      let parsed: { code?: number; message?: string } = {};
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        // non-JSON response
+      }
+      const code = typeof parsed.code === 'number' ? parsed.code : undefined;
+
+      if (res.status === 403 || code === 50001 || code === 50013) {
+        return {
+          ok: false,
+          status: 403,
+          code,
+          missingPermissions: true,
+          error:
+            parsed.message ||
+            'Bot lacks Send Messages permission in this Discord channel. Reconnect Discord to grant updated permissions.',
+        };
+      }
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: 429,
+          code,
+          rateLimited: true,
+          error: 'Discord rate limit reached. Please retry in a few seconds.',
+        };
+      }
+
+      return {
+        ok: false,
+        status: res.status,
+        code,
+        error: parsed.message || `Discord API error (${res.status}).`,
+      };
+    } catch (err) {
+      logger.warn('Discord sendChannelMessage failed', {
+        channelId: cleanChannelId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Failed to reach Discord API.',
+      };
+    }
   }
 
   private parseToken(tokenData: string): DiscordTokenPayload {

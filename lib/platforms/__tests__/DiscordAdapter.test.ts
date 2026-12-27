@@ -8,7 +8,13 @@ vi.mock('@/lib/utils/url-validation', () => ({
   validateUrlForFetch: mockValidateUrlForFetch,
 }));
 
-import { DiscordAdapter, formatDiscordConnectionLabels } from '../DiscordAdapter';
+import {
+  DISCORD_BOT_PERMISSIONS,
+  DiscordAdapter,
+  formatDiscordAvatarUrl,
+  formatDiscordConnectionLabels,
+  normalizeDiscordMessage,
+} from '../DiscordAdapter';
 
 const TOKEN_DATA = JSON.stringify({
   accessToken: 'discord_access_token',
@@ -277,14 +283,15 @@ describe('DiscordAdapter multi-server & multi-channel connections', () => {
     }
   });
 
-  it('adds read-only bot scope and permissions=1024 when DISCORD_BOT_TOKEN is configured', () => {
+  it('adds bot scope and upgraded permissions=125056 when DISCORD_BOT_TOKEN is configured', () => {
     const prevToken = process.env.DISCORD_BOT_TOKEN;
     process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
     try {
+      expect(DISCORD_BOT_PERMISSIONS).toBe('125056');
       expect(adapter.authConfig.scopes).toEqual(['identify', 'guilds', 'bot', 'webhook.incoming']);
       const url = new URL(adapter.getAuthUrl('state_1', 'https://unool.co/api/auth/platform/callback'));
       expect(url.searchParams.get('scope')).toBe('identify guilds bot webhook.incoming');
-      expect(url.searchParams.get('permissions')).toBe('1024');
+      expect(url.searchParams.get('permissions')).toBe('125056');
     } finally {
       if (prevToken === undefined) {
         delete process.env.DISCORD_BOT_TOKEN;
@@ -494,6 +501,307 @@ describe('DiscordAdapter multi-server & multi-channel connections', () => {
       } else {
         process.env.DISCORD_BOT_TOKEN = prevToken;
       }
+    }
+  });
+});
+
+describe('DiscordAdapter message monitoring & stream helpers', () => {
+  const adapter = new DiscordAdapter();
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('formatDiscordAvatarUrl builds CDN avatar URLs and default embed avatars', () => {
+    expect(formatDiscordAvatarUrl({ id: '123456789012345678', avatar: 'abc123' })).toBe(
+      'https://cdn.discordapp.com/avatars/123456789012345678/abc123.png?size=64'
+    );
+    expect(formatDiscordAvatarUrl({ id: '123456789012345678', avatar: 'a_anim' })).toBe(
+      'https://cdn.discordapp.com/avatars/123456789012345678/a_anim.gif?size=64'
+    );
+    expect(formatDiscordAvatarUrl({ id: '123456789012345678', discriminator: '0' })).toMatch(
+      /^https:\/\/cdn\.discordapp\.com\/embed\/avatars\/[0-5]\.png$/
+    );
+  });
+
+  it('normalizeDiscordMessage maps attachments, embeds, reactions, inline replies, and jumpUrl', () => {
+    const msg = normalizeDiscordMessage(
+      {
+        id: '200000000000000001',
+        channel_id: '300000000000000002',
+        content: 'Hello community!',
+        timestamp: '2026-12-27T04:00:00.000Z',
+        edited_timestamp: '2026-12-27T04:05:00.000Z',
+        pinned: true,
+        type: 19,
+        author: {
+          id: '400000000000000003',
+          username: 'usha',
+          global_name: 'Usha',
+          avatar: 'av_1',
+          bot: false,
+        },
+        attachments: [
+          { id: 'att_1', filename: 'photo.png', url: 'https://cdn.discordapp.com/photo.png', content_type: 'image/png', size: 1234 },
+          { id: 'att_2', filename: 'clip.mp4', url: 'https://cdn.discordapp.com/clip.mp4', content_type: 'video/mp4', size: 5678 },
+        ],
+        embeds: [
+          { title: 'New Reel', description: 'Check it out', url: 'https://unool.co', color: 0x5865f2 },
+        ],
+        reactions: [
+          { emoji: { name: '🔥', id: null }, count: 3, me: true },
+        ],
+        referenced_message: {
+          id: '199999999999999999',
+          author: { username: 'fan', global_name: 'Super Fan' },
+          content: 'When is the next drop?',
+        },
+      },
+      '500000000000000004'
+    );
+
+    expect(msg.pinned).toBe(true);
+    expect(msg.editedTimestamp).toBe('2026-12-27T04:05:00.000Z');
+    expect(msg.author.displayName).toBe('Usha');
+    expect(msg.attachments[0].kind).toBe('image');
+    expect(msg.attachments[1].kind).toBe('video');
+    expect(msg.embeds[0].title).toBe('New Reel');
+    expect(msg.reactions[0]).toEqual({ emoji: '🔥', name: '🔥', id: null, count: 3, me: true });
+    expect(msg.referencedMessage).toEqual({
+      id: '199999999999999999',
+      authorName: 'Super Fan',
+      content: 'When is the next drop?',
+    });
+    expect(msg.jumpUrl).toBe('https://discord.com/channels/500000000000000004/300000000000000002/200000000000000001');
+  });
+
+  it('fetchChannelMessages returns missingBotToken when DISCORD_BOT_TOKEN is unset', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    delete process.env.DISCORD_BOT_TOKEN;
+    try {
+      const res = await adapter.fetchChannelMessages('300000000000000002');
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.missingBotToken).toBe(true);
+        expect(res.status).toBe(503);
+      }
+    } finally {
+      if (prev !== undefined) process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('fetchChannelMessages rejects invalid channel snowflake IDs', async () => {
+    const res = await adapter.fetchChannelMessages('not-a-snowflake');
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('fetchChannelMessages passes limit and before params and normalizes returned messages', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              id: '200000000000000010',
+              channel_id: '300000000000000002',
+              content: 'Stream test message',
+              timestamp: '2026-12-27T04:10:00.000Z',
+              pinned: false,
+              author: { id: '400000000000000003', username: 'member' },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const res = await adapter.fetchChannelMessages('300000000000000002', {
+        guildId: '500000000000000004',
+        limit: 20,
+        before: '200000000000000099',
+      });
+
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.messages).toHaveLength(1);
+        expect(res.messages[0].content).toBe('Stream test message');
+      }
+      const [calledUrl, init] = fetchMock.mock.calls[0];
+      expect(calledUrl).toBe(
+        'https://discord.com/api/v10/channels/300000000000000002/messages?limit=20&before=200000000000000099'
+      );
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bot bot_test_token');
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('fetchChannelMessages maps Discord 403 / 50013 to missingPermissions=true', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      global.fetch = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 50013, message: 'Missing Permissions' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      ) as unknown as typeof fetch;
+
+      const res = await adapter.fetchChannelMessages('300000000000000002');
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.missingPermissions).toBe(true);
+        expect(res.code).toBe(50013);
+        expect(res.status).toBe(403);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('sendChannelMessage sends a plain message and normalizes the response', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: '200000000000000123',
+            channel_id: '300000000000000002',
+            content: 'Hello from Unool!',
+            timestamp: '2026-12-27T05:10:00.000Z',
+            pinned: false,
+            author: { id: '400000000000000099', username: 'Unool', bot: true },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const res = await adapter.sendChannelMessage('300000000000000002', {
+        content: '  Hello from Unool!  ',
+        guildId: '500000000000000004',
+      });
+
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.message.content).toBe('Hello from Unool!');
+        expect(res.message.jumpUrl).toBe(
+          'https://discord.com/channels/500000000000000004/300000000000000002/200000000000000123'
+        );
+      }
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('https://discord.com/api/v10/channels/300000000000000002/messages');
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ content: 'Hello from Unool!' });
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('sendChannelMessage attaches message_reference for inline replies', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: '200000000000000124',
+            channel_id: '300000000000000002',
+            content: 'Got your back!',
+            timestamp: '2026-12-27T05:11:00.000Z',
+            pinned: false,
+            author: { id: '400000000000000099', username: 'Unool', bot: true },
+            referenced_message: {
+              id: '200000000000000001',
+              author: { username: 'fan', global_name: 'Fan' },
+              content: 'Can you help?',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const res = await adapter.sendChannelMessage('300000000000000002', {
+        content: 'Got your back!',
+        replyToMessageId: '200000000000000001',
+        guildId: '500000000000000004',
+      });
+
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.message.referencedMessage?.authorName).toBe('Fan');
+      }
+      const sentBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+      expect(sentBody).toEqual({
+        content: 'Got your back!',
+        message_reference: {
+          message_id: '200000000000000001',
+          fail_if_not_exists: false,
+        },
+      });
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('sendChannelMessage validates empty text, >2000 chars, invalid reply ID, and missing bot token', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      expect((await adapter.sendChannelMessage('300000000000000002', { content: '   ' })).ok).toBe(false);
+      expect((await adapter.sendChannelMessage('300000000000000002', { content: 'a'.repeat(2001) })).ok).toBe(false);
+      expect(
+        (
+          await adapter.sendChannelMessage('300000000000000002', {
+            content: 'hi',
+            replyToMessageId: 'bad-id',
+          })
+        ).ok
+      ).toBe(false);
+      delete process.env.DISCORD_BOT_TOKEN;
+      const missingRes = await adapter.sendChannelMessage('300000000000000002', { content: 'hi' });
+      expect(missingRes.ok).toBe(false);
+      if (!missingRes.ok) {
+        expect(missingRes.missingBotToken).toBe(true);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
+    }
+  });
+
+  it('sendChannelMessage maps Discord 403 / 50013 to missingPermissions=true', async () => {
+    const prev = process.env.DISCORD_BOT_TOKEN;
+    process.env.DISCORD_BOT_TOKEN = 'bot_test_token';
+    try {
+      global.fetch = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: 50013, message: 'Missing Permissions' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      ) as unknown as typeof fetch;
+
+      const res = await adapter.sendChannelMessage('300000000000000002', { content: 'hi' });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.missingPermissions).toBe(true);
+        expect(res.code).toBe(50013);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.DISCORD_BOT_TOKEN;
+      else process.env.DISCORD_BOT_TOKEN = prev;
     }
   });
 });
