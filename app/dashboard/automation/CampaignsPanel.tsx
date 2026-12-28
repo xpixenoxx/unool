@@ -1007,7 +1007,7 @@ export default function CampaignsPanel({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {campaigns.map((camp) => {
             const m = metrics[camp.id];
-            const ctr = m && m.dmSent > 0 ? Math.round((m.linkClicks / m.dmSent) * 100) : 0;
+            const ctr = m && m.dmSent > 0 ? Math.min(100, Math.round((m.linkClicks / m.dmSent) * 100)) : 0;
             return (
               <div key={camp.id} className="un-card" style={{ padding: '18px 20px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
@@ -1070,7 +1070,19 @@ export default function CampaignsPanel({
                   <div><div style={{ fontSize: 11, color: '#8B7355' }}>DMs Sent</div><div style={{ fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>{m?.dmSent ?? 0}</div></div>
                   <div><div style={{ fontSize: 11, color: '#8B7355' }}>Follow Unlocks</div><div style={{ fontSize: 16, fontWeight: 700, color: '#1D4ED8' }}>{m?.followVerified ?? 0}</div></div>
                   <div><div style={{ fontSize: 11, color: '#8B7355' }}>Leads Captured</div><div style={{ fontSize: 16, fontWeight: 700, color: '#047857' }}>{m?.leadsCaptured ?? 0}</div></div>
-                  <div><div style={{ fontSize: 11, color: '#8B7355' }}>Link Clicks (CTR)</div><div style={{ fontSize: 16, fontWeight: 700, color: '#C8613D' }}>{m?.linkClicks ?? 0} ({ctr}%)</div></div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#8B7355' }}>Link Clicks (CTR)</div>
+                    <div
+                      style={{ fontSize: 16, fontWeight: 700, color: '#C8613D' }}
+                      title={
+                        m && (m.totalLinkClicks ?? 0) > m.linkClicks
+                          ? `${m.totalLinkClicks} total human clicks · ${m.linkClicks} unique`
+                          : undefined
+                      }
+                    >
+                      {m?.linkClicks ?? 0} ({ctr}%)
+                    </div>
+                  </div>
                 </div>
 
                 {/* A/B Split Comparison */}

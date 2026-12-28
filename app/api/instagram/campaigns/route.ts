@@ -11,6 +11,7 @@ import {
   type CampaignTriggerSurface,
 } from '@/lib/services/automation/campaignMatcher';
 import { diagnoseCampaigns, type CampaignFunnelMetrics } from '@/lib/services/automation/campaignDoctor';
+import { summarizeCampaignClicks } from '@/lib/services/automation/trackedLinks';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
         .limit(2000),
       supabaseAdmin
         .from('tracked_link_clicks')
-        .select('campaign_id, ab_variant')
+        .select('id, campaign_id, tracked_link_id, contact_id, ab_variant, user_agent')
         .eq('workspace_id', workspaceId)
         .limit(2000),
       supabaseAdmin
@@ -61,6 +62,7 @@ export async function GET(request: NextRequest) {
       const cEnrolls = enrollments.filter((e) => e.campaign_id === c.id);
       const cClicks = clicks.filter((cl) => cl.campaign_id === c.id);
       const cCoupons = coupons.filter((cp) => cp.campaign_id === c.id);
+      const clickStats = summarizeCampaignClicks(cClicks);
       metricsByCampaign[c.id] = {
         campaignId: c.id,
         campaignName: c.name,
@@ -68,11 +70,12 @@ export async function GET(request: NextRequest) {
         dmSent: cEnrolls.filter((e) => e.dm_sent_at).length || c.total_sends || 0,
         followVerified: cEnrolls.filter((e) => e.follow_verified).length,
         leadsCaptured: cEnrolls.filter((e) => e.lead_captured).length,
-        linkClicks: cClicks.length,
+        linkClicks: clickStats.uniqueClicks,
+        totalLinkClicks: clickStats.totalClicks,
         variantASends: cEnrolls.filter((e) => e.ab_variant === 'A').length,
-        variantAClicks: cClicks.filter((cl) => cl.ab_variant === 'A').length,
+        variantAClicks: clickStats.variantAUniqueClicks,
         variantBSends: cEnrolls.filter((e) => e.ab_variant === 'B').length,
-        variantBClicks: cClicks.filter((cl) => cl.ab_variant === 'B').length,
+        variantBClicks: clickStats.variantBUniqueClicks,
         availableCoupons: cCoupons.filter((cp) => !cp.claimed_at).length,
         totalCoupons: cCoupons.length,
       };
