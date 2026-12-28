@@ -46,7 +46,7 @@ import {
   isWithinActiveHours,
   type CampaignTriggerSurface,
 } from '@/lib/services/automation/campaignMatcher';
-import { executeMatchedCampaign } from '@/lib/services/automation/campaignExecutor';
+import { executeMatchedCampaign, scheduleCampaignNudge } from '@/lib/services/automation/campaignExecutor';
 import {
   upsertWorkspaceContact,
   getContactAutomationStatus,
@@ -1337,6 +1337,14 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   else if (attachmentType === 'story_mention') triggerSurface = 'story_mention';
   else if (attachmentType === 'ig_reel' || attachmentType === 'share') triggerSurface = 'reel_share';
 
+  const postbackPayload =
+    (postback?.payload as string | undefined) ||
+    (quickReply?.payload as string | undefined) ||
+    '';
+  const isCampaignPostback =
+    postbackPayload.startsWith('OPEN_CAMPAIGN:') ||
+    postbackPayload.startsWith('CONFIRM_CAMPAIGN_FOLLOW:');
+
   let resolvedText =
     syntheticStoryReaction?.emoji ||
     (message?.text as string | undefined) ||
@@ -1435,11 +1443,26 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   // NOT whether we record the message in the inbox for human review.
   const groqApiKey = config.GROQ_API_KEY || process.env.GROQ_API_KEY;
 
+  // Load contact status once so active campaign lead-capture replies bypass global follow-gate
+  const contactStatus = await getContactAutomationStatus(
+    connection.workspace_id,
+    dmEvent.senderId,
+    'instagram'
+  );
+  const hasActiveLeadCapture = Boolean(contactStatus.contact?.lead_capture_state);
+
   // ── Follow-to-Unlock Gate: runs BEFORE dmAutoReplyEnabled bail-out ──────────
   // When require_follow_for_dm is enabled, every inbound DM must be intercepted
   // to check follow status — even if DM auto-reply is disabled. This ensures the
   // "please follow" prompt is always sent, independent of the AI reply setting.
-  if (automationConfig.enabled && automationConfig.requireFollowForDm && !isEmojiOnlyReaction) {
+  // Active campaign postbacks and email/phone capture replies bypass the global gate.
+  if (
+    automationConfig.enabled &&
+    automationConfig.requireFollowForDm &&
+    !isEmojiOnlyReaction &&
+    !isCampaignPostback &&
+    !hasActiveLeadCapture
+  ) {
     const eligibility = await checkFollowGateDmEligibility(connection.workspace_id, connection.user_id);
     if (!eligibility.allowed) {
       logger.info('DM follow-gate skipped due to policy/quota', {
@@ -1571,8 +1594,35 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     (await isAutomationEnabledServer()) &&
     (isStoryEmojiReaction || Boolean(groqApiKey));
 
+  // Pre-check whether a deterministic DM campaign matches when AI DM auto-reply is OFF
+  // so keyword campaigns, story mentions, ad referrals, reel shares, postbacks, and
+  // lead capture replies still run independently of AI DM auto-reply.
+  let preloadedDmCampaignMatch: ReturnType<typeof matchCampaignWaterfall> | undefined;
+  if (
+    automationConfig.enabled &&
+    !allowStoryEngagementWithoutDmAutoReply &&
+    (!automationConfig.dmAutoReplyEnabled || !groqApiKey) &&
+    !isCampaignPostback &&
+    !hasActiveLeadCapture
+  ) {
+    const activeDmCampaigns = await loadActiveWorkspaceCampaigns(
+      connection.workspace_id,
+      triggerSurface
+    );
+    preloadedDmCampaignMatch = matchCampaignWaterfall(activeDmCampaigns, {
+      surface: triggerSurface,
+      text: dmEvent.text,
+      adId,
+    });
+  }
+
+  const hasDeterministicCampaignHandler =
+    automationConfig.enabled &&
+    (isCampaignPostback || hasActiveLeadCapture || Boolean(preloadedDmCampaignMatch));
+
   if (
     !allowStoryEngagementWithoutDmAutoReply &&
+    !hasDeterministicCampaignHandler &&
     (!automationConfig.enabled || !automationConfig.dmAutoReplyEnabled || !groqApiKey)
   ) {
     // Record the DM for human review without attempting to auto-reply.
@@ -1705,12 +1755,6 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   }
 
   // ── Contact Opt-Out ("STOP"/"START") & 24h Human Takeover Pause Guard ────
-  const contactStatus = await getContactAutomationStatus(
-    connection.workspace_id,
-    dmEvent.senderId,
-    'instagram'
-  );
-
   if (isOptInResumeSignal(dmEvent.text)) {
     await upsertWorkspaceContact({
       workspaceId: connection.workspace_id,
@@ -1758,18 +1802,20 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
 
   // ── Active Conversational Lead Capture Turn (Email / Phone Extraction) ────
   if (contactStatus.contact?.lead_capture_state) {
+    const captureState = contactStatus.contact.lead_capture_state;
     const captureAccessToken = await getOrRefreshAccessToken(connection);
     if (captureAccessToken) {
-      const captureEval = evaluateLeadCaptureTurn(dmEvent.text, contactStatus.contact.lead_capture_state);
+      const captureEval = evaluateLeadCaptureTurn(dmEvent.text, captureState);
       const captureAutomation = new InstagramCommentAutomation(groqApiKey || '');
       if (captureEval.status === 'captured') {
+        const capturedAt = new Date().toISOString();
         const nextIntent = computeContactIntentScore({
           hasEmail: Boolean(captureEval.email || contactStatus.contact.email),
           hasPhone: Boolean(captureEval.phone || contactStatus.contact.phone),
           isFollowing: contactStatus.contact.is_following_business,
           isVip: contactStatus.contact.is_vip,
           totalDms: (contactStatus.contact.total_dms || 0) + 1,
-          lastInteractionAt: new Date().toISOString(),
+          lastInteractionAt: capturedAt,
         });
         await upsertWorkspaceContact({
           workspaceId: connection.workspace_id,
@@ -1789,14 +1835,61 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           dmEvent.senderId,
           captureEval.replyText
         );
-        if (captureEval.email && contactStatus.contact.lead_capture_state.sendEmailDelivery) {
+
+        // Update campaign enrollment lead_captured & stage so funnel metrics stay accurate
+        let resolvedEnrollmentId = captureState.enrollmentId || null;
+        try {
+          if (!resolvedEnrollmentId && captureState.campaignId) {
+            const { data: latestEnroll } = await supabaseAdmin
+              .from('campaign_enrollments')
+              .select('id')
+              .eq('workspace_id', connection.workspace_id)
+              .eq('campaign_id', captureState.campaignId)
+              .eq('platform_user_id', dmEvent.senderId)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            resolvedEnrollmentId = latestEnroll?.id || null;
+          }
+          if (resolvedEnrollmentId) {
+            await supabaseAdmin
+              .from('campaign_enrollments')
+              .update({
+                lead_captured: true,
+                stage: 'delivered',
+                dm_sent_at: capturedAt,
+                updated_at: capturedAt,
+              })
+              .eq('id', resolvedEnrollmentId);
+          }
+        } catch {
+          // Non-fatal
+        }
+
+        // Schedule delayed unclicked nudge after post-capture link delivery
+        if (captureState.nudgeEnabled && captureState.nudgeText && resolvedEnrollmentId) {
+          void scheduleCampaignNudge({
+            workspaceId: connection.workspace_id,
+            connectionId: captureState.connectionId || connection.id,
+            platformUserId: dmEvent.senderId,
+            username: dmEvent.senderUsername || contactStatus.contact.username,
+            brandUsername: captureState.brandUsername || connection.username || 'creator',
+            campaignId: captureState.campaignId,
+            enrollmentId: resolvedEnrollmentId,
+            nudgeDelayMinutes: captureState.nudgeDelayMinutes,
+            nudgeText: captureState.nudgeText,
+            linkUrl: captureState.ctaUrl,
+          });
+        }
+
+        if (captureEval.email && captureState.sendEmailDelivery) {
           void sendLeadDeliveryEmail({
             toEmail: captureEval.email,
             recipientName: contactStatus.contact.full_name || dmEvent.senderUsername,
             brandName: connection.username ? `@${connection.username}` : 'Unool Creator',
-            subject: contactStatus.contact.lead_capture_state.emailSubject,
-            body: contactStatus.contact.lead_capture_state.emailBody,
-            resourceUrl: contactStatus.contact.lead_capture_state.ctaUrl,
+            subject: captureState.emailSubject,
+            body: captureState.emailBody,
+            resourceUrl: captureState.ctaUrl,
           });
         }
         void dispatchWorkspaceWebhooks(connection.workspace_id, 'lead.captured', {
@@ -1804,7 +1897,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           username: dmEvent.senderUsername || contactStatus.contact.username,
           email: captureEval.email,
           phone: captureEval.phone,
-          campaignId: contactStatus.contact.lead_capture_state.campaignId,
+          campaignId: captureState.campaignId,
           intentScore: nextIntent.score,
         });
         void recordBudgetedNotification({
@@ -1825,7 +1918,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         });
         await supabaseAdmin
           .from('instagram_dm_logs')
-          .update({ auto_replied: true, reply_sent_at: new Date().toISOString() })
+          .update({ auto_replied: true, reply_sent_at: capturedAt })
           .eq('workspace_id', connection.workspace_id)
           .eq('message_id', dmEvent.messageId);
         return;
@@ -1837,6 +1930,19 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           clearLeadCaptureState: true,
           incrementDms: true,
         });
+        if (captureState.enrollmentId) {
+          try {
+            await supabaseAdmin
+              .from('campaign_enrollments')
+              .update({
+                stage: 'declined',
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', captureState.enrollmentId);
+          } catch {
+            // Non-fatal
+          }
+        }
         await captureAutomation.sendPrivateMessage(
           captureAccessToken,
           igUserId,
@@ -1871,15 +1977,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   }
 
   // ── Opening DM Postback Button / Campaign Follow Confirmation ─────────────
-  const postbackPayload =
-    (postback?.payload as string | undefined) ||
-    (quickReply?.payload as string | undefined) ||
-    '';
-  if (
-    postbackPayload.startsWith('OPEN_CAMPAIGN:') ||
-    postbackPayload.startsWith('CONFIRM_CAMPAIGN_FOLLOW:')
-  ) {
-    const [, targetCampaignId] = postbackPayload.split(':');
+  if (isCampaignPostback) {
+    const [, targetCampaignId, targetEnrollmentId] = postbackPayload.split(':');
     if (targetCampaignId) {
       const { data: targetCamp } = await supabaseAdmin
         .from('instagram_campaigns')
@@ -1904,6 +2003,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           username: dmEvent.senderUsername,
           inboundText: dmEvent.text,
           vipFollowerThreshold: automationConfig.vipFollowerThreshold,
+          existingEnrollmentId: targetEnrollmentId || null,
         });
         if (execRes.executed && execRes.dmSent) {
           await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
@@ -1914,17 +2014,18 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   }
 
   // ── Hybrid Deterministic DM / Story / Mention / Ad / Reel-Share Campaigns ──
-  const activeDmCampaigns = await loadActiveWorkspaceCampaigns(
-    connection.workspace_id,
-    triggerSurface
-  );
-  if (activeDmCampaigns.length > 0) {
-    const matchedDmCamp = matchCampaignWaterfall(activeDmCampaigns, {
-      surface: triggerSurface,
-      text: dmEvent.text,
-      adId,
-    });
-    if (matchedDmCamp) {
+  const matchedDmCamp =
+    preloadedDmCampaignMatch !== undefined
+      ? preloadedDmCampaignMatch
+      : matchCampaignWaterfall(
+          await loadActiveWorkspaceCampaigns(connection.workspace_id, triggerSurface),
+          {
+            surface: triggerSurface,
+            text: dmEvent.text,
+            adId,
+          }
+        );
+  if (matchedDmCamp) {
       const dmCampToken = await getOrRefreshAccessToken(connection);
       if (dmCampToken) {
         const dmCampAutomation = new InstagramCommentAutomation(groqApiKey || '');
@@ -1969,7 +2070,28 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           return;
         }
       }
-    }
+  }
+
+  // Post-campaign guard: if we bypassed the early bail-out for a deterministic campaign
+  // or postback that did not execute/send, do NOT fall through into AI DM auto-reply.
+  if (
+    !allowStoryEngagementWithoutDmAutoReply &&
+    (!automationConfig.enabled || !automationConfig.dmAutoReplyEnabled || !groqApiKey)
+  ) {
+    await logDmEvent(connection.workspace_id, dmEvent, {
+      classification: 'unrelated',
+      confidence: 0,
+      suggestedReply: '',
+      leadScore: 0,
+      shouldAutoReply: false,
+      shouldEscalate: false,
+      reasoning: !groqApiKey
+        ? 'GROQ_API_KEY not configured'
+        : !automationConfig.enabled
+          ? 'Automation disabled in settings'
+          : 'DM auto-reply disabled — recorded for human review',
+    }, triggerSurface);
+    return;
   }
 
   // ── Active Hours Guard for AI DM Replies (opt-in; default OFF) ────────────

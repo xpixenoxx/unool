@@ -47,6 +47,12 @@ export interface LeadCaptureState {
   confirmText?: string | null;
   attempts: number;
   startedAt: string;
+  enrollmentId?: string | null;
+  nudgeEnabled?: boolean;
+  nudgeDelayMinutes?: number;
+  nudgeText?: string | null;
+  connectionId?: string | null;
+  brandUsername?: string | null;
 }
 
 export interface ExtractedContactInfo {

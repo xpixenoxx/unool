@@ -5,6 +5,7 @@ import {
   isWithinActiveHours,
   analyzeCampaignKeywords,
   selectAbVariant,
+  CAMPAIGN_PLAYBOOK_PRESETS,
   type InstagramCampaign,
 } from '@/lib/services/automation/campaignMatcher';
 
@@ -147,5 +148,12 @@ describe('campaignMatcher — Hybrid Deterministic Waterfall Engine', () => {
 
     const noB = makeCampaign({ id: 'no-b', ab_variant_b_dm: null });
     expect(selectAbVariant(noB, 'user-123')).toBe('A');
+  });
+
+  it('enables dm_opening_enabled on the giveaway_entry playbook preset so email capture runs after tap', () => {
+    const giveaway = CAMPAIGN_PLAYBOOK_PRESETS.find((p) => p.id === 'giveaway_entry');
+    expect(giveaway).toBeDefined();
+    expect(giveaway?.defaults.dm_opening_enabled).toBe(true);
+    expect(giveaway?.defaults.capture_email).toBe(true);
   });
 });

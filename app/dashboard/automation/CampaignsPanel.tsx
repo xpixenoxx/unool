@@ -75,6 +75,7 @@ export default function CampaignsPanel({
   const [presets, setPresets] = useState<CampaignPlaybookPreset[]>([]);
   const [loading, setLoading] = useState(true);
   const [showBuilder, setShowBuilder] = useState(false);
+  const [editingCampaignId, setEditingCampaignId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
   const [keywordWarnings, setKeywordWarnings] = useState<string[]>([]);
@@ -153,11 +154,56 @@ export default function CampaignsPanel({
       nudge_delay_minutes: d.nudge_delay_minutes ?? 180,
       nudge_text: d.nudge_text || EMPTY_FORM.nudge_text,
     });
+    setEditingCampaignId(null);
     setKeywordWarnings([]);
     setShowBuilder(true);
   };
 
-  const handleCreateCampaign = async (e: React.FormEvent) => {
+  const startEditCampaign = (camp: InstagramCampaign) => {
+    setForm({
+      ...EMPTY_FORM,
+      name: camp.name || '',
+      playbook_id: camp.playbook_id || '',
+      trigger_surface: camp.trigger_surface || 'comment',
+      trigger_mode: camp.trigger_mode || 'fuzzy',
+      media_id: camp.media_id || '',
+      ad_id: camp.ad_id || '',
+      keywords: (camp.keywords || []).join(', '),
+      exclude_keywords: (camp.exclude_keywords || []).join(', '),
+      ignore_sub_comments: Boolean(camp.ignore_sub_comments),
+      ignore_tag_only_comments: Boolean(camp.ignore_tag_only_comments),
+      dedup_user_post_hours: camp.dedup_user_post_hours ?? 24,
+      humanize_opening: camp.humanize_opening !== false,
+      public_replies: (camp.public_replies || []).join('\n'),
+      dm_opening_enabled: Boolean(camp.dm_opening_enabled),
+      dm_opening_text: camp.dm_opening_text || EMPTY_FORM.dm_opening_text,
+      dm_opening_button_title: camp.dm_opening_button_title || 'Send it to me',
+      dm_message: camp.dm_message || '',
+      dm_card_title: camp.dm_card_title || '',
+      dm_card_subtitle: camp.dm_card_subtitle || '',
+      dm_cta_title: camp.dm_cta_title || 'Open Resource',
+      dm_cta_url: camp.dm_cta_url || '',
+      dm_extra_bubbles: (camp.dm_extra_bubbles || []).join('\n'),
+      require_follow: Boolean(camp.require_follow),
+      follow_ask_text: camp.follow_ask_text || '',
+      capture_email: Boolean(camp.capture_email),
+      capture_phone: Boolean(camp.capture_phone),
+      capture_prompt: camp.capture_prompt || EMPTY_FORM.capture_prompt,
+      send_email_delivery: Boolean(camp.send_email_delivery),
+      ab_variant_b_dm: camp.ab_variant_b_dm || '',
+      ab_split_pct: camp.ab_split_pct ?? 50,
+      nudge_enabled: Boolean(camp.nudge_enabled),
+      nudge_delay_minutes: camp.nudge_delay_minutes ?? 180,
+      nudge_text: camp.nudge_text || EMPTY_FORM.nudge_text,
+      closed_dm_public_fallback: camp.closed_dm_public_fallback || EMPTY_FORM.closed_dm_public_fallback,
+      max_total_sends: camp.max_total_sends ? String(camp.max_total_sends) : '',
+    });
+    setEditingCampaignId(camp.id);
+    setKeywordWarnings([]);
+    setShowBuilder(true);
+  };
+
+  const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
       onToast('Enter a campaign name', 'error');
@@ -165,19 +211,24 @@ export default function CampaignsPanel({
     }
     setSaving(true);
     try {
-      const res = await fetch('/api/instagram/campaigns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId,
-          ...form,
-          keywords: form.keywords.split(',').map((s) => s.trim()).filter(Boolean),
-          exclude_keywords: form.exclude_keywords.split(',').map((s) => s.trim()).filter(Boolean),
-          public_replies: form.public_replies.split('\n').map((s) => s.trim()).filter(Boolean),
-          dm_extra_bubbles: form.dm_extra_bubbles.split('\n').map((s) => s.trim()).filter(Boolean),
-          max_total_sends: form.max_total_sends ? Number(form.max_total_sends) : null,
-        }),
-      });
+      const payload = {
+        workspaceId,
+        ...form,
+        keywords: form.keywords.split(',').map((s) => s.trim()).filter(Boolean),
+        exclude_keywords: form.exclude_keywords.split(',').map((s) => s.trim()).filter(Boolean),
+        public_replies: form.public_replies.split('\n').map((s) => s.trim()).filter(Boolean),
+        dm_extra_bubbles: form.dm_extra_bubbles.split('\n').map((s) => s.trim()).filter(Boolean),
+        max_total_sends: form.max_total_sends ? Number(form.max_total_sends) : null,
+      };
+      const isEditing = Boolean(editingCampaignId);
+      const res = await fetch(
+        isEditing ? `/api/instagram/campaigns/${editingCampaignId}` : '/api/instagram/campaigns',
+        {
+          method: isEditing ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+      );
       const data = await res.json();
       if (res.ok) {
         const warns: string[] = [
@@ -187,11 +238,12 @@ export default function CampaignsPanel({
           ),
         ];
         setKeywordWarnings(warns);
-        onToast(`Campaign "${form.name}" launched!`);
+        onToast(isEditing ? `Campaign "${form.name}" updated!` : `Campaign "${form.name}" launched!`);
+        setEditingCampaignId(null);
         setShowBuilder(false);
         loadCampaigns();
       } else {
-        onToast(data.error || 'Failed to create campaign', 'error');
+        onToast(data.error || (isEditing ? 'Failed to update campaign' : 'Failed to create campaign'), 'error');
       }
     } finally {
       setSaving(false);
@@ -311,11 +363,16 @@ export default function CampaignsPanel({
       });
       const data = await res.json();
       if (res.ok) {
-        onToast(
-          data.metaSync?.iceBreakers || data.metaSync?.persistentMenu
-            ? 'Synced Ice Breakers & Persistent Menu live to Instagram!'
-            : 'Saved Ice Breakers & Menu (connect Instagram to push live).'
-        );
+        const syncErrors: string[] = Array.isArray(data.metaSync?.errors)
+          ? data.metaSync.errors.filter(Boolean)
+          : [];
+        if (syncErrors.length > 0) {
+          onToast(`Saved locally, but Meta sync reported: ${syncErrors.join(' · ')}`, 'error');
+        } else if (data.metaSync?.iceBreakers || data.metaSync?.persistentMenu) {
+          onToast('Synced Ice Breakers & Persistent Menu live to Instagram!');
+        } else {
+          onToast('Saved Ice Breakers & Menu (connect Instagram to push live).');
+        }
       } else {
         onToast(data.error || 'Sync failed', 'error');
       }
@@ -348,6 +405,7 @@ export default function CampaignsPanel({
             type="button"
             className="un-btn un-btn-primary"
             onClick={() => {
+              setEditingCampaignId(null);
               setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
               setShowBuilder((v) => !v);
             }}
@@ -545,12 +603,19 @@ export default function CampaignsPanel({
 
       {/* Campaign Builder Form */}
       {showBuilder && (
-        <form className="un-card" onSubmit={handleCreateCampaign} aria-labelledby={`${formUid}-heading`}>
+        <form className="un-card" onSubmit={handleSaveCampaign} aria-labelledby={`${formUid}-heading`}>
           <div className="un-card-header">
             <h4 id={`${formUid}-heading`} style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>
-              Configure SignalDM Campaign
+              {editingCampaignId ? 'Edit SignalDM Campaign' : 'Configure SignalDM Campaign'}
             </h4>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowBuilder(false)}>
+            <button
+              type="button"
+              className="un-btn un-btn-secondary"
+              onClick={() => {
+                setEditingCampaignId(null);
+                setShowBuilder(false);
+              }}
+            >
               Cancel
             </button>
           </div>
@@ -638,6 +703,20 @@ export default function CampaignsPanel({
                   placeholder="Optional IG media ID"
                 />
               </div>
+
+              {form.trigger_surface === 'ad_referral' && (
+                <div className="un-field">
+                  <label className="un-label" htmlFor={`${formUid}-ad-id`}>Click-to-DM Ad ID (optional — leave blank for all ads)</label>
+                  <input
+                    id={`${formUid}-ad-id`}
+                    name="ad_id"
+                    className="un-input"
+                    value={form.ad_id}
+                    onChange={(e) => setForm({ ...form, ad_id: e.target.value })}
+                    placeholder="Optional Meta Ad ID"
+                  />
+                </div>
+              )}
 
               <div className="un-field" style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
                 <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
@@ -778,7 +857,7 @@ export default function CampaignsPanel({
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 12, borderTop: '1px solid #E8E0D4' }}>
             <button type="submit" className="un-btn un-btn-primary" disabled={saving}>
-              {saving ? 'Launching...' : 'Launch Live Campaign'}
+              {saving ? 'Saving...' : editingCampaignId ? 'Save Changes' : 'Launch Live Campaign'}
             </button>
           </div>
         </form>
@@ -912,6 +991,9 @@ export default function CampaignsPanel({
                     </button>
                     <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => { setWinnerTargetId(camp.id); setWinnerResult(null); }}>
                       Pick Winner
+                    </button>
+                    <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => startEditCampaign(camp)}>
+                      Edit
                     </button>
                     <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => toggleCampaign(camp)}>
                       {camp.is_active ? 'Pause' : 'Activate'}

@@ -140,7 +140,30 @@ describe('Story reactions delivery fixes & active Meta Conversations sync', () =
     const ok = await InstagramCommentAutomation.subscribeAccountToWebhook('IGAA_tok', '12345');
 
     expect(ok).toBe(true);
+    expect(triedFieldSets[0]).toContain('message_reactions');
+    expect(triedFieldSets[0]).not.toContain('messaging_reactions');
     expect(triedFieldSets).toContain('comments,messages,messaging_reactions,messaging_postbacks');
+  });
+
+  it('subscribes with Instagram Login message_reactions in the primary 7-field set first', async () => {
+    const triedFieldSets: string[] = [];
+    mockFetchWithRetry.mockImplementation(async (url: string) => {
+      const m = url.match(/subscribed_fields=([^&]+)/);
+      const fields = m ? decodeURIComponent(m[1]) : '';
+      triedFieldSets.push(fields);
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ success: true }),
+      };
+    });
+
+    const { InstagramCommentAutomation } = await import('@/lib/services/InstagramCommentAutomation');
+    const ok = await InstagramCommentAutomation.subscribeAccountToWebhook('IGAA_tok', '12345');
+
+    expect(ok).toBe(true);
+    expect(triedFieldSets[0]).toBe(
+      'comments,messages,live_comments,messaging_postbacks,messaging_referral,message_reactions,message_edit'
+    );
   });
 
   it('syncWorkspaceStoryInteractions scans multiple IG accounts, skips self/duplicates, and processes Story reactions + replies', async () => {

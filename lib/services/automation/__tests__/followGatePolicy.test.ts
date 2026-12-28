@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const dbMockState = {
   contact: null as Record<string, unknown> | null,
   dmLog: null as Record<string, unknown> | null,
+  contactUpdates: [] as Array<Record<string, unknown>>,
 };
 
 vi.mock('@/lib/supabase/admin', () => ({
@@ -16,7 +17,10 @@ vi.mock('@/lib/supabase/admin', () => ({
         gte: () => chain,
         order: () => chain,
         limit: () => chain,
-        update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+        update: (payload: Record<string, unknown>) => {
+          if (table === 'workspace_contacts') dbMockState.contactUpdates.push(payload);
+          return { eq: () => Promise.resolve({ error: null }) };
+        },
         maybeSingle: async () => {
           if (table === 'workspace_contacts') return { data: dbMockState.contact, error: null };
           if (table === 'instagram_dm_logs') return { data: dbMockState.dmLog, error: null };
@@ -43,6 +47,7 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
     vi.clearAllMocks();
     dbMockState.contact = null;
     dbMockState.dmLog = null;
+    dbMockState.contactUpdates.length = 0;
   });
 
   it('formats default follow-gate ask with @author handle and respects custom templates', () => {
@@ -126,7 +131,7 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
     dbMockState.contact = {
       id: 'contact_1',
       platform_user_id: 'igsid_consented_99',
-      is_following: true,
+      is_following_business: true,
     };
     const checkUserFollowStatus = vi.fn().mockResolvedValue('unknown');
     const res = await resolveCommenterFollowStatus({
@@ -144,6 +149,25 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
       status: 'following',
       source: 'cached_verified',
     });
+  });
+
+  it('writes is_following_business (not is_following) when updating cached follow status from Meta live check', async () => {
+    dbMockState.contact = {
+      id: 'contact_live_1',
+      platform_user_id: 'igsid_live_1',
+      is_following_business: false,
+    };
+    const checkUserFollowStatus = vi.fn().mockResolvedValue('following');
+    const res = await resolveCommenterFollowStatus({
+      workspaceId: 'ws_1',
+      accessToken: 'tok_1',
+      commenterId: 'igsid_live_1',
+      commenterUsername: 'live_fan',
+      automation: { checkUserFollowStatus },
+    });
+
+    expect(res.isFollower).toBe(true);
+    expect(dbMockState.contactUpdates).toContainEqual({ is_following_business: true });
   });
 
   it('treats completely unverified commenters as non-followers so they get Follow + DM prompt', async () => {

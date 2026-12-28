@@ -156,7 +156,7 @@ export async function resolveCommenterFollowStatus(params: {
       if (commenterId) {
         const { data: contactById } = await supabaseAdmin
           .from('workspace_contacts')
-          .select('id, platform_user_id, is_following')
+          .select('id, platform_user_id, is_following_business')
           .eq('workspace_id', workspaceId)
           .eq('platform', 'instagram')
           .eq('platform_user_id', commenterId.trim())
@@ -164,8 +164,10 @@ export async function resolveCommenterFollowStatus(params: {
         if (contactById) {
           matchedContactId = contactById.id || null;
           addCandidateId(contactById.platform_user_id);
-          if (typeof contactById.is_following === 'boolean') {
-            cachedIsFollowing = contactById.is_following;
+          if (typeof contactById.is_following_business === 'boolean') {
+            cachedIsFollowing = contactById.is_following_business;
+          } else if (typeof (contactById as unknown as { is_following?: unknown }).is_following === 'boolean') {
+            cachedIsFollowing = (contactById as unknown as { is_following: boolean }).is_following;
           }
         }
       }
@@ -173,7 +175,7 @@ export async function resolveCommenterFollowStatus(params: {
       if (!matchedContactId && cleanUsername) {
         const { data: contactByName } = await supabaseAdmin
           .from('workspace_contacts')
-          .select('id, platform_user_id, is_following')
+          .select('id, platform_user_id, is_following_business')
           .eq('workspace_id', workspaceId)
           .eq('platform', 'instagram')
           .ilike('username', cleanUsername)
@@ -181,8 +183,10 @@ export async function resolveCommenterFollowStatus(params: {
         if (contactByName) {
           matchedContactId = contactByName.id || null;
           addCandidateId(contactByName.platform_user_id);
-          if (typeof contactByName.is_following === 'boolean') {
-            cachedIsFollowing = contactByName.is_following;
+          if (typeof contactByName.is_following_business === 'boolean') {
+            cachedIsFollowing = contactByName.is_following_business;
+          } else if (typeof (contactByName as unknown as { is_following?: unknown }).is_following === 'boolean') {
+            cachedIsFollowing = (contactByName as unknown as { is_following: boolean }).is_following;
           }
         }
       }
@@ -252,7 +256,7 @@ export async function resolveCommenterFollowStatus(params: {
           if (matchedContactId) {
             void supabaseAdmin
               .from('workspace_contacts')
-              .update({ is_following: isFollower })
+              .update({ is_following_business: isFollower })
               .eq('id', matchedContactId)
               .then(
                 () => {},

@@ -50,6 +50,65 @@ export interface ExecuteCampaignInput {
   recentPublicReplies?: string[];
   vipFollowerThreshold?: number;
   profile?: MessagingUserProfile | null;
+  existingEnrollmentId?: string | null;
+}
+
+/**
+ * Schedules a delayed QStash follow-up nudge for an enrollment and saves its QStash message ID
+ * so clicking `/go/[code]` can cancel it automatically.
+ */
+export async function scheduleCampaignNudge(params: {
+  workspaceId: string;
+  connectionId: string;
+  platformUserId: string;
+  username?: string | null;
+  brandUsername: string;
+  campaignId: string;
+  enrollmentId: string;
+  nudgeDelayMinutes?: number | null;
+  nudgeText?: string | null;
+  linkUrl?: string | null;
+}): Promise<string | null> {
+  if (
+    !params.nudgeText?.trim() ||
+    !params.enrollmentId ||
+    !params.platformUserId ||
+    !queueService.isAvailable()
+  ) {
+    return null;
+  }
+
+  const delaySec = Math.max(300, Math.min(22 * 3600, (params.nudgeDelayMinutes || 180) * 60));
+  const cleanBrand = params.brandUsername.startsWith('@')
+    ? params.brandUsername
+    : `@${params.brandUsername}`;
+
+  const nudgeMsgId = await queueService.enqueueInstagramOutboundTask({
+    jobId: `nudge_${params.enrollmentId}`,
+    jobType: 'campaign_nudge',
+    workspaceId: params.workspaceId,
+    connectionId: params.connectionId,
+    messageId: `nudge_${params.enrollmentId}`,
+    senderId: params.platformUserId,
+    senderUsername: params.username || undefined,
+    dmText: interpolateTemplate(params.nudgeText, {
+      username: params.username ? `@${params.username}` : 'there',
+      brand: cleanBrand,
+      link: params.linkUrl || '',
+    }),
+    enrollmentId: params.enrollmentId,
+    campaignId: params.campaignId,
+    delaySeconds: delaySec,
+  });
+
+  if (nudgeMsgId) {
+    await supabaseAdmin
+      .from('campaign_enrollments')
+      .update({ nudge_qstash_id: nudgeMsgId })
+      .eq('id', params.enrollmentId);
+  }
+
+  return nudgeMsgId;
 }
 
 export interface ExecuteCampaignResult {
@@ -329,25 +388,43 @@ export async function executeMatchedCampaign(
       : campaign.dm_cta_url;
 
   let enrollmentId: string | undefined;
-  try {
-    const { data: enrollRow } = await supabaseAdmin
-      .from('campaign_enrollments')
-      .insert({
-        workspace_id: workspaceId,
-        campaign_id: campaign.id,
-        contact_id: contact?.id || null,
-        platform_user_id: userKey,
-        media_id: mediaId || null,
-        trigger_event_id: triggerEventId,
-        ab_variant: abVariant,
-        stage: 'triggered',
-        follow_verified: Boolean(profile?.isUserFollowBusiness),
-      })
-      .select('id')
-      .maybeSingle();
-    enrollmentId = enrollRow?.id;
-  } catch {
-    // Non-fatal
+  let isNewEnrollment = true;
+  if (input.existingEnrollmentId?.trim()) {
+    enrollmentId = input.existingEnrollmentId.trim();
+    isNewEnrollment = false;
+    try {
+      await supabaseAdmin
+        .from('campaign_enrollments')
+        .update({
+          contact_id: contact?.id || null,
+          ...(profile?.isUserFollowBusiness === true ? { follow_verified: true } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', enrollmentId);
+    } catch {
+      // Non-fatal
+    }
+  } else {
+    try {
+      const { data: enrollRow } = await supabaseAdmin
+        .from('campaign_enrollments')
+        .insert({
+          workspace_id: workspaceId,
+          campaign_id: campaign.id,
+          contact_id: contact?.id || null,
+          platform_user_id: userKey,
+          media_id: mediaId || null,
+          trigger_event_id: triggerEventId,
+          ab_variant: abVariant,
+          stage: 'triggered',
+          follow_verified: Boolean(profile?.isUserFollowBusiness),
+        })
+        .select('id')
+        .maybeSingle();
+      enrollmentId = enrollRow?.id;
+    } catch {
+      // Non-fatal
+    }
   }
 
   // 5. Claim atomic unique coupon if needed
@@ -405,10 +482,112 @@ export async function executeMatchedCampaign(
   let publicReplySent = false;
   let publicReplyText: string | undefined;
   let dmSent = false;
+  let commentFollowVerified = false;
+  let dmFollowVerified = false;
 
   // ── COMMENT / LIVE COMMENT EXECUTION PATH ─────────────────────────────────
   if (!isDmSurface) {
-    // Follow-gate verification BEFORE replying to a comment link request
+    // When Opening DM Button is enabled, skip the pre-DM follow check so we can
+    // open the 24h DM window first; Follow-Gate + Lead Capture run on postback tap.
+    if (campaign.dm_opening_enabled) {
+      const rotatingPublic = pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
+      const chosenPublic =
+        humanized.publicReply ||
+        rotatingPublic ||
+        (surface === 'comment'
+          ? ensureFollowerLinkPublicReply(null, recentPublicReplies, inboundText)
+          : null);
+      if (chosenPublic && surface === 'comment') {
+        const rawFormattedPublic = humanized.publicReply
+          ? chosenPublic
+          : interpolateTemplate(chosenPublic, {
+              username: resolvedUsername ? `@${resolvedUsername}` : 'there',
+              brand: cleanBrand,
+            });
+        const formattedPublic = ensureFollowerLinkPublicReply(
+          rawFormattedPublic,
+          recentPublicReplies,
+          inboundText
+        );
+        const pubRes = await automation.postPublicReply(
+          accessToken,
+          mediaId || '',
+          triggerEventId,
+          formattedPublic,
+          resolvedUsername
+        );
+        if (pubRes) {
+          publicReplySent = true;
+          publicReplyText = formattedPublic;
+        }
+      }
+
+      const openPrompt = interpolateTemplate(
+        campaign.dm_opening_text || 'Hey! Tap below and I will send it right over 👇',
+        { username: resolvedUsername ? `@${resolvedUsername}` : 'there', brand: cleanBrand }
+      );
+      const openRes = await automation.sendOpeningDmButton(
+        accessToken,
+        igUserId,
+        triggerEventId,
+        openPrompt,
+        campaign.dm_opening_button_title || 'Send it to me',
+        `OPEN_CAMPAIGN:${campaign.id}:${enrollmentId || ''}`
+      );
+      dmSent = Boolean(openRes);
+
+      if (dmSent || publicReplySent) {
+        try {
+          const nowIso = new Date().toISOString();
+          await Promise.allSettled([
+            isNewEnrollment
+              ? supabaseAdmin
+                  .from('instagram_campaigns')
+                  .update({
+                    total_sends: (campaign.total_sends || 0) + 1,
+                    updated_at: nowIso,
+                  })
+                  .eq('id', campaign.id)
+              : Promise.resolve(),
+            enrollmentId
+              ? supabaseAdmin
+                  .from('campaign_enrollments')
+                  .update({
+                    stage: dmSent ? 'opening_sent' : 'triggered',
+                    dm_sent_at: dmSent ? nowIso : null,
+                    updated_at: nowIso,
+                  })
+                  .eq('id', enrollmentId)
+              : Promise.resolve(),
+          ]);
+          void dispatchWorkspaceWebhooks(workspaceId, 'campaign.triggered', {
+            campaignId: campaign.id,
+            campaignName: campaign.name,
+            surface,
+            username: resolvedUsername || null,
+            abVariant,
+            couponCode: null,
+            dmSent,
+            publicReplySent,
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      return {
+        executed: true,
+        publicReplySent,
+        publicReplyText,
+        dmSent,
+        dmText: openPrompt,
+        enrollmentId,
+        abVariant,
+        couponCode: null,
+      };
+    }
+
+    // Follow-gate verification BEFORE replying to a direct comment link request
     if (campaign.require_follow) {
       const followCheck = await resolveCommenterFollowStatus({
         workspaceId,
@@ -448,10 +627,11 @@ export async function executeMatchedCampaign(
           couponCode,
         };
       }
+      commentFollowVerified = true;
     }
 
     // Always post BOTH a public reply AND a DM for verified followers on comments
-    const willSendDmToFollower = Boolean(campaign.dm_opening_enabled || finalDmWithLink);
+    const willSendDmToFollower = Boolean(finalDmWithLink);
     const rotatingPublic = pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
     const chosenPublic =
       humanized.publicReply ||
@@ -488,28 +668,8 @@ export async function executeMatchedCampaign(
       }
     }
 
-    // Send Opening DM Postback Button OR Direct Private Reply (Card or Text)
-    if (campaign.dm_opening_enabled) {
-      const openPrompt = interpolateTemplate(
-        campaign.dm_opening_text || 'Hey! Tap below and I will send it right over 👇',
-        { username: resolvedUsername ? `@${resolvedUsername}` : 'there', brand: cleanBrand }
-      );
-      const openRes = await automation.sendOpeningDmButton(
-        accessToken,
-        igUserId,
-        triggerEventId,
-        openPrompt,
-        campaign.dm_opening_button_title || 'Send it to me',
-        `OPEN_CAMPAIGN:${campaign.id}:${enrollmentId || ''}`
-      );
-      dmSent = Boolean(openRes);
-      if (dmSent && enrollmentId) {
-        await supabaseAdmin
-          .from('campaign_enrollments')
-          .update({ stage: 'opening_sent', dm_sent_at: new Date().toISOString() })
-          .eq('id', enrollmentId);
-      }
-    } else if (finalDmWithLink) {
+    // Direct Private Reply (Card or Text)
+    if (finalDmWithLink) {
       let dmRes: { messageId: string } | null = null;
       if (campaign.dm_card_title && (tracked.shortUrl || rawCtaUrl)) {
         dmRes = await automation.sendGenericTemplateCard(
@@ -561,6 +721,28 @@ export async function executeMatchedCampaign(
           publicReplySent = true;
           publicReplyText = fallbackPub;
         }
+      }
+
+      // Schedule unclicked follow-up nudge for direct comment-to-DM deliveries
+      if (
+        dmSent &&
+        campaign.nudge_enabled &&
+        campaign.nudge_text?.trim() &&
+        enrollmentId &&
+        platformUserId
+      ) {
+        await scheduleCampaignNudge({
+          workspaceId,
+          connectionId,
+          platformUserId,
+          username: resolvedUsername,
+          brandUsername: cleanBrand,
+          campaignId: campaign.id,
+          enrollmentId,
+          nudgeDelayMinutes: campaign.nudge_delay_minutes,
+          nudgeText: campaign.nudge_text,
+          linkUrl: tracked.shortUrl || rawCtaUrl || '',
+        });
       }
     }
   } else if (platformUserId) {
@@ -614,6 +796,10 @@ export async function executeMatchedCampaign(
       };
     }
 
+    if (campaign.require_follow && profile?.isUserFollowBusiness === true) {
+      dmFollowVerified = true;
+    }
+
     // Step B: Conversational Lead Capture (Email / Phone) before final delivery
     const needsEmail = campaign.capture_email && !(campaign.skip_if_already_captured && contact?.email);
     const needsPhone =
@@ -639,6 +825,12 @@ export async function executeMatchedCampaign(
         confirmText: campaign.capture_confirm_text || null,
         attempts: 0,
         startedAt: new Date().toISOString(),
+        enrollmentId: enrollmentId || null,
+        nudgeEnabled: Boolean(campaign.nudge_enabled),
+        nudgeDelayMinutes: campaign.nudge_delay_minutes ?? 180,
+        nudgeText: campaign.nudge_text || null,
+        connectionId,
+        brandUsername: cleanBrand,
       };
       await upsertWorkspaceContact({
         workspaceId,
@@ -656,7 +848,12 @@ export async function executeMatchedCampaign(
       if (enrollmentId) {
         await supabaseAdmin
           .from('campaign_enrollments')
-          .update({ stage: 'lead_capture_pending', dm_sent_at: new Date().toISOString() })
+          .update({
+            stage: 'lead_capture_pending',
+            dm_sent_at: new Date().toISOString(),
+            ...(dmFollowVerified ? { follow_verified: true } : {}),
+            updated_at: new Date().toISOString(),
+          })
           .eq('id', enrollmentId);
       }
       return {
@@ -719,37 +916,19 @@ export async function executeMatchedCampaign(
     }
 
     // Schedule unclicked follow-up nudge via QStash (cancelled automatically when /go/[code] is clicked!)
-    if (
-      dmSent &&
-      campaign.nudge_enabled &&
-      campaign.nudge_text?.trim() &&
-      enrollmentId &&
-      queueService.isAvailable()
-    ) {
-      const delaySec = Math.max(300, Math.min(22 * 3600, (campaign.nudge_delay_minutes || 180) * 60));
-      const nudgeMsgId = await queueService.enqueueInstagramOutboundTask({
-        jobId: `nudge_${enrollmentId}`,
-        jobType: 'campaign_nudge',
+    if (dmSent && campaign.nudge_enabled && campaign.nudge_text?.trim() && enrollmentId) {
+      await scheduleCampaignNudge({
         workspaceId,
         connectionId,
-        messageId: `nudge_${enrollmentId}`,
-        senderId: platformUserId,
-        senderUsername: resolvedUsername,
-        dmText: interpolateTemplate(campaign.nudge_text, {
-          username: resolvedUsername ? `@${resolvedUsername}` : 'there',
-          brand: cleanBrand,
-          link: tracked.shortUrl || rawCtaUrl || '',
-        }),
-        enrollmentId,
+        platformUserId,
+        username: resolvedUsername,
+        brandUsername: cleanBrand,
         campaignId: campaign.id,
-        delaySeconds: delaySec,
+        enrollmentId,
+        nudgeDelayMinutes: campaign.nudge_delay_minutes,
+        nudgeText: campaign.nudge_text,
+        linkUrl: tracked.shortUrl || rawCtaUrl || '',
       });
-      if (nudgeMsgId) {
-        await supabaseAdmin
-          .from('campaign_enrollments')
-          .update({ nudge_qstash_id: nudgeMsgId })
-          .eq('id', enrollmentId);
-      }
     }
   }
 
@@ -757,13 +936,15 @@ export async function executeMatchedCampaign(
   if (dmSent || publicReplySent) {
     try {
       await Promise.allSettled([
-        supabaseAdmin
-          .from('instagram_campaigns')
-          .update({
-            total_sends: (campaign.total_sends || 0) + 1,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', campaign.id),
+        isNewEnrollment
+          ? supabaseAdmin
+              .from('instagram_campaigns')
+              .update({
+                total_sends: (campaign.total_sends || 0) + 1,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', campaign.id)
+          : Promise.resolve(),
         enrollmentId
           ? supabaseAdmin
               .from('campaign_enrollments')
@@ -771,6 +952,7 @@ export async function executeMatchedCampaign(
                 stage: dmSent ? 'delivered' : 'triggered',
                 dm_sent_at: dmSent ? new Date().toISOString() : null,
                 coupon_code: couponCode || null,
+                ...(commentFollowVerified || dmFollowVerified ? { follow_verified: true } : {}),
                 updated_at: new Date().toISOString(),
               })
               .eq('id', enrollmentId)

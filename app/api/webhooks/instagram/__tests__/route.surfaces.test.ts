@@ -21,7 +21,9 @@ const {
   mockTranscribeVoiceNote,
   mockClassifyAndReplyDM,
   mockSendPrivateMessage,
+  mockExecuteMatchedCampaign,
   supabaseInserts,
+  supabaseUpdates,
   cfgState,
 } = vi.hoisted(() => ({
   mockVerifyMetaSignature: vi.fn(),
@@ -31,8 +33,11 @@ const {
   mockTranscribeVoiceNote: vi.fn(),
   mockClassifyAndReplyDM: vi.fn(),
   mockSendPrivateMessage: vi.fn(),
+  mockExecuteMatchedCampaign: vi.fn(),
   supabaseInserts: [] as Array<{ table: string; data: unknown }>,
+  supabaseUpdates: [] as Array<{ table: string; data: unknown }>,
   cfgState: {
+    dmAutoReplyEnabled: true,
     voiceNoteTranscriptionEnabled: false,
     adaptiveVoiceEnabled: true,
     humanTakeoverHours: 24,
@@ -150,6 +155,11 @@ vi.mock('@/lib/services/automation/campaignMatcher', async () => {
   };
 });
 
+vi.mock('@/lib/services/automation/campaignExecutor', () => ({
+  executeMatchedCampaign: (...args: unknown[]) => mockExecuteMatchedCampaign(...args),
+  scheduleCampaignNudge: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('@/lib/services/InstagramCommentAutomation', async () => {
   const actual = await vi.importActual<typeof import('@/lib/services/InstagramCommentAutomation')>(
     '@/lib/services/InstagramCommentAutomation'
@@ -211,7 +221,7 @@ vi.mock('@supabase/supabase-js', () => ({
               data: {
                 workspace_id: 'ws_1',
                 enabled: true,
-                dm_auto_reply_enabled: true,
+                dm_auto_reply_enabled: cfgState.dmAutoReplyEnabled,
                 dm_escalation_enabled: true,
                 auto_reply_positive: true,
                 auto_reply_questions: true,
@@ -226,6 +236,25 @@ vi.mock('@supabase/supabase-js', () => ({
               error: null,
             };
           }
+          if (table === 'instagram_campaigns') {
+            return {
+              data: {
+                id: 'camp_pb_1',
+                workspace_id: 'ws_1',
+                name: 'Playbook #1',
+                trigger_surface: 'comment',
+                trigger_mode: 'fuzzy',
+                keywords: ['GUIDE'],
+                dm_message: 'Here is your guide!',
+                dm_opening_enabled: true,
+                require_follow: true,
+                capture_email: true,
+                is_active: true,
+                total_sends: 1,
+              },
+              error: null,
+            };
+          }
           return { data: null, error: null };
         },
         insert: async (data: unknown) => {
@@ -236,7 +265,10 @@ vi.mock('@supabase/supabase-js', () => ({
           supabaseInserts.push({ table, data });
           return { data: null, error: null };
         },
-        update: () => chain,
+        update: (data: unknown) => {
+          supabaseUpdates.push({ table, data });
+          return chain;
+        },
         then: (resolve: (val: unknown) => void) => {
           if (table === 'platform_connections') {
             resolve({
@@ -259,7 +291,7 @@ vi.mock('@supabase/supabase-js', () => ({
                 {
                   workspace_id: 'ws_1',
                   enabled: true,
-                  dm_auto_reply_enabled: true,
+                  dm_auto_reply_enabled: cfgState.dmAutoReplyEnabled,
                   dm_escalation_enabled: true,
                   auto_reply_positive: true,
                   auto_reply_questions: true,
@@ -301,9 +333,17 @@ describe('Instagram Webhook New Surfaces & Safeguards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     supabaseInserts.length = 0;
+    supabaseUpdates.length = 0;
+    cfgState.dmAutoReplyEnabled = true;
     cfgState.voiceNoteTranscriptionEnabled = false;
     cfgState.adaptiveVoiceEnabled = true;
     cfgState.humanTakeoverHours = 24;
+    mockExecuteMatchedCampaign.mockResolvedValue({
+      executed: true,
+      publicReplySent: false,
+      dmSent: true,
+      enrollmentId: 'enroll_pb_99',
+    });
     mockVerifyMetaSignature.mockReturnValue(true);
     mockUpsertWorkspaceContact.mockResolvedValue(null);
     mockGetContactAutomationStatus.mockResolvedValue({
@@ -595,5 +635,102 @@ describe('Instagram Webhook New Surfaces & Safeguards', () => {
     );
     expect(mockClassifyAndReplyDM).toHaveBeenCalled();
     expect(mockSendPrivateMessage).toHaveBeenCalled();
+  });
+
+  it('updates campaign_enrollments.lead_captured=true when an active email capture DM is answered', async () => {
+    mockGetContactAutomationStatus.mockResolvedValueOnce({
+      contact: {
+        id: 'contact_lead_1',
+        workspace_id: 'ws_1',
+        platform: 'instagram',
+        platform_user_id: 'fan_lead_1',
+        username: 'lead_fan',
+        is_following_business: true,
+        is_vip: false,
+        total_dms: 1,
+        lead_capture_state: {
+          campaignId: 'camp_pb_1',
+          enrollmentId: 'enroll_lead_1',
+          awaiting: 'email',
+          deliveryMessage: 'Here is your guide!',
+          ctaUrl: 'https://unool.co/go/xyz',
+          sendEmailDelivery: false,
+          attempts: 0,
+          startedAt: new Date().toISOString(),
+        },
+      },
+      optedOut: false,
+      aiPaused: false,
+      aiPausedUntil: null,
+    });
+
+    const req = buildWebhookRequest({
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig_biz_999',
+          time: Date.now(),
+          messaging: [
+            {
+              sender: { id: 'fan_lead_1', username: 'lead_fan' },
+              recipient: { id: 'ig_biz_999' },
+              timestamp: Date.now(),
+              message: {
+                mid: 'mid_lead_email_1',
+                text: 'sure it is raj@unool.co',
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(mockSendPrivateMessage).toHaveBeenCalled();
+    expect(supabaseUpdates).toContainEqual({
+      table: 'campaign_enrollments',
+      data: expect.objectContaining({
+        lead_captured: true,
+        stage: 'delivered',
+      }),
+    });
+  });
+
+  it('executes OPEN_CAMPAIGN postbacks with existingEnrollmentId even when AI dmAutoReplyEnabled is false', async () => {
+    cfgState.dmAutoReplyEnabled = false;
+
+    const req = buildWebhookRequest({
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig_biz_999',
+          time: Date.now(),
+          messaging: [
+            {
+              sender: { id: 'fan_pb_1', username: 'pb_fan' },
+              recipient: { id: 'ig_biz_999' },
+              timestamp: Date.now(),
+              postback: {
+                mid: 'mid_pb_1',
+                title: 'Send it to me',
+                payload: 'OPEN_CAMPAIGN:camp_pb_1:enroll_pb_99',
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(mockExecuteMatchedCampaign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        existingEnrollmentId: 'enroll_pb_99',
+        surface: 'dm_keyword',
+        platformUserId: 'fan_pb_1',
+      })
+    );
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
   });
 });

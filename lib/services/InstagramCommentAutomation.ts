@@ -3044,9 +3044,13 @@ Return ONLY valid JSON:
     try {
       const apiVersion = API_VERSIONS.instagram;
       const fieldSets = [
-        'comments,messages,live_comments,messaging_postbacks,messaging_referral,messaging_reactions,message_edit',
+        'comments,messages,live_comments,messaging_postbacks,messaging_referral,message_reactions,message_edit',
+        'comments,messages,live_comments,messaging_postbacks,messaging_referral,message_reactions',
+        'comments,messages,message_reactions,messaging_postbacks',
         'comments,messages,messaging_reactions,messaging_postbacks',
+        'comments,messages,message_reactions',
         'comments,messages,messaging_reactions',
+        'comments,messages,messaging_postbacks',
         'comments,messages',
         'comments,live_comments',
         'comments',
