@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, Fragment } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUserContext } from '@/lib/hooks/use-user-context';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
@@ -69,6 +69,45 @@ registerClientCacheReset(() => {
   memoryAutomationConfig = null;
   memoryIgConnection = null;
 });
+
+const POPULAR_TIMEZONE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'Asia/Kolkata', label: 'Asia/Kolkata (India — IST, UTC+05:30)' },
+  { value: 'UTC', label: 'UTC (Coordinated Universal Time)' },
+  { value: 'America/New_York', label: 'America/New_York (US Eastern)' },
+  { value: 'America/Chicago', label: 'America/Chicago (US Central)' },
+  { value: 'America/Denver', label: 'America/Denver (US Mountain)' },
+  { value: 'America/Los_Angeles', label: 'America/Los_Angeles (US Pacific)' },
+  { value: 'America/Toronto', label: 'America/Toronto (Canada Eastern)' },
+  { value: 'America/Sao_Paulo', label: 'America/Sao_Paulo (Brazil)' },
+  { value: 'Europe/London', label: 'Europe/London (UK)' },
+  { value: 'Europe/Paris', label: 'Europe/Paris (Central Europe)' },
+  { value: 'Europe/Berlin', label: 'Europe/Berlin (Germany)' },
+  { value: 'Asia/Dubai', label: 'Asia/Dubai (UAE, UTC+04:00)' },
+  { value: 'Asia/Karachi', label: 'Asia/Karachi (Pakistan, UTC+05:00)' },
+  { value: 'Asia/Dhaka', label: 'Asia/Dhaka (Bangladesh, UTC+06:00)' },
+  { value: 'Asia/Bangkok', label: 'Asia/Bangkok (Thailand, UTC+07:00)' },
+  { value: 'Asia/Singapore', label: 'Asia/Singapore (Singapore, UTC+08:00)' },
+  { value: 'Asia/Tokyo', label: 'Asia/Tokyo (Japan, UTC+09:00)' },
+  { value: 'Asia/Seoul', label: 'Asia/Seoul (South Korea, UTC+09:00)' },
+  { value: 'Australia/Sydney', label: 'Australia/Sydney (Australia Eastern)' },
+  { value: 'Pacific/Auckland', label: 'Pacific/Auckland (New Zealand)' },
+];
+
+const POPULAR_TIMEZONE_SET = new Set(POPULAR_TIMEZONE_OPTIONS.map((tz) => tz.value));
+
+function getAllOtherIanaTimezones(): string[] {
+  try {
+    const intlWithSupported = Intl as unknown as {
+      supportedValuesOf?: (key: string) => string[];
+    };
+    const all = intlWithSupported.supportedValuesOf?.('timeZone') || [];
+    return all
+      .filter((tz) => tz && tz !== 'UTC' && !POPULAR_TIMEZONE_SET.has(tz))
+      .sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -162,6 +201,40 @@ export default function AutomationClient({
   const [simLoading, setSimLoading] = useState(false);
   const [syncingWebhook, setSyncingWebhook] = useState(false);
   const [syncingComments, setSyncingComments] = useState(false);
+  const [sendingDigest, setSendingDigest] = useState(false);
+  const [otherTimezones, setOtherTimezones] = useState<string[]>([]);
+
+  useEffect(() => {
+    setOtherTimezones(getAllOtherIanaTimezones());
+  }, []);
+
+  const renderTimezoneOptions = (selectedTz: string) => {
+    const isKnown =
+      POPULAR_TIMEZONE_SET.has(selectedTz) || otherTimezones.includes(selectedTz);
+    return (
+      <>
+        {!isKnown && selectedTz && (
+          <option value={selectedTz}>{selectedTz}</option>
+        )}
+        <optgroup label="Popular Timezones">
+          {POPULAR_TIMEZONE_OPTIONS.map((tz) => (
+            <option key={tz.value} value={tz.value}>
+              {tz.label}
+            </option>
+          ))}
+        </optgroup>
+        {otherTimezones.length > 0 && (
+          <optgroup label="All Timezones (IANA)">
+            {otherTimezones.map((tz) => (
+              <option key={tz} value={tz}>
+                {tz}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </>
+    );
+  };
   const [syncDiagnostics, setSyncDiagnostics] = useState<any[] | null>(null);
   const [metaWithheldInfo, setMetaWithheldInfo] = useState<{
     postsWithCommentsCount: number;
@@ -173,6 +246,28 @@ export default function AutomationClient({
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
+  };
+
+  const sendDigestNow = async () => {
+    if (!workspaceId || sendingDigest) return;
+    setSendingDigest(true);
+    try {
+      const res = await fetch('/api/automation/digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.sent) {
+        showToast(`Live 24h digest sent to ${data.recipientEmail}`, 'success');
+      } else {
+        showToast(data?.error || 'Failed to send digest email', 'error');
+      }
+    } catch {
+      showToast('Network error sending digest email', 'error');
+    } finally {
+      setSendingDigest(false);
+    }
   };
 
   const syncLiveComments = async () => {
@@ -982,150 +1077,346 @@ export default function AutomationClient({
                               label: 'Morning "While You Slept" Wins Digest',
                               desc: 'Daily email summary of DMs handled, leads captured, clicks, and expiring 24h buyers',
                             },
-                            {
-                              key: 'humanAgentTagApproved',
-                              color: 'color-amber',
-                              label: 'Meta HUMAN_AGENT 7-Day Triage Tag',
-                              desc: 'Enable ONLY if Meta App Review approved HUMAN_AGENT for your app to reply in Triage after 24h',
-                            },
                           ].map(({ key, color, label, desc }) => (
-                            <div className="un-rule-row" key={key}>
-                              <div style={{ paddingRight: 16 }}>
-                                <div className="un-rule-name">{label}</div>
-                                <div className="un-rule-desc">{desc}</div>
+                            <Fragment key={key}>
+                              <div className="un-rule-row">
+                                <div style={{ paddingRight: 16 }}>
+                                  <div className="un-rule-name">{label}</div>
+                                  <div className="un-rule-desc">{desc}</div>
+                                </div>
+                                <label className={`un-capsule-toggle ${color}`}>
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean((config as any)[key])}
+                                    onChange={e => {
+                                      const checked = e.target.checked;
+                                      if (key === 'dailyDigestEnabled' && checked) {
+                                        let detectedTz = config.activeHoursTimezone || 'UTC';
+                                        if (!config.activeHoursTimezone || config.activeHoursTimezone === 'UTC') {
+                                          try {
+                                            const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                                            if (browserTz) detectedTz = browserTz;
+                                          } catch {
+                                            // keep UTC fallback
+                                          }
+                                        }
+                                        updateConfig(
+                                          { dailyDigestEnabled: true, activeHoursTimezone: detectedTz },
+                                          'immediate'
+                                        );
+                                        return;
+                                      }
+                                      updateConfig({ [key]: checked } as any, 'immediate');
+                                    }}
+                                  />
+                                  <div className="un-capsule-track" />
+                                  <div className="un-capsule-thumb" />
+                                </label>
                               </div>
-                              <label className={`un-capsule-toggle ${color}`}>
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean((config as any)[key])}
-                                  onChange={e => updateConfig({ [key]: e.target.checked } as any, 'immediate')}
-                                />
-                                <div className="un-capsule-track" />
-                                <div className="un-capsule-thumb" />
-                              </label>
-                            </div>
+
+                              {key === 'dailyDigestEnabled' && config.dailyDigestEnabled && (
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: '1fr 1.3fr auto',
+                                    gap: 10,
+                                    alignItems: 'end',
+                                    padding: '10px 12px',
+                                    borderRadius: 10,
+                                    background: '#FAF6EE',
+                                    border: '1px solid #E8DFCE',
+                                    marginTop: 8,
+                                    marginBottom: 8,
+                                  }}
+                                >
+                                  <div>
+                                    <label className="un-label" style={{ marginBottom: 4 }}>Delivery Hour</label>
+                                    <select
+                                      className="un-input"
+                                      value={config.dailyDigestHour ?? 8}
+                                      onChange={e =>
+                                        updateConfig({ dailyDigestHour: Number(e.target.value) }, 'immediate')
+                                      }
+                                    >
+                                      {Array.from({ length: 24 }, (_, hour) => {
+                                        const label12 =
+                                          hour === 0
+                                            ? '12:00 AM'
+                                            : hour < 12
+                                              ? `${hour}:00 AM`
+                                              : hour === 12
+                                                ? '12:00 PM'
+                                                : `${hour - 12}:00 PM`;
+                                        return (
+                                          <option key={hour} value={hour}>
+                                            {label12}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="un-label" style={{ marginBottom: 4 }}>Timezone (IANA)</label>
+                                    <select
+                                      className="un-input"
+                                      value={config.activeHoursTimezone || 'UTC'}
+                                      onChange={e =>
+                                        updateConfig(
+                                          { activeHoursTimezone: e.target.value || 'UTC' },
+                                          'immediate'
+                                        )
+                                      }
+                                    >
+                                      {renderTimezoneOptions(config.activeHoursTimezone || 'UTC')}
+                                    </select>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={sendingDigest || !workspaceId}
+                                    onClick={sendDigestNow}
+                                    style={{
+                                      padding: '9px 14px',
+                                      borderRadius: 9,
+                                      border: '1px solid #D9CBB5',
+                                      background: '#3D2B1F',
+                                      color: '#FFFFFF',
+                                      fontSize: 12,
+                                      fontWeight: 600,
+                                      cursor: sendingDigest || !workspaceId ? 'not-allowed' : 'pointer',
+                                      opacity: sendingDigest || !workspaceId ? 0.65 : 1,
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {sendingDigest ? 'Sending...' : 'Send Now'}
+                                  </button>
+                                </div>
+                              )}
+                            </Fragment>
                           ))}
 
-                          <div className="un-field" style={{ marginTop: 14 }}>
-                            <label className="un-label">Minimum AI Confidence Threshold (0% = Off, pauses &amp; escalates below threshold)</label>
-                            <div className="un-slider-container">
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={0}
-                                max={90}
-                                step={5}
-                                value={
-                                  (config.aiConfidenceThreshold ?? 0) > 1
-                                    ? Math.round(config.aiConfidenceThreshold ?? 0)
-                                    : Math.round((config.aiConfidenceThreshold ?? 0) * 100)
-                                }
-                                onChange={e => updateConfig({ aiConfidenceThreshold: parseInt(e.target.value, 10) }, 'debounced')}
-                                onMouseUp={flushPendingSave}
-                                onTouchEnd={flushPendingSave}
-                                onBlur={flushPendingSave}
-                              />
-                              <span className="un-slider-pill">
-                                {(() => {
-                                  const confPct =
-                                    (config.aiConfidenceThreshold ?? 0) > 1
-                                      ? Math.round(config.aiConfidenceThreshold ?? 0)
-                                      : Math.round((config.aiConfidenceThreshold ?? 0) * 100);
-                                  return confPct === 0 ? 'Off' : `${confPct}%`;
-                                })()}
+                          {/* Locked "Available Soon" Preview for Upcoming Meta & Advanced Controls */}
+                          <div
+                            style={{
+                              position: 'relative',
+                              marginTop: 14,
+                              borderRadius: 16,
+                              border: '1.5px solid #E5BC8B',
+                              background: '#FCF9F4',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <div
+                              aria-hidden="true"
+                              style={{
+                                filter: 'blur(4.5px)',
+                                opacity: 0.5,
+                                pointerEvents: 'none',
+                                userSelect: 'none',
+                                padding: '14px 16px',
+                              }}
+                            >
+                              <div className="un-rule-row" style={{ paddingTop: 0 }}>
+                                <div style={{ paddingRight: 16 }}>
+                                  <div className="un-rule-name">Meta HUMAN_AGENT 7-Day Triage Tag</div>
+                                  <div className="un-rule-desc">
+                                    Enable ONLY if Meta App Review approved HUMAN_AGENT for your app to reply in Triage after 24h
+                                  </div>
+                                </div>
+                                <label className="un-capsule-toggle color-amber">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(config.humanAgentTagApproved)}
+                                    disabled
+                                    tabIndex={-1}
+                                    readOnly
+                                  />
+                                  <div className="un-capsule-track" />
+                                  <div className="un-capsule-thumb" />
+                                </label>
+                              </div>
+
+                              <div className="un-field" style={{ marginTop: 14 }}>
+                                <label className="un-label">Minimum AI Confidence Threshold (0% = Off, pauses &amp; escalates below threshold)</label>
+                                <div className="un-slider-container">
+                                  <input
+                                    type="range"
+                                    className="un-slider"
+                                    min={0}
+                                    max={90}
+                                    step={5}
+                                    value={
+                                      (config.aiConfidenceThreshold ?? 0) > 1
+                                        ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                        : Math.round((config.aiConfidenceThreshold ?? 0) * 100)
+                                    }
+                                    disabled
+                                    tabIndex={-1}
+                                    readOnly
+                                  />
+                                  <span className="un-slider-pill">
+                                    {(() => {
+                                      const confPct =
+                                        (config.aiConfidenceThreshold ?? 0) > 1
+                                          ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                          : Math.round((config.aiConfidenceThreshold ?? 0) * 100);
+                                      return confPct === 0 ? 'Off' : `${confPct}%`;
+                                    })()}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="un-field">
+                                <label className="un-label">DM Rapid-Burst Coalesce Window (Combines rapid multi-bubble messages)</label>
+                                <div className="un-slider-container">
+                                  <input
+                                    type="range"
+                                    className="un-slider"
+                                    min={0}
+                                    max={8}
+                                    step={1}
+                                    value={config.dmDebounceSeconds ?? 0}
+                                    disabled
+                                    tabIndex={-1}
+                                    readOnly
+                                  />
+                                  <span className="un-slider-pill">
+                                    {(config.dmDebounceSeconds ?? 0) === 0 ? 'Instant' : `${config.dmDebounceSeconds}s`}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 10 }}>
+                                <div className="un-field" style={{ marginBottom: 0 }}>
+                                  <label className="un-label">Human Takeover Pause (hrs)</label>
+                                  <input
+                                    type="number"
+                                    className="un-input"
+                                    value={config.humanTakeoverHours ?? 24}
+                                    disabled
+                                    tabIndex={-1}
+                                    readOnly
+                                  />
+                                </div>
+                                <div className="un-field" style={{ marginBottom: 0 }}>
+                                  <label className="un-label">VIP Auto-Alert Follower Floor</label>
+                                  <input
+                                    type="number"
+                                    className="un-input"
+                                    value={config.vipFollowerThreshold ?? 10000}
+                                    disabled
+                                    tabIndex={-1}
+                                    readOnly
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="un-rule-row" style={{ marginTop: 12, paddingBottom: 0, borderBottom: 'none' }}>
+                                <div style={{ paddingRight: 16 }}>
+                                  <div className="un-rule-name">Active Hours Schedule</div>
+                                  <div className="un-rule-desc">Only auto-dispatch during your configured business hours</div>
+                                </div>
+                                <label className="un-capsule-toggle color-sapphire">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(config.activeHoursEnabled)}
+                                    disabled
+                                    tabIndex={-1}
+                                    readOnly
+                                  />
+                                  <div className="un-capsule-track" />
+                                  <div className="un-capsule-thumb" />
+                                </label>
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                position: 'absolute',
+                                inset: 0,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                padding: '20px 24px',
+                                background: 'rgba(252, 249, 244, 0.45)',
+                                textAlign: 'center',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: 72,
+                                  height: 72,
+                                  borderRadius: '50%',
+                                  background: '#FBF7F0',
+                                  border: '1px solid #EFE4D2',
+                                  boxShadow: '0 6px 20px rgba(61, 43, 31, 0.08)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  marginBottom: 14,
+                                }}
+                              >
+                                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                  <path
+                                    d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"
+                                    fill="#4B3621"
+                                  />
+                                  <circle cx="12" cy="15" r="1.6" fill="#FBF7F0" />
+                                  <path d="M12 16v2.2" stroke="#FBF7F0" strokeWidth="1.5" strokeLinecap="round" />
+                                </svg>
+                              </div>
+
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '5px 14px',
+                                  borderRadius: 999,
+                                  background: '#F5F3FF',
+                                  border: '1px solid #DDD6FE',
+                                  color: '#6D28D9',
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  letterSpacing: '0.02em',
+                                  marginBottom: 16,
+                                }}
+                              >
+                                On its Way
                               </span>
+
+                              <ul
+                                style={{
+                                  listStyle: 'none',
+                                  margin: 0,
+                                  padding: 0,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  gap: 9,
+                                }}
+                              >
+                                {[
+                                  'Reply to Triage DMs up to 7 days with Meta HUMAN_AGENT',
+                                  'Set AI confidence thresholds & combine rapid DM bursts',
+                                  'Auto-pause AI on manual replies & alert on VIP followers',
+                                  'Schedule replies strictly within your active business hours',
+                                ].map((point) => (
+                                  <li
+                                    key={point}
+                                    style={{
+                                      color: '#2E1A47',
+                                      fontSize: 13.5,
+                                      fontWeight: 500,
+                                      lineHeight: 1.4,
+                                    }}
+                                  >
+                                    {point}
+                                  </li>
+                                ))}
+                              </ul>
                             </div>
                           </div>
-
-                          <div className="un-field">
-                            <label className="un-label">DM Rapid-Burst Coalesce Window (Combines rapid multi-bubble messages)</label>
-                            <div className="un-slider-container">
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={0}
-                                max={8}
-                                step={1}
-                                value={config.dmDebounceSeconds ?? 0}
-                                onChange={e => updateConfig({ dmDebounceSeconds: parseInt(e.target.value, 10) })}
-                              />
-                              <span className="un-slider-pill">{(config.dmDebounceSeconds ?? 0) === 0 ? 'Instant' : `${config.dmDebounceSeconds}s`}</span>
-                            </div>
-                          </div>
-
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 10 }}>
-                            <div className="un-field" style={{ marginBottom: 0 }}>
-                              <label className="un-label">Human Takeover Pause (hrs)</label>
-                              <input
-                                type="number"
-                                className="un-input"
-                                min={1}
-                                max={72}
-                                value={config.humanTakeoverHours ?? 24}
-                                onChange={e => updateConfig({ humanTakeoverHours: Math.max(1, Math.min(72, Number(e.target.value) || 24)) })}
-                              />
-                            </div>
-                            <div className="un-field" style={{ marginBottom: 0 }}>
-                              <label className="un-label">VIP Auto-Alert Follower Floor</label>
-                              <input
-                                type="number"
-                                className="un-input"
-                                min={0}
-                                step={1000}
-                                value={config.vipFollowerThreshold ?? 10000}
-                                onChange={e => updateConfig({ vipFollowerThreshold: Math.max(0, Number(e.target.value) || 0) })}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="un-rule-row" style={{ marginTop: 12 }}>
-                            <div style={{ paddingRight: 16 }}>
-                              <div className="un-rule-name">Active Hours Schedule</div>
-                              <div className="un-rule-desc">Only auto-dispatch during your configured business hours</div>
-                            </div>
-                            <label className="un-capsule-toggle color-sapphire">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(config.activeHoursEnabled)}
-                                onChange={e => updateConfig({ activeHoursEnabled: e.target.checked })}
-                              />
-                              <div className="un-capsule-track" />
-                              <div className="un-capsule-thumb" />
-                            </label>
-                          </div>
-
-                          {config.activeHoursEnabled && (
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.4fr', gap: 10, padding: '10px 12px', borderRadius: 10, background: '#FAF6EE', border: '1px solid #E8DFCE', marginTop: 8 }}>
-                              <div>
-                                <label className="un-label">Start Time</label>
-                                <input
-                                  type="time"
-                                  className="un-input"
-                                  value={config.activeHoursStart || '09:00'}
-                                  onChange={e => updateConfig({ activeHoursStart: e.target.value || '09:00' })}
-                                />
-                              </div>
-                              <div>
-                                <label className="un-label">End Time</label>
-                                <input
-                                  type="time"
-                                  className="un-input"
-                                  value={config.activeHoursEnd || '21:00'}
-                                  onChange={e => updateConfig({ activeHoursEnd: e.target.value || '21:00' })}
-                                />
-                              </div>
-                              <div>
-                                <label className="un-label">IANA Timezone</label>
-                                <input
-                                  type="text"
-                                  className="un-input"
-                                  placeholder="UTC or Asia/Kolkata"
-                                  value={config.activeHoursTimezone || 'UTC'}
-                                  onChange={e => updateConfig({ activeHoursTimezone: e.target.value || 'UTC' })}
-                                />
-                              </div>
-                            </div>
-                          )}
                         </div>
                       </div>
 
@@ -1332,19 +1623,19 @@ export default function AutomationClient({
                           {config.requireFollowForDm && (
                             <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 14 }}>
                               <div className="un-field">
-                                <label className="un-label">Follow Prompt Message (Sent when not following — supports &#123;username&#125;, &#123;brand&#125;)</label>
+                                <label className="un-label">Follow Prompt Message (Sent when not following — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
                                 <textarea
                                   className="un-input un-textarea"
-                                  placeholder={"Hey @{username}! 👋 To unlock this, make sure to follow {brand}! Tap I Followed! ✅ below once you've followed 👇"}
+                                  placeholder={"Hey @{username}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following {author} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!"}
                                   value={config.followAskMessage || ''}
                                   onChange={e => updateConfig({ followAskMessage: e.target.value || null })}
                                 />
                               </div>
                               <div className="un-field" style={{ marginBottom: 4 }}>
-                                <label className="un-label">Unlocked Details Message (Sent once follow is verified — supports &#123;username&#125;, &#123;brand&#125;, &#123;link&#125;)</label>
+                                <label className="un-label">Unlocked Details Message (Sent once follow is verified — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;, &#123;link&#125;)</label>
                                 <textarea
                                   className="un-input un-textarea"
-                                  placeholder={"Thanks for following {brand}! 🎉 Here is your exclusive access: {link}"}
+                                  placeholder={"Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, @{username}! Your follow is verified, and the good stuff is officially unlocked. 🔓✨\n\n{link}"}
                                   value={config.followVerifiedMessage || ''}
                                   onChange={e => updateConfig({ followVerifiedMessage: e.target.value || null })}
                                 />
@@ -2346,7 +2637,11 @@ export default function AutomationClient({
                                     </span>
                                   </td>
                                   <td style={{ maxWidth: 220, color: '#8B7355', fontSize: 12 }}>
-                                    {dm.ai_reply || '—'}
+                                    {dm.auto_replied && dm.ai_reply && dm.ai_reply !== 'SKIP'
+                                      ? dm.ai_reply
+                                      : dm.escalated
+                                        ? <span style={{ color: '#B45309', fontStyle: 'italic' }}>Held in Triage</span>
+                                        : '—'}
                                   </td>
                                   <td>
                                     <span style={{ fontSize: 11, fontWeight: 700, color: lead.text, background: lead.bg, border: `1px solid ${lead.border}`, padding: '2px 8px', borderRadius: 10 }}>

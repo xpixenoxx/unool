@@ -330,7 +330,16 @@ export async function PUT(request: NextRequest) {
         })()
         : {}),
       ...(rest.dailyDigestEnabled !== undefined ? { daily_digest_enabled: Boolean(rest.dailyDigestEnabled) } : {}),
-      ...(rest.dailyDigestHour !== undefined ? { daily_digest_hour: Math.max(0, Math.min(23, Number(rest.dailyDigestHour) || 8)) } : {}),
+      ...(rest.dailyDigestHour !== undefined
+        ? (() => {
+            const parsedHour = Number(rest.dailyDigestHour);
+            return {
+              daily_digest_hour: Number.isFinite(parsedHour)
+                ? Math.max(0, Math.min(23, Math.floor(parsedHour)))
+                : 8,
+            };
+          })()
+        : {}),
       ...(typeof rest.quietHoursStart === 'string' ? { quiet_hours_start: rest.quietHoursStart } : {}),
       ...(typeof rest.quietHoursEnd === 'string' ? { quiet_hours_end: rest.quietHoursEnd } : {}),
       updated_at: new Date().toISOString(),

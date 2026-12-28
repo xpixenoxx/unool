@@ -903,7 +903,7 @@ export default function BrandMaterialsPageView({
                 </div>
               )}
 
-              {/* 3. Document / PDF / Website Link Direct Card */}
+              {/* 3. Document / PDF / Website Link Unified Card (no duplicate footer) */}
               {selectedMaterial.type !== 'image' && selectedMaterial.type !== 'text' && (
                 <div 
                   className="w-full p-8 rounded-2xl flex flex-col items-center justify-center text-center gap-4"
@@ -920,29 +920,74 @@ export default function BrandMaterialsPageView({
                   >
                     {getMaterialIcon(selectedMaterial.type)}
                   </div>
-                  <div>
-                    <div className="font-bold text-lg" style={{ color: theme.pageTextColor }}>
-                      {selectedMaterial.title}
-                    </div>
-                    <div className="text-xs uppercase tracking-wider mt-1" style={{ color: theme.mutedTextColor }}>
-                      {selectedMaterial.type} {selectedMaterial.size ? `• ${selectedMaterial.size}` : ''}
-                    </div>
-                  </div>
-                  {selectedMaterial.url && (
-                    <a
-                      href={selectedMaterial.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="showcase-btn-primary inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold shadow-sm"
+                  <div className="flex flex-col items-center gap-2">
+                    <h2
+                      className="showcase-font-serif text-xl sm:text-2xl font-bold"
+                      style={{ color: theme.pageTextColor }}
                     >
-                      <Download size={14} />
-                      <span>{selectedMaterial.type === 'website' ? 'Open Website' : 'Download / View File'}</span>
-                    </a>
-                  )}
+                      {selectedMaterial.title}
+                    </h2>
+                    <div className="flex items-center justify-center gap-2 flex-wrap text-xs" style={{ color: theme.mutedTextColor }}>
+                      <span
+                        className="font-bold uppercase tracking-wider px-2 py-0.5 rounded text-[10px]"
+                        style={{ backgroundColor: theme.badgeBg, color: theme.badgeText }}
+                      >
+                        {selectedMaterial.type}
+                      </span>
+                      {selectedMaterial.size && <span>• {selectedMaterial.size}</span>}
+                      {selectedMaterial.category && <span>• {selectedMaterial.category}</span>}
+                    </div>
+                    {selectedMaterial.description && (
+                      <p className="text-xs sm:text-sm mt-1 max-w-xl" style={{ color: theme.mutedTextColor }}>
+                        {selectedMaterial.description}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-center gap-2.5 flex-wrap pt-1">
+                    <button
+                      onClick={() => copyItemLink(selectedMaterial)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold shadow-sm transition-all"
+                      style={{
+                        backgroundColor: theme.isDark ? 'rgba(255, 255, 255, 0.1)' : '#FFFFFF',
+                        border: `1px solid ${theme.dividerBorder}`,
+                        color: theme.pageTextColor,
+                      }}
+                      title="Copy direct link for this asset"
+                    >
+                      {copiedItemId === selectedMaterial.id ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Share2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedItemId === selectedMaterial.id ? 'Copied Link' : 'Share Item'}</span>
+                    </button>
+                    {selectedMaterial.url && (
+                      <a
+                        href={selectedMaterial.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="showcase-btn-primary inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold shadow-sm"
+                        title={selectedMaterial.type === 'website' ? 'Open website' : 'Download / view file'}
+                      >
+                        {selectedMaterial.type === 'website' ? (
+                          <>
+                            <span>Open Website</span>
+                            <ExternalLink size={14} />
+                          </>
+                        ) : (
+                          <>
+                            <Download size={14} />
+                            <span>Download / View File</span>
+                          </>
+                        )}
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
 
-              {/* Metadata & Direct Actions */}
+              {/* Metadata & Direct Actions (only beneath inline image/text previews) */}
+              {(selectedMaterial.type === 'image' || selectedMaterial.type === 'text') && (
               <div 
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4"
                 style={{ borderTop: `1px solid ${theme.dividerBorder}` }}
@@ -1030,6 +1075,7 @@ export default function BrandMaterialsPageView({
                   )}
                 </div>
               </div>
+              )}
 
             </div>
           </section>
