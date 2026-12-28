@@ -2,6 +2,10 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { DiscordStreamMessage } from '@/lib/platforms/DiscordAdapter';
+import DiscordAIAutomationPanel from './DiscordAIAutomationPanel';
+import DiscordModerationPanel from './DiscordModerationPanel';
+import DiscordIntelligencePanel from './DiscordIntelligencePanel';
+import DiscordKnowledgeBasePanel from './DiscordKnowledgeBasePanel';
 
 interface DiscordConnection {
   id: string;
@@ -154,8 +158,34 @@ export default function DiscordStreamsClient({
   const [managerError, setManagerError] = useState<string | null>(null);
   const [managerBusyKey, setManagerBusyKey] = useState<string | null>(null);
   const [confirmRemoveConnId, setConfirmRemoveConnId] = useState<string | null>(null);
+  const [discordTab, setDiscordTab] = useState<'streams' | 'ai' | 'moderation' | 'intelligence' | 'knowledge'>('streams');
+  const [aiSelectedGuildId, setAiSelectedGuildId] = useState<string>('');
   const openIdsRef = useRef<string[]>([]);
   const replyInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+
+  const guildOptions = useMemo(() => {
+    const map = new Map<string, { guildId: string; guildName: string; channels: Array<{ id: string; name: string }> }>();
+    for (const c of connections) {
+      if (!c.guildId) continue;
+      const entry = map.get(c.guildId) || {
+        guildId: c.guildId,
+        guildName: c.guildName || `Server ${c.guildId.slice(-4)}`,
+        channels: [],
+      };
+      if (c.channelId && !entry.channels.some((ch) => ch.id === c.channelId)) {
+        entry.channels.push({
+          id: c.channelId,
+          name: (c.channelName || c.channelId.slice(-4)).replace(/^#+/, ''),
+        });
+      }
+      map.set(c.guildId, entry);
+    }
+    return Array.from(map.values());
+  }, [connections]);
+
+  const activeAiGuild = useMemo(() => {
+    return guildOptions.find((g) => g.guildId === aiSelectedGuildId) || guildOptions[0] || null;
+  }, [guildOptions, aiSelectedGuildId]);
 
   useEffect(() => {
     openIdsRef.current = openIds;
@@ -754,8 +784,52 @@ export default function DiscordStreamsClient({
             </div>
           </div>
 
-          {/* ── Server Filter & Channel Column Toggles ── */}
+          {/* ── Discord AI Sub-Navigation Tabs ── */}
           {connections.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', paddingTop: 12 }}>
+              {(
+                [
+                  { id: 'streams', label: 'Live Streams' },
+                  { id: 'ai', label: 'AI Automation' },
+                  { id: 'moderation', label: 'AI Moderation' },
+                  { id: 'intelligence', label: 'Community Intelligence' },
+                  { id: 'knowledge', label: 'Knowledge Base' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDiscordTab(tab.id)}
+                  className="un-btn un-btn-secondary"
+                  style={{
+                    padding: '6px 12px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    background: discordTab === tab.id ? '#5865F2' : '#FFFDF9',
+                    color: discordTab === tab.id ? '#FFFFFF' : '#6B5744',
+                    borderColor: discordTab === tab.id ? '#5865F2' : '#E8DFD0',
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+              {discordTab !== 'streams' && guildOptions.length > 1 && (
+                <select
+                  className="un-input"
+                  style={{ width: 'auto', marginLeft: 'auto', padding: '5px 10px', fontSize: 12 }}
+                  value={activeAiGuild?.guildId || ''}
+                  onChange={(e) => setAiSelectedGuildId(e.target.value)}
+                >
+                  {guildOptions.map((g) => (
+                    <option key={g.guildId} value={g.guildId}>{g.guildName}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+
+          {/* ── Server Filter & Channel Column Toggles ── */}
+          {discordTab === 'streams' && connections.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12 }}>
               {servers.length > 1 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -832,6 +906,41 @@ export default function DiscordStreamsClient({
 
       {/* ── Body ── */}
       <div style={{ maxWidth: 1440, margin: '24px auto 0', padding: '0 24px' }}>
+        {discordTab !== 'streams' ? (
+          activeAiGuild ? (
+            discordTab === 'ai' ? (
+              <DiscordAIAutomationPanel
+                workspaceId={workspaceId}
+                guildId={activeAiGuild.guildId}
+                guildName={activeAiGuild.guildName}
+                availableChannels={activeAiGuild.channels}
+              />
+            ) : discordTab === 'moderation' ? (
+              <DiscordModerationPanel
+                workspaceId={workspaceId}
+                guildId={activeAiGuild.guildId}
+                availableChannels={activeAiGuild.channels}
+              />
+            ) : discordTab === 'intelligence' ? (
+              <DiscordIntelligencePanel
+                workspaceId={workspaceId}
+                guildId={activeAiGuild.guildId}
+                availableChannels={activeAiGuild.channels}
+              />
+            ) : (
+              <DiscordKnowledgeBasePanel
+                workspaceId={workspaceId}
+                guildId={activeAiGuild.guildId}
+                availableChannels={activeAiGuild.channels}
+              />
+            )
+          ) : (
+            <div className="un-card" style={{ padding: 32, textAlign: 'center', color: '#8B7355' }}>
+              Connect a Discord server first to configure Discord AI.
+            </div>
+          )
+        ) : (
+        <>
         {managerOpen && (
           <section
             className="un-card"
@@ -1894,6 +2003,8 @@ export default function DiscordStreamsClient({
               );
             })}
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

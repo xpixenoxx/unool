@@ -87,6 +87,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'workspaceId required' }, { status: 400 });
     }
 
+    const SYNC_START_MS = Date.now();
+    const SYNC_BUDGET_MS = 38_000;
+    const META_FETCH_TIMEOUT_MS = 8_000;
+    const hasTimeBudget = () => Date.now() - SYNC_START_MS < SYNC_BUDGET_MS;
+
     // 2. Fetch platform connection
     const { data: connections, error: connErr } = await supabaseAdmin
       .from('platform_connections')
@@ -192,7 +197,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, message: 'Instagram automation is disabled for this workspace' });
     }
 
-    const groqApiKey = config.GROQ_API_KEY || process.env.GROQ_API_KEY;
+    const groqApiKey = process.env.GROQ_API_KEY || config.GROQ_API_KEY;
     if (!groqApiKey) {
       return NextResponse.json({ ok: false, message: 'GROQ_API_KEY not configured' }, { status: 500 });
     }
@@ -213,7 +218,8 @@ export async function POST(request: NextRequest) {
     let metaProfile: any = null;
     try {
       const profileRes = await fetch(
-        `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id,username,name,account_type&access_token=${accessToken}`
+        `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id,username,name,account_type&access_token=${accessToken}`,
+        { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
       );
       if (profileRes.ok) {
         metaProfile = await profileRes.json();
@@ -244,7 +250,8 @@ export async function POST(request: NextRequest) {
     // Check webhook subscriptions
     try {
       const subRes = await fetch(
-        `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/subscribed_apps?access_token=${accessToken}`
+        `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/subscribed_apps?access_token=${accessToken}`,
+        { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
       );
       if (subRes.ok) {
         const subData = await subRes.json();
@@ -268,10 +275,6 @@ export async function POST(request: NextRequest) {
     }
 
     // 4. Fetch recent media from Instagram with bounded time budget and endpoint fallbacks
-    const SYNC_START_MS = Date.now();
-    const SYNC_BUDGET_MS = 38_000;
-    const hasTimeBudget = () => Date.now() - SYNC_START_MS < SYNC_BUDGET_MS;
-
     let mediaItems: Array<{ id: string; caption?: string; timestamp?: string; comments_count?: number; comments?: { data?: any[] } }> = [];
     const fetchLimit = 50;
     let mediaSource = '';
@@ -283,7 +286,9 @@ export async function POST(request: NextRequest) {
       let pageCount = 0;
       while (nextUrl && pageCount < 2 && hasTimeBudget()) {
         pageCount++;
-        const mediaRes: Response = await fetch(nextUrl);
+        const mediaRes: Response = await fetch(nextUrl, {
+          signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+        });
         if (mediaRes.ok) {
           const mediaData: any = await mediaRes.json();
           const items = mediaData.data || [];
@@ -293,7 +298,8 @@ export async function POST(request: NextRequest) {
         } else {
           // If bulk comments edge fails, try without comments field
           const fallbackRes: Response = await fetch(
-            `https://graph.instagram.com/${API_VERSIONS.instagram}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`
+            `https://graph.instagram.com/${API_VERSIONS.instagram}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`,
+            { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
           );
           if (fallbackRes.ok) {
             const fbData: any = await fallbackRes.json();
@@ -323,13 +329,15 @@ export async function POST(request: NextRequest) {
     }
 
     // Endpoint B: graph.facebook.com/{version}/{platform_user_id}/media
-    if (mediaItems.length === 0 && connection.platform_user_id) {
+    if (mediaItems.length === 0 && connection.platform_user_id && hasTimeBudget()) {
       try {
         let nextUrl: string | null = `https://graph.facebook.com/${API_VERSIONS.facebook}/${connection.platform_user_id}/media?fields=id,caption,timestamp,comments_count,media_type,comments{id,text,username,timestamp}&limit=${fetchLimit}&access_token=${accessToken}`;
         let pageCount = 0;
-        while (nextUrl && pageCount < 3) {
+        while (nextUrl && pageCount < 3 && hasTimeBudget()) {
           pageCount++;
-          const fbRes: Response = await fetch(nextUrl);
+          const fbRes: Response = await fetch(nextUrl, {
+            signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+          });
           if (fbRes.ok) {
             const fbData: any = await fbRes.json();
             const items = fbData.data || [];
@@ -359,10 +367,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Endpoint C: graph.instagram.com/{version}/{platform_user_id}/media
-    if (mediaItems.length === 0 && connection.platform_user_id) {
+    if (mediaItems.length === 0 && connection.platform_user_id && hasTimeBudget()) {
       try {
         const igUserRes = await fetch(
-          `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`
+          `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`,
+          { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
         );
         if (igUserRes.ok) {
           const igUserData = await igUserRes.json();
@@ -387,10 +396,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Endpoint D: graph.facebook.com/{version}/me/media
-    if (mediaItems.length === 0) {
+    if (mediaItems.length === 0 && hasTimeBudget()) {
       try {
         const fbMeRes = await fetch(
-          `https://graph.facebook.com/${API_VERSIONS.facebook}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`
+          `https://graph.facebook.com/${API_VERSIONS.facebook}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`,
+          { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
         );
         if (fbMeRes.ok) {
           const fbMeData = await fbMeRes.json();
@@ -484,7 +494,9 @@ export async function POST(request: NextRequest) {
         for (const endpoint of queryCandidates) {
           if (!hasTimeBudget()) break;
           try {
-            const res = await fetch(endpoint);
+            const res = await fetch(endpoint, {
+              signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+            });
             const resText = await res.text();
             let resData: any = null;
             try { resData = JSON.parse(resText); } catch { }
@@ -529,7 +541,10 @@ export async function POST(request: NextRequest) {
           const sampleCount = diagnostics.filter(d => d.step.startsWith('withheld_sample')).length;
           if (sampleCount < 2) {
             try {
-              const sampleRes = await fetch(`https://graph.instagram.com/${API_VERSIONS.instagram}/${media.id}/comments?fields=id,text,timestamp,username&access_token=${accessToken}`);
+              const sampleRes = await fetch(
+                `https://graph.instagram.com/${API_VERSIONS.instagram}/${media.id}/comments?fields=id,text,timestamp,username&access_token=${accessToken}`,
+                { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
+              );
               const sampleBody = await sampleRes.text();
               logger.warn('Meta Graph API returned empty data for post with comments (Dev Mode withholding)', {
                 mediaId: media.id,
@@ -603,7 +618,8 @@ export async function POST(request: NextRequest) {
         if (!rawUsername && commentId) {
           try {
             const cRes = await fetch(
-              `https://graph.instagram.com/${API_VERSIONS.instagram}/${commentId}?fields=from{id,username},username&access_token=${accessToken}`
+              `https://graph.instagram.com/${API_VERSIONS.instagram}/${commentId}?fields=from{id,username},username&access_token=${accessToken}`,
+              { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
             );
             if (cRes.ok) {
               const cData = await cRes.json();
@@ -881,6 +897,7 @@ export async function POST(request: NextRequest) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: hideParams.toString(),
+                signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
               }
             );
             if (hideRes.ok) {

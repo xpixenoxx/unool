@@ -1393,6 +1393,47 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
           originalIssueCount: 1,
         }).valid
       ).toBe(false);
+
+      const postCtx = 'contact number : 98744 54567\naddress -bspur colony mumb,76567';
+      const allowedPhoneSlop = analyzeReplySlop({
+        replyText: 'Sure, call us on 98744 54567!',
+        commentText: 'Can you share me the contact number',
+        intent: 'INFORMATION_SEEKING',
+        responseStrategy: 'PROVIDE_INFO',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        allowedFactsText: postCtx,
+      });
+      expect(allowedPhoneSlop).not.toContain(
+        'potential private customer information (email/phone) in public reply'
+      );
+
+      const unverifiedPhoneSlop = analyzeReplySlop({
+        replyText: 'Sure, call us on 99999 88888!',
+        commentText: 'Can you share me the contact number',
+        intent: 'INFORMATION_SEEKING',
+        responseStrategy: 'PROVIDE_INFO',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        allowedFactsText: postCtx,
+      });
+      expect(unverifiedPhoneSlop).toContain(
+        'potential private customer information (email/phone) in public reply'
+      );
+
+      const droppedContactValidation = validateDeSlopPreservation({
+        originalReply: 'Thank you for reaching out! You can call 98744 54567.',
+        refinedReply: 'Just DM us and we will share the number!',
+        commentText: 'Can you share me the contact number',
+        intent: 'INFORMATION_SEEKING',
+        responseStrategy: 'PROVIDE_INFO',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        allowedFactsText: postCtx,
+        originalIssueCount: 1,
+      });
+      expect(droppedContactValidation.valid).toBe(false);
+      expect(droppedContactValidation.reason).toContain('verified contact number');
     });
 
     it('always escalates SENSITIVE_ISSUE (medical/legal/payment) even when flagNegative is false', () => {

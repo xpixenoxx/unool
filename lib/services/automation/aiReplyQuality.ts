@@ -482,6 +482,41 @@ export function normalizeConfidenceThresholdPct(raw?: number | null): number {
   return Math.min(100, Math.round(raw));
 }
 
+const PUBLIC_EMAIL_GLOBAL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const PUBLIC_PHONE_GLOBAL_REGEX = /(?:\+?\d[\s\-().]?){10,15}/g;
+
+/**
+ * Checks whether an email address appearing in a public reply is explicitly
+ * present in the creator's allowed facts / Post Context.
+ */
+export function isEmailAllowedInFacts(emailText: string, allowedFactsText?: string): boolean {
+  const normalizedEmail = (emailText || '').trim().toLowerCase();
+  if (!normalizedEmail) return true;
+  if (!allowedFactsText) return false;
+  return allowedFactsText.toLowerCase().includes(normalizedEmail);
+}
+
+/**
+ * Checks whether a phone number appearing in a public reply matches a phone-like
+ * span explicitly provided in the creator's allowed facts / Post Context.
+ * Normalizes formatting differences (spaces, dashes, country codes) without
+ * concatenating unrelated digits across separate lines.
+ */
+export function isPhoneAllowedInFacts(phoneText: string, allowedFactsText?: string): boolean {
+  const replyDigits = (phoneText || '').replace(/\D/g, '');
+  if (replyDigits.length < 10) return true;
+  if (!allowedFactsText) return false;
+  const allowedSpans = allowedFactsText.match(PUBLIC_PHONE_GLOBAL_REGEX) || [];
+  return allowedSpans.some((span) => {
+    const candDigits = span.replace(/\D/g, '');
+    return (
+      candDigits === replyDigits ||
+      (candDigits.length >= 10 && replyDigits.endsWith(candDigits)) ||
+      (replyDigits.length >= 10 && candDigits.endsWith(replyDigits))
+    );
+  });
+}
+
 /**
  * Evaluates a candidate AI reply for human naturalness, factual grounding, novelty,
  * and confidence. Returns `shouldStop=true` when sending the reply would hurt the
@@ -614,17 +649,15 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
 
   // Determine hard stop conditions
   const hasIdentityLeak = /\bas\s+an\s+ai\b|\blanguage\s+model\b|\bi\s+am\s+a\s+bot\b/i.test(cleanedReply);
-  const publicEmailMatch = channel === 'comment'
-    ? cleanedReply.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/)
-    : null;
-  const publicPhoneMatch = channel === 'comment'
-    ? cleanedReply.match(/(?:\+?\d[\s\-().]?){10,15}/)
-    : null;
-  const allowedLowerForPii = (allowedFactsText || '').toLowerCase();
-  const hasPublicPiiLeak = Boolean(
-    (publicEmailMatch && !allowedLowerForPii.includes(publicEmailMatch[0].toLowerCase())) ||
-    (publicPhoneMatch && !allowedLowerForPii.includes(publicPhoneMatch[0].replace(/\D/g, '')))
-  );
+  const publicEmailMatches = channel === 'comment'
+    ? cleanedReply.match(PUBLIC_EMAIL_GLOBAL_REGEX) || []
+    : [];
+  const publicPhoneMatches = channel === 'comment'
+    ? cleanedReply.match(PUBLIC_PHONE_GLOBAL_REGEX) || []
+    : [];
+  const hasPublicPiiLeak =
+    publicEmailMatches.some((email) => !isEmailAllowedInFacts(email, allowedFactsText)) ||
+    publicPhoneMatches.some((phone) => !isPhoneAllowedInFacts(phone, allowedFactsText));
   const failedConfidenceThreshold =
     normalizedMinConfidencePct > 0 && confidencePct < normalizedMinConfidencePct;
   const failedQualityThreshold = enforceStopOnLowQuality && clampedScore < minQualityScore;

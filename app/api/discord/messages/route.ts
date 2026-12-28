@@ -312,6 +312,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Best-effort human takeover: pause Discord AI auto-replies briefly after a manual reply from Unool
+    if (guildId) {
+      try {
+        const { data: aiCfg } = await supabaseAdmin
+          .from('discord_ai_configs')
+          .select('human_takeover_minutes')
+          .eq('workspace_id', workspaceId)
+          .eq('guild_id', guildId)
+          .maybeSingle();
+        const mins =
+          typeof aiCfg?.human_takeover_minutes === 'number'
+            ? aiCfg.human_takeover_minutes
+            : 30;
+        if (mins > 0) {
+          const untilIso = new Date(Date.now() + mins * 60_000).toISOString();
+          await supabaseAdmin
+            .from('discord_channel_ai_configs')
+            .update({
+              human_takeover_until: untilIso,
+              human_takeover_by: user.id,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('workspace_id', workspaceId)
+            .eq('guild_id', guildId)
+            .eq('channel_id', channelId);
+        }
+      } catch {
+        // Non-fatal: never fail manual Discord message sending if AI tables are not yet migrated
+      }
+    }
+
     return NextResponse.json(
       { ok: true, message: result.message },
       { status: 201, headers: NO_STORE_HEADERS }

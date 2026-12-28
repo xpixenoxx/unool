@@ -4,6 +4,8 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { lexicalEntropyGuard } from './lexical';
 import {
   detectReplyNaturalnessIssues,
+  isEmailAllowedInFacts,
+  isPhoneAllowedInFacts,
   isRawJsonOrAnalysisLeak,
   isToolAttributionQuestion,
 } from './aiReplyQuality';
@@ -1492,6 +1494,7 @@ export interface AnalyzeReplySlopInput {
   detectedScript: DetectedScriptType;
   expectedLanguage?: DetectedLanguageCode;
   expectedScript?: 'native' | 'romanized' | 'latin';
+  allowedFactsText?: string;
   recentReplies?: string[];
   legacyClassification?: LegacyCommentClassification;
 }
@@ -1605,8 +1608,13 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
     reasons.push('aggressive or insulting wording inside sarcastic reply');
   }
 
-  // Never disclose private customer information publicly
-  if (PUBLIC_EMAIL_REGEX.test(reply) || PUBLIC_PHONE_REGEX.test(reply)) {
+  // Never disclose unverified/private customer information publicly (creator-provided facts/contacts are allowed)
+  const emailMatches = reply.match(new RegExp(PUBLIC_EMAIL_REGEX.source, 'g')) || [];
+  const phoneMatches = reply.match(new RegExp(PUBLIC_PHONE_REGEX.source, 'g')) || [];
+  const hasUnallowedPii =
+    emailMatches.some((email) => !isEmailAllowedInFacts(email, input.allowedFactsText)) ||
+    phoneMatches.some((phone) => !isPhoneAllowedInFacts(phone, input.allowedFactsText));
+  if (hasUnallowedPii) {
     reasons.push('potential private customer information (email/phone) in public reply');
   }
 
@@ -1651,9 +1659,28 @@ export function validateDeSlopPreservation(input: ValidateDeSlopInput): {
   if (AGGRESSIVE_INSULT_IN_REPLY_REGEX.test(refined)) {
     return { valid: false, reason: 'aggressive or insulting tone introduced by refinement' };
   }
-  const origHadPii = PUBLIC_EMAIL_REGEX.test(input.originalReply) || PUBLIC_PHONE_REGEX.test(input.originalReply);
-  if (!origHadPii && (PUBLIC_EMAIL_REGEX.test(refined) || PUBLIC_PHONE_REGEX.test(refined))) {
+  const origEmails = input.originalReply.match(new RegExp(PUBLIC_EMAIL_REGEX.source, 'g')) || [];
+  const origPhones = input.originalReply.match(new RegExp(PUBLIC_PHONE_REGEX.source, 'g')) || [];
+  const refinedEmails = refined.match(new RegExp(PUBLIC_EMAIL_REGEX.source, 'g')) || [];
+  const refinedPhones = refined.match(new RegExp(PUBLIC_PHONE_REGEX.source, 'g')) || [];
+
+  const origHadUnallowedPii =
+    origEmails.some((email) => !isEmailAllowedInFacts(email, input.allowedFactsText)) ||
+    origPhones.some((phone) => !isPhoneAllowedInFacts(phone, input.allowedFactsText));
+  const refinedHasUnallowedPii =
+    refinedEmails.some((email) => !isEmailAllowedInFacts(email, input.allowedFactsText)) ||
+    refinedPhones.some((phone) => !isPhoneAllowedInFacts(phone, input.allowedFactsText));
+  if (!origHadUnallowedPii && refinedHasUnallowedPii) {
     return { valid: false, reason: 'refined reply introduced private customer information' };
+  }
+
+  for (const origPhone of origPhones) {
+    if (
+      isPhoneAllowedInFacts(origPhone, input.allowedFactsText) &&
+      !isPhoneAllowedInFacts(origPhone, refined)
+    ) {
+      return { valid: false, reason: 'refined reply dropped verified contact number from context' };
+    }
   }
 
   // Must preserve every currency/price figure from original reply
@@ -1710,6 +1737,7 @@ export function validateDeSlopPreservation(input: ValidateDeSlopInput): {
     detectedScript: input.detectedScript,
     expectedLanguage: input.expectedLanguage,
     expectedScript: input.expectedScript,
+    allowedFactsText: input.allowedFactsText,
     recentReplies: input.recentReplies,
   });
   if (refinedIssues.length > input.originalIssueCount) {
@@ -1792,6 +1820,7 @@ export async function runDeSlopHumanizationLayer(
     detectedScript: input.detectedScript,
     expectedLanguage: input.expectedLanguage,
     expectedScript: input.expectedScript,
+    allowedFactsText: input.allowedFactsText,
     recentReplies: input.recentReplies,
     legacyClassification: input.legacyClassification,
   });

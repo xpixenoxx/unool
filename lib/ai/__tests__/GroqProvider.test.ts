@@ -628,6 +628,312 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     }
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('fails fast on HTTP 429 with Retry-After: 120 and falls over immediately to qwen/qwen3.8-27b', async () => {
+    const sentModels: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentModels.push(String(body.model));
+      if (sentModels.length === 1) {
+        return {
+          ok: false,
+          status: 429,
+          headers: new Headers({ 'retry-after': '120' }),
+          json: async () => ({
+            error: {
+              message: 'Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM).',
+            },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Recovered via qwen after 429',
+                  characterCount: 28,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 50, completion_tokens: 20, total_tokens: 70 },
+        }),
+      } as unknown as Response;
+    });
+
+    const start = Date.now();
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment', testSchema, { maxTokens: 2000 });
+    const elapsed = Date.now() - start;
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Recovered via qwen after 429');
+    }
+    expect(sentModels).toEqual(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('skips retrying primary model on daily quota (TPD) 429 even with short Retry-After: 2', async () => {
+    const sentModels: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentModels.push(String(body.model));
+      if (sentModels.length === 1) {
+        return {
+          ok: false,
+          status: 429,
+          headers: new Headers({ 'retry-after': '2' }),
+          json: async () => ({
+            error: {
+              message:
+                'Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD): Limit 200000, Used 200000.',
+            },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Recovered via qwen after TPD',
+                  characterCount: 28,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+        }),
+      } as unknown as Response;
+    });
+
+    const start = Date.now();
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment', testSchema, { maxTokens: 2000 });
+    const elapsed = Date.now() - start;
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Recovered via qwen after TPD');
+    }
+    expect(sentModels).toEqual(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('tries each Groq model at most once on 429 Retry-After: 60 and fails over to OpenAI under 1s', async () => {
+    process.env.OPENAI_API_KEY = 'sk-test-openai';
+    process.env.AI_OPENAI_MODEL = 'gpt-4o-mini';
+
+    const groqModels: string[] = [];
+    let openAiCalls = 0;
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (String(url).includes('api.groq.com')) {
+        groqModels.push(String(body.model));
+        return {
+          ok: false,
+          status: 429,
+          headers: new Headers({ 'retry-after': '60' }),
+          json: async () => ({
+            error: { message: 'Rate limit reached (TPM)' },
+          }),
+        } as unknown as Response;
+      }
+      openAiCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'OpenAI saved the 429 cascade',
+                  characterCount: 28,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
+        }),
+      } as unknown as Response;
+    });
+
+    const start = Date.now();
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment', testSchema, { maxTokens: 2000 });
+    const elapsed = Date.now() - start;
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('OpenAI saved the 429 cascade');
+    }
+    expect(new Set(groqModels).size).toBe(groqModels.length);
+    expect(openAiCalls).toBe(1);
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('skips Groq fallback models on HTTP 401 and goes straight to OpenAI failover', async () => {
+    process.env.OPENAI_API_KEY = 'sk-test-openai';
+    process.env.AI_OPENAI_MODEL = 'gpt-4o-mini';
+
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      calls.push(String(url));
+      if (String(url).includes('api.groq.com')) {
+        return {
+          ok: false,
+          status: 401,
+          headers: new Headers(),
+          json: async () => ({ error: { message: 'Invalid API Key' } }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'OpenAI handled 401',
+                  characterCount: 18,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_bad', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment', testSchema, { maxTokens: 2000 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('OpenAI handled 401');
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain('api.groq.com');
+    expect(calls[1]).toContain('api.openai.com');
+
+    delete process.env.OPENAI_API_KEY;
+    const resNoFallback = await provider.generateObject('Classify comment', testSchema, {
+      maxTokens: 2000,
+    });
+    expect(resNoFallback.ok).toBe(false);
+    if (!resNoFallback.ok) {
+      expect(resNoFallback.error.message).toContain('Invalid API Key');
+    }
+    expect(calls).toHaveLength(3);
+  });
+
+  it('handles non-JSON HTML 429 body with Retry-After: 90 without SyntaxError retry loop', async () => {
+    const sentModels: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentModels.push(String(body.model));
+      if (sentModels.length === 1) {
+        return {
+          ok: false,
+          status: 429,
+          headers: new Headers({ 'retry-after': '90' }),
+          json: async () => {
+            throw new SyntaxError('Unexpected token < in JSON at position 0');
+          },
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Fallback succeeded after HTML 429',
+                  characterCount: 33,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 30, completion_tokens: 20, total_tokens: 50 },
+        }),
+      } as unknown as Response;
+    });
+
+    const start = Date.now();
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment', testSchema, { maxTokens: 2000 });
+    const elapsed = Date.now() - start;
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Fallback succeeded after HTML 429');
+    }
+    expect(sentModels).toEqual(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  it('stops fallback cascade immediately when shared timeoutMs deadline expires', async () => {
+    const sentModels: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentModels.push(String(body.model));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return {
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'retry-after': '60' }),
+        json: async () => ({
+          error: { message: 'Rate limit reached (TPM)' },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment', testSchema, {
+      maxTokens: 2000,
+      timeoutMs: 1_550,
+    });
+
+    expect(res.ok).toBe(false);
+    expect(sentModels).toEqual(['openai/gpt-oss-120b']);
+  });
 });
 
 describe('PostAdapter.adaptForPlatform prompt construction', () => {

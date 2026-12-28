@@ -173,4 +173,45 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
       expect(multi[1]).toContain('https://unool.co/go/abc123');
     });
   });
+
+  describe('public contact details allowlist from Post Context', () => {
+    const postContext = 'contact number : 98744 54567\naddress -bspur colony mumb,76567';
+
+    it('allows formatted phone numbers provided in Post Context across spacing/country-code variants', () => {
+      for (const variant of ['98744 54567', '9874454567', '+91 98744 54567']) {
+        const res = evaluateAiReplyQuality({
+          replyText: `You can reach us on ${variant}!`,
+          inboundText: 'Can you share me the contact number',
+          channel: 'comment',
+          modelConfidence: 0.95,
+          allowedFactsText: postContext,
+          enforceStopOnLowQuality: true,
+        });
+        expect(res.shouldStop, `Expected ${variant} to be allowed`).toBe(false);
+        expect(res.stopReason).toBeNull();
+      }
+    });
+
+    it('still blocks unverified phone numbers and emails not present in Post Context', () => {
+      const badPhone = evaluateAiReplyQuality({
+        replyText: 'You can reach us on 99999 88888!',
+        inboundText: 'Can you share me the contact number',
+        channel: 'comment',
+        modelConfidence: 0.95,
+        allowedFactsText: postContext,
+      });
+      expect(badPhone.shouldStop).toBe(true);
+      expect(badPhone.stopReason).toContain('private customer information');
+
+      const badEmail = evaluateAiReplyQuality({
+        replyText: 'Email us at customer@example.com for details.',
+        inboundText: 'Can you share email?',
+        channel: 'comment',
+        modelConfidence: 0.95,
+        allowedFactsText: postContext,
+      });
+      expect(badEmail.shouldStop).toBe(true);
+      expect(badEmail.stopReason).toContain('private customer information');
+    });
+  });
 });

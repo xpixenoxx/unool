@@ -84,6 +84,34 @@ export interface ThreadsOutboundJobParams {
   delaySeconds?: number;
 }
 
+export interface DiscordAIJobParams {
+  jobId: string;
+  workspaceId: string;
+  guildId: string;
+  channelId: string;
+  connectionId?: string | null;
+  parentChannelId?: string | null;
+  message: {
+    id: string;
+    channelId: string;
+    guildId: string | null;
+    content: string;
+    timestamp: string;
+    type: number;
+    authorId: string;
+    authorUsername: string;
+    authorDisplayName: string;
+    isBot: boolean;
+    hasAttachments: boolean;
+    hasEmbeds: boolean;
+    jumpUrl: string | null;
+    referencedMessageId?: string | null;
+    referencedMessageAuthor?: string | null;
+    referencedMessageContent?: string | null;
+  };
+  source: 'poll_sync' | 'webhook' | 'manual_reprocess';
+}
+
 export interface ScheduleStoryPublishParams {
   storyDraftId: string;
   workspaceId: string;
@@ -128,6 +156,10 @@ class QueueService {
 
   private get storyPublishWebhookUrl(): string {
     return `${this.baseAppUrl}/api/webhooks/qstash/story-publish`;
+  }
+
+  private get discordAIWebhookUrl(): string {
+    return `${this.baseAppUrl}/api/webhooks/qstash/discord-ai`;
   }
 
   /**
@@ -424,6 +456,41 @@ class QueueService {
       logger.error('Failed to schedule Story publish task via QStash', {
         error: new Error(error instanceof Error ? error.message : String(error)),
         storyDraftId: params.storyDraftId,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Enqueues an idempotent Discord AI message processing job via QStash.
+   */
+  async enqueueDiscordAITask(params: DiscordAIJobParams): Promise<string | null> {
+    if (!this.client) {
+      logger.error('Cannot enqueue Discord AI task: QStash client is not initialized');
+      return null;
+    }
+    try {
+      const dedupeKey = `discord-ai-${params.workspaceId}-${params.message.id}`;
+      const res = await this.client.publishJSON({
+        url: this.discordAIWebhookUrl,
+        body: params,
+        retries: 3,
+        headers: {
+          'Upstash-Timeout': '60s',
+        },
+        deduplicationId: dedupeKey,
+      });
+      logger.info('Enqueued Discord AI task via QStash', {
+        messageId: res.messageId,
+        jobId: params.jobId,
+        workspaceId: params.workspaceId,
+        discordMessageId: params.message.id,
+      });
+      return res.messageId;
+    } catch (error) {
+      logger.error('Failed to enqueue Discord AI task via QStash', {
+        error: new Error(error instanceof Error ? error.message : String(error)),
+        jobId: params.jobId,
       });
       return null;
     }

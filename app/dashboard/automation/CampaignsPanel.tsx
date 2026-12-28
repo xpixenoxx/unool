@@ -396,6 +396,8 @@ export default function CampaignsPanel({
       });
       const data = await res.json();
       if (res.ok) {
+        if (Array.isArray(data.iceBreakers)) setIceBreakers(data.iceBreakers);
+        if (Array.isArray(data.persistentMenu)) setPersistentMenu(data.persistentMenu);
         const syncErrors: string[] = Array.isArray(data.metaSync?.errors)
           ? data.metaSync.errors.filter(Boolean)
           : [];
@@ -513,10 +515,11 @@ export default function CampaignsPanel({
                     className="un-input"
                     aria-label={`Ice breaker question ${idx + 1}`}
                     placeholder="e.g. Send me the free starter kit"
+                    maxLength={80}
                     value={ib.question}
                     onChange={(e) => {
                       const next = [...iceBreakers];
-                      next[idx] = { ...next[idx], question: e.target.value, payload: next[idx].payload || e.target.value };
+                      next[idx] = { ...next[idx], question: e.target.value, payload: e.target.value };
                       setIceBreakers(next);
                     }}
                   />
@@ -542,12 +545,13 @@ export default function CampaignsPanel({
             <div>
               <div className="un-label" style={{ marginBottom: 8 }}>Persistent DM Menu (Up to 5 links or quick triggers)</div>
               {persistentMenu.map((item, idx) => (
-                <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <input
                     className="un-input"
                     style={{ flex: 1, minWidth: 120 }}
                     aria-label={`Menu label ${idx + 1}`}
                     placeholder="Button title (max 30 chars)"
+                    maxLength={30}
                     value={item.title}
                     onChange={(e) => {
                       const next = [...persistentMenu];
@@ -558,18 +562,31 @@ export default function CampaignsPanel({
                   <input
                     className="un-input"
                     style={{ flex: 1, minWidth: 160 }}
-                    aria-label={`Menu URL ${idx + 1}`}
-                    placeholder="https://... (leave blank for postback)"
-                    value={item.url || ''}
+                    aria-label={`Menu URL or trigger ${idx + 1}`}
+                    placeholder="https://... or keyword trigger (e.g. GUIDE)"
+                    value={item.type === 'web_url' ? (item.url ?? '') : (item.payload ?? '')}
                     onChange={(e) => {
                       const next = [...persistentMenu];
                       const val = e.target.value;
-                      next[idx] = val.startsWith('http')
+                      next[idx] = /^https?:\/\//i.test(val.trim())
                         ? { type: 'web_url', title: next[idx].title, url: val }
-                        : { type: 'postback', title: next[idx].title, payload: val || next[idx].title };
+                        : { type: 'postback', title: next[idx].title, payload: val };
                       setPersistentMenu(next);
                     }}
                   />
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '4px 8px',
+                      borderRadius: 999,
+                      background: item.type === 'web_url' ? '#EEF2FF' : '#FEF3C7',
+                      color: item.type === 'web_url' ? '#3730A3' : '#92400E',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {item.type === 'web_url' ? 'URL' : 'Trigger'}
+                  </span>
                   <button
                     type="button"
                     className="un-btn un-btn-secondary"
@@ -586,7 +603,9 @@ export default function CampaignsPanel({
                   onClick={() =>
                     setPersistentMenu([
                       ...persistentMenu,
-                      { type: 'web_url', title: 'Visit My Hub', url: defaultLinkUrl || 'https://' },
+                      defaultLinkUrl
+                        ? { type: 'web_url', title: 'Visit My Hub', url: defaultLinkUrl }
+                        : { type: 'postback', title: '', payload: '' },
                     ])
                   }
                 >

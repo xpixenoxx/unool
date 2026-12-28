@@ -712,4 +712,54 @@ describe('IMPLEMENTATION SPECIFICATION POST-S.txt — Post-Specific Context Inte
     expect(res.action).toBe('AUTO_REPLY');
     expect(res.shouldFlagForReview).toBe(false);
   });
+
+  it('shares creator-supplied contact number from Post Context publicly without deflecting to DM or tripping PII gate', async () => {
+    const postContext = 'contact number : 98744 54567\naddress -bspur colony mumb,76567';
+    mockGenerateObject.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        language: 'English',
+        script: 'Latin',
+        classification: 'question',
+        intent: 'INFORMATION_SEEKING',
+        sentiment: 'NEUTRAL',
+        is_sarcastic: false,
+        sarcasm_confidence: 0,
+        confidence: 0.97,
+        info_found_in_context: true,
+        suggestedReply: 'You can reach us directly at 98744 54567!',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Shared contact number explicitly provided in post context.',
+      },
+    });
+
+    const engine = new InstagramCommentAutomation('gsk_test_key');
+    const res = await engine.classifyAndGenerateReply(
+      {
+        commentId: 't_contact_1',
+        mediaId: '17982327372171642',
+        text: 'Can you share me the contact number',
+        username: 'shrut_hi3878',
+        timestamp: '2026-12-28T09:21:00Z',
+      },
+      'hey checkout this shirt and comment for link',
+      { ...baseConfig, postContext },
+      []
+    );
+
+    const [promptArg, , optionsArg] = mockGenerateObject.mock.calls[0];
+    expect(optionsArg.systemPrompt).toContain('do NOT deflect with "DM us"');
+    expect(optionsArg.systemPrompt).toContain('ARE approved by the creator to share publicly');
+    expect(promptArg).toContain('include it directly in suggestedReply');
+    expect(mockGenerateObject).toHaveBeenCalledTimes(1);
+    expect(res.shouldAutoReply).toBe(true);
+    expect(res.shouldFlagForReview).toBe(false);
+    expect(res.stoppedByQualityGate).toBeFalsy();
+    expect(res.suggestedReply).toContain('98744 54567');
+  });
 });

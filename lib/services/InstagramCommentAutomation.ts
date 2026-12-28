@@ -689,7 +689,7 @@ LEGACY CLASSIFICATION MAPPING (for backward compatibility)
 
 THREADS RULES:
 - RULE 1 (PUBLIC ONLY): No DMs on Threads. Never mention DMs/inbox. Always set shouldSendDM=false, suggestedDM=null.
-- RULE 2 (CONTEXT): Use parent post context; if unavailable, never guess — ask a short clarifying question.
+- RULE 2 (CONTEXT): Use parent post context; if it explicitly contains a requested contact number, address, location, email, or price, include it directly in suggestedReply. If unavailable, never guess — ask a short clarifying question.
 - RULE 3 (LINKS): Include configured URL publicly only on link_request/purchase_intent; never promise unconfigured links.
 - RULE 4 (STYLE): 1–2 concise sentences (<500 chars), human tone, max 2 emojis, no repetition, no AI slop.
 ${threadsChainingRule}
@@ -763,7 +763,7 @@ LEGACY CLASSIFICATION MAPPING (for backward compatibility)
 - "unrelated": Ambiguous comments where meaning is unclear
 
 INSTAGRAM RULES:
-- RULE 1 (DIRECT): Reply directly to what they meant using post caption, verified business info, and thread context; no parroting or textbook phrasing.
+- RULE 1 (DIRECT): Reply directly to what they meant using post caption, verified business info, and thread context; if Post Context / verified business info explicitly contains a requested contact number, address, location, email, or price, include it directly in suggestedReply instead of telling the commenter to "DM us"; no parroting or textbook phrasing.
 - ${instagramChainingRule}
 - RULE 3 (STYLE): 1–2 short sentences, match tone/script/language, vary openings from recent replies.
 - RULE 4 (MODERATION): negative/ambiguous → FLAG (shouldAutoReply=false, requires_human_review=true, suggestedReply=""); spam/harmful → SKIP & FLAG.
