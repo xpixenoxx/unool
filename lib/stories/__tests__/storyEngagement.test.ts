@@ -229,6 +229,102 @@ describe('Story Engagement Engine', () => {
       expect(res.suggestedReply).toBe('');
       expect(mockGenerateObject).not.toHaveBeenCalled();
     });
+
+    it('flags personal creator questions with 0 Groq calls when no Story context or Knowledge Repository is set', async () => {
+      const unknownStoryContext: ResolvedStoryContext = {
+        foundInUnool: false,
+        storyMediaId: 'story-external-1',
+        storyTitle: 'Instagram Story',
+        storyContentSummary: '',
+        engagementConfig: {
+          enabled: true,
+          positiveReactionEmoji: '❤️',
+          customReactions: [],
+          flagNegativeReactions: true,
+          autoReplyStoryMessages: true,
+          flagNegativeMessages: true,
+        },
+      };
+
+      const res = await classifyAndReplyStoryMessage({
+        groqApiKey: 'gsk_test',
+        dmEvent: {
+          messageId: 'm_personal_story',
+          senderId: 'user_3',
+          text: 'Where are u',
+          timestamp: new Date().toISOString(),
+        },
+        storyContext: unknownStoryContext,
+      });
+
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldFlagForTriage).toBe(true);
+      expect(res.suggestedReply).toBe('');
+      expect(mockGenerateObject).not.toHaveBeenCalled();
+    });
+
+    it('stops and flags Story replies when info_found_in_context is false or reply fabricates personal location', async () => {
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          sentiment: 'question',
+          intent: 'story_question',
+          confidence: 0.9,
+          info_found_in_context: false,
+          requires_human_review: true,
+          suggestedReply: 'Maybe next week!',
+          shouldAutoReply: true,
+          shouldFlagForTriage: false,
+          leadScore: 1,
+          reasoning: 'Not covered in Story context.',
+        },
+      });
+
+      const missingRes = await classifyAndReplyStoryMessage({
+        groqApiKey: 'gsk_test',
+        dmEvent: {
+          messageId: 'm_missing_story',
+          senderId: 'user_4',
+          text: 'When does it ship to Tokyo?',
+          timestamp: new Date().toISOString(),
+        },
+        storyContext,
+      });
+      expect(missingRes.shouldAutoReply).toBe(false);
+      expect(missingRes.shouldFlagForTriage).toBe(true);
+      expect(missingRes.suggestedReply).toBe('');
+
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          sentiment: 'question',
+          intent: 'location_reply',
+          confidence: 0.94,
+          info_found_in_context: true,
+          requires_human_review: false,
+          suggestedReply: "Hey! I'm in my tiny Mumbai studio roasting beans.",
+          shouldAutoReply: true,
+          shouldFlagForTriage: false,
+          leadScore: 0,
+          reasoning: 'Model hallucinated studio location.',
+        },
+      });
+
+      const hallucinatedRes = await classifyAndReplyStoryMessage({
+        groqApiKey: 'gsk_test',
+        dmEvent: {
+          messageId: 'm_halluc_story',
+          senderId: 'user_5',
+          text: 'Which studio',
+          timestamp: new Date().toISOString(),
+        },
+        storyContext,
+      });
+      expect(hallucinatedRes.shouldAutoReply).toBe(false);
+      expect(hallucinatedRes.shouldFlagForTriage).toBe(true);
+      expect(hallucinatedRes.suggestedReply).toBe('');
+      expect(hallucinatedRes.reasoning).toContain('Ungrounded personal or location claim');
+    });
   });
 
   describe('InstagramCommentAutomation.sendMessageReaction', () => {

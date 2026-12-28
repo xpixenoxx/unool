@@ -87,8 +87,12 @@ vi.mock('@/lib/supabase/admin', () => ({
             rows = applyFilters(dbState.commentLogs);
           } else if (table === 'instagram_flagged_dms') {
             rows = applyFilters(dbState.flaggedDms);
-            if (selectedCols === 'message_id, status') {
-              rows = rows.map((r) => ({ message_id: r.message_id, status: r.status }));
+            if (selectedCols === 'message_id, status' || selectedCols === 'message_id, status, reasoning') {
+              rows = rows.map((r) => ({
+                message_id: r.message_id,
+                status: r.status,
+                reasoning: r.reasoning,
+              }));
             }
           } else if (table === 'instagram_dm_logs') {
             rows = applyFilters(dbState.dmLogs);
@@ -203,7 +207,7 @@ describe('GET /api/instagram/flagged', () => {
     expect(json.statusCounts.pending).toBe(1);
     expect(json.statusCounts.rejected).toBe(1);
     expect(json.statusCounts.replied).toBe(1);
-    expect(json.typeCounts).toEqual({ all: 1, dms: 1, comments: 0 });
+    expect(json.typeCounts).toEqual({ all: 1, dms: 1, stories: 0, comments: 0 });
   });
 
   it('sorts brand-new normal-priority escalated DMs ahead of older high-priority comments', async () => {
@@ -247,7 +251,7 @@ describe('GET /api/instagram/flagged', () => {
     expect(json.flagged).toHaveLength(20);
     expect(json.flagged[0].comment_id).toBe('msg_what_doing');
     expect(json.flagged[0].item_type).toBe('dm');
-    expect(json.typeCounts).toEqual({ all: 23, dms: 1, comments: 22 });
+    expect(json.typeCounts).toEqual({ all: 23, dms: 1, stories: 0, comments: 22 });
 
     const dmOnlyRes = await GET(
       new NextRequest(
@@ -256,7 +260,7 @@ describe('GET /api/instagram/flagged', () => {
     );
     const dmOnlyJson = await dmOnlyRes.json();
     expect(dmOnlyJson.flagged).toHaveLength(1);
-    expect(dmOnlyJson.typeCounts).toEqual({ all: 23, dms: 1, comments: 22 });
+    expect(dmOnlyJson.typeCounts).toEqual({ all: 23, dms: 1, stories: 0, comments: 22 });
 
     const commentOnlyRes = await GET(
       new NextRequest(
@@ -265,7 +269,7 @@ describe('GET /api/instagram/flagged', () => {
     );
     const commentOnlyJson = await commentOnlyRes.json();
     expect(commentOnlyJson.flagged).toHaveLength(22);
-    expect(commentOnlyJson.typeCounts).toEqual({ all: 23, dms: 1, comments: 22 });
+    expect(commentOnlyJson.typeCounts).toEqual({ all: 23, dms: 1, stories: 0, comments: 22 });
   });
 
   it('elevates VIP contacts to high priority and sorts them ahead of newer non-VIP items', async () => {
@@ -365,5 +369,104 @@ describe('GET /api/instagram/flagged', () => {
     expect(json.flagged[2].priority).toBe('normal');
     expect(json.flagged[3].is_vip).toBe(false);
     expect(json.flagged[3].priority).toBe('normal');
+  });
+
+  it('separates Story replies and reactions into item_type=story, reconciles orphans, and applies VIP priority', async () => {
+    dbState.vipContacts = [
+      {
+        workspace_id: 'ws_1',
+        platform_user_id: 'vip_story_user',
+        username: 'vip_story_fan',
+        is_vip: true,
+      },
+    ];
+    dbState.flaggedDms = [
+      {
+        id: 'fdm_regular_dm',
+        workspace_id: 'ws_1',
+        message_id: 'msg_dm_1',
+        sender_id: 'reg_dm',
+        sender_username: 'reg_dm_user',
+        message_text: 'Where are you?',
+        classification: 'question',
+        ai_suggested_reply: null,
+        reasoning: 'Personal question routed to Triage',
+        status: 'pending',
+        lead_score: 0,
+        created_at: '2026-12-28T11:00:00Z',
+      },
+      {
+        id: 'fdm_story_reply',
+        workspace_id: 'ws_1',
+        message_id: 'msg_story_reply_1',
+        sender_id: 'vip_story_user',
+        sender_username: 'vip_story_fan',
+        message_text: 'Which studio?',
+        classification: 'question',
+        ai_suggested_reply: null,
+        reasoning: '[Story Reply — "Launch Story"] Personal question routed to Triage',
+        status: 'pending',
+        lead_score: 0,
+        created_at: '2026-12-28T10:30:00Z',
+      },
+    ];
+    dbState.dmLogs = [
+      {
+        id: 'log_story_react_orphan',
+        workspace_id: 'ws_1',
+        message_id: 'msg_story_react_1',
+        sender_id: '2984440198602456',
+        sender_username: null,
+        message_text: '🩸🩸🩸',
+        classification: 'unrelated',
+        ai_reply: 'SKIP',
+        lead_score: 0,
+        escalated: true,
+        auto_replied: false,
+        trigger_surface: 'story_reply',
+        reasoning: '[Story Reaction] Ambiguous emoji reaction on Story "Instagram Story" — flagged for human review',
+        created_at: '2026-12-28T10:45:00Z',
+      },
+    ];
+
+    const allRes = await GET(
+      new NextRequest(
+        'https://app.unool.co/api/instagram/flagged?workspaceId=ws_1&status=pending&type=all'
+      )
+    );
+    const allJson = await allRes.json();
+    expect(allJson.typeCounts).toEqual({ all: 3, dms: 1, stories: 2, comments: 0 });
+    expect(allJson.flagged.map((i: any) => i.comment_id)).toEqual([
+      'msg_story_reply_1',
+      'msg_dm_1',
+      'msg_story_react_1',
+    ]);
+    expect(allJson.flagged[0]).toMatchObject({
+      item_type: 'story',
+      story_kind: 'reply',
+      is_vip: true,
+      priority: 'high',
+    });
+    expect(allJson.flagged[1]).toMatchObject({
+      item_type: 'dm',
+      is_vip: false,
+      priority: 'normal',
+    });
+    expect(allJson.flagged[2]).toMatchObject({
+      item_type: 'story',
+      story_kind: 'reaction',
+      is_vip: false,
+      priority: 'normal',
+    });
+
+    const storiesOnlyRes = await GET(
+      new NextRequest(
+        'https://app.unool.co/api/instagram/flagged?workspaceId=ws_1&status=pending&type=stories'
+      )
+    );
+    const storiesOnlyJson = await storiesOnlyRes.json();
+    expect(storiesOnlyJson.flagged).toHaveLength(2);
+    expect(storiesOnlyJson.flagged.every((i: any) => i.item_type === 'story')).toBe(true);
+    expect(storiesOnlyJson.typeCounts).toEqual({ all: 3, dms: 1, stories: 2, comments: 0 });
   });
 });

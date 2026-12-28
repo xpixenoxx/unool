@@ -188,10 +188,16 @@ export default function AutomationClient({
   const [storyEventCount, setStoryEventCount] = useState<number>(0);
   const [flagged, setFlagged] = useState<FlaggedComment[]>([]);
   const [statusFilter, setStatusFilter] = useState('pending');
-  const [flaggedType, setFlaggedType] = useState<'all' | 'dms' | 'comments'>('all');
-  const [flaggedTypeCounts, setFlaggedTypeCounts] = useState<{ all: number; dms: number; comments: number }>({
+  const [flaggedType, setFlaggedType] = useState<'all' | 'dms' | 'stories' | 'comments'>('all');
+  const [flaggedTypeCounts, setFlaggedTypeCounts] = useState<{
+    all: number;
+    dms: number;
+    stories: number;
+    comments: number;
+  }>({
     all: 0,
     dms: 0,
+    stories: 0,
     comments: 0,
   });
   const [inboxLoading, setInboxLoading] = useState(false);
@@ -416,7 +422,12 @@ export default function AutomationClient({
       setFlagged(data.flagged || []);
       setPendingCount(data.statusCounts?.pending || 0);
       if (data.typeCounts) {
-        setFlaggedTypeCounts(data.typeCounts);
+        setFlaggedTypeCounts({
+          all: data.typeCounts.all || 0,
+          dms: data.typeCounts.dms || 0,
+          stories: data.typeCounts.stories || 0,
+          comments: data.typeCounts.comments || 0,
+        });
       }
     } finally {
       setInboxLoading(false);
@@ -2428,6 +2439,18 @@ export default function AutomationClient({
                           idleBadgeColor: '#6D28D9',
                         },
                         {
+                          id: 'stories',
+                          label: 'Story Replies & Reactions',
+                          count: flaggedTypeCounts.stories,
+                          activeBg: '#FDF2F8',
+                          activeColor: '#BE185D',
+                          activeBorder: '#F9A8D4',
+                          badgeBg: '#BE185D',
+                          badgeColor: '#FFFFFF',
+                          idleBadgeBg: '#FDF2F8',
+                          idleBadgeColor: '#BE185D',
+                        },
+                        {
                           id: 'comments',
                           label: 'Comments',
                           count: flaggedTypeCounts.comments,
@@ -2509,16 +2532,20 @@ export default function AutomationClient({
                         <h4 className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F', marginBottom: 4 }}>
                           {flaggedType === 'dms'
                             ? 'No Escalated DMs'
-                            : flaggedType === 'comments'
-                              ? 'No Flagged Comments'
-                              : 'Triage Queue Clear'}
+                            : flaggedType === 'stories'
+                              ? 'No Flagged Story Replies or Reactions'
+                              : flaggedType === 'comments'
+                                ? 'No Flagged Comments'
+                                : 'Triage Queue Clear'}
                         </h4>
                         <p style={{ color: '#8B7355', fontSize: 13 }}>
                           {flaggedType === 'dms'
                             ? `No escalated DMs match the "${statusFilter}" filter.`
-                            : flaggedType === 'comments'
-                              ? `No flagged comments match the "${statusFilter}" filter.`
-                              : 'All pending items have been resolved or approved.'}
+                            : flaggedType === 'stories'
+                              ? `No flagged Story replies or reactions match the "${statusFilter}" filter.`
+                              : flaggedType === 'comments'
+                                ? `No flagged comments match the "${statusFilter}" filter.`
+                                : 'All pending items have been resolved or approved.'}
                         </p>
                       </div>
                     ) : (() => {
@@ -2536,8 +2563,14 @@ export default function AutomationClient({
                                       ★ VIP
                                     </span>
                                   )}
-                                  <span style={{ fontSize: 11, background: item.item_type === 'dm' ? '#F5F3FF' : '#EFF6FF', color: item.item_type === 'dm' ? '#6D28D9' : '#1D4ED8', border: `1px solid ${item.item_type === 'dm' ? '#DDD6FE' : '#BFDBFE'}`, borderRadius: 10, padding: '1px 7px', fontWeight: 700 }}>
-                                    {item.item_type === 'dm' ? 'Escalated Direct Message' : 'Flagged Comment'}
+                                  <span style={{ fontSize: 11, background: item.item_type === 'story' ? '#FDF2F8' : item.item_type === 'dm' ? '#F5F3FF' : '#EFF6FF', color: item.item_type === 'story' ? '#BE185D' : item.item_type === 'dm' ? '#6D28D9' : '#1D4ED8', border: `1px solid ${item.item_type === 'story' ? '#F9A8D4' : item.item_type === 'dm' ? '#DDD6FE' : '#BFDBFE'}`, borderRadius: 10, padding: '1px 7px', fontWeight: 700 }}>
+                                    {item.item_type === 'story'
+                                      ? item.story_kind === 'reaction'
+                                        ? 'Story Reaction'
+                                        : 'Story Reply'
+                                      : item.item_type === 'dm'
+                                        ? 'Escalated Direct Message'
+                                        : 'Flagged Comment'}
                                   </span>
                                   <span style={{ fontSize: 11, background: style.bg, color: style.text, border: `1px solid ${style.border}`, borderRadius: 10, padding: '1px 7px', fontWeight: 700 }}>
                                     {style.label}
@@ -2552,7 +2585,7 @@ export default function AutomationClient({
                                       PRIORITY
                                     </span>
                                   )}
-                                  {item.item_type === 'dm' && item.window_status && (
+                                  {(item.item_type === 'dm' || item.item_type === 'story') && item.window_status && (
                                     <span style={{
                                       fontSize: 10.5,
                                       fontWeight: 700,
@@ -2624,7 +2657,7 @@ export default function AutomationClient({
                                       style={{ fontSize: 12, padding: '6px 14px' }}
                                       onClick={() => flaggedAction(item.id, 'approve')}
                                     >
-                                      {item.item_type === 'dm' ? 'Approve & Send DM' : 'Approve & Post Reply'}
+                                      {item.item_type === 'dm' || item.item_type === 'story' ? 'Approve & Send DM' : 'Approve & Post Reply'}
                                     </button>
                                   )}
                                   <button
@@ -2691,7 +2724,8 @@ export default function AutomationClient({
                       }
 
                       const dmItems = flagged.filter(item => item.item_type === 'dm');
-                      const commentItems = flagged.filter(item => item.item_type !== 'dm');
+                      const storyItems = flagged.filter(item => item.item_type === 'story');
+                      const commentItems = flagged.filter(item => item.item_type !== 'dm' && item.item_type !== 'story');
 
                       return (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -2747,6 +2781,61 @@ export default function AutomationClient({
                               </div>
                             ) : (
                               dmItems.map(renderTriageCard)
+                            )}
+                          </section>
+
+                          <section>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: 8,
+                                padding: '10px 14px',
+                                marginBottom: 12,
+                                borderRadius: 10,
+                                background: '#FDF2F8',
+                                border: '1px solid #F9A8D4',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#BE185D' }} />
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: '#BE185D' }}>
+                                  Story Replies &amp; Reactions
+                                </span>
+                                <span
+                                  style={{
+                                    background: '#BE185D',
+                                    color: '#FFFFFF',
+                                    borderRadius: 10,
+                                    padding: '1px 8px',
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  {storyItems.length}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: 11.5, color: '#BE185D', fontWeight: 500 }}>
+                                Reply within Meta&apos;s 24h messaging window
+                              </span>
+                            </div>
+                            {storyItems.length === 0 ? (
+                              <div
+                                style={{
+                                  padding: '16px 18px',
+                                  borderRadius: 10,
+                                  border: '1px dashed #F9A8D4',
+                                  background: '#FFF5F8',
+                                  color: '#BE185D',
+                                  fontSize: 12.5,
+                                }}
+                              >
+                                No flagged Story replies or reactions in this filter.
+                              </div>
+                            ) : (
+                              storyItems.map(renderTriageCard)
                             )}
                           </section>
 

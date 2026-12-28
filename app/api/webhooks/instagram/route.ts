@@ -2346,6 +2346,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       brandUsername: connection.username || undefined,
       brandPersona: automationConfig.brandPersona,
       customInstructions: automationConfig.customInstructions,
+      dmKnowledgeBase: automationConfig.dmKnowledgeBase,
       creatorVoiceContext: adaptiveStoryCtx,
       responseLanguage: automationConfig.responseLanguage,
       responseStyle: automationConfig.responseStyle,

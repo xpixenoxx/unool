@@ -783,6 +783,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           brandUsername: connection.username || undefined,
           brandPersona: cfg?.brand_persona || undefined,
           customInstructions: cfg?.custom_instructions || undefined,
+          dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
           creatorVoiceContext: adaptiveStoryCtx,
           responseLanguage: cfg?.response_language || 'auto',
           responseStyle: cfg?.response_style || 'natural_code_mixed',

@@ -87,7 +87,8 @@ export interface DmLog {
 
 export interface FlaggedComment {
   id: string;
-  item_type?: 'comment' | 'dm';
+  item_type?: 'comment' | 'dm' | 'story';
+  story_kind?: 'reaction' | 'reply';
   comment_id: string;
   comment_text: string;
   commenter_username: string;

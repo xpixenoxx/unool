@@ -13,6 +13,8 @@ import {
   type MultilingualWritingScript,
   type SupportedResponseLanguage,
 } from '@/lib/services/automation/multilingualEngine';
+import { isPersonalCreatorQuestion } from '@/lib/services/automation/commentIntentEngine';
+import { detectUngroundedPersonalClaim } from '@/lib/services/automation/aiReplyQuality';
 import {
   StoryEngagementConfigSchema,
   createDefaultStoryEngagementConfig,
@@ -91,6 +93,8 @@ const storyReplyClassificationSchema = z.object({
   suggestedReply: z.string().max(600).default(''),
   shouldAutoReply: z.boolean().default(true),
   shouldFlagForTriage: z.boolean().default(false),
+  info_found_in_context: z.boolean().nullable().optional(),
+  requires_human_review: z.boolean().optional(),
   leadScore: z.number().int().min(0).max(3).default(0),
   reasoning: z.string().max(300).default(''),
 });
@@ -643,6 +647,7 @@ export async function classifyAndReplyStoryMessage(params: {
   brandUsername?: string;
   brandPersona?: string;
   customInstructions?: string;
+  dmKnowledgeBase?: string;
   creatorVoiceContext?: string;
   responseLanguage?: SupportedResponseLanguage;
   responseStyle?: MultilingualResponseStyle;
@@ -655,6 +660,7 @@ export async function classifyAndReplyStoryMessage(params: {
     brandUsername,
     brandPersona,
     customInstructions,
+    dmKnowledgeBase,
     creatorVoiceContext,
     responseLanguage,
     responseStyle,
@@ -689,6 +695,27 @@ export async function classifyAndReplyStoryMessage(params: {
       leadScore: 1,
       reasoning: `Negative sentiment detected in Story reply on "${storyContext.storyTitle}" — flagged for human review`,
       usedDeterministicNegativeGuard: true,
+    };
+  }
+
+  // Pre-LLM deterministic guard: never improvise personal creator details when no Story context / Knowledge Repository is available
+  if (
+    isPersonalCreatorQuestion(inboundText) &&
+    !storyContext.foundInUnool &&
+    !customInstructions?.trim() &&
+    !creatorVoiceContext?.trim() &&
+    !dmKnowledgeBase?.trim()
+  ) {
+    return {
+      sentiment: 'question',
+      intent: 'personal_creator_question',
+      confidence: 0.95,
+      suggestedReply: '',
+      shouldAutoReply: false,
+      shouldFlagForTriage: true,
+      leadScore: 0,
+      reasoning:
+        'Personal question about the creator not covered in Story context or Knowledge Repository — flagged for human review',
     };
   }
 
@@ -730,7 +757,7 @@ VIEWER'S MESSAGE ON THIS STORY
 From: @${dmEvent.senderUsername || dmEvent.senderId}
 Message: "${inboundText}"
 
-${brandPersona ? `Creator Persona: ${brandPersona}\n` : ''}${toneNote ? `Story-Specific Tone Note: ${toneNote}\n` : ''}${customInstructions ? `Brand Guidelines: ${customInstructions}\n` : ''}${creatorVoiceContext ? `${creatorVoiceContext}\n` : ''}${storyMultilingualBlock}
+${brandPersona ? `Creator Persona: ${brandPersona}\n` : ''}${toneNote ? `Story-Specific Tone Note: ${toneNote}\n` : ''}${dmKnowledgeBase?.trim() ? `DM Knowledge Repository:\n${dmKnowledgeBase.trim()}\n` : ''}${customInstructions ? `Brand Guidelines: ${customInstructions}\n` : ''}${creatorVoiceContext ? `${creatorVoiceContext}\n` : ''}${storyMultilingualBlock}
 ═══════════════════════════════════════════════════════════
 STRICT TONE & INTENT RULES
 ═══════════════════════════════════════════════════════════
@@ -750,13 +777,15 @@ STRICT TONE & INTENT RULES
 6. SPAM / HARMFUL MESSAGES:
    - Spam/bot/crypto scam → sentiment="spam", shouldAutoReply=false, shouldFlagForTriage=false, suggestedReply="".
    - Abuse/harassment/threat → sentiment="harmful", shouldAutoReply=false, shouldFlagForTriage=true, suggestedReply="".
-7. If they ask a genuine question about the Story → answer naturally using ONLY the Story content and guidelines provided (never invent facts). If you lack the detail to answer honestly, set shouldAutoReply=false, shouldFlagForTriage=true so the creator answers personally.
+7. If they ask a genuine question about the Story OR a personal question about the creator (whereabouts, studio, city, birthplace, daily activity, age, personal life): NEVER fabricate or improvise personal details or unverified business facts. Answer ONLY using the Story content, DM Knowledge Repository, and guidelines provided above (and set "info_found_in_context": true). If the requested detail is NOT explicitly present above, set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldFlagForTriage": true, "suggestedReply": "".
 
 OUTPUT FORMAT — Return ONLY valid JSON:
 {
   "sentiment": "positive|question|neutral|negative|spam|harmful",
   "intent": "short snake_case or phrase describing viewer intent",
   "confidence": 0.0-1.0,
+  "info_found_in_context": true,
+  "requires_human_review": false,
   "suggestedReply": "1-2 sentence Story-contextual reply (empty string when shouldAutoReply is false)",
   "shouldAutoReply": true/false,
   "shouldFlagForTriage": true/false,
@@ -818,10 +847,61 @@ OUTPUT FORMAT — Return ONLY valid JSON:
     };
   }
 
+  if (parsed.info_found_in_context === false || parsed.requires_human_review === true) {
+    return {
+      sentiment: parsed.sentiment === 'question' ? 'question' : 'neutral',
+      intent: parsed.intent,
+      confidence: parsed.confidence,
+      suggestedReply: '',
+      shouldAutoReply: false,
+      shouldFlagForTriage: true,
+      leadScore: parsed.leadScore,
+      reasoning:
+        parsed.reasoning ||
+        `Requested detail not covered in Story context or Knowledge Repository on "${storyContext.storyTitle}" — flagged for human review`,
+    };
+  }
+
+  if (isPersonalCreatorQuestion(inboundText) && parsed.info_found_in_context !== true) {
+    return {
+      sentiment: 'question',
+      intent: parsed.intent || 'personal_creator_question',
+      confidence: parsed.confidence,
+      suggestedReply: '',
+      shouldAutoReply: false,
+      shouldFlagForTriage: true,
+      leadScore: parsed.leadScore,
+      reasoning:
+        'Personal question about the creator not explicitly covered in Story context or Knowledge Repository — flagged for human review',
+    };
+  }
+
   let reply = (parsed.suggestedReply || '').trim();
   let usedClichéFallback = false;
 
   if (parsed.shouldAutoReply && reply) {
+    const storyAllowedFacts = [
+      storyContext.storyContentSummary,
+      dmKnowledgeBase,
+      customInstructions,
+      creatorVoiceContext,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const ungroundedClaim = detectUngroundedPersonalClaim(reply, storyAllowedFacts);
+    if (ungroundedClaim) {
+      return {
+        sentiment: parsed.sentiment === 'question' ? 'question' : 'neutral',
+        intent: parsed.intent,
+        confidence: parsed.confidence,
+        suggestedReply: '',
+        shouldAutoReply: false,
+        shouldFlagForTriage: true,
+        leadScore: parsed.leadScore,
+        reasoning: `${parsed.reasoning ? `${parsed.reasoning} ` : ''}[Grounding Guard: ${ungroundedClaim}]`,
+      };
+    }
+
     if (containsGenericDmCliché(reply)) {
       reply = buildStoryGroundedFallbackReply(storyContext, inboundText);
       usedClichéFallback = true;
@@ -886,6 +966,7 @@ export async function processStoryReplyInbound(params: {
   brandUsername?: string;
   brandPersona?: string;
   customInstructions?: string;
+  dmKnowledgeBase?: string;
   creatorVoiceContext?: string;
   responseLanguage?: SupportedResponseLanguage;
   responseStyle?: MultilingualResponseStyle;
@@ -905,6 +986,7 @@ export async function processStoryReplyInbound(params: {
     brandUsername,
     brandPersona,
     customInstructions,
+    dmKnowledgeBase,
     creatorVoiceContext,
     responseLanguage,
     responseStyle,
@@ -1164,7 +1246,12 @@ export async function processStoryReplyInbound(params: {
       };
     }
 
-    // Ambiguous emoji — do not send a wrong auto-reaction
+    // Ambiguous emoji — do not send a wrong auto-reaction; route Story reactions to Triage Queue for human review
+    const shouldFlagAmbiguousStory = triggerSurface === 'story_reply' && !reactionOnlyNoDmFallback;
+    const ambiguousReason = shouldFlagAmbiguousStory
+      ? `[Story Reaction] ${emojiClass.reasoning} on Story ${storyLabel} — flagged for human review`
+      : `[Story Reaction] ${emojiClass.reasoning} on Story ${storyLabel} — skipped auto-reaction`;
+
     await supabaseClient.from('instagram_dm_logs').upsert(
       {
         workspace_id: workspaceId,
@@ -1176,13 +1263,33 @@ export async function processStoryReplyInbound(params: {
         confidence: 0.5,
         ai_reply: 'SKIP',
         auto_replied: false,
-        escalated: false,
+        escalated: shouldFlagAmbiguousStory,
+        ...(shouldFlagAmbiguousStory ? { delivery_status: 'needs_review' } : {}),
         lead_score: 0,
         trigger_surface: triggerSurface,
-        reasoning: `[Story Reaction] ${emojiClass.reasoning} on Story ${storyLabel} — skipped auto-reaction`,
+        reasoning: ambiguousReason,
       },
       { onConflict: 'message_id', ignoreDuplicates: false }
     );
+
+    if (shouldFlagAmbiguousStory) {
+      await supabaseClient.from('instagram_flagged_dms').upsert(
+        {
+          workspace_id: workspaceId,
+          message_id: dmEvent.messageId,
+          sender_id: dmEvent.senderId,
+          sender_username: dmEvent.senderUsername,
+          message_text: dmEvent.text,
+          classification: 'unrelated',
+          ai_suggested_reply: null,
+          lead_score: 0,
+          reasoning: ambiguousReason,
+          status: 'pending',
+        },
+        { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
+      );
+    }
+
     await recordStoryWebhookEngagement({
       supabaseClient,
       storyPublishJobId: storyContext.storyPublishJobId,
@@ -1192,6 +1299,7 @@ export async function processStoryReplyInbound(params: {
       text: dmEvent.text,
       sentiment: 'ambiguous',
       outcome: 'ambiguous_reaction_skipped',
+      ...(shouldFlagAmbiguousStory ? { flagged: true } : {}),
     });
     return { handled: true, outcome: 'ambiguous_reaction_skipped', storyContext };
   }
@@ -1254,6 +1362,7 @@ export async function processStoryReplyInbound(params: {
     brandUsername,
     brandPersona,
     customInstructions,
+    dmKnowledgeBase,
     creatorVoiceContext,
     responseLanguage,
     responseStyle,
