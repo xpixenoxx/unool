@@ -1738,7 +1738,19 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
   }
 
   if (input.recentReplies && input.recentReplies.length > 0) {
-    if (lexicalEntropyGuard.isTooSimilar(reply, input.recentReplies.slice(0, 10))) {
+    const isFactualAnswer =
+      input.legacyClassification === 'question' ||
+      input.legacyClassification === 'purchase_intent' ||
+      input.intent === 'INFORMATION_SEEKING' ||
+      input.intent === 'PRODUCT_INQUIRY' ||
+      input.intent === 'PRICE_INQUIRY' ||
+      input.intent === 'PURCHASE_INTENT';
+    if (
+      lexicalEntropyGuard.isTooSimilar(reply, input.recentReplies.slice(0, 10), {
+        allowedSharedFactsText: input.allowedFactsText,
+        isFactualAnswer,
+      })
+    ) {
       reasons.push('too similar to recent replies');
     }
   }

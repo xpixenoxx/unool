@@ -263,7 +263,16 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     pendingClassified = classified;
     pendingFinalReply = finalReply;
 
-    if (lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
+    const isFactualAnswer =
+      classified.classification === 'question' ||
+      classified.classification === 'purchase_intent' ||
+      Boolean(classified.promotionalLink?.shared);
+    if (
+      lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
+        allowedSharedFactsText: postContext || undefined,
+        isFactualAnswer,
+      })
+    ) {
       const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
       await markDeadLetter(workspaceId, jobType, replyId, errorMsg, params);
       return NextResponse.json({ success: true, flagged: true });

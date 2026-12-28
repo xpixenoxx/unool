@@ -1071,7 +1071,25 @@ async function processCommentEvent(
         : finalReply;
 
     // ── Anti-duplication check (skip for fixed follow-gate prompt) ───────
-    if (!shouldAskToFollow && !isLinkRequestWithUrl && lexicalEntropyGuard.isTooSimilar(publicReplyToPost, recentReplies)) {
+    const isFactualAnswer =
+      result.classification === 'question' ||
+      result.classification === 'purchase_intent' ||
+      Boolean(result.promotionalLink?.shared);
+    const allowedSharedFactsText = [
+      automationConfig.postContext,
+      automationConfig.dmKnowledgeBase,
+      automationConfig.allowedFactsText,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (
+      !shouldAskToFollow &&
+      !isLinkRequestWithUrl &&
+      lexicalEntropyGuard.isTooSimilar(publicReplyToPost, recentReplies, {
+        allowedSharedFactsText,
+        isFactualAnswer,
+      })
+    ) {
       logger.info('Reply too similar to recent replies — flagging for review', {
         commentId: commentEvent.commentId,
       });

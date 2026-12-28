@@ -570,7 +570,25 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       const isLinkDelivery = Boolean(classified.shouldSendDM && (classified.suggestedDM || activeLinkUrl));
 
-      if (!isLinkDelivery && lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
+      const isFactualAnswer =
+        classified.classification === 'question' ||
+        classified.classification === 'purchase_intent' ||
+        Boolean(classified.promotionalLink?.shared);
+      const allowedSharedFactsText = [
+        optionalPostContext,
+        cfg?.dm_knowledge_base,
+        adaptiveCommentCtx?.allowedFactsText,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      if (
+        !isLinkDelivery &&
+        lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
+          allowedSharedFactsText,
+          isFactualAnswer,
+        })
+      ) {
         const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
         await flagCommentForDeadLetter(workspaceId, params, errorMsg, finalReply);
         await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);

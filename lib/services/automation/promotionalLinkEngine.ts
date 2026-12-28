@@ -298,11 +298,15 @@ const CATEGORY_RULES: CategoryRule[] = [
     category: 'location_store',
     requiredInfo: 'store location or address',
     patterns: [
-      /\b(?:store|shop|showroom|outlet|studio|clinic|salon|office)\s+(?:location|address|branch|branches|area|city)\b/i,
-      /\bwhere\s+(?:is|'s)\s+(?:your|ur|the)\s+(?:store|shop|showroom|outlet|office|studio|clinic|salon|branch)\b/i,
+      /\b(?:store|shop|showroom|outlet|studio|clinic|salon|office|boutique|cafe|restaurant)\s+(?:location|address|branch|branches|area|city|directions?)\b/i,
+      /\bwhere\s+(?:is|'s)\s+(?:your|ur|the)\s+(?:store|shop|showroom|outlet|office|studio|clinic|salon|branch|boutique|cafe|restaurant)\b/i,
+      /\b(?:visit|coming\s+to|drop\s+by|stop\s+by)\s+(?:your|the|ur)?\s*(?:store|shop|showroom|outlet|office|studio|clinic|salon|boutique|place)\b/i,
+      /\b(?:want|like|love|planning)\s+to\s+visit\b/i,
+      /\b(?:store|shop|showroom|outlet|branch|boutique|clinic|salon|cafe|restaurant)\b.{0,30}\bwhere\s+is\s+(?:it|that|this)\b/i,
+      /\bwhere\s+is\s+(?:it|that|this)\b.{0,30}\b(?:store|shop|showroom|outlet|branch|boutique|clinic|salon|cafe|restaurant)\b/i,
       /\bwhere\s+(?:are|r)\s+(?:you|u)\s+located\b/i,
-      /\b(?:address|location)\s*(?:please|pls|plz|bro|sis|sir|ma'?am|\?|$)/i,
-      /\b(?:share|send|give|tell)\b.{0,35}\b(?:location|address)\b/i,
+      /\b(?:address|location|directions?|map\s*link|google\s*maps?)\s*(?:please|pls|plz|bro|sis|sir|ma'?am|\?|$)/i,
+      /\b(?:share|send|give|tell)\b.{0,35}\b(?:location|address|directions?|map)\b/i,
       /\b(?:physical|offline|retail)\s+(?:store|shop|outlet|branch)\b/i,
       /\b(?:any|have)\s+branch(?:es)?\b/i,
       /\bnearest\s+(?:outlet|store|shop|branch|showroom)\b/i,
@@ -365,11 +369,14 @@ const CATEGORY_RULES: CategoryRule[] = [
     patterns: [
       /\b(?:product|item)\s+details?\b/i,
       /\bmore\s+(?:details?|designs?|options?|models?|pictures?|pics?|photos?|items?|products?|styles?|varie?ties)\b/i,
+      /\bmore\s+[a-z]{3,20}\s+(?:like\s+this|like\s+these|available)\b/i,
+      /\bsimilar\s+[a-z]{3,20}\b/i,
       /\b(?:other|more)\s+(?:colours?|colors?|designs?|models?|options?|variants?|collections?|patterns?|styles?)\b/i,
+      /\bother\s+[a-z]{3,20}\s+available\b/i,
       /\b(?:catalog(?:ue)?|brochure|lookbook)\b/i,
       /\b(?:share|show|send)\s+(?:me\s+)?(?:the\s+|more\s+|your\s+)?(?:collection|designs?|catalog(?:ue)?|options?|models?|pictures?|photos?)\b/i,
-      /\b(?:can\s+you\s+explain\s+this|tell\s+me\s+more\s+about\s+this|what\s+are\s+the\s+specifications?|specs\s+please)\b/i,
-      /\bdo\s+you\s+have\s+(?:more|other)\s+(?:designs?|models?|colours?|colors?|options?|collections?)\b/i,
+      /\b(?:can\s+you\s+explain\s+this|tell\s+me\s+(?:more\s+)?about\s+this|what\s+are\s+the\s+specifications?|specs\s+please)\b/i,
+      /\bdo\s+you\s+have\s+(?:more|other)\s+(?:designs?|models?|colours?|colors?|options?|collections?|[a-z]{3,20})\b/i,
       /\bwhere\s+can\s+i\s+see\s+more\b/i,
       /\bmore\s+designs?\s+available\b/i,
     ],
@@ -880,8 +887,44 @@ export function evaluatePromotionalLinkEligibility(
     });
   }
 
-  // 9. No qualifying business category detected
-  if (resolvedCategory === 'none') {
+  // 9. AI-intent fallback for naturally phrased business enquiries not matching a static regex
+  // (never overrides pure exclusions, ambiguity, personal questions, or explicit LLM rejection)
+  let finalCategory: PromotionalIntentCategory = resolvedCategory;
+  if (
+    finalCategory === 'none' &&
+    !signals.isPureExcludedType &&
+    input.llmLinkEligible !== false
+  ) {
+    if (decision.intent === 'PRICE_INQUIRY') {
+      finalCategory = 'pricing_offers';
+    } else if (decision.intent === 'PURCHASE_INTENT' || decision.classification === 'purchase_intent') {
+      finalCategory = 'purchase_ordering';
+    } else if (decision.intent === 'PRODUCT_INQUIRY') {
+      finalCategory = 'product_info';
+    } else if (decision.intent === 'INFORMATION_SEEKING') {
+      const lowerText = commentText.toLowerCase();
+      if (/\b(?:location|store|shop|visit|branch|address|directions?|map|outlet|showroom)\b/.test(lowerText)) {
+        finalCategory = 'location_store';
+      } else if (/\b(?:contact|whatsapp|phone|email|call|reach|number)\b/.test(lowerText)) {
+        finalCategory = 'contact_info';
+      } else if (/\b(?:deliver|delivery|ship|shipping|courier)\b/.test(lowerText)) {
+        finalCategory = 'delivery_shipping';
+      } else if (/\b(?:service|install|consult)\b/.test(lowerText)) {
+        finalCategory = 'service_enquiry';
+      } else if (/\b(?:book|reserve|appointment|slot|schedule)\b/.test(lowerText)) {
+        finalCategory = 'appointment_reservation';
+      } else if (/\b(?:stock|available|availability|size|colou?r)\b/.test(lowerText)) {
+        finalCategory = 'availability';
+      } else if (/\b(?:price|cost|discount|offer|rate)\b/.test(lowerText)) {
+        finalCategory = 'pricing_offers';
+      } else {
+        finalCategory = 'general_business_info';
+      }
+    }
+  }
+
+  // No qualifying business category detected
+  if (finalCategory === 'none') {
     const exclusion =
       signals.isPureExcludedType ||
       mapDecisionIntentToExclusion(decision.intent) ||
@@ -897,14 +940,14 @@ export function evaluatePromotionalLinkEligibility(
   // 10. Qualifying business enquiry — verify valid dynamic subdomain URL exists
   if (!validSubdomainUrl) {
     return base({
-      intent_category: resolvedCategory,
+      intent_category: finalCategory,
       reply_strategy: 'answer_without_link',
       exclusion_reason: 'missing_subdomain',
     });
   }
 
   return base({
-    intent_category: resolvedCategory,
+    intent_category: finalCategory,
     link_sharing_eligible: true,
     reply_strategy: 'answer_and_share_link',
     exclusion_reason: null,

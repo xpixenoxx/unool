@@ -349,7 +349,16 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       pendingClassified = classified;
       pendingFinalReply = finalReply;
 
-      if (lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
+      const isFactualAnswer =
+        classified.classification === 'question' ||
+        classified.classification === 'purchase_intent' ||
+        Boolean(classified.promotionalLink?.shared);
+      if (
+        lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
+          allowedSharedFactsText: cfg.dm_knowledge_base ?? cfg.dmKnowledgeBase ?? undefined,
+          isFactualAnswer,
+        })
+      ) {
         const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
         await upsertCommentLog(
           workspaceId,

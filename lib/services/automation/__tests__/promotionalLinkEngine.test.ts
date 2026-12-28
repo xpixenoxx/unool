@@ -43,6 +43,7 @@ import {
   selectPromotionalIntroTemplate,
   trackPromotionalCommentEvent,
 } from '../promotionalLinkEngine';
+import { LexicalEntropyGuard } from '../lexical';
 
 const PROMO_URL = 'https://auracraft.unool.co';
 
@@ -783,6 +784,113 @@ describe('Intent-Based Promotional Link Sharing (Spec Sections 3–11)', () => {
       const estimatedTokens = Math.ceil(totalChars / 3.2) + 120;
       expect(totalChars).toBeLessThan(10_000);
       expect(estimatedTokens).toBeLessThan(3_500);
+    });
+
+    it('handles "i want to visit the store , where is it ?" with prior address reply without false similarity flag and appends one promo link', async () => {
+      const postContext = 'contact number : 98744 54567\naddress -bspur colony mumb,76567';
+      const priorReplies = [
+        "Hey! We're at Bspur Colony, Mumb, 76567. Call 98744 54567 for info.",
+      ];
+      mockLlmResponse({
+        classification: 'question',
+        intent: 'INFORMATION_SEEKING',
+        info_found_in_context: true,
+        suggestedReply: "Hey! We're at Bspur Colony, Mumb, 76567. Call 98744 54567 for directions.",
+      });
+
+      const engine = new InstagramCommentAutomation('gsk_test');
+      const res = await engine.classifyAndGenerateReply(
+        makeComment('i want to visit the store , where is it ?', 'visit_1', 'swiha_sri'),
+        'hey checkout this shirt and comment for link',
+        { ...baseConfig, postContext, dmKnowledgeBase: undefined },
+        priorReplies
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldFlagForReview).toBe(false);
+      expect(res.suggestedReply).toContain('Bspur Colony, Mumb, 76567');
+      expect(res.suggestedReply).toContain('98744 54567');
+      expect(res.suggestedReply).toContain(PROMO_URL);
+      expect(countOccurrences(res.suggestedReply, PROMO_URL)).toBe(1);
+      expect(res.promotionalLink?.intent_category).toBe('location_store');
+      expect(res.promotionalLink?.shared).toBe(true);
+
+      const guard = new LexicalEntropyGuard();
+      expect(
+        guard.isTooSimilar(res.suggestedReply, priorReplies, {
+          allowedSharedFactsText: postContext,
+          isFactualAnswer: true,
+        })
+      ).toBe(false);
+    });
+
+    it('handles "do you have more shirts like this?" as product_info with promotional link', async () => {
+      mockLlmResponse({
+        classification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        info_found_in_context: false,
+        suggestedReply: 'We have a whole range of shirts to browse!',
+      });
+
+      const engine = new InstagramCommentAutomation('gsk_test');
+      const res = await engine.classifyAndGenerateReply(
+        makeComment('do you have more shirts like this?', 'shirts_1', 'swiha_sri'),
+        'hey checkout this shirt and comment for link',
+        { ...baseConfig, dmKnowledgeBase: undefined },
+        []
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.suggestedReply).toContain(PROMO_URL);
+      expect(res.promotionalLink?.intent_category).toBe('product_info');
+      expect(res.promotionalLink?.shared).toBe(true);
+    });
+
+    it('uses AI-intent fallback for novel business enquiry phrasing without triggering on compliments or ambiguous comments', () => {
+      const novel = evaluatePromotionalLinkEligibility({
+        commentText: 'Would love to see your full lineup',
+        promotionalSubdomainUrl: PROMO_URL,
+        decision: {
+          classification: 'question',
+          intent: 'PRODUCT_INQUIRY',
+          sentiment: 'POSITIVE',
+          action: 'AUTO_REPLY',
+          shouldAutoReply: true,
+          confidence: 0.94,
+        },
+      });
+      expect(novel.link_sharing_eligible).toBe(true);
+      expect(novel.intent_category).toBe('product_info');
+
+      const praise = evaluatePromotionalLinkEligibility({
+        commentText: 'Nice!',
+        promotionalSubdomainUrl: PROMO_URL,
+        decision: {
+          classification: 'positive',
+          intent: 'COMPLIMENT',
+          sentiment: 'POSITIVE',
+          action: 'AUTO_REPLY',
+          shouldAutoReply: true,
+          confidence: 0.97,
+        },
+      });
+      expect(praise.link_sharing_eligible).toBe(false);
+
+      const ambiguous = evaluatePromotionalLinkEligibility({
+        commentText: 'Where can I find you?',
+        contextText: 'Weekend vibes',
+        promotionalSubdomainUrl: PROMO_URL,
+        decision: {
+          classification: 'question',
+          intent: 'INFORMATION_SEEKING',
+          sentiment: 'NEUTRAL',
+          action: 'AUTO_REPLY',
+          shouldAutoReply: true,
+          confidence: 0.88,
+        },
+      });
+      expect(ambiguous.link_sharing_eligible).toBe(false);
+      expect(ambiguous.exclusion_reason).toBe('ambiguous_intent');
     });
   });
 });

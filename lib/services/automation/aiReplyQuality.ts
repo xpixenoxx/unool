@@ -390,16 +390,26 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return inter / (a.size + b.size - inter);
 }
 
-function hasSharedWordPhrase(a: string, b: string, ngramSize = 3): boolean {
+function hasSharedWordPhrase(
+  a: string,
+  b: string,
+  ngramSize = 3,
+  allowedFactsNormalized = ''
+): boolean {
   const wordsA = a.split(' ').filter(Boolean);
   const wordsB = b.split(' ').filter(Boolean);
   if (wordsA.length < ngramSize || wordsB.length < ngramSize) return false;
 
+  const paddedFacts = allowedFactsNormalized ? ` ${allowedFactsNormalized} ` : '';
   const ngramsA = new Set<string>();
   for (let i = 0; i <= wordsA.length - ngramSize; i += 1) {
     const slice = wordsA.slice(i, i + ngramSize);
+    const phrase = slice.join(' ');
+    if (paddedFacts && paddedFacts.includes(` ${phrase} `)) {
+      continue;
+    }
     if (slice.some((w) => w.length >= 3)) {
-      ngramsA.add(slice.join(' '));
+      ngramsA.add(phrase);
     }
   }
   if (ngramsA.size === 0) return false;
@@ -692,6 +702,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   // 5. Repetition check against recent replies
   const candTokens = tokenizeForSimilarity(cleanedReply);
   const candOpener = normalizedNoEmoji.split(' ').slice(0, 3).join(' ');
+  const allowedFactsNormalized = normalizeForNaturalness(allowedFactsText);
   for (const prev of recentReplies.slice(0, 15)) {
     const prevClean = prev
       .toLowerCase()
@@ -704,7 +715,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
       issues.push('too similar to a recently sent reply');
       break;
     }
-    if (hasSharedWordPhrase(normalizedNoEmoji, prevClean, 3)) {
+    if (hasSharedWordPhrase(normalizedNoEmoji, prevClean, 3, allowedFactsNormalized)) {
       score -= 30;
       issues.push('reuses a multi-word phrase from a recent reply');
       break;
