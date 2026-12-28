@@ -16,14 +16,26 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
   const [platformFilter, setPlatformFilter] = useState('all');
   const [segmentFilter, setSegmentFilter] = useState('all');
 
-  // Webhooks & Listmonk Sync
+  // Webhooks (Zapier / Make / n8n / Custom CRM)
   const [showWebhooks, setShowWebhooks] = useState(false);
   const [webhooks, setWebhooks] = useState<any[]>([]);
   const [hookName, setHookName] = useState('');
-  const [hookType, setHookType] = useState<'webhook' | 'listmonk'>('webhook');
   const [hookUrl, setHookUrl] = useState('');
-  const [listmonkListId, setListmonkListId] = useState('1');
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+
+  // Add Contact drawer
+  const [showAddContact, setShowAddContact] = useState(false);
+  const [newPlatform, setNewPlatform] = useState<'instagram' | 'facebook' | 'threads'>('instagram');
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newTags, setNewTags] = useState('');
+  const [addingContact, setAddingContact] = useState(false);
+
+  // Inline controls state
+  const [confirmEraseId, setConfirmEraseId] = useState<string | null>(null);
+  const [tagInputContactId, setTagInputContactId] = useState<string | null>(null);
+  const [tagDraft, setTagDraft] = useState('');
 
   const loadContacts = useCallback(async () => {
     setLoading(true);
@@ -42,15 +54,19 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
         const data = await cRes.json();
         setContacts(data.contacts || []);
         if (data.stats) setStats(data.stats);
+      } else {
+        onToast('Failed to load Audience Vault contacts', 'error');
       }
       if (wRes.ok) {
         const wData = await wRes.json();
         setWebhooks(wData.webhooks || []);
       }
+    } catch {
+      onToast('Network error loading Audience Vault', 'error');
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, platformFilter, segmentFilter, search]);
+  }, [workspaceId, platformFilter, segmentFilter, search, onToast]);
 
   useEffect(() => {
     const t = setTimeout(loadContacts, 150);
@@ -59,27 +75,122 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
 
   const toggleAiPause = async (contact: any) => {
     const isPaused = contact.ai_paused_until && Date.parse(contact.ai_paused_until) > Date.now();
-    const res = await fetch(`/api/automation/contacts/${contact.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        workspaceId,
-        ...(isPaused ? { resumeAi: true } : { pauseAiHours: 24 }),
-      }),
-    });
-    if (res.ok) {
-      onToast(isPaused ? `Resumed AI for @${contact.username || 'contact'}` : `Paused AI for 24h on @${contact.username || 'contact'}`);
-      loadContacts();
+    try {
+      const res = await fetch(`/api/automation/contacts/${contact.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          ...(isPaused ? { resumeAi: true } : { pauseAiHours: 24 }),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        onToast(isPaused ? `Resumed AI for ${formatHandle(contact)}` : `Paused AI for 24h on ${formatHandle(contact)}`);
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to update AI pause state', 'error');
+      }
+    } catch {
+      onToast('Network error updating AI pause state', 'error');
+    }
+  };
+
+  const toggleVip = async (contact: any) => {
+    try {
+      const res = await fetch(`/api/automation/contacts/${contact.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId, is_vip: !contact.is_vip }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        onToast(!contact.is_vip ? `Marked ${formatHandle(contact)} as VIP` : `Removed VIP flag from ${formatHandle(contact)}`);
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to update VIP status', 'error');
+      }
+    } catch {
+      onToast('Network error updating VIP status', 'error');
+    }
+  };
+
+  const updateTags = async (contact: any, nextTags: string[]) => {
+    try {
+      const res = await fetch(`/api/automation/contacts/${contact.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId, tags: nextTags }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setTagInputContactId(null);
+        setTagDraft('');
+        onToast(`Updated tags for ${formatHandle(contact)}`);
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to update tags', 'error');
+      }
+    } catch {
+      onToast('Network error updating tags', 'error');
     }
   };
 
   const eraseContact = async (contact: any) => {
-    const res = await fetch(`/api/automation/contacts/${contact.id}?workspaceId=${encodeURIComponent(workspaceId)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      onToast(`Erased @${contact.username || 'contact'} (GDPR/DPDP)`);
-      loadContacts();
+    try {
+      const res = await fetch(`/api/automation/contacts/${contact.id}?workspaceId=${encodeURIComponent(workspaceId)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setConfirmEraseId(null);
+        onToast(`Erased ${formatHandle(contact)} across CRM & logs (GDPR/DPDP)`);
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to erase contact', 'error');
+      }
+    } catch {
+      onToast('Network error erasing contact', 'error');
+    }
+  };
+
+  const addContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUser = newUsername.replace(/^@/, '').trim();
+    if (!cleanUser && !newEmail.trim()) {
+      onToast('Enter a username or email address', 'error');
+      return;
+    }
+    setAddingContact(true);
+    try {
+      const res = await fetch('/api/automation/contacts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          platform: newPlatform,
+          username: cleanUser || undefined,
+          email: newEmail.trim() || undefined,
+          phone: newPhone.trim() || undefined,
+          tags: newTags.split(',').map((t) => t.trim()).filter(Boolean),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNewUsername('');
+        setNewEmail('');
+        setNewPhone('');
+        setNewTags('');
+        setShowAddContact(false);
+        onToast('Contact added to Audience Vault!');
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to add contact', 'error');
+      }
+    } catch {
+      onToast('Network error adding contact', 'error');
+    } finally {
+      setAddingContact(false);
     }
   };
 
@@ -96,50 +207,74 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
 
   const addWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/automation/webhooks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        workspaceId,
-        name: hookName,
-        target_type: hookType,
-        url: hookUrl,
-        listmonk_list_id: hookType === 'listmonk' ? Number(listmonkListId || 1) : undefined,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setCreatedSecret(data.signingSecret || null);
-      setHookName('');
-      setHookUrl('');
-      onToast('Sync destination added!');
-      loadContacts();
-    } else {
-      onToast(data.error || 'Failed to add webhook', 'error');
+    try {
+      const res = await fetch('/api/automation/webhooks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          name: hookName,
+          target_type: 'webhook',
+          url: hookUrl,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setCreatedSecret(data.signingSecret || null);
+        setHookName('');
+        setHookUrl('');
+        onToast('Webhook destination added!');
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to add webhook', 'error');
+      }
+    } catch {
+      onToast('Network error adding webhook', 'error');
     }
   };
 
   const sendTestWebhook = async () => {
-    const res = await fetch('/api/automation/webhooks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workspaceId, action: 'test' }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      onToast(`Test event dispatched: ${data.delivered} delivered, ${data.failed} failed`);
-      loadContacts();
+    try {
+      const res = await fetch('/api/automation/webhooks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId, action: 'test' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        onToast(`Test event dispatched: ${data.delivered} delivered, ${data.failed} failed`);
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to dispatch test event', 'error');
+      }
+    } catch {
+      onToast('Network error dispatching test event', 'error');
     }
   };
 
   const deleteWebhook = async (id: string) => {
-    const res = await fetch(`/api/automation/webhooks?workspaceId=${encodeURIComponent(workspaceId)}&id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      onToast('Webhook removed');
-      loadContacts();
+    try {
+      const res = await fetch(`/api/automation/webhooks?workspaceId=${encodeURIComponent(workspaceId)}&id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        onToast('Webhook removed');
+        loadContacts();
+      } else {
+        onToast(data?.error || 'Failed to remove webhook', 'error');
+      }
+    } catch {
+      onToast('Network error removing webhook', 'error');
     }
+  };
+
+  const formatHandle = (c: any) => {
+    const rawUser = String(c?.username || '').replace(/^@/, '').trim();
+    if (rawUser && !/^\d+$/.test(rawUser)) return `@${rawUser}`;
+    const idStr = String(c?.platform_user_id || '');
+    const prefix = c?.platform === 'facebook' ? 'FB' : c?.platform === 'threads' ? 'Threads' : 'IG';
+    return idStr ? `${prefix} User #${idStr.slice(-6)}` : 'Unknown Contact';
   };
 
   return (
@@ -155,8 +290,11 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact((v) => !v)}>
+            {showAddContact ? 'Close Form' : '+ Add Contact'}
+          </button>
           <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowWebhooks((v) => !v)}>
-            {showWebhooks ? 'Hide CRM Sync & Webhooks' : `CRM Webhooks & Listmonk (${webhooks.length})`}
+            {showWebhooks ? 'Hide CRM Webhooks' : `CRM Webhooks (${webhooks.length})`}
           </button>
           <button type="button" className="un-btn un-btn-primary" onClick={exportCsv}>
             Export CSV
@@ -180,11 +318,55 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
         ))}
       </div>
 
-      {/* Outbound HMAC Webhooks & Listmonk Sync */}
+      {/* Manual Add Contact Drawer */}
+      {showAddContact && (
+        <form className="un-card" onSubmit={addContact}>
+          <div className="un-card-header">
+            <div className="un-card-title"><span>Add Consented Contact</span></div>
+            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact(false)}>Cancel</button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, alignItems: 'flex-end' }}>
+            <div>
+              <label className="un-label" htmlFor={`${uid}-cplat`}>Channel</label>
+              <select
+                id={`${uid}-cplat`}
+                className="un-input"
+                value={newPlatform}
+                onChange={(e) => setNewPlatform(e.target.value as 'instagram' | 'facebook' | 'threads')}
+              >
+                <option value="instagram">Instagram</option>
+                <option value="facebook">Facebook</option>
+                <option value="threads">Threads</option>
+              </select>
+            </div>
+            <div>
+              <label className="un-label" htmlFor={`${uid}-cuser`}>Handle</label>
+              <input id={`${uid}-cuser`} className="un-input" placeholder="@username" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} />
+            </div>
+            <div>
+              <label className="un-label" htmlFor={`${uid}-cemail`}>Email</label>
+              <input id={`${uid}-cemail`} type="email" className="un-input" placeholder="lead@example.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+            </div>
+            <div>
+              <label className="un-label" htmlFor={`${uid}-cphone`}>Phone / WhatsApp</label>
+              <input id={`${uid}-cphone`} className="un-input" placeholder="+91 9876543210" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+            </div>
+            <div>
+              <label className="un-label" htmlFor={`${uid}-ctags`}>Tags (comma-separated)</label>
+              <input id={`${uid}-ctags`} className="un-input" placeholder="buyer, waitlist" value={newTags} onChange={(e) => setNewTags(e.target.value)} />
+            </div>
+            <button type="submit" className="un-btn un-btn-primary" disabled={addingContact}>
+              {addingContact ? 'Saving...' : 'Save Contact'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Outbound HMAC Webhooks */}
       {showWebhooks && (
         <div className="un-card">
           <div className="un-card-header">
-            <div className="un-card-title"><span>Outbound HMAC Webhooks (Zapier / Make / n8n) &amp; Listmonk Auto-Sync</span></div>
+            <div className="un-card-title"><span>Outbound HMAC Webhooks (Zapier / Make / n8n / Custom CRM)</span></div>
             <button type="button" className="un-btn un-btn-secondary" onClick={sendTestWebhook}>Send Test Event</button>
           </div>
           <form onSubmit={addWebhook} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
@@ -192,25 +374,11 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
               <label className="un-label" htmlFor={`${uid}-hname`}>Name</label>
               <input id={`${uid}-hname`} required className="un-input" value={hookName} onChange={(e) => setHookName(e.target.value)} placeholder="e.g. HubSpot via Zapier" />
             </div>
-            <div style={{ minWidth: 140 }}>
-              <label className="un-label" htmlFor={`${uid}-htype`}>Target Type</label>
-              <select id={`${uid}-htype`} className="un-input" value={hookType} onChange={(e) => setHookType(e.target.value as any)}>
-                <option value="webhook">HTTPS Webhook (HMAC)</option>
-                <option value="listmonk">Connected Listmonk</option>
-              </select>
+            <div style={{ flex: 2, minWidth: 220 }}>
+              <label className="un-label" htmlFor={`${uid}-hurl`}>Endpoint URL (https://)</label>
+              <input id={`${uid}-hurl`} type="url" required className="un-input" value={hookUrl} onChange={(e) => setHookUrl(e.target.value)} placeholder="https://hooks.zapier.com/..." />
             </div>
-            {hookType === 'webhook' ? (
-              <div style={{ flex: 2, minWidth: 220 }}>
-                <label className="un-label" htmlFor={`${uid}-hurl`}>Endpoint URL (https://)</label>
-                <input id={`${uid}-hurl`} type="url" required className="un-input" value={hookUrl} onChange={(e) => setHookUrl(e.target.value)} placeholder="https://hooks.zapier.com/..." />
-              </div>
-            ) : (
-              <div style={{ minWidth: 120 }}>
-                <label className="un-label" htmlFor={`${uid}-lid`}>Listmonk List ID</label>
-                <input id={`${uid}-lid`} type="text" inputMode="numeric" className="un-input" value={listmonkListId} onChange={(e) => setListmonkListId(e.target.value)} />
-              </div>
-            )}
-            <button type="submit" className="un-btn un-btn-primary">Add Sync</button>
+            <button type="submit" className="un-btn un-btn-primary">Add Webhook</button>
           </form>
 
           {createdSecret && (
@@ -224,7 +392,7 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
               {webhooks.map((w) => (
                 <div key={w.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', borderRadius: 10, background: '#FAF7F2', fontSize: 12.5, gap: 10, flexWrap: 'wrap' }}>
                   <div>
-                    <strong>{w.name}</strong> ({w.target_type}) — <code>{w.url}</code>
+                    <strong>{w.name}</strong> — <code>{w.url}</code>
                     {w.last_status_code ? <span style={{ marginLeft: 8, color: w.last_status_code < 300 ? '#047857' : '#B91C1C' }}>Last HTTP {w.last_status_code}</span> : null}
                   </div>
                   <button type="button" className="un-btn un-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => deleteWebhook(w.id)}>Remove</button>
@@ -260,7 +428,6 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
               <option value="instagram">Instagram</option>
               <option value="facebook">Facebook</option>
               <option value="threads">Threads</option>
-              <option value="linkedin">LinkedIn</option>
             </select>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -320,6 +487,7 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
               contacts.map((c) => {
                 const aiPaused = Boolean(c.ai_paused_until && Date.parse(c.ai_paused_until) > Date.now());
                 const score = Number(c.intent_score || 0);
+                const tags: string[] = Array.isArray(c.tags) ? c.tags : [];
                 return (
                   <tr key={c.id} style={{ borderBottom: '1px solid #F0EAE0' }}>
                     <th scope="row" style={{ padding: '12px 14px', fontWeight: 600, color: '#3D2B1F', textAlign: 'left', borderBottom: '1px solid #F0EAE0' }}>
@@ -328,17 +496,112 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
                           <img src={c.profile_pic_url} alt="" width={28} height={28} style={{ borderRadius: '50%', objectFit: 'cover' }} />
                         ) : null}
                         <div>
-                          <div>
-                            @{c.username || c.platform_user_id}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span title={c.platform_user_id ? `ID: ${c.platform_user_id}` : undefined}>
+                              {formatHandle(c)}
+                            </span>
                             {c.is_vip && (
-                              <span style={{ marginLeft: 6, fontSize: 10, padding: '2px 6px', borderRadius: 12, background: '#FEF3C7', color: '#B45309', fontWeight: 700 }}>
+                              <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 12, background: '#FEF3C7', color: '#B45309', fontWeight: 700 }}>
                                 VIP
+                              </span>
+                            )}
+                            {c.opted_out && (
+                              <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 12, background: '#FEE2E2', color: '#B91C1C', fontWeight: 700 }}>
+                                Opted Out
+                              </span>
+                            )}
+                            {aiPaused && (
+                              <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 12, background: '#EFF6FF', color: '#1D4ED8', fontWeight: 700 }}>
+                                AI Paused
                               </span>
                             )}
                           </div>
                           <div style={{ fontSize: 11, color: '#8B7355', fontWeight: 500 }}>
                             {c.platform}{c.follower_count ? ` · ${c.follower_count.toLocaleString()} followers` : ''}
                             {c.is_following_business === true ? ' · Following' : ''}
+                          </div>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4, alignItems: 'center' }}>
+                            {tags.map((t) => (
+                              <span
+                                key={t}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  fontSize: 10.5,
+                                  padding: '1px 7px',
+                                  borderRadius: 10,
+                                  background: '#FAF4E8',
+                                  color: '#6E5A48',
+                                  border: '1px solid #E8E0D4',
+                                }}
+                              >
+                                {t}
+                                <button
+                                  type="button"
+                                  aria-label={`Remove tag ${t}`}
+                                  onClick={() => updateTags(c, tags.filter((x) => x !== t))}
+                                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#8B7355', fontSize: 11, lineHeight: 1 }}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                            {tagInputContactId === c.id ? (
+                              <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                                <input
+                                  type="text"
+                                  aria-label="New tag name"
+                                  className="un-input"
+                                  style={{ width: 90, padding: '2px 6px', fontSize: 11, height: 22 }}
+                                  value={tagDraft}
+                                  placeholder="tag..."
+                                  autoFocus
+                                  onChange={(e) => setTagDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      const next = tagDraft.trim();
+                                      if (next) updateTags(c, Array.from(new Set([...tags, next])));
+                                    } else if (e.key === 'Escape') {
+                                      setTagInputContactId(null);
+                                      setTagDraft('');
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="un-btn un-btn-secondary"
+                                  style={{ padding: '1px 6px', fontSize: 10.5 }}
+                                  onClick={() => {
+                                    const next = tagDraft.trim();
+                                    if (next) updateTags(c, Array.from(new Set([...tags, next])));
+                                    else setTagInputContactId(null);
+                                  }}
+                                >
+                                  Save
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTagInputContactId(c.id);
+                                  setTagDraft('');
+                                }}
+                                style={{
+                                  fontSize: 10,
+                                  padding: '1px 6px',
+                                  borderRadius: 10,
+                                  border: '1px dashed #D6CBB8',
+                                  background: 'transparent',
+                                  color: '#8B7355',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                + Tag
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -365,19 +628,48 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
                         <button
                           type="button"
                           className="un-btn un-btn-secondary"
+                          style={{ padding: '5px 9px', fontSize: 11.5 }}
+                          onClick={() => toggleVip(c)}
+                        >
+                          {c.is_vip ? 'Unmark VIP' : '☆ VIP'}
+                        </button>
+                        <button
+                          type="button"
+                          className="un-btn un-btn-secondary"
                           style={{ padding: '5px 10px', fontSize: 11.5 }}
                           onClick={() => toggleAiPause(c)}
                         >
                           {aiPaused ? 'Resume AI' : 'Pause AI 24h'}
                         </button>
-                        <button
-                          type="button"
-                          className="un-btn un-btn-secondary"
-                          style={{ padding: '5px 10px', fontSize: 11.5, color: '#B91C1C' }}
-                          onClick={() => eraseContact(c)}
-                        >
-                          Erase
-                        </button>
+                        {confirmEraseId === c.id ? (
+                          <>
+                            <button
+                              type="button"
+                              className="un-btn un-btn-secondary"
+                              style={{ padding: '5px 10px', fontSize: 11.5, background: '#FEE2E2', borderColor: '#FCA5A5', color: '#991B1B', fontWeight: 700 }}
+                              onClick={() => eraseContact(c)}
+                            >
+                              Confirm Erase
+                            </button>
+                            <button
+                              type="button"
+                              className="un-btn un-btn-secondary"
+                              style={{ padding: '5px 8px', fontSize: 11.5 }}
+                              onClick={() => setConfirmEraseId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="un-btn un-btn-secondary"
+                            style={{ padding: '5px 10px', fontSize: 11.5, color: '#B91C1C' }}
+                            onClick={() => setConfirmEraseId(c.id)}
+                          >
+                            Erase
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

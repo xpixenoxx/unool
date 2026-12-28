@@ -14,6 +14,9 @@ const {
   mockCanReply,
   mockRecordReply,
   mockReceiverVerify,
+  mockUpsertWorkspaceContact,
+  mockGetContactAutomationStatus,
+  mockDispatchWorkspaceWebhooks,
   supabaseCalls,
   jobControlState,
 } = vi.hoisted(() => {
@@ -29,6 +32,14 @@ const {
   const mockCanReply = vi.fn();
   const mockRecordReply = vi.fn();
   const mockReceiverVerify = vi.fn();
+  const mockUpsertWorkspaceContact = vi.fn().mockResolvedValue(null);
+  const mockGetContactAutomationStatus = vi.fn().mockResolvedValue({
+    contact: null,
+    optedOut: false,
+    aiPaused: false,
+    aiPausedUntil: null,
+  });
+  const mockDispatchWorkspaceWebhooks = vi.fn().mockResolvedValue({ delivered: 0, failed: 0 });
   const supabaseCalls: Array<{ table: string; op: string; data?: unknown }> = [];
 
   const jobControlState = {
@@ -65,10 +76,22 @@ const {
     mockCanReply,
     mockRecordReply,
     mockReceiverVerify,
+    mockUpsertWorkspaceContact,
+    mockGetContactAutomationStatus,
+    mockDispatchWorkspaceWebhooks,
     supabaseCalls,
     jobControlState,
   };
 });
+
+vi.mock('@/lib/services/automation/leadCapture', () => ({
+  upsertWorkspaceContact: (...args: unknown[]) => mockUpsertWorkspaceContact(...args),
+  getContactAutomationStatus: (...args: unknown[]) => mockGetContactAutomationStatus(...args),
+}));
+
+vi.mock('@/lib/services/automation/leadSync', () => ({
+  dispatchWorkspaceWebhooks: (...args: unknown[]) => mockDispatchWorkspaceWebhooks(...args),
+}));
 
 vi.mock('@upstash/qstash', () => ({
   Receiver: vi.fn().mockImplementation(() => ({
@@ -323,6 +346,14 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     mockCanReply.mockResolvedValue(true);
     mockRecordReply.mockResolvedValue(undefined);
     mockProcessDmFollowGate.mockResolvedValue({ handled: false, isFollowing: true });
+    mockUpsertWorkspaceContact.mockResolvedValue(null);
+    mockGetContactAutomationStatus.mockResolvedValue({
+      contact: null,
+      optedOut: false,
+      aiPaused: false,
+      aiPausedUntil: null,
+    });
+    mockDispatchWorkspaceWebhooks.mockResolvedValue({ delivered: 0, failed: 0 });
 
     const { lexicalEntropyGuard } = await import('@/lib/services/automation/lexical');
     vi.mocked(lexicalEntropyGuard.getRecentReplies).mockResolvedValue([]);
@@ -1134,6 +1165,122 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('skips queued dm_reply when contact is AI-paused in Audience Vault', async () => {
+    mockGetContactAutomationStatus.mockResolvedValueOnce({
+      contact: { id: 'c_paused', platform_user_id: 'sender_paused' },
+      optedOut: false,
+      aiPaused: true,
+      aiPausedUntil: new Date(Date.now() + 3600_000).toISOString(),
+    });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_dm_paused_1',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'mid_paused_1',
+      senderId: 'sender_paused',
+      dmText: 'Hey price?',
+    }));
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.action).toBe('contact_paused_or_opted_out');
+    expect(mockSendPrivateMessage).not.toHaveBeenCalled();
+  });
+
+  it('upserts Audience Vault contact and fires dm.replied webhook when QStash dm_reply succeeds', async () => {
+    mockGetContactAutomationStatus.mockResolvedValueOnce({
+      contact: null,
+      optedOut: false,
+      aiPaused: false,
+      aiPausedUntil: null,
+    });
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'purchase_intent',
+      confidence: 0.94,
+      suggestedReply: 'Yes, it is available for ₹999!',
+      leadScore: 3,
+      shouldAutoReply: true,
+      shouldEscalate: false,
+      reasoning: 'Pricing question',
+    });
+    mockSendPrivateMessage.mockResolvedValueOnce({ messageId: 'sent_crm_1' });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_dm_crm_1',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'mid_crm_1',
+      senderId: 'sender_crm_1',
+      senderUsername: 'buyer_fan',
+      dmText: 'How much is the price?',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockUpsertWorkspaceContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'ws_test_1',
+        platform: 'instagram',
+        platformUserId: 'sender_crm_1',
+        username: 'buyer_fan',
+        incrementDms: true,
+      })
+    );
+    expect(mockDispatchWorkspaceWebhooks).toHaveBeenCalledWith(
+      'ws_test_1',
+      'dm.replied',
+      expect.objectContaining({
+        messageId: 'mid_crm_1',
+        senderId: 'sender_crm_1',
+        username: 'buyer_fan',
+      })
+    );
+  });
+
+  it('upserts Audience Vault contact when QStash comment_reply succeeds', async () => {
+    mockGetContactAutomationStatus.mockResolvedValueOnce({
+      contact: null,
+      optedOut: false,
+      aiPaused: false,
+      aiPausedUntil: null,
+    });
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.95,
+      suggestedReply: 'Glad you liked it!',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldFlagForReview: false,
+      reasoning: 'Positive comment',
+    });
+    mockPostPublicReply.mockResolvedValueOnce({ replyId: 'reply_crm_1' });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_cmt_crm_1',
+      jobType: 'comment_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      commentId: 'cmt_crm_1',
+      mediaId: 'media_1',
+      commentText: 'Love this post!',
+      commenterUsername: 'comment_fan',
+      commenterId: 'igsid_cmt_1',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockUpsertWorkspaceContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'ws_test_1',
+        platform: 'instagram',
+        platformUserId: 'igsid_cmt_1',
+        username: 'comment_fan',
+        incrementComments: true,
+      })
+    );
   });
 });
 

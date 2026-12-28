@@ -29,6 +29,12 @@ import {
   classifyStoryEmojiReaction,
   processStoryReplyInbound,
 } from '@/lib/stories/storyEngagement';
+import {
+  upsertWorkspaceContact,
+  getContactAutomationStatus,
+} from '@/lib/services/automation/leadCapture';
+import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
+import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 
 export const maxDuration = 60;
 
@@ -293,6 +299,22 @@ async function handleJob(params: InstagramOutboundJobParams) {
         logger.info('Instagram automation disabled — skipping queued comment_reply job', { workspaceId, commentId });
         await markJobSent(workspaceId, jobType, targetId);
         return NextResponse.json({ success: true, action: 'automation_disabled' }, { status: 200 });
+      }
+
+      // Respect Audience Vault 24h AI Pause & STOP opt-out on queued comment replies
+      if (commenterId) {
+        const contactStatus = await getContactAutomationStatus(workspaceId, commenterId, 'instagram');
+        if (contactStatus.optedOut || contactStatus.aiPaused) {
+          logger.info('Skipping queued comment_reply — contact opted out or AI paused', {
+            workspaceId,
+            commentId,
+            commenterId,
+            optedOut: contactStatus.optedOut,
+            aiPausedUntil: contactStatus.aiPausedUntil,
+          });
+          await markJobSent(workspaceId, jobType, targetId);
+          return NextResponse.json({ success: true, action: 'contact_paused_or_opted_out' }, { status: 200 });
+        }
       }
 
       // Respect Thread Continuity Chaining toggle on queued nested replies
@@ -618,6 +640,26 @@ async function handleJob(params: InstagramOutboundJobParams) {
       await velocityThrottle.recordReply(workspaceId);
       lexicalEntropyGuard.recordReply(workspaceId, publicReplyToPost, mediaId);
 
+      // Populate Audience Vault CRM for regular QStash-replied comments (non-blocking)
+      if (commenterId || commenterUsername) {
+        const cmtIntent = computeContactIntentScore({
+          leadScoreLegacy: classified.leadScore,
+          classification: classified.classification,
+          inboundText: commentText,
+          totalComments: 1,
+          lastInteractionAt: new Date().toISOString(),
+        });
+        void upsertWorkspaceContact({
+          workspaceId,
+          platform: 'instagram',
+          platformUserId: commenterId || commenterUsername!,
+          username: commenterUsername || null,
+          incrementComments: true,
+          intentScore: cmtIntent.score,
+          vipFollowerThreshold: cfg?.vip_follower_threshold,
+        });
+      }
+
       logger.info('QStash outbound worker: comment reply confirmed sent', { commentId, replyId: replyResult?.replyId });
       return NextResponse.json({ success: true, replyId: replyResult?.replyId }, { status: 200 });
     }
@@ -659,6 +701,21 @@ async function handleJob(params: InstagramOutboundJobParams) {
         .select('*')
         .eq('workspace_id', workspaceId)
         .single();
+
+      // Respect Audience Vault 24h AI Pause & STOP opt-out on queued DM replies
+      const isEmojiOnlyForPause = classifyStoryEmojiReaction(effectiveDmText).isEmojiOnly;
+      const contactStatus = await getContactAutomationStatus(workspaceId, senderId, 'instagram');
+      if (contactStatus.optedOut || (contactStatus.aiPaused && !isEmojiOnlyForPause)) {
+        logger.info('Skipping queued dm_reply — contact opted out or AI paused', {
+          workspaceId,
+          messageId,
+          senderId,
+          optedOut: contactStatus.optedOut,
+          aiPausedUntil: contactStatus.aiPausedUntil,
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'contact_paused_or_opted_out' }, { status: 200 });
+      }
 
       const canReply = await velocityThrottle.canReply(`dm:${workspaceId}`, cfg?.dm_max_replies_per_hour || 20);
       if (!canReply) {
@@ -1127,6 +1184,45 @@ async function handleJob(params: InstagramOutboundJobParams) {
         .eq('message_id', messageId);
 
       await velocityThrottle.recordReply(`dm:${workspaceId}`);
+
+      // Best-effort resolve real @username + populate Audience Vault CRM + fire dm.replied webhook
+      const resolvedProfile =
+        !params.senderUsername && typeof automation.fetchMessagingUserProfile === 'function'
+          ? await automation.fetchMessagingUserProfile(accessToken, senderId).catch(() => null)
+          : null;
+      const resolvedUsername = resolvedProfile?.username || params.senderUsername || null;
+      const dmIntent = computeContactIntentScore({
+        leadScoreLegacy: classified.leadScore,
+        classification: classified.classification,
+        inboundText: effectiveDmText,
+        isFollowing: resolvedProfile?.isUserFollowBusiness ?? contactStatus.contact?.is_following_business,
+        hasEmail: Boolean(contactStatus.contact?.email),
+        hasPhone: Boolean(contactStatus.contact?.phone),
+        totalClicks: contactStatus.contact?.total_clicks || 0,
+        totalComments: contactStatus.contact?.total_comments || 0,
+        totalDms: (contactStatus.contact?.total_dms || 0) + 1,
+        lastInteractionAt: new Date().toISOString(),
+      });
+      void upsertWorkspaceContact({
+        workspaceId,
+        platform: 'instagram',
+        platformUserId: senderId,
+        username: resolvedUsername,
+        profile: resolvedProfile,
+        incrementDms: true,
+        intentScore: dmIntent.score,
+        vipFollowerThreshold: cfg?.vip_follower_threshold,
+      });
+      void dispatchWorkspaceWebhooks(workspaceId, 'dm.replied', {
+        messageId,
+        senderId,
+        username: resolvedUsername,
+        inboundText: effectiveDmText,
+        replyText: finalReply,
+        classification: classified.classification,
+        intentScore: dmIntent.score,
+      });
+
       logger.info('QStash outbound worker: DM confirmed sent', { messageId, sentMsgId: sendRes.messageId });
       return NextResponse.json({ success: true, messageId: sendRes.messageId }, { status: 200 });
     }

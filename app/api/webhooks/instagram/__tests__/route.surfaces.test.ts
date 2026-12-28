@@ -648,6 +648,8 @@ describe('Instagram Webhook New Surfaces & Safeguards', () => {
         is_following_business: true,
         is_vip: false,
         total_dms: 1,
+        total_clicks: 2,
+        total_comments: 1,
         lead_capture_state: {
           campaignId: 'camp_pb_1',
           enrollmentId: 'enroll_lead_1',
@@ -688,6 +690,17 @@ describe('Instagram Webhook New Surfaces & Safeguards', () => {
     const res = await POST(req);
     expect(res.status).toBe(200);
     expect(mockSendPrivateMessage).toHaveBeenCalled();
+    expect(mockUpsertWorkspaceContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        platformUserId: 'fan_lead_1',
+        email: 'raj@unool.co',
+        intentScore: expect.any(Number),
+      })
+    );
+    const emailUpsert = mockUpsertWorkspaceContact.mock.calls.find(
+      (c) => c[0]?.email === 'raj@unool.co'
+    );
+    expect(emailUpsert?.[0]?.intentScore).toBeGreaterThanOrEqual(80);
     expect(supabaseUpdates).toContainEqual({
       table: 'campaign_enrollments',
       data: expect.objectContaining({

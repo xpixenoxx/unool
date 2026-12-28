@@ -555,6 +555,37 @@ async function processCommentEvent(
     return;
   }
 
+  // ── Per-Contact Opt-Out & 24h AI Pause Guard (Comments) ───────────────────
+  if (commenterFromId) {
+    const commentContactStatus = await getContactAutomationStatus(
+      connection.workspace_id,
+      commenterFromId,
+      'instagram'
+    );
+    if (commentContactStatus.optedOut || commentContactStatus.aiPaused) {
+      logger.info('Skipping comment auto-reply — contact opted out or AI paused', {
+        workspaceId: connection.workspace_id,
+        commentId: commentEvent.commentId,
+        commenterFromId,
+      });
+      await logCommentEvent(connection.workspace_id, commentEvent, {
+        classification: 'unrelated',
+        confidence: 1,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: commentContactStatus.optedOut
+          ? 'Contact opted out — comment auto-reply suppressed'
+          : `AI paused until ${commentContactStatus.aiPausedUntil} (Human Takeover active)`,
+      });
+      return;
+    }
+  }
+
   // ── Active Hours Guard (opt-in; default OFF so untouched workspaces run 24/7) ──
   if (!isWithinActiveHours(automationConfig)) {
     logger.info('Outside configured active hours — logging comment without auto-reply', {
@@ -1278,10 +1309,33 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           const takeoverHours = Math.max(0, Number(echoConfig.humanTakeoverHours ?? 24) || 0);
           if (takeoverHours > 0) {
             const pauseUntil = new Date(Date.now() + takeoverHours * 60 * 60 * 1000).toISOString();
+            let echoProfile = null;
+            try {
+              const existingEchoStatus = await getContactAutomationStatus(
+                echoConn.workspace_id,
+                recipientId,
+                'instagram'
+              );
+              if (!existingEchoStatus.contact?.username) {
+                const echoToken = await getOrRefreshAccessToken(echoConn);
+                if (echoToken) {
+                  const echoAuto = new InstagramCommentAutomation(config.GROQ_API_KEY || '');
+                  if (typeof echoAuto.fetchMessagingUserProfile === 'function') {
+                    echoProfile = await echoAuto
+                      .fetchMessagingUserProfile(echoToken, recipientId)
+                      .catch(() => null);
+                  }
+                }
+              }
+            } catch {
+              // Non-blocking profile resolution
+            }
             await upsertWorkspaceContact({
               workspaceId: echoConn.workspace_id,
               platform: 'instagram',
               platformUserId: recipientId,
+              username: echoProfile?.username || null,
+              profile: echoProfile,
               aiPausedUntil: pauseUntil,
             });
           }
@@ -1810,10 +1864,14 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       if (captureEval.status === 'captured') {
         const capturedAt = new Date().toISOString();
         const nextIntent = computeContactIntentScore({
+          leadScoreLegacy: 3,
+          classification: 'purchase_intent',
           hasEmail: Boolean(captureEval.email || contactStatus.contact.email),
           hasPhone: Boolean(captureEval.phone || contactStatus.contact.phone),
           isFollowing: contactStatus.contact.is_following_business,
           isVip: contactStatus.contact.is_vip,
+          totalClicks: contactStatus.contact.total_clicks || 0,
+          totalComments: contactStatus.contact.total_comments || 0,
           totalDms: (contactStatus.contact.total_dms || 0) + 1,
           lastInteractionAt: capturedAt,
         });
@@ -2460,11 +2518,21 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   // Log the DM (auto_replied starts as false, updated to true only after confirmed send)
   await logDmEvent(connection.workspace_id, dmEvent, result);
 
-  // Upsert Audience Vault contact for DM sender (non-blocking)
+  // Best-effort resolve real @username + upsert Audience Vault contact for DM sender
+  const syncProfile =
+    !dmEvent.senderUsername && typeof automation.fetchMessagingUserProfile === 'function'
+      ? await automation.fetchMessagingUserProfile(accessToken, dmEvent.senderId).catch(() => null)
+      : null;
+  const resolvedSyncUsername = syncProfile?.username || dmEvent.senderUsername;
   const dmContactIntent = computeContactIntentScore({
     leadScoreLegacy: result.leadScore,
     classification: result.classification,
     inboundText: dmEvent.text,
+    isFollowing: syncProfile?.isUserFollowBusiness ?? contactStatus.contact?.is_following_business,
+    hasEmail: Boolean(contactStatus.contact?.email),
+    hasPhone: Boolean(contactStatus.contact?.phone),
+    totalClicks: contactStatus.contact?.total_clicks || 0,
+    totalComments: contactStatus.contact?.total_comments || 0,
     totalDms: conversationTurnCount + 1,
     lastInteractionAt: new Date().toISOString(),
   });
@@ -2472,7 +2540,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     workspaceId: connection.workspace_id,
     platform: 'instagram',
     platformUserId: dmEvent.senderId,
-    username: dmEvent.senderUsername,
+    username: resolvedSyncUsername,
+    profile: syncProfile,
     incrementDms: true,
     intentScore: dmContactIntent.score,
     vipFollowerThreshold: automationConfig.vipFollowerThreshold,
@@ -2500,6 +2569,15 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         .eq('workspace_id', connection.workspace_id)
         .eq('message_id', dmEvent.messageId);
       await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
+      void dispatchWorkspaceWebhooks(connection.workspace_id, 'dm.replied', {
+        messageId: dmEvent.messageId,
+        senderId: dmEvent.senderId,
+        username: resolvedSyncUsername || null,
+        inboundText: dmEvent.text,
+        replyText: finalReply,
+        classification: result.classification,
+        intentScore: dmContactIntent.score,
+      });
       logger.info('Auto DM reply sent and logged', { messageId: dmEvent.messageId });
     } else {
       // Mark as failed — do not mark auto_replied=true

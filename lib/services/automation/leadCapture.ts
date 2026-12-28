@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { logger } from '@/lib/logger';
 import { config } from '@/lib/config/schema';
+import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 import type { MessagingUserProfile } from '@/lib/services/InstagramCommentAutomation';
 
 export interface WorkspaceContact {
@@ -152,11 +153,27 @@ export async function upsertWorkspaceContact(params: {
     const phoneValue = params.phone || existing?.phone || null;
     const hasNewLeadInfo = Boolean(params.email || params.phone);
 
+    // Username hygiene: never overwrite a real handle with null or a numeric-only IG ID
+    const candidateUsername =
+      (params.profile?.username || params.username || '').replace(/^@/, '').trim() || null;
+    const existingUsername = (existing?.username || '').replace(/^@/, '').trim() || null;
+    const resolvedUsername =
+      candidateUsername && (!/^\d+$/.test(candidateUsername) || !existingUsername)
+        ? candidateUsername
+        : existingUsername;
+
+    // Monotonic intent score: never silently drop below a contact's existing peak score
+    const incomingScore =
+      typeof params.intentScore === 'number'
+        ? Math.max(0, Math.min(100, Math.round(params.intentScore)))
+        : existing?.intent_score ?? 0;
+    const nextIntentScore = Math.max(existing?.intent_score ?? 0, incomingScore);
+
     const payload: Record<string, unknown> = {
       workspace_id: params.workspaceId,
       platform: params.platform,
       platform_user_id: params.platformUserId,
-      username: params.profile?.username || params.username || existing?.username || null,
+      username: resolvedUsername,
       full_name: params.profile?.name || params.fullName || existing?.full_name || null,
       profile_pic_url: params.profile?.profilePic || existing?.profile_pic_url || null,
       follower_count: followerCount,
@@ -177,10 +194,7 @@ export async function upsertWorkspaceContact(params: {
         params.optedOut === true ? nowIso : params.optedOut === false ? null : existing?.opted_out_at || null,
       ai_paused_until:
         params.aiPausedUntil !== undefined ? params.aiPausedUntil : existing?.ai_paused_until || null,
-      intent_score:
-        typeof params.intentScore === 'number'
-          ? Math.max(0, Math.min(100, Math.round(params.intentScore)))
-          : existing?.intent_score ?? 0,
+      intent_score: nextIntentScore,
       tags: mergedTags,
       lead_capture_state: params.clearLeadCaptureState
         ? null
@@ -206,6 +220,20 @@ export async function upsertWorkspaceContact(params: {
       logger.debug('upsertWorkspaceContact returned non-fatal DB error', { error: error.message });
       return null;
     }
+
+    // Dispatch vip.detected webhook only when newly transitioning to VIP status
+    if (data && isVip && !existing?.is_vip) {
+      void dispatchWorkspaceWebhooks(params.workspaceId, 'vip.detected', {
+        contactId: data.id,
+        platform: params.platform,
+        platformUserId: params.platformUserId,
+        username: data.username || null,
+        followerCount: data.follower_count ?? null,
+        isVerified: Boolean(data.is_verified),
+        intentScore: data.intent_score ?? nextIntentScore,
+      });
+    }
+
     return (data as WorkspaceContact) || null;
   } catch (err) {
     logger.debug('upsertWorkspaceContact degraded cleanly', {
