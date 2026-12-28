@@ -89,6 +89,7 @@ export interface FlaggedComment {
   id: string;
   item_type?: 'comment' | 'dm' | 'story';
   story_kind?: 'reaction' | 'reply';
+  is_collab_promo?: boolean;
   comment_id: string;
   comment_text: string;
   commenter_username: string;

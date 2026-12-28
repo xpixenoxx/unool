@@ -569,6 +569,115 @@ describe('InstagramCommentAutomation', () => {
       expect(res.stoppedByQualityGate).toBe(true);
       expect(res.stopReason).toContain('Ungrounded personal or location claim');
     });
+
+    it('strips unsolicited DM link on casual chat ("whats u", "hey gurl") even if LLM hallucinates a URL', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        confidence: 0.92,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply:
+          "Hey! Here's the link you asked for → https://usha.unool.co/hey-checkout-this-shirt-and-co",
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model pushed link unprompted.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('whats u'),
+        { ...baseConfig, dmAutoReplyEnabled: true, linkUrl: 'https://usha.unool.co/hey-checkout-this-shirt-and-co' }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.suggestedReply).not.toMatch(/https?:\/\//i);
+      expect(res.suggestedReply.toLowerCase()).not.toContain('link you asked for');
+      expect(res.classification).toBe('greeting');
+      expect(res.leadScore).toBe(0);
+      expect(res.reasoning).toContain('Unsolicited Link Guard');
+
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'greeting',
+        confidence: 0.95,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: 'Hey hey! Check out https://usha.unool.co/hey-checkout-this-shirt-and-co',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model slipped link into greeting.',
+      });
+
+      const res2 = await automation.classifyAndReplyDM(
+        makeDmEvent('hey gurl'),
+        { ...baseConfig, dmAutoReplyEnabled: true, linkUrl: 'https://usha.unool.co/hey-checkout-this-shirt-and-co' }
+      );
+      expect(res2.shouldAutoReply).toBe(true);
+      expect(res2.suggestedReply).not.toMatch(/https?:\/\//i);
+    });
+
+    it('still shares the configured link when the follower explicitly asks for it in DM', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        confidence: 0.97,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: "Sure thing, here's the link → https://usha.unool.co/hey-checkout-this-shirt-and-co",
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'User explicitly requested link.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Can you send the link?'),
+        { ...baseConfig, dmAutoReplyEnabled: true, linkUrl: 'https://usha.unool.co/hey-checkout-this-shirt-and-co' }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.suggestedReply).toContain('https://usha.unool.co/hey-checkout-this-shirt-and-co');
+    });
+
+    it('holds collab & promotion DMs for Triage without calling Groq or replying', async () => {
+      const pitches = [
+        "axctually i'm here to give you collab opportunity",
+        "I'm also Ai creator ,so lets do a combined Ai video and post on instagram ,what do you think",
+        'Paid promotion rates?',
+        'Looking for a brand deal / sponsorship with your page',
+      ];
+      for (const pitch of pitches) {
+        const res = await automation.classifyAndReplyDM(
+          makeDmEvent(pitch),
+          { ...baseConfig, dmAutoReplyEnabled: true }
+        );
+        expect(res.shouldAutoReply).toBe(false);
+        expect(res.shouldEscalate).toBe(true);
+        expect(res.requiresHumanReview).toBe(true);
+        expect(res.suggestedReply).toBe('');
+        expect(res.reasoning).toContain('[Collab & Promotion]');
+      }
+      expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+    });
+
+    it('does NOT misclassify ordinary shopper discount/promotion asks as collab pitches', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.94,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: 'We have a 10% launch offer listed in our store details!',
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Customer asking about shopping discounts.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Do you have any ongoing promotions or discounts?'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: '10% launch offer active.' }
+      );
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.reasoning).not.toContain('[Collab & Promotion]');
+    });
   });
 
   // ─── Follow-to-Unlock Gate Tests ────────────────────────────────────────────

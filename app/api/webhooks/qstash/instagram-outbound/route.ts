@@ -10,7 +10,11 @@ import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
+import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
@@ -379,12 +383,17 @@ async function handleJob(params: InstagramOutboundJobParams) {
       const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId });
       const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
 
-      // Resolve canonical or post-linked subdomain/slug link BEFORE classification
-      const activeLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: cfg?.link_url,
-        brandUsername: connection.username,
-        mediaId,
-      });
+      // Resolve canonical or post-linked subdomain/slug link AND promotional subdomain BEFORE classification
+      const [activeLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: cfg?.link_url,
+          brandUsername: connection.username,
+          mediaId,
+        }),
+        resolveWorkspaceSubdomainUrl(workspaceId, {
+          ownerUserId: connection.user_id,
+        }),
+      ]);
 
       // Optional Adaptive Creator Voice & Brand Materials Context
       let adaptiveCommentCtx: { combinedPromptBlock: string; allowedFactsText: string } | null = null;
@@ -434,6 +443,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
           autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
           autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
           linkUrl: activeLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+          brandName: connection.username || null,
           customInstructions: cfg?.custom_instructions || undefined,
           brandPersona: cfg?.brand_persona || undefined,
           dmTemplate: cfg?.dm_template || undefined,
@@ -459,6 +470,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
         recentReplies,
         ...(threadContext.length > 0 ? [threadContext] : [])
       );
+
+      trackPromotionalCommentEvent({
+        event: 'comment_promotional_classified',
+        workspaceId,
+        platform: 'instagram',
+        mediaId,
+        commentId,
+        promotionalLink: classified.promotionalLink,
+      });
 
       if (classified.stoppedByQualityGate) {
         void recordAiReplyFeedback({
@@ -642,6 +662,14 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       await velocityThrottle.recordReply(workspaceId);
       lexicalEntropyGuard.recordReply(workspaceId, publicReplyToPost, mediaId);
+      trackPromotionalCommentEvent({
+        event: 'comment_promotional_reply_sent',
+        workspaceId,
+        platform: 'instagram',
+        mediaId,
+        commentId,
+        promotionalLink: classified.promotionalLink,
+      });
 
       // Populate Audience Vault CRM for regular QStash-replied comments (non-blocking)
       if (commenterId || commenterUsername) {
@@ -1131,14 +1159,29 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
 
         if (classified.shouldEscalate) {
+          let resolvedEscalationUsername = params.senderUsername || '';
+          if (!resolvedEscalationUsername && typeof automation.fetchMessagingUserProfile === 'function') {
+            const prof = await automation.fetchMessagingUserProfile(accessToken, senderId).catch(() => null);
+            if (prof?.username) {
+              resolvedEscalationUsername = prof.username;
+            }
+          }
           await flagDmForDeadLetter(
             workspaceId,
-            params,
+            resolvedEscalationUsername
+              ? { ...params, senderUsername: resolvedEscalationUsername }
+              : params,
             classified.reasoning,
             classified.suggestedReply,
             classified.classification,
             classified.leadScore
           );
+          if (resolvedEscalationUsername && !params.senderUsername) {
+            await supabaseAdmin
+              .from('instagram_dm_logs')
+              .update({ sender_username: resolvedEscalationUsername })
+              .eq('message_id', messageId);
+          }
         }
         await supabaseAdmin
           .from('instagram_dm_logs')

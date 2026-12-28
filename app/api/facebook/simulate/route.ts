@@ -5,7 +5,10 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
 import { config } from '@/lib/config/schema';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 
@@ -73,19 +76,24 @@ export async function POST(request: NextRequest) {
       } catch {}
     }
 
-    const resolvedLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-      configuredLinkUrl: configRow?.link_url || configRow?.linkUrl || undefined,
-      userId: user.id,
-    });
+    // Never pass the logged-in admin session user.id into subdomain resolution
+    const [resolvedLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+      resolveCreatorDeliveryLink(workspaceId, {
+        configuredLinkUrl: configRow?.link_url || configRow?.linkUrl || undefined,
+      }),
+      resolveWorkspaceSubdomainUrl(workspaceId),
+    ]);
 
     const automationConfig: AutomationConfig = configRow
       ? {
+          platform: 'facebook',
           enabled: true,
           autoReplyPositive: configRow.auto_reply_positive ?? configRow.autoReplyPositive ?? true,
           autoReplyQuestions: configRow.auto_reply_questions ?? configRow.autoReplyQuestions ?? true,
           autoReplyLinkRequests: configRow.auto_reply_link_requests ?? configRow.autoReplyLinkRequests ?? true,
           autoReplyPurchaseIntent: configRow.auto_reply_purchase_intent ?? configRow.autoReplyPurchaseIntent ?? true,
           linkUrl: resolvedLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
           customInstructions: configRow.custom_instructions || configRow.customInstructions || undefined,
           brandPersona: configRow.brand_persona || configRow.brandPersona || undefined,
           flagNegative: configRow.flag_negative ?? configRow.flagNegative ?? true,
@@ -98,7 +106,9 @@ export async function POST(request: NextRequest) {
         }
       : {
           ...DEFAULT_AUTOMATION_CONFIG,
+          platform: 'facebook',
           linkUrl: resolvedLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
         };
 
     const automation = new InstagramCommentAutomation(groqApiKey, config.AI_GROQ_MODEL || 'openai/gpt-oss-120b');
@@ -129,6 +139,7 @@ export async function POST(request: NextRequest) {
       shouldSendDM: result.shouldSendDM,
       suggestedDM: result.suggestedDM ? ContentGuard.sanitizeOutput(result.suggestedDM) : null,
       shouldFlagForReview: result.shouldFlagForReview,
+      promotionalLink: result.promotionalLink,
       reasoning: result.reasoning,
     });
   } catch (error) {

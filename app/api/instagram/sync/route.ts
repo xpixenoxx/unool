@@ -14,7 +14,11 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
+import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import {
   loadAdaptiveAiContext,
@@ -153,10 +157,16 @@ export async function POST(request: NextRequest) {
       .eq('workspace_id', workspaceId)
       .single();
 
-    const resolvedWorkspaceLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-      configuredLinkUrl: rawConfig?.link_url,
-      brandUsername,
-    });
+    const [resolvedWorkspaceLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+      resolveCreatorDeliveryLink(workspaceId, {
+        configuredLinkUrl: rawConfig?.link_url,
+        brandUsername,
+        userId: connection.user_id,
+      }),
+      resolveWorkspaceSubdomainUrl(workspaceId, {
+        ownerUserId: connection.user_id,
+      }),
+    ]);
 
     const automationConfig: AutomationConfig = (rawConfig && globalAutomationEnabled)
       ? {
@@ -166,6 +176,8 @@ export async function POST(request: NextRequest) {
         autoReplyLinkRequests: rawConfig.auto_reply_link_requests ?? true,
         autoReplyPurchaseIntent: rawConfig.auto_reply_purchase_intent ?? true,
         linkUrl: resolvedWorkspaceLinkUrl,
+        promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+        brandName: connection.username || null,
         customInstructions: rawConfig.custom_instructions,
         brandPersona: rawConfig.brand_persona,
         flagNegative: rawConfig.flag_negative ?? true,
@@ -713,6 +725,14 @@ export async function POST(request: NextRequest) {
           effectiveMediaConfig,
           recentReplies
         );
+        trackPromotionalCommentEvent({
+          event: 'comment_promotional_classified',
+          workspaceId,
+          platform: 'instagram',
+          mediaId: media.id,
+          commentId,
+          promotionalLink: result.promotionalLink,
+        });
 
         if (result.stoppedByQualityGate) {
           void recordAiReplyFeedback({
@@ -794,6 +814,14 @@ export async function POST(request: NextRequest) {
             repliesPosted++;
             await velocityThrottle.recordReply(workspaceId);
             lexicalEntropyGuard.recordReply(workspaceId, plannedReplyText, media.id);
+            trackPromotionalCommentEvent({
+              event: 'comment_promotional_reply_sent',
+              workspaceId,
+              platform: 'instagram',
+              mediaId: media.id,
+              commentId,
+              promotionalLink: result.promotionalLink,
+            });
             logger.info('Auto-reply posted via comment sync', { commentId, replyId: replyResult.replyId });
           }
         }

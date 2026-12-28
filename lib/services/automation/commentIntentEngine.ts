@@ -16,6 +16,10 @@ import {
   type DetectedLanguageCode,
   type DetectedScriptType,
 } from './multilingualEngine';
+import type {
+  PromotionalExclusionReason,
+  PromotionalIntentCategory,
+} from './promotionalLinkEngine';
 
 // ─── Core Constants & Enums (Spec Sections 4, 5, 6, 9, 10) ──────────────────
 
@@ -196,7 +200,7 @@ const HUMOR_REGEX =
   /\b(?:haha+|hahaha+|lol|lmao|rofl|dead\s+😂|joke|funny|hilarious|bro\s+really)\b/i;
 
 const GENUINE_COMPLAINT_CUE_REGEX =
-  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|waste\s+product|cheap\s+quality|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|bagoledu|bagoledhu|daridram|daridramaina|daridrame|chetta|chetha|chandalam|chandalamaina|dandaga|mosam|panikiradu|panikirani|bokkalo|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
+  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|waste\s+product|cheap\s+quality|poor\s+quality|not\s+satisfied|this\s+is\s+not\s+good|very\s+bad|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delivery\s+(?:was|is)\s+(?:very\s+|too\s+|so\s+|extremely\s+)?late|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|bagoledu|bagoledhu|daridram|daridramaina|daridrame|chetta|chetha|chandalam|chandalamaina|dandaga|mosam|panikiradu|panikirani|bokkalo|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
 
 const NATIVE_INDIC_NEGATIVE_CUE_REGEX =
   /(?:దరిద్ర|చెత్త|ఇలాంటి\s+చత|చత\s+(?:షర్ట్|శేర్ట్|శర్ట్|ప్రొడక్ట్|క్వాలిటీ|బట్ట)|చండాల|బాలేదు|బాగోలేదు|బాగుండలేదు|బాలేద|దండగ|మోసం|ఫ్రాడ్|నకిలీ|పనికిరాని|పనికిరాదు|వేస్ట్|ఘోరమైన|చెత్తగా|వరస్ట్|बकवास|घटिया|बेकार|फालतू|खराब|बदतर|धोखा|फ्रॉड|नकली|कचरा|वाहित|கேவலம்|மோசம்|குப்பை|நல்லா\s*இல்ல|வேஸ்ட்|ஏமாற்று|ಕೆಟ್ಟ|ಕಳಪೆ|ಚೆನ್ನಾಗಿಲ್ಲ|ವೇಸ್ಟ್|ಮೋಸ|മോശം|വൃത്തികേട്|കൊള്ളില്ല|വേസ്റ്റ്|തട്ടിപ്പ്|বাজে|ফালতু|খারাপ|জঘন্য|প্রতারণা|भंगार|घाणेरड|फसवणूक)/u;
@@ -285,6 +289,73 @@ export function isPersonalCreatorQuestion(text: string): boolean {
   if (!raw) return false;
   if (isToolAttributionQuestion(raw)) return false;
   return PERSONAL_CREATOR_QUESTION_PATTERNS.some((pattern) => pattern.test(raw));
+}
+
+export const COLLAB_PROMO_TAG = '[Collab & Promotion]';
+export const COLLAB_PROMO_REASON =
+  `${COLLAB_PROMO_TAG} Collaboration or promotion inquiry — held in Triage for creator review without AI auto-reply.`;
+
+const SHOPPER_DISCOUNT_PROMO_ONLY_REGEX =
+  /\b(?:any|ongoing|current|special|active|latest|discount|sale|festival|holiday|offer)\s+promo(?:tion|tions|s|\s+codes?)?\b|\bpromo(?:tion|tions)?\s+(?:code|codes|offer|offers|discount|discounts|available)\b/i;
+
+const COLLAB_OR_PROMOTION_PATTERNS: RegExp[] = [
+  // Collaboration & partnership (including typos like "colla", "colabs", "collab opportunity")
+  /\b(?:collabs?|colabs?|collaborat(?:e|ed|ing|ion|ions)|co-?create|co-?post)\b/i,
+  /\b(?:collab|partnership|brand)\s+(?:opportunity|opportunities|inquiry|enquiry|proposal|deal|deals|pitch|rates?|offer|video|reel|post)\b/i,
+  /\b(?:combined|joint|together)\s+(?:ai\s+)?(?:video|reel|post|content|shoot|live)\b/i,
+  /\b(?:do|make|shoot|create)\s+(?:a\s+|an\s+)?(?:combined\s+|joint\s+)?(?:ai\s+)?(?:video|reel|post|collab|content)\b.{0,40}\b(?:together|post\s+on|for\s+instagram)\b/i,
+  /\blet(?:'s|s)\s+(?:do|make|create|shoot|work\s+together|collaborate|collab|partner)\b/i,
+  /\bhow\s+can\s+we\s+(?:work\s+together|collaborate|collab|partner)\b/i,
+  /\binterested\s+in\s+(?:a\s+)?(?:collaborat|collab|partner|sponsor|franchise|distributor|wholesale|paid\s+promo|brand\s+deal)\w*/i,
+  // Paid promotions, sponsorships, brand deals, PR, shoutouts, ads
+  /\b(?:paid|sponsored|brand|barter|influencer|creator|ugc|page|story|reel|post|product)\s+(?:promo(?:tion|tions|ting)?|collab(?:oration)?|deal|deals|partnership|shoutout|feature|campaign|advertising|ad)\b/i,
+  /\b(?:sponsorship|sponsored\s+post|sponsored\s+reel|sponsor(?:ing)?\s+(?:your|you|a\s+video|a\s+reel|a\s+post)|brand\s+deal|barter\s+deal|pr\s+package|pr\s+box|gifted\s+collab|media\s+kit|rate\s+card|collab\s+charges?|promo(?:tion)?\s+rates?|promotion\s+charges?|paid\s+post|paid\s+reel|paid\s+story)\b/i,
+  /\b(?:promote|advertise|feature|shoutout)\s+(?:my|our|this|the|a)\s+(?:brand|product|page|account|channel|app|store|shop|business|service|music|song|video|course|website|startup)\b/i,
+  /\b(?:looking\s+for|want\s+to\s+do|here\s+to\s+(?:give|offer|discuss|pitch))\s+(?:you\s+)?(?:a\s+|an\s+)?(?:paid\s+)?(?:collab(?:oration)?|promo(?:tion)?|sponsorship|brand\s+deal|partnership|shoutout)\b/i,
+  /\b(?:give|offer)\s+(?:you|u)\s+(?:a\s+)?(?:collab|collaboration|sponsorship|brand\s+deal|promotion|paid\s+promo)\b/i,
+  /\b(?:cross[\s-]?promo(?:tion)?|mutual\s+shoutout|shoutout\s+for\s+shoutout|s4s|affiliate\s+(?:program|partnership|collab|opportunity)|ambassador\s+(?:program|opportunity)|brand\s+ambassador|brand\s+partner(?:ship)?)\b/i,
+  // Explicit standalone promo pitch inquiries ("dm for promo", "promotions?", "paid promo?")
+  /\b(?:promotion\s+(?:details?|inquiry|enquiry|price|pricing|cost|rates?|available)|for\s+(?:paid\s+)?promo(?:tions?)?|paid\s+promo(?:s|tions?)?|shoutout\s+(?:price|cost|rates?|charges?))\b/i,
+  /^\s*(?:collabs?|promotions?|sponsorships?|brand\s+deals?|shoutouts?)\s*[?!.]*\s*$/i,
+];
+
+/**
+ * Deterministic detector for creator collaboration, brand deal, sponsorship,
+ * shoutout, and paid-promotion pitches that AI must NOT auto-reply to —
+ * routing them instead to the Triage Queue "Collabs & Promotions" section.
+ * Ordinary shopper discount/offer queries ("Any discounts available?",
+ * "Do you have any ongoing promotions?") return false.
+ */
+export function isCollabOrPromotionInquiry(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+
+  // Preserve ordinary shopper discount/coupon/sale queries
+  if (
+    SHOPPER_DISCOUNT_PROMO_ONLY_REGEX.test(raw) &&
+    !/\b(?:collab|collaborat|sponsor|shoutout|barter|paid\s+promo|brand\s+deal|pr\s+package|media\s+kit|rate\s+card|promote\s+(?:my|our))\b/i.test(
+      raw
+    )
+  ) {
+    return false;
+  }
+
+  return COLLAB_OR_PROMOTION_PATTERNS.some((pattern) => pattern.test(raw));
+}
+
+const EXPLICIT_DM_LINK_OR_PURCHASE_REGEX =
+  /\b(?:link|links|url|website|site|webpage|store\s*link|page\s*link|bio\s*link|catalogue|catalog|brochure|pdf|guide|template|resource|freebie|e-?book|price|pricing|cost|rate|mrp|how\s+much|discount|coupon|promo\s+code|offer|buy|order|purchase|shop|checkout|pay|payment|book|reserve|product|shirt|dress|item|size|color|colour|stock|available|availability|specs?|details?|where\s+(?:can|do)\s+i\s+(?:get|buy|find|order)|send\s+(?:it|me|the|that|this)|share\s+(?:it|the|that|this)|give\s+me\s+(?:the|that|this)|drop\s+(?:the|it)|check\s+it\s+out|need\s+(?:this|that|it|the)|want\s+(?:this|that|to\s+(?:buy|order|get))|kitna|kitne|entha|enta|dhara|evlo|eshtu|ethra|koto|kiti|kavali|chahiye|venum|beku|venam|lagbe|pahije)\b/i;
+
+/**
+ * Returns true ONLY when an inbound DM explicitly asks for a link, resource,
+ * price/cost, product details, or how to buy/order/book. Greetings and casual
+ * chat ("hey gurl", "whats u", "hi", "how are you") return false so the DM
+ * agent never pushes an unsolicited product link.
+ */
+export function isExplicitDmLinkOrPurchaseAsk(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  return EXPLICIT_DM_LINK_OR_PURCHASE_REGEX.test(raw);
 }
 
 export function isSkippableLowValueComment(text: string): boolean {
@@ -658,6 +729,13 @@ export interface CommentDecisionInput {
     aiConfidenceThreshold?: number;
   };
   isFinalEvaluation?: boolean;
+  /**
+   * When true (business discovery enquiries with a valid promotional subdomain and
+   * non-mandatory post context), allows general enquiry auto-replies (e.g.
+   * "More designs available?", "Any discounts?") to proceed even if exact item specs
+   * are not in context, provided the model replied honestly without fabricating facts.
+   */
+  allowPromotionalDiscoveryAutoReply?: boolean;
 }
 
 export interface ResolvedCommentDecision {
@@ -938,6 +1016,34 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     });
   }
 
+  // Safeguard 3b: Collaboration & promotion inquiries — NEVER auto-reply; route to Triage "Collabs & Promotions"
+  if (isCollabOrPromotionInquiry(text)) {
+    return buildResolved({
+      classification: 'question',
+      intent: 'INFORMATION_SEEKING',
+      secondaryIntent,
+      interpretation: interpretation || 'Collaboration or promotion inquiry held for creator review.',
+      sentiment: sentiment === 'NEGATIVE' ? 'NEGATIVE' : 'NEUTRAL',
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: Math.max(rawConfidence, 0.96),
+      infoFoundInContext: null,
+      responseStrategy: 'HUMAN_REVIEW',
+      action: 'FLAG',
+      shouldAutoReply: false,
+      shouldFlagForReview: true,
+      requiresHumanReview: true,
+      reviewReason: COLLAB_PROMO_REASON,
+      suggestedReply: '',
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
+
   // Safeguard 4: Negative feedback, complaints, frustration & provocation — NEVER auto-reply publicly, NEVER sarcastic
   if (
     intent === 'COMPLAINT' ||
@@ -1096,7 +1202,14 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       intent !== 'HUMOR' &&
       intent !== 'SARCASM');
 
-  if (!isToolAsk && effectiveInfoFoundInContext === false) {
+  const canBypassMissingInfoForPromoDiscovery =
+    input.allowPromotionalDiscoveryAutoReply === true &&
+    Boolean(effectiveShouldAutoReplyModel) &&
+    Boolean((effectiveSuggestedReply || '').trim()) &&
+    (effectiveSuggestedReply || '').trim() !== 'SKIP' &&
+    !isPersonalCreatorQuestion(text);
+
+  if (!isToolAsk && effectiveInfoFoundInContext === false && !canBypassMissingInfoForPromoDiscovery) {
     const questionClassification: LegacyCommentClassification =
       intent === 'PRICE_INQUIRY' || input.legacyClassification === 'purchase_intent'
         ? 'purchase_intent'
@@ -2050,6 +2163,10 @@ export interface CommentAutomationTelemetry {
   apiLatencyMs: number;
   failureReason: string | null;
   rootCauseCategory: CommentRootCauseCategory;
+  promotionalIntentCategory?: PromotionalIntentCategory;
+  promotionalLinkEligible?: boolean;
+  promotionalLinkShared?: boolean;
+  promotionalExclusionReason?: PromotionalExclusionReason;
 }
 
 export function classifyCommentRootCause(input: {
@@ -2116,6 +2233,10 @@ export function buildCommentAutomationTelemetry(input: {
   apiLatencyMs?: number;
   failureReason?: string | null;
   rootCauseCategory?: CommentRootCauseCategory;
+  promotionalIntentCategory?: PromotionalIntentCategory;
+  promotionalLinkEligible?: boolean;
+  promotionalLinkShared?: boolean;
+  promotionalExclusionReason?: PromotionalExclusionReason;
 }): CommentAutomationTelemetry {
   return {
     commentId: input.commentId,
@@ -2135,6 +2256,18 @@ export function buildCommentAutomationTelemetry(input: {
     apiLatencyMs: Math.max(0, Math.round(input.apiLatencyMs ?? 0)),
     failureReason: input.failureReason ?? null,
     rootCauseCategory: input.rootCauseCategory ?? null,
+    ...(input.promotionalIntentCategory !== undefined
+      ? { promotionalIntentCategory: input.promotionalIntentCategory }
+      : {}),
+    ...(input.promotionalLinkEligible !== undefined
+      ? { promotionalLinkEligible: input.promotionalLinkEligible }
+      : {}),
+    ...(input.promotionalLinkShared !== undefined
+      ? { promotionalLinkShared: input.promotionalLinkShared }
+      : {}),
+    ...(input.promotionalExclusionReason !== undefined
+      ? { promotionalExclusionReason: input.promotionalExclusionReason }
+      : {}),
   };
 }
 

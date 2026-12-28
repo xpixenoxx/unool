@@ -87,11 +87,12 @@ vi.mock('@/lib/supabase/admin', () => ({
             rows = applyFilters(dbState.commentLogs);
           } else if (table === 'instagram_flagged_dms') {
             rows = applyFilters(dbState.flaggedDms);
-            if (selectedCols === 'message_id, status' || selectedCols === 'message_id, status, reasoning') {
+            if (selectedCols === 'message_id, status' || selectedCols === 'message_id, status, reasoning' || selectedCols === 'message_id, status, reasoning, message_text') {
               rows = rows.map((r) => ({
                 message_id: r.message_id,
                 status: r.status,
                 reasoning: r.reasoning,
+                message_text: r.message_text,
               }));
             }
           } else if (table === 'instagram_dm_logs') {
@@ -207,7 +208,7 @@ describe('GET /api/instagram/flagged', () => {
     expect(json.statusCounts.pending).toBe(1);
     expect(json.statusCounts.rejected).toBe(1);
     expect(json.statusCounts.replied).toBe(1);
-    expect(json.typeCounts).toEqual({ all: 1, dms: 1, stories: 0, comments: 0 });
+    expect(json.typeCounts).toEqual({ all: 1, collabs: 0, dms: 1, stories: 0, comments: 0 });
   });
 
   it('sorts brand-new normal-priority escalated DMs ahead of older high-priority comments', async () => {
@@ -251,7 +252,7 @@ describe('GET /api/instagram/flagged', () => {
     expect(json.flagged).toHaveLength(20);
     expect(json.flagged[0].comment_id).toBe('msg_what_doing');
     expect(json.flagged[0].item_type).toBe('dm');
-    expect(json.typeCounts).toEqual({ all: 23, dms: 1, stories: 0, comments: 22 });
+    expect(json.typeCounts).toEqual({ all: 23, collabs: 0, dms: 1, stories: 0, comments: 22 });
 
     const dmOnlyRes = await GET(
       new NextRequest(
@@ -260,7 +261,7 @@ describe('GET /api/instagram/flagged', () => {
     );
     const dmOnlyJson = await dmOnlyRes.json();
     expect(dmOnlyJson.flagged).toHaveLength(1);
-    expect(dmOnlyJson.typeCounts).toEqual({ all: 23, dms: 1, stories: 0, comments: 22 });
+    expect(dmOnlyJson.typeCounts).toEqual({ all: 23, collabs: 0, dms: 1, stories: 0, comments: 22 });
 
     const commentOnlyRes = await GET(
       new NextRequest(
@@ -269,7 +270,7 @@ describe('GET /api/instagram/flagged', () => {
     );
     const commentOnlyJson = await commentOnlyRes.json();
     expect(commentOnlyJson.flagged).toHaveLength(22);
-    expect(commentOnlyJson.typeCounts).toEqual({ all: 23, dms: 1, stories: 0, comments: 22 });
+    expect(commentOnlyJson.typeCounts).toEqual({ all: 23, collabs: 0, dms: 1, stories: 0, comments: 22 });
   });
 
   it('elevates VIP contacts to high priority and sorts them ahead of newer non-VIP items', async () => {
@@ -435,7 +436,7 @@ describe('GET /api/instagram/flagged', () => {
       )
     );
     const allJson = await allRes.json();
-    expect(allJson.typeCounts).toEqual({ all: 3, dms: 1, stories: 2, comments: 0 });
+    expect(allJson.typeCounts).toEqual({ all: 3, collabs: 0, dms: 1, stories: 2, comments: 0 });
     expect(allJson.flagged.map((i: any) => i.comment_id)).toEqual([
       'msg_story_reply_1',
       'msg_dm_1',
@@ -467,6 +468,125 @@ describe('GET /api/instagram/flagged', () => {
     const storiesOnlyJson = await storiesOnlyRes.json();
     expect(storiesOnlyJson.flagged).toHaveLength(2);
     expect(storiesOnlyJson.flagged.every((i: any) => i.item_type === 'story')).toBe(true);
-    expect(storiesOnlyJson.typeCounts).toEqual({ all: 3, dms: 1, stories: 2, comments: 0 });
+    expect(storiesOnlyJson.typeCounts).toEqual({ all: 3, collabs: 0, dms: 1, stories: 2, comments: 0 });
+  });
+
+  it('separates Collabs & Promotions DMs and comments with zero double-counting and enriches numeric sender IDs with real @username', async () => {
+    dbState.vipContacts = [
+      {
+        workspace_id: 'ws_1',
+        platform_user_id: '1905116643852531',
+        username: 'creator_maya',
+        is_vip: false,
+      },
+    ];
+    dbState.flaggedDms = [
+      {
+        id: 'fdm_collab_1',
+        workspace_id: 'ws_1',
+        message_id: 'msg_collab_1',
+        sender_id: '1905116643852531',
+        sender_username: '1905116643852531',
+        message_text: "axctually i'm here to give you collab opportunity",
+        classification: 'question',
+        ai_suggested_reply: null,
+        lead_score: 2,
+        reasoning: '[Collab & Promotion] Collaboration or promotion inquiry — held in Triage for creator review without AI auto-reply.',
+        status: 'pending',
+        created_at: '2026-12-28T11:30:00Z',
+      },
+      {
+        id: 'fdm_normal_1',
+        workspace_id: 'ws_1',
+        message_id: 'msg_normal_1',
+        sender_id: 's_normal',
+        sender_username: 'buyer_raj',
+        message_text: 'Where is your studio?',
+        classification: 'question',
+        ai_suggested_reply: null,
+        lead_score: 1,
+        reasoning: 'Personal question flagged for review',
+        status: 'pending',
+        created_at: '2026-12-28T11:20:00Z',
+      },
+    ];
+    dbState.flaggedComments = [
+      {
+        id: 'fc_collab_1',
+        workspace_id: 'ws_1',
+        comment_id: 'cmt_collab_1',
+        media_id: 'm_1',
+        comment_text: 'Interested in paid promotion',
+        commenter_username: 'brand_alex',
+        classification: 'question',
+        suggested_reply: '',
+        lead_score: 2,
+        priority: 'high',
+        reasoning: '[Collab & Promotion] Collaboration or promotion inquiry — held in Triage for creator review without AI auto-reply.',
+        status: 'pending',
+        created_at: '2026-12-28T11:10:00Z',
+      },
+      {
+        id: 'fc_normal_1',
+        workspace_id: 'ws_1',
+        comment_id: 'cmt_normal_1',
+        media_id: 'm_1',
+        comment_text: 'Very bad quality',
+        commenter_username: 'sad_user',
+        classification: 'negative',
+        suggested_reply: '',
+        lead_score: 0,
+        priority: 'high',
+        reasoning: 'Negative feedback',
+        status: 'pending',
+        created_at: '2026-12-28T11:00:00Z',
+      },
+    ];
+
+    const allRes = await GET(
+      new NextRequest(
+        'https://app.unool.co/api/instagram/flagged?workspaceId=ws_1&status=pending&type=all'
+      )
+    );
+    const allJson = await allRes.json();
+    expect(allJson.typeCounts).toEqual({
+      all: 4,
+      collabs: 2,
+      dms: 1,
+      stories: 0,
+      comments: 1,
+    });
+
+    const collabOnlyRes = await GET(
+      new NextRequest(
+        'https://app.unool.co/api/instagram/flagged?workspaceId=ws_1&status=pending&type=collabs'
+      )
+    );
+    const collabOnlyJson = await collabOnlyRes.json();
+    expect(collabOnlyJson.flagged).toHaveLength(2);
+    expect(collabOnlyJson.flagged.every((i: any) => i.is_collab_promo === true)).toBe(true);
+    expect(collabOnlyJson.flagged[0]).toMatchObject({
+      comment_id: 'msg_collab_1',
+      commenter_username: 'creator_maya',
+      comment_text: "axctually i'm here to give you collab opportunity",
+      item_type: 'dm',
+      is_collab_promo: true,
+    });
+    expect(collabOnlyJson.flagged[1]).toMatchObject({
+      comment_id: 'cmt_collab_1',
+      commenter_username: 'brand_alex',
+      comment_text: 'Interested in paid promotion',
+      item_type: 'comment',
+      is_collab_promo: true,
+    });
+
+    const dmsOnlyRes = await GET(
+      new NextRequest(
+        'https://app.unool.co/api/instagram/flagged?workspaceId=ws_1&status=pending&type=dms'
+      )
+    );
+    const dmsOnlyJson = await dmsOnlyRes.json();
+    expect(dmsOnlyJson.flagged).toHaveLength(1);
+    expect(dmsOnlyJson.flagged[0].comment_id).toBe('msg_normal_1');
   });
 });

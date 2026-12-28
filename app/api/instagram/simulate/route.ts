@@ -6,7 +6,10 @@ import {
   type CommentEvent,
   type AutomationConfig,
 } from '@/lib/services/InstagramCommentAutomation';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
@@ -80,11 +83,14 @@ export async function POST(request: NextRequest) {
         .eq('workspace_id', workspaceId)
         .single();
 
-      const resolvedLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: data?.link_url || undefined,
-        mediaId: typeof mediaId === 'string' ? mediaId.trim() || undefined : undefined,
-        userId: user.id,
-      });
+      // Never pass the logged-in admin session user.id into subdomain resolution
+      const [resolvedLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: data?.link_url || undefined,
+          mediaId: typeof mediaId === 'string' ? mediaId.trim() || undefined : undefined,
+        }),
+        resolveWorkspaceSubdomainUrl(workspaceId),
+      ]);
 
       if (data) {
         automationConfig = {
@@ -94,6 +100,7 @@ export async function POST(request: NextRequest) {
           autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
           autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
           linkUrl: resolvedLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
           customInstructions: data.custom_instructions || undefined,
           brandPersona: data.brand_persona || undefined,
           flagNegative: data.flag_negative ?? true,
@@ -120,6 +127,7 @@ export async function POST(request: NextRequest) {
           enabled: true,
           dmAutoReplyEnabled: true,
           linkUrl: resolvedLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
         };
       }
     } catch {
@@ -303,6 +311,7 @@ export async function POST(request: NextRequest) {
       apiLatencyMs: result.apiLatencyMs,
       rootCauseCategory: result.rootCauseCategory,
       structuredOutput: result.structuredOutput,
+      promotionalLink: result.promotionalLink,
       adaptiveExemplarsUsed: adaptiveCtx.exemplarCount,
       matchedCampaign: matchedCampaign ? { id: matchedCampaign.campaign.id, name: matchedCampaign.campaign.name, matchType: matchedCampaign.matchType } : null,
       reasoning: result.reasoning,

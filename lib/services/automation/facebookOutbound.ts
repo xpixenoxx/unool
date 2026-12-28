@@ -8,7 +8,11 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
+import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { queueService, type FacebookOutboundJobParams } from '@/lib/services/QueueService';
 import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
@@ -252,13 +256,18 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         return NextResponse.json({ success: true, deferred: true, delaySeconds });
       }
 
-      // Resolve canonical or post-linked delivery URL
-      const activeLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: configuredLink,
-        brandUsername: connection.username,
-        mediaId: params.postId,
-        userId: connection.user_id,
-      });
+      // Resolve canonical or post-linked delivery URL and promotional subdomain
+      const [activeLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: configuredLink,
+          brandUsername: connection.username,
+          mediaId: params.postId,
+          userId: connection.user_id,
+        }),
+        resolveWorkspaceSubdomainUrl(workspaceId, {
+          ownerUserId: connection.user_id,
+        }),
+      ]);
 
       // AI classification
       const recentReplies = await lexicalEntropyGuard.getRecentReplies(`fb:${workspaceId}`, 15, params.postId);
@@ -272,12 +281,15 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         },
         '',
         {
+          platform: 'facebook',
           enabled: cfg.enabled ?? true,
           autoReplyPositive: cfg.auto_reply_positive ?? cfg.autoReplyPositive ?? true,
           autoReplyQuestions: cfg.auto_reply_questions ?? cfg.autoReplyQuestions ?? true,
           autoReplyLinkRequests: cfg.auto_reply_link_requests ?? cfg.autoReplyLinkRequests ?? true,
           autoReplyPurchaseIntent: cfg.auto_reply_purchase_intent ?? cfg.autoReplyPurchaseIntent ?? true,
           linkUrl: activeLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+          brandName: connection.username || null,
           customInstructions: cfg.custom_instructions ?? cfg.customInstructions ?? undefined,
           brandPersona: cfg.brand_persona ?? cfg.brandPersona ?? undefined,
           flagNegative,
@@ -295,6 +307,14 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       classified.shouldFlagForReview = resolveCommentReviewFlag(classified, {
         flagNegative,
         flagSpam,
+      });
+      trackPromotionalCommentEvent({
+        event: 'comment_promotional_classified',
+        workspaceId,
+        platform: 'facebook',
+        mediaId: params.postId,
+        commentId,
+        promotionalLink: classified.promotionalLink,
       });
 
       // Spam → hide and skip (must run BEFORE !shouldAutoReply early return because spam always has shouldAutoReply=false)
@@ -383,6 +403,14 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       await upsertCommentLog(workspaceId, commentId, params, logClassified, finalReply, true, didSendDm);
       await velocityThrottle.recordReply(`fb:${workspaceId}`);
       lexicalEntropyGuard.recordReply(`fb:${workspaceId}`, finalReply, params.postId);
+      trackPromotionalCommentEvent({
+        event: 'comment_promotional_reply_sent',
+        workspaceId,
+        platform: 'facebook',
+        mediaId: params.postId,
+        commentId,
+        promotionalLink: classified.promotionalLink,
+      });
 
       // Non-blocking Audience Vault CRM ingestion for Facebook commenters
       if (params.senderId || params.senderName) {

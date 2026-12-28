@@ -49,8 +49,11 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 import {
+  buildPromotionalSubdomainUrl,
   buildSubdomainDeliveryUrl,
+  isValidUnoolSubdomainUrl,
   resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
   rewriteStaleUnoolSubdomainUrl,
   rewriteStaleUnoolSubdomainsInText,
 } from '../linkResolver';
@@ -144,6 +147,57 @@ describe('linkResolver', () => {
     expect(rewriteStaleUnoolSubdomainsInText(input, 'newname')).toBe(
       'Check https://newname.unool.co/shirt and also https://app.unool.co/dashboard or https://example.com/p!'
     );
+  });
+
+  it('buildPromotionalSubdomainUrl builds canonical root URL and rejects reserved/invalid labels', () => {
+    expect(buildPromotionalSubdomainUrl('@MyBrand')).toBe('https://mybrand.unool.co');
+    expect(buildPromotionalSubdomainUrl('studio-1')).toBe('https://studio-1.unool.co');
+    expect(buildPromotionalSubdomainUrl('www')).toBeUndefined();
+    expect(buildPromotionalSubdomainUrl('app')).toBeUndefined();
+    expect(buildPromotionalSubdomainUrl('api')).toBeUndefined();
+    expect(buildPromotionalSubdomainUrl('dotted.handle')).toBeUndefined();
+    expect(buildPromotionalSubdomainUrl('')).toBeUndefined();
+    expect(buildPromotionalSubdomainUrl('-bad')).toBeUndefined();
+  });
+
+  it('isValidUnoolSubdomainUrl strictly validates canonical https://{sub}.unool.co URLs', () => {
+    expect(isValidUnoolSubdomainUrl('https://mybrand.unool.co')).toBe(true);
+    expect(isValidUnoolSubdomainUrl('https://mybrand.unool.co/')).toBe(true);
+    expect(isValidUnoolSubdomainUrl('https://unool.co')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('https://app.unool.co')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('https://www.unool.co')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('http://mybrand.unool.co')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('https://a.b.unool.co')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('https://mybrand.unool.co/slug')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('https://mybrand.unool.co?foo=bar')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('https://user:pass@mybrand.unool.co')).toBe(false);
+    expect(isValidUnoolSubdomainUrl('https://evil.com')).toBe(false);
+  });
+
+  it('resolveWorkspaceSubdomainUrl prioritizes workspace_id and only falls back to ownerUserId', async () => {
+    state.profilesByWorkspace = [{ subdomain: 'wsbrand', deleted_at: null }];
+    state.profilesByUser = [{ subdomain: 'adminbrand', deleted_at: null }];
+    expect(
+      await resolveWorkspaceSubdomainUrl('ws_1', { ownerUserId: 'owner_1' })
+    ).toBe('https://wsbrand.unool.co');
+
+    // When workspace lookup misses, falls back to ownerUserId
+    state.profilesByWorkspace = [];
+    expect(
+      await resolveWorkspaceSubdomainUrl('ws_1', { ownerUserId: 'owner_1' })
+    ).toBe('https://adminbrand.unool.co');
+
+    // Without ownerUserId, missing workspace subdomain returns undefined
+    expect(await resolveWorkspaceSubdomainUrl('ws_1')).toBeUndefined();
+
+    // Rejects reserved subdomain even if stored in DB
+    state.profilesByWorkspace = [{ subdomain: 'app', deleted_at: null }];
+    expect(await resolveWorkspaceSubdomainUrl('ws_1')).toBeUndefined();
+
+    // Ignores deleted profile rows
+    state.profilesByWorkspace = [{ subdomain: 'olddeleted', deleted_at: '2026-01-01T00:00:00Z' }];
+    state.profilesByUser = [];
+    expect(await resolveWorkspaceSubdomainUrl('ws_1')).toBeUndefined();
   });
 });
 

@@ -4,6 +4,10 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import {
+  COLLAB_PROMO_TAG,
+  isCollabOrPromotionInquiry,
+} from '@/lib/services/automation/commentIntentEngine';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +17,7 @@ interface UnifiedFlaggedItem {
   id: string;
   item_type: 'comment' | 'dm' | 'story';
   story_kind?: 'reaction' | 'reply';
+  is_collab_promo?: boolean;
   comment_id: string;
   media_id?: string;
   comment_text: string;
@@ -28,6 +33,21 @@ interface UnifiedFlaggedItem {
   created_at: string;
   window_status?: 'open' | 'expiring_soon' | 'expired';
   window_hours_left?: number;
+}
+
+function detectCollabPromoFlaggedItem(
+  reasoning?: string | null,
+  text?: string | null
+): boolean {
+  if (String(reasoning || '').includes(COLLAB_PROMO_TAG)) {
+    return true;
+  }
+  return isCollabOrPromotionInquiry(String(text || ''));
+}
+
+function isNumericOnlyHandle(value?: string | null): boolean {
+  const cleaned = String(value || '').trim().replace(/^@/, '');
+  return !cleaned || /^\d+$/.test(cleaned);
 }
 
 function detectStoryFlaggedItem(
@@ -54,7 +74,7 @@ export async function GET(request: NextRequest) {
     const params = request.nextUrl.searchParams;
     const workspaceId = params.get('workspaceId');
     const status = params.get('status') || 'pending';
-    const type = params.get('type') || 'all'; // 'all' | 'comments' | 'dms' | 'stories'
+    const type = params.get('type') || 'all'; // 'all' | 'collabs' | 'comments' | 'dms' | 'stories'
     const page = parseInt(params.get('page') || '1', 10);
     const limit = Math.min(parseInt(params.get('limit') || '50', 10), 100);
 
@@ -65,38 +85,57 @@ export async function GET(request: NextRequest) {
 
     const items: UnifiedFlaggedItem[] = [];
     const statusCounts = { pending: 0, approved: 0, rejected: 0, replied: 0 };
-    const typeCounts = { all: 0, dms: 0, stories: 0, comments: 0 };
+    const typeCounts = { all: 0, collabs: 0, dms: 0, stories: 0, comments: 0 };
 
-    // Load VIP contacts best-effort so VIP DMs and comments are elevated to top Priority in Triage
+    // Load contacts best-effort for VIP elevation and resolving real @usernames on numeric DM IDs
     const vipUserIds = new Set<string>();
     const vipUsernames = new Set<string>();
+    const contactUsernameById = new Map<string, string>();
     try {
-      const { data: vipRows } = await supabaseAdmin
+      const { data: contactRows } = await supabaseAdmin
         .from('workspace_contacts')
-        .select('platform_user_id, username')
-        .eq('workspace_id', workspaceId)
-        .eq('is_vip', true);
+        .select('platform_user_id, username, is_vip')
+        .eq('workspace_id', workspaceId);
 
-      if (Array.isArray(vipRows)) {
-        for (const vip of vipRows) {
-          if (typeof vip?.platform_user_id === 'string' && vip.platform_user_id.trim()) {
-            vipUserIds.add(vip.platform_user_id.trim());
+      if (Array.isArray(contactRows)) {
+        for (const contact of contactRows) {
+          const pid =
+            typeof contact?.platform_user_id === 'string'
+              ? contact.platform_user_id.trim()
+              : '';
+          const cleanHandle =
+            typeof contact?.username === 'string'
+              ? contact.username.trim().replace(/^@/, '')
+              : '';
+          if (pid && cleanHandle && !isNumericOnlyHandle(cleanHandle)) {
+            contactUsernameById.set(pid, cleanHandle);
           }
-          if (typeof vip?.username === 'string' && vip.username.trim()) {
-            vipUsernames.add(vip.username.trim().replace(/^@/, '').toLowerCase());
+          if (contact?.is_vip) {
+            if (pid) vipUserIds.add(pid);
+            if (cleanHandle) vipUsernames.add(cleanHandle.toLowerCase());
           }
         }
       }
     } catch (vipErr) {
-      logger.debug('VIP contacts lookup skipped or failed in flagged queue', { error: vipErr });
+      logger.debug('Contacts lookup skipped or failed in flagged queue', { error: vipErr });
     }
+
+    const resolveDisplayUsername = (senderId?: string | null, rawUsername?: string | null): string => {
+      const cleanRaw = String(rawUsername || '').trim().replace(/^@/, '');
+      if (cleanRaw && !isNumericOnlyHandle(cleanRaw)) {
+        return cleanRaw;
+      }
+      if (senderId) {
+        const mapped = contactUsernameById.get(senderId.trim());
+        if (mapped) return mapped;
+      }
+      return cleanRaw || String(senderId || '').trim() || 'unknown';
+    };
 
     const isVipContact = (senderId?: string | null, username?: string | null): boolean => {
       if (senderId && vipUserIds.has(senderId.trim())) return true;
-      if (username) {
-        const cleanHandle = username.trim().replace(/^@/, '').toLowerCase();
-        if (cleanHandle && vipUsernames.has(cleanHandle)) return true;
-      }
+      const resolved = resolveDisplayUsername(senderId, username);
+      if (resolved && vipUsernames.has(resolved.toLowerCase())) return true;
       return false;
     };
 
@@ -106,8 +145,8 @@ export async function GET(request: NextRequest) {
       return rowStatus === target;
     };
 
-    // 1. Fetch flagged comments (when type === 'all' or 'comments')
-    if (type === 'all' || type === 'comments') {
+    // 1. Fetch flagged comments (when type === 'all' | 'comments' | 'collabs')
+    if (type === 'all' || type === 'comments' || type === 'collabs') {
       let commentQuery = supabaseAdmin
         .from('instagram_flagged_comments')
         .select('*')
@@ -124,11 +163,18 @@ export async function GET(request: NextRequest) {
         logger.warn('Failed to fetch flagged comments', { error: commentErr, workspaceId });
       } else if (comments) {
         for (const row of comments) {
+          const isCollabPromo = detectCollabPromoFlaggedItem(row.reasoning, row.comment_text);
+          const shouldInclude =
+            type === 'all' ||
+            (type === 'collabs' && isCollabPromo) ||
+            (type === 'comments' && !isCollabPromo);
+          if (!shouldInclude) continue;
           const isUrgent = row.classification === 'negative' || row.classification === 'harmful';
           const isVip = isVipContact(null, row.commenter_username);
           items.push({
             id: row.id,
             item_type: 'comment',
+            ...(isCollabPromo ? { is_collab_promo: true } : {}),
             comment_id: row.comment_id,
             media_id: row.media_id,
             comment_text: row.comment_text,
@@ -161,6 +207,7 @@ export async function GET(request: NextRequest) {
           for (const orphan of orphanedLogs) {
             if (!existingIds.has(orphan.comment_id)) {
               const orphanIsVip = isVipContact(null, orphan.commenter_username);
+              const orphanIsCollab = detectCollabPromoFlaggedItem(orphan.reasoning, orphan.comment_text);
               await supabaseAdmin.from('instagram_flagged_comments').upsert({
                 workspace_id: workspaceId,
                 comment_id: orphan.comment_id,
@@ -176,25 +223,36 @@ export async function GET(request: NextRequest) {
               }, { onConflict: 'comment_id', ignoreDuplicates: true });
 
               if (status === 'all' || status === 'pending') {
-                items.push({
-                  id: orphan.id,
-                  item_type: 'comment',
-                  comment_id: orphan.comment_id,
-                  media_id: orphan.media_id,
-                  comment_text: orphan.comment_text,
-                  commenter_username: orphan.commenter_username || 'instagram_user',
-                  classification: orphan.classification || 'question',
-                  suggested_reply: orphan.suggested_reply || '',
-                  reasoning: orphan.reasoning || 'Flagged for review',
-                  status: 'pending',
-                  lead_score: orphan.lead_score || 0,
-                  priority: (orphanIsVip || (orphan.lead_score && orphan.lead_score >= 2)) ? 'high' : 'normal',
-                  is_vip: orphanIsVip,
-                  owner_reply: undefined,
-                  created_at: orphan.created_at,
-                });
-                statusCounts.pending++;
-                typeCounts.comments++;
+                if (orphanIsCollab) {
+                  typeCounts.collabs++;
+                } else {
+                  typeCounts.comments++;
+                }
+                const includeOrphan =
+                  type === 'all' ||
+                  (type === 'collabs' && orphanIsCollab) ||
+                  (type === 'comments' && !orphanIsCollab);
+                if (includeOrphan) {
+                  items.push({
+                    id: orphan.id,
+                    item_type: 'comment',
+                    ...(orphanIsCollab ? { is_collab_promo: true } : {}),
+                    comment_id: orphan.comment_id,
+                    media_id: orphan.media_id,
+                    comment_text: orphan.comment_text,
+                    commenter_username: orphan.commenter_username || 'instagram_user',
+                    classification: orphan.classification || 'question',
+                    suggested_reply: orphan.suggested_reply || '',
+                    reasoning: orphan.reasoning || 'Flagged for review',
+                    status: 'pending',
+                    lead_score: orphan.lead_score || 0,
+                    priority: (orphanIsVip || (orphan.lead_score && orphan.lead_score >= 2)) ? 'high' : 'normal',
+                    is_vip: orphanIsVip,
+                    owner_reply: undefined,
+                    created_at: orphan.created_at,
+                  });
+                  statusCounts.pending++;
+                }
               }
             }
           }
@@ -208,14 +266,23 @@ export async function GET(request: NextRequest) {
     try {
       const { data: commentCounts } = await supabaseAdmin
         .from('instagram_flagged_comments')
-        .select('status')
+        .select('status, reasoning, comment_text')
         .eq('workspace_id', workspaceId);
 
       for (const row of commentCounts || []) {
+        const isCollabPromo = detectCollabPromoFlaggedItem(row.reasoning, row.comment_text);
         if (matchesStatusFilter(row.status, false)) {
-          typeCounts.comments++;
+          if (isCollabPromo) {
+            typeCounts.collabs++;
+          } else {
+            typeCounts.comments++;
+          }
         }
-        if (type === 'all' || type === 'comments') {
+        const includeInStatusCounts =
+          type === 'all' ||
+          (type === 'collabs' && isCollabPromo) ||
+          (type === 'comments' && !isCollabPromo);
+        if (includeInStatusCounts) {
           if (row.status in statusCounts) {
             statusCounts[row.status as keyof typeof statusCounts]++;
           }
@@ -230,7 +297,7 @@ export async function GET(request: NextRequest) {
       const existingDmMessageIds = new Set<string>();
       const { data: dmCounts } = await supabaseAdmin
         .from('instagram_flagged_dms')
-        .select('message_id, status, reasoning')
+        .select('message_id, status, reasoning, message_text')
         .eq('workspace_id', workspaceId);
 
       for (const row of dmCounts || []) {
@@ -238,8 +305,11 @@ export async function GET(request: NextRequest) {
           existingDmMessageIds.add(row.message_id);
         }
         const storyMeta = detectStoryFlaggedItem(row.reasoning);
+        const isCollabPromo = detectCollabPromoFlaggedItem(row.reasoning, row.message_text);
         if (matchesStatusFilter(row.status, true)) {
-          if (storyMeta.isStory) {
+          if (isCollabPromo) {
+            typeCounts.collabs++;
+          } else if (storyMeta.isStory) {
             typeCounts.stories++;
           } else {
             typeCounts.dms++;
@@ -247,8 +317,9 @@ export async function GET(request: NextRequest) {
         }
         const includeInStatusCounts =
           type === 'all' ||
-          (type === 'stories' && storyMeta.isStory) ||
-          (type === 'dms' && !storyMeta.isStory);
+          (type === 'collabs' && isCollabPromo) ||
+          (type === 'stories' && !isCollabPromo && storyMeta.isStory) ||
+          (type === 'dms' && !isCollabPromo && !storyMeta.isStory);
         if (includeInStatusCounts) {
           const s = row.status === 'dismissed' ? 'rejected' : row.status;
           if (s in statusCounts) {
@@ -290,16 +361,19 @@ export async function GET(request: NextRequest) {
               existingDmMessageIds.add(row.message_id);
             }
             const storyMeta = detectStoryFlaggedItem(row.reasoning);
+            const isCollabPromo = detectCollabPromoFlaggedItem(row.reasoning, row.message_text);
             const itemType: 'dm' | 'story' = storyMeta.isStory ? 'story' : 'dm';
             const shouldIncludeItem =
               type === 'all' ||
-              (type === 'stories' && itemType === 'story') ||
-              (type === 'dms' && itemType === 'dm');
+              (type === 'collabs' && isCollabPromo) ||
+              (type === 'stories' && !isCollabPromo && itemType === 'story') ||
+              (type === 'dms' && !isCollabPromo && itemType === 'dm');
             if (!shouldIncludeItem) continue;
 
             const normalizedStatus = row.status === 'dismissed' ? 'rejected' : row.status;
             const isUrgent = row.classification === 'negative' || row.classification === 'harmful';
-            const isVip = isVipContact(row.sender_id, row.sender_username);
+            const displayUsername = resolveDisplayUsername(row.sender_id, row.sender_username);
+            const isVip = isVipContact(row.sender_id, displayUsername);
             const ageHours = (Date.now() - Date.parse(row.created_at)) / (1000 * 60 * 60);
             const hoursLeft = Math.max(0, Math.round((windowLimitHours - ageHours) * 10) / 10);
             const windowStatus: 'open' | 'expiring_soon' | 'expired' =
@@ -308,9 +382,10 @@ export async function GET(request: NextRequest) {
               id: row.id,
               item_type: itemType,
               ...(storyMeta.storyKind ? { story_kind: storyMeta.storyKind } : {}),
+              ...(isCollabPromo ? { is_collab_promo: true } : {}),
               comment_id: row.message_id,
               comment_text: row.message_text,
-              commenter_username: row.sender_username || row.sender_id,
+              commenter_username: displayUsername,
               classification: row.classification,
               suggested_reply: row.ai_suggested_reply || '',
               reasoning: row.reasoning,
@@ -351,14 +426,16 @@ export async function GET(request: NextRequest) {
               const reasoning = orphan.reasoning || 'Escalated DM held in Triage for human review';
               const leadScore = orphan.lead_score || 0;
               const storyMeta = detectStoryFlaggedItem(reasoning, orphan.trigger_surface);
+              const isCollabPromo = detectCollabPromoFlaggedItem(reasoning, orphan.message_text);
               const itemType: 'dm' | 'story' = storyMeta.isStory ? 'story' : 'dm';
+              const displayUsername = resolveDisplayUsername(orphan.sender_id, orphan.sender_username);
 
               await supabaseAdmin.from('instagram_flagged_dms').upsert(
                 {
                   workspace_id: workspaceId,
                   message_id: msgId,
                   sender_id: orphan.sender_id || '',
-                  sender_username: orphan.sender_username || null,
+                  sender_username: isNumericOnlyHandle(displayUsername) ? null : displayUsername,
                   message_text: orphan.message_text || '',
                   classification,
                   ai_suggested_reply: aiDraft,
@@ -372,21 +449,24 @@ export async function GET(request: NextRequest) {
               existingDmMessageIds.add(msgId);
               const includeInStatusCounts =
                 type === 'all' ||
-                (type === 'stories' && itemType === 'story') ||
-                (type === 'dms' && itemType === 'dm');
+                (type === 'collabs' && isCollabPromo) ||
+                (type === 'stories' && !isCollabPromo && itemType === 'story') ||
+                (type === 'dms' && !isCollabPromo && itemType === 'dm');
               if (includeInStatusCounts) {
                 statusCounts.pending++;
               }
 
               if (status === 'all' || status === 'pending') {
-                if (itemType === 'story') {
+                if (isCollabPromo) {
+                  typeCounts.collabs++;
+                } else if (itemType === 'story') {
                   typeCounts.stories++;
                 } else {
                   typeCounts.dms++;
                 }
                 if (includeInStatusCounts) {
                   const isUrgent = classification === 'negative' || classification === 'harmful';
-                  const orphanIsVip = isVipContact(orphan.sender_id, orphan.sender_username);
+                  const orphanIsVip = isVipContact(orphan.sender_id, displayUsername);
                   const ageHours = (Date.now() - Date.parse(orphan.created_at)) / (1000 * 60 * 60);
                   const hoursLeft = Math.max(0, Math.round((windowLimitHours - ageHours) * 10) / 10);
                   const windowStatus: 'open' | 'expiring_soon' | 'expired' =
@@ -395,9 +475,10 @@ export async function GET(request: NextRequest) {
                     id: orphan.id,
                     item_type: itemType,
                     ...(storyMeta.storyKind ? { story_kind: storyMeta.storyKind } : {}),
+                    ...(isCollabPromo ? { is_collab_promo: true } : {}),
                     comment_id: msgId,
                     comment_text: orphan.message_text || '',
-                    commenter_username: orphan.sender_username || orphan.sender_id,
+                    commenter_username: displayUsername,
                     classification,
                     suggested_reply: aiDraft || '',
                     reasoning,
@@ -423,7 +504,7 @@ export async function GET(request: NextRequest) {
       logger.debug('instagram_flagged_dms table query skipped or failed', { error: dmFetchErr });
     }
 
-    typeCounts.all = typeCounts.dms + typeCounts.stories + typeCounts.comments;
+    typeCounts.all = typeCounts.collabs + typeCounts.dms + typeCounts.stories + typeCounts.comments;
 
     // Sort unified items: VIP contacts first, then newest first so active 24h DM windows
     // are never buried behind older comments, using priority and lead_score as tie-breakers.

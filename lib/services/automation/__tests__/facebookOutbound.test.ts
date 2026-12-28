@@ -109,6 +109,8 @@ vi.mock('@/lib/services/InstagramCommentAutomation', () => ({
 
 vi.mock('@/lib/services/automation/linkResolver', () => ({
   resolveCreatorDeliveryLink: (...args: unknown[]) => mockResolveCreatorDeliveryLink(...args),
+  resolveWorkspaceSubdomainUrl: async () => undefined,
+  isValidUnoolSubdomainUrl: () => false,
 }));
 
 vi.mock('@/lib/services/QueueService', () => ({

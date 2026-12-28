@@ -9,7 +9,9 @@ export type FunnelEventName =
   | 'ig_oauth_connected'
   | 'intent_lab_previewed'
   | 'trial_99_started'
-  | 'paid_autopay_activated';
+  | 'paid_autopay_activated'
+  | 'comment_promotional_classified'
+  | 'comment_promotional_reply_sent';
 
 function resolvePostHogKey(): string | null {
   const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();

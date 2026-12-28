@@ -99,6 +99,8 @@ vi.mock('@/lib/services/automation/lexical', () => ({
 
 vi.mock('@/lib/services/automation/linkResolver', () => ({
   resolveCreatorDeliveryLink: async () => 'https://unool.co/test',
+  resolveWorkspaceSubdomainUrl: async () => undefined,
+  isValidUnoolSubdomainUrl: () => false,
 }));
 
 vi.mock('@/lib/ai/ContentGuard', () => ({

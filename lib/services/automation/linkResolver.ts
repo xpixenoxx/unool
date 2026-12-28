@@ -37,6 +37,69 @@ export function buildSubdomainDeliveryUrl(subdomain: string, slug?: string | nul
   return `https://${cleanSub}.unool.co/`;
 }
 
+/**
+ * Builds a creator's canonical promotional UNOOL subdomain URL (`https://{subdomain}.unool.co`).
+ * Rejects reserved, malformed, or empty subdomains and never returns `https://unool.co`.
+ */
+export function buildPromotionalSubdomainUrl(subdomain: string): string | undefined {
+  const clean = isSafeDnsSubdomainLabel(subdomain);
+  if (!clean || RESERVED_UNOOL_SUBDOMAINS.has(clean)) {
+    return undefined;
+  }
+  return `https://${clean}.unool.co`;
+}
+
+/**
+ * Validates that a URL is strictly a canonical `https://{subdomain}.unool.co` root URL
+ * with a single safe, non-reserved DNS label and no credentials, query, hash, or sub-path spoofing.
+ */
+export function isValidUnoolSubdomainUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port) return false;
+    if (parsed.search || parsed.hash) return false;
+    if (parsed.pathname !== '' && parsed.pathname !== '/') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith('.unool.co')) return false;
+    const label = host.slice(0, -'.unool.co'.length);
+    if (!label || label.includes('.')) return false;
+    const safeLabel = isSafeDnsSubdomainLabel(label);
+    if (!safeLabel || RESERVED_UNOOL_SUBDOMAINS.has(safeLabel)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface ResolveWorkspaceSubdomainOptions {
+  /**
+   * Optional connected social account owner user_id (e.g. `connection.user_id`).
+   * NEVER pass a logged-in admin session `user.id` here.
+   */
+  ownerUserId?: string | null;
+}
+
+/**
+ * Dynamically resolves a workspace's personalized Unool subdomain URL (`https://{subdomain}.unool.co`).
+ * Always queries `profiles` by `workspace_id` first, falling back to `options.ownerUserId`
+ * only when the workspace lookup finds no active subdomain.
+ * Returns `undefined` if no valid non-reserved subdomain exists — never falls back to `https://unool.co`.
+ */
+export async function resolveWorkspaceSubdomainUrl(
+  workspaceId: string,
+  options: ResolveWorkspaceSubdomainOptions = {}
+): Promise<string | undefined> {
+  if (!workspaceId || !workspaceId.trim()) return undefined;
+  const subdomain = await fetchWorkspaceSubdomain(workspaceId.trim(), options.ownerUserId);
+  if (!subdomain) return undefined;
+  return buildPromotionalSubdomainUrl(subdomain);
+}
+
 async function fetchWorkspaceSubdomain(
   workspaceId: string,
   userId?: string | null

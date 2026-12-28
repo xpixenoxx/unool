@@ -6,6 +6,7 @@ import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { clampThreadsText } from '@/lib/platforms/ThreadsAdapter';
+import { resolveWorkspaceSubdomainUrl } from '@/lib/services/automation/linkResolver';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 
 export const dynamic = 'force-dynamic';
@@ -46,11 +47,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    const promotionalSubdomainUrl = await resolveWorkspaceSubdomainUrl(workspaceId);
+
     // Load actual config
     let automationConfig: AutomationConfig = {
       ...DEFAULT_AUTOMATION_CONFIG,
       platform: 'threads',
       eventType: 'reply',
+      promotionalSubdomainUrl: promotionalSubdomainUrl || null,
     };
     try {
       const { data } = await supabaseAdmin
@@ -70,6 +74,7 @@ export async function POST(request: NextRequest) {
           autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
           autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
           linkUrl: data.link_url || undefined,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
           customInstructions: data.custom_instructions || undefined,
           brandPersona: data.brand_persona || undefined,
           flagNegative: data.flag_negative ?? true,
@@ -113,6 +118,7 @@ export async function POST(request: NextRequest) {
       characterCount: finalReply.length,
       maxAllowed: 500,
       shouldFlagForReview: result.shouldFlagForReview,
+      promotionalLink: result.promotionalLink,
       reasoning: result.reasoning,
     });
   } catch (error) {

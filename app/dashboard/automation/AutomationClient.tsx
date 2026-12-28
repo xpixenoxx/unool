@@ -188,14 +188,16 @@ export default function AutomationClient({
   const [storyEventCount, setStoryEventCount] = useState<number>(0);
   const [flagged, setFlagged] = useState<FlaggedComment[]>([]);
   const [statusFilter, setStatusFilter] = useState('pending');
-  const [flaggedType, setFlaggedType] = useState<'all' | 'dms' | 'stories' | 'comments'>('all');
+  const [flaggedType, setFlaggedType] = useState<'all' | 'collabs' | 'dms' | 'stories' | 'comments'>('all');
   const [flaggedTypeCounts, setFlaggedTypeCounts] = useState<{
     all: number;
+    collabs: number;
     dms: number;
     stories: number;
     comments: number;
   }>({
     all: 0,
+    collabs: 0,
     dms: 0,
     stories: 0,
     comments: 0,
@@ -424,6 +426,7 @@ export default function AutomationClient({
       if (data.typeCounts) {
         setFlaggedTypeCounts({
           all: data.typeCounts.all || 0,
+          collabs: data.typeCounts.collabs || 0,
           dms: data.typeCounts.dms || 0,
           stories: data.typeCounts.stories || 0,
           comments: data.typeCounts.comments || 0,
@@ -2427,6 +2430,18 @@ export default function AutomationClient({
                           idleBadgeColor: '#5D4330',
                         },
                         {
+                          id: 'collabs',
+                          label: 'Collabs & Promotions',
+                          count: flaggedTypeCounts.collabs,
+                          activeBg: '#FFFBEB',
+                          activeColor: '#B45309',
+                          activeBorder: '#FCD34D',
+                          badgeBg: '#B45309',
+                          badgeColor: '#FFFFFF',
+                          idleBadgeBg: '#FFFBEB',
+                          idleBadgeColor: '#B45309',
+                        },
+                        {
                           id: 'dms',
                           label: 'Direct Messages',
                           count: flaggedTypeCounts.dms,
@@ -2530,22 +2545,26 @@ export default function AutomationClient({
                       <div className="un-card" style={{ textAlign: 'center', padding: '64px 20px' }}>
                         <div className="un-logo-jewel" style={{ margin: '0 auto 16px', width: 44, height: 44 }}><SvgCheck /></div>
                         <h4 className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F', marginBottom: 4 }}>
-                          {flaggedType === 'dms'
-                            ? 'No Escalated DMs'
-                            : flaggedType === 'stories'
-                              ? 'No Flagged Story Replies or Reactions'
-                              : flaggedType === 'comments'
-                                ? 'No Flagged Comments'
-                                : 'Triage Queue Clear'}
+                          {flaggedType === 'collabs'
+                            ? 'No Collab or Promotion Inquiries'
+                            : flaggedType === 'dms'
+                              ? 'No Escalated DMs'
+                              : flaggedType === 'stories'
+                                ? 'No Flagged Story Replies or Reactions'
+                                : flaggedType === 'comments'
+                                  ? 'No Flagged Comments'
+                                  : 'Triage Queue Clear'}
                         </h4>
                         <p style={{ color: '#8B7355', fontSize: 13 }}>
-                          {flaggedType === 'dms'
-                            ? `No escalated DMs match the "${statusFilter}" filter.`
-                            : flaggedType === 'stories'
-                              ? `No flagged Story replies or reactions match the "${statusFilter}" filter.`
-                              : flaggedType === 'comments'
-                                ? `No flagged comments match the "${statusFilter}" filter.`
-                                : 'All pending items have been resolved or approved.'}
+                          {flaggedType === 'collabs'
+                            ? `No collaboration or promotion pitches match the "${statusFilter}" filter.`
+                            : flaggedType === 'dms'
+                              ? `No escalated DMs match the "${statusFilter}" filter.`
+                              : flaggedType === 'stories'
+                                ? `No flagged Story replies or reactions match the "${statusFilter}" filter.`
+                                : flaggedType === 'comments'
+                                  ? `No flagged comments match the "${statusFilter}" filter.`
+                                  : 'All pending items have been resolved or approved.'}
                         </p>
                       </div>
                     ) : (() => {
@@ -2561,6 +2580,11 @@ export default function AutomationClient({
                                   {item.is_vip && (
                                     <span style={{ fontSize: 10.5, background: '#FEF3C7', color: '#92400E', border: '1px solid #F59E0B', borderRadius: 10, padding: '1px 7px', fontWeight: 800 }}>
                                       ★ VIP
+                                    </span>
+                                  )}
+                                  {item.is_collab_promo && (
+                                    <span style={{ fontSize: 10.5, background: '#FFFBEB', color: '#B45309', border: '1px solid #FCD34D', borderRadius: 10, padding: '1px 7px', fontWeight: 800 }}>
+                                      Collab &amp; Promotion
                                     </span>
                                   )}
                                   <span style={{ fontSize: 11, background: item.item_type === 'story' ? '#FDF2F8' : item.item_type === 'dm' ? '#F5F3FF' : '#EFF6FF', color: item.item_type === 'story' ? '#BE185D' : item.item_type === 'dm' ? '#6D28D9' : '#1D4ED8', border: `1px solid ${item.item_type === 'story' ? '#F9A8D4' : item.item_type === 'dm' ? '#DDD6FE' : '#BFDBFE'}`, borderRadius: 10, padding: '1px 7px', fontWeight: 700 }}>
@@ -2723,12 +2747,68 @@ export default function AutomationClient({
                         return flagged.map(renderTriageCard);
                       }
 
-                      const dmItems = flagged.filter(item => item.item_type === 'dm');
-                      const storyItems = flagged.filter(item => item.item_type === 'story');
-                      const commentItems = flagged.filter(item => item.item_type !== 'dm' && item.item_type !== 'story');
+                      const collabItems = flagged.filter(item => Boolean(item.is_collab_promo));
+                      const dmItems = flagged.filter(item => !item.is_collab_promo && item.item_type === 'dm');
+                      const storyItems = flagged.filter(item => !item.is_collab_promo && item.item_type === 'story');
+                      const commentItems = flagged.filter(item => !item.is_collab_promo && item.item_type !== 'dm' && item.item_type !== 'story');
 
                       return (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+                          <section>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: 8,
+                                padding: '10px 14px',
+                                marginBottom: 12,
+                                borderRadius: 10,
+                                background: '#FFFBEB',
+                                border: '1px solid #FCD34D',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#B45309' }} />
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: '#B45309' }}>
+                                  Collabs &amp; Promotions
+                                </span>
+                                <span
+                                  style={{
+                                    background: '#B45309',
+                                    color: '#FFFFFF',
+                                    borderRadius: 10,
+                                    padding: '1px 8px',
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  {collabItems.length}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: 11.5, color: '#92400E', fontWeight: 500 }}>
+                                Collaboration, sponsorship &amp; promotion pitches — AI holds these without replying so you can review each @username and message
+                              </span>
+                            </div>
+                            {collabItems.length === 0 ? (
+                              <div
+                                style={{
+                                  padding: '16px 18px',
+                                  borderRadius: 10,
+                                  border: '1px dashed #FCD34D',
+                                  background: '#FFFDF5',
+                                  color: '#92400E',
+                                  fontSize: 12.5,
+                                }}
+                              >
+                                No collaboration or promotion inquiries in this filter.
+                              </div>
+                            ) : (
+                              collabItems.map(renderTriageCard)
+                            )}
+                          </section>
+
                           <section>
                             <div
                               style={{

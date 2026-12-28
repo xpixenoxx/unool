@@ -36,7 +36,11 @@ import {
   classifyStoryEmojiReaction,
   processStoryReplyInbound,
 } from '@/lib/stories/storyEngagement';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
+import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import {
   formatFollowGatePublicAsk,
   ensureFollowerLinkPublicReply,
@@ -539,6 +543,7 @@ async function processCommentEvent(
   const automationConfig = await loadAutomationConfig(connection.workspace_id, {
     brandUsername: connection.username,
     mediaId: commentEvent.mediaId,
+    ownerUserId: connection.user_id,
   });
 
   if (!automationConfig.enabled) {
@@ -989,6 +994,14 @@ async function processCommentEvent(
 
   // Log the comment and classification immediately
   await logCommentEvent(connection.workspace_id, commentEvent, result);
+  trackPromotionalCommentEvent({
+    event: 'comment_promotional_classified',
+    workspaceId: connection.workspace_id,
+    platform: 'instagram',
+    mediaId: commentEvent.mediaId,
+    commentId: commentEvent.commentId,
+    promotionalLink: result.promotionalLink,
+  });
 
   // Record quality-stop telemetry into adaptive learning memory
   if (result.stoppedByQualityGate) {
@@ -1088,6 +1101,14 @@ async function processCommentEvent(
           .eq('comment_id', commentEvent.commentId);
         await velocityThrottle.recordReply(connection.workspace_id);
         lexicalEntropyGuard.recordReply(connection.workspace_id, publicReplyToPost, commentEvent.mediaId);
+        trackPromotionalCommentEvent({
+          event: 'comment_promotional_reply_sent',
+          workspaceId: connection.workspace_id,
+          platform: 'instagram',
+          mediaId: commentEvent.mediaId,
+          commentId: commentEvent.commentId,
+          promotionalLink: result.promotionalLink,
+        });
         logger.info(
           shouldAskToFollow
             ? 'Follow-gate public comment reply posted (DM slot preserved)'
@@ -2632,7 +2653,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
             workspace_id: connection.workspace_id,
             message_id: dmEvent.messageId,
             sender_id: dmEvent.senderId,
-            sender_username: dmEvent.senderUsername,
+            sender_username: resolvedSyncUsername || dmEvent.senderUsername || null,
             message_text: dmEvent.text,
             classification: result.classification,
             ai_suggested_reply: finalReply,
@@ -2694,7 +2715,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           workspace_id: connection.workspace_id,
           message_id: dmEvent.messageId,
           sender_id: dmEvent.senderId,
-          sender_username: dmEvent.senderUsername,
+          sender_username: resolvedSyncUsername || dmEvent.senderUsername || null,
           message_text: dmEvent.text,
           classification: result.classification,
           ai_suggested_reply: result.suggestedReply !== 'SKIP' ? result.suggestedReply : null,
@@ -2714,7 +2735,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
 
 async function loadAutomationConfig(
   workspaceId: string,
-  options?: { brandUsername?: string | null; mediaId?: string | null }
+  options?: { brandUsername?: string | null; mediaId?: string | null; ownerUserId?: string | null }
 ): Promise<AutomationConfig> {
   const globalAutomationEnabled = await isAutomationEnabledServer();
   if (!globalAutomationEnabled) {
@@ -2744,11 +2765,17 @@ async function loadAutomationConfig(
       .single();
 
     if (data) {
-      const resolvedLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: data.link_url || undefined,
-        brandUsername: options?.brandUsername,
-        mediaId: options?.mediaId,
-      });
+      const [resolvedLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: data.link_url || undefined,
+          brandUsername: options?.brandUsername,
+          mediaId: options?.mediaId,
+          userId: options?.ownerUserId,
+        }),
+        resolveWorkspaceSubdomainUrl(workspaceId, {
+          ownerUserId: options?.ownerUserId,
+        }),
+      ]);
 
       return {
         enabled: data.enabled ?? false,
@@ -2757,6 +2784,8 @@ async function loadAutomationConfig(
         autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
         autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
         linkUrl: resolvedLinkUrl,
+        promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+        brandName: options?.brandUsername || null,
         customInstructions: data.custom_instructions || undefined,
         brandPersona: data.brand_persona || undefined,
         flagNegative: data.flag_negative ?? true,
