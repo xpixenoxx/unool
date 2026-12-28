@@ -631,6 +631,35 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(flagged.length).toBeGreaterThan(0);
   });
 
+  it('does NOT send handoff DM when requiresHumanReview is true and routes directly to flagged inbox', async () => {
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'question',
+      confidence: 0.95,
+      suggestedReply: "I'm in my tiny Mumbai studio!",
+      leadScore: 0,
+      shouldAutoReply: false,
+      shouldEscalate: true,
+      requiresHumanReview: true,
+      infoFoundInContext: false,
+      reasoning: 'Personal creator question routed to Triage',
+    });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_personal_triage',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_personal_triage',
+      senderId: 'sender_personal',
+      dmText: 'Where are u',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockSendPrivateMessage).not.toHaveBeenCalled();
+    const flagged = supabaseCalls.filter(c => c.table === 'instagram_flagged_dms');
+    expect(flagged.length).toBeGreaterThan(0);
+  });
+
   it('uses public comment reply for follow-gate in comment_reply job to preserve private reply slot', async () => {
     jobControlState.requireFollowForDm = true;
     mockClassifyAndGenerateReply.mockResolvedValueOnce({

@@ -5,6 +5,7 @@ import { queueService } from '@/lib/services/QueueService';
 import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
 import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 import { getEdgeKv, runEdgeWaitUntil } from '@/lib/cloudflare/edgeBindings';
+import { rewriteWorkspaceUnoolSubdomainUrl } from '@/lib/services/automation/linkResolver';
 
 interface EdgeCachedLink {
   id: string;
@@ -229,11 +230,17 @@ export async function resolveAndRecordTrackedClick(
   }
 
   const resolvedLink = link;
+  const finalDestinationUrl = resolvedLink.workspace_id
+    ? await rewriteWorkspaceUnoolSubdomainUrl(
+        resolvedLink.workspace_id,
+        resolvedLink.destination_url
+      )
+    : resolvedLink.destination_url;
 
   // Return redirect target normally for link-preview bots (e.g. Meta DM crawler)
   // without recording fake clicks, cancelling 3h nudges, or firing webhooks.
   if (isLinkPreviewBotUserAgent(meta.userAgent)) {
-    return { destinationUrl: resolvedLink.destination_url };
+    return { destinationUrl: finalDestinationUrl };
   }
 
   const nowIso = new Date().toISOString();
@@ -328,7 +335,7 @@ export async function resolveAndRecordTrackedClick(
 
       await dispatchWorkspaceWebhooks(resolvedLink.workspace_id, 'link.clicked', {
         code,
-        destinationUrl: resolvedLink.destination_url,
+        destinationUrl: finalDestinationUrl,
         campaignId: resolvedLink.campaign_id,
         contactId: resolvedLink.contact_id,
         abVariant: resolvedLink.ab_variant,
@@ -344,5 +351,5 @@ export async function resolveAndRecordTrackedClick(
 
   await runEdgeWaitUntil(telemetryPromise);
 
-  return { destinationUrl: resolvedLink.destination_url };
+  return { destinationUrl: finalDestinationUrl };
 }

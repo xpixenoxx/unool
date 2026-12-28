@@ -214,4 +214,45 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
       expect(badEmail.stopReason).toContain('private customer information');
     });
   });
+
+  describe('ungrounded personal/location claim hard stop', () => {
+    it('stops fabricated Mumbai studio and Paris bio claims when missing from allowedFactsText', () => {
+      for (const channel of ['dm', 'comment'] as const) {
+        const studioClaim = evaluateAiReplyQuality({
+          replyText: "Hey! I'm in my tiny Mumbai studio juggling a few projects.",
+          inboundText: 'Which studio',
+          channel,
+          modelConfidence: 0.96,
+          allowedFactsText: 'Brown shirt available in S, M, L.',
+          enforceStopOnLowQuality: false,
+        });
+        expect(studioClaim.shouldStop).toBe(true);
+        expect(studioClaim.stopReason).toContain('Ungrounded personal or location claim');
+
+        const bioClaim = evaluateAiReplyQuality({
+          replyText: "Haha, yep - born in Paris, now thriving in Mumbai's chaos.",
+          inboundText: 'But u r from Paris',
+          channel,
+          modelConfidence: 0.96,
+          allowedFactsText: '',
+          enforceStopOnLowQuality: false,
+        });
+        expect(bioClaim.shouldStop).toBe(true);
+        expect(bioClaim.stopReason).toContain('Ungrounded personal or location claim');
+      }
+    });
+
+    it('allows grounded location details when explicitly present in allowedFactsText', () => {
+      const grounded = evaluateAiReplyQuality({
+        replyText: 'Our Mumbai studio is open 10am-6pm.',
+        inboundText: 'Which studio',
+        channel: 'dm',
+        modelConfidence: 0.96,
+        allowedFactsText: 'Mumbai studio open 10am-6pm.',
+        enforceStopOnLowQuality: true,
+      });
+      expect(grounded.shouldStop).toBe(false);
+      expect(grounded.stopReason).toBeNull();
+    });
+  });
 });

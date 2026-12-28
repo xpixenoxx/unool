@@ -23,6 +23,10 @@ import { config } from '@/lib/config/schema';
 import { z } from 'zod';
 import { upsertWorkspaceContact, type LeadCaptureState } from '@/lib/services/automation/leadCapture';
 import { createTrackedLink } from '@/lib/services/automation/trackedLinks';
+import {
+  rewriteWorkspaceUnoolSubdomainUrl,
+  rewriteWorkspaceUnoolSubdomainsInText,
+} from '@/lib/services/automation/linkResolver';
 import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
 import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 import { recordBudgetedNotification } from '@/lib/services/automation/notificationBudget';
@@ -379,14 +383,21 @@ export async function executeMatchedCampaign(
 
   // 4. Select A/B Variant & create enrollment record
   const abVariant = selectAbVariant(campaign, userKey);
-  const rawDmTemplate =
+  const rawDmTemplateRaw =
     abVariant === 'B' && campaign.ab_variant_b_dm?.trim()
       ? campaign.ab_variant_b_dm
       : campaign.dm_message;
-  const rawCtaUrl =
+  const rawDmTemplate =
+    rawDmTemplateRaw && /\.unool\.co/i.test(rawDmTemplateRaw)
+      ? await rewriteWorkspaceUnoolSubdomainsInText(workspaceId, rawDmTemplateRaw)
+      : rawDmTemplateRaw;
+  const rawCtaUrlRaw =
     abVariant === 'B' && campaign.ab_variant_b_cta_url?.trim()
       ? campaign.ab_variant_b_cta_url
       : campaign.dm_cta_url;
+  const rawCtaUrl = rawCtaUrlRaw
+    ? await rewriteWorkspaceUnoolSubdomainUrl(workspaceId, rawCtaUrlRaw)
+    : rawCtaUrlRaw;
 
   let enrollmentId: string | undefined;
   let isNewEnrollment = true;

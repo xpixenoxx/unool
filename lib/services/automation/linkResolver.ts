@@ -1,5 +1,21 @@
 import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { getEdgeKv } from '@/lib/cloudflare/edgeBindings';
+
+const RESERVED_UNOOL_SUBDOMAINS = new Set([
+  'www',
+  'app',
+  'api',
+  'cname',
+  'mail',
+  'cdn',
+  'docs',
+  'status',
+]);
+
+const UNOOL_SUBDOMAIN_IN_URL_REGEX = /\.unool\.co(?:$|[/?#])/i;
+const UNOOL_SUBDOMAIN_URL_IN_TEXT_REGEX =
+  /\b(https?:\/\/)([a-z0-9-]+)\.unool\.co(?=$|[/?#\s.,;!)\]"'])/gi;
 
 export interface ResolveCreatorLinkOptions {
   configuredLinkUrl?: string | null;
@@ -92,6 +108,221 @@ function isSafeDnsSubdomainLabel(candidate?: string | null): string | null {
 }
 
 /**
+ * Rewrites a URL whose hostname is a creator's stale `*.unool.co` subdomain
+ * to the workspace's active subdomain. Reserved hostnames (`www`, `app`, `api`,
+ * etc.) and external URLs are left untouched.
+ */
+export function rewriteStaleUnoolSubdomainUrl(
+  rawUrl: string,
+  activeSubdomain?: string | null
+): string {
+  const cleanActive = isSafeDnsSubdomainLabel(activeSubdomain);
+  if (!cleanActive || !rawUrl) return rawUrl;
+
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith('.unool.co')) return rawUrl;
+    const currentLabel = host.slice(0, -'.unool.co'.length);
+    if (
+      !currentLabel ||
+      currentLabel.includes('.') ||
+      RESERVED_UNOOL_SUBDOMAINS.has(currentLabel) ||
+      currentLabel === cleanActive
+    ) {
+      return rawUrl;
+    }
+    parsed.hostname = `${cleanActive}.unool.co`;
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Rewrites any embedded stale `https://<old>.unool.co` links in a message/template
+ * string to the workspace's active subdomain. Reserved and external URLs are untouched.
+ */
+export function rewriteStaleUnoolSubdomainsInText(
+  text: string,
+  activeSubdomain?: string | null
+): string {
+  const cleanActive = isSafeDnsSubdomainLabel(activeSubdomain);
+  if (!cleanActive || !text || !/\.unool\.co/i.test(text)) return text;
+
+  return text.replace(
+    UNOOL_SUBDOMAIN_URL_IN_TEXT_REGEX,
+    (fullMatch, protocol: string, label: string) => {
+      const lowerLabel = label.toLowerCase();
+      if (RESERVED_UNOOL_SUBDOMAINS.has(lowerLabel) || lowerLabel === cleanActive) {
+        return fullMatch;
+      }
+      return `${protocol}${cleanActive}.unool.co`;
+    }
+  );
+}
+
+/**
+ * Fetches the workspace's active subdomain (only when `rawUrl` targets `*.unool.co`)
+ * and rewrites any stale creator subdomain to the active one.
+ */
+export async function rewriteWorkspaceUnoolSubdomainUrl(
+  workspaceId: string,
+  rawUrl: string,
+  userId?: string | null
+): Promise<string> {
+  if (!rawUrl || !UNOOL_SUBDOMAIN_IN_URL_REGEX.test(rawUrl)) return rawUrl;
+  const activeSub = await fetchWorkspaceSubdomain(workspaceId, userId);
+  return rewriteStaleUnoolSubdomainUrl(rawUrl, activeSub);
+}
+
+/**
+ * Fetches the workspace's active subdomain (only when `text` contains `.unool.co`)
+ * and rewrites any stale creator subdomain URLs embedded in the text.
+ */
+export async function rewriteWorkspaceUnoolSubdomainsInText(
+  workspaceId: string,
+  text: string,
+  userId?: string | null
+): Promise<string> {
+  if (!text || !/\.unool\.co/i.test(text)) return text;
+  const activeSub = await fetchWorkspaceSubdomain(workspaceId, userId);
+  return rewriteStaleUnoolSubdomainsInText(text, activeSub);
+}
+
+/**
+ * Best-effort proactive sync that updates stored `https://<previous>.unool.co` URLs
+ * across automation configs, campaigns, and tracked links when a creator changes
+ * their subdomain.
+ */
+export async function syncWorkspaceSubdomainUrls(
+  workspaceId: string,
+  previousSubdomain?: string | null,
+  nextSubdomain?: string | null
+): Promise<void> {
+  const prev = isSafeDnsSubdomainLabel(previousSubdomain);
+  const next = isSafeDnsSubdomainLabel(nextSubdomain);
+  if (!workspaceId || !prev || !next || prev === next || RESERVED_UNOOL_SUBDOMAINS.has(prev)) {
+    return;
+  }
+
+  const hostPattern = new RegExp(
+    `(https?://)${prev}\\.unool\\.co(?=$|[/?#\\s.,;!)\\]"'])`,
+    'gi'
+  );
+  const replacePrev = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null;
+    hostPattern.lastIndex = 0;
+    if (!hostPattern.test(value)) return null;
+    hostPattern.lastIndex = 0;
+    return value.replace(hostPattern, `https://${next}.unool.co`);
+  };
+
+  // 1. instagram_automation_config
+  try {
+    const { data: rows } = await supabaseAdmin
+      .from('instagram_automation_config')
+      .select('id, link_url, dm_template, dm_welcome_message, dm_knowledge_base, follow_verified_message')
+      .eq('workspace_id', workspaceId)
+      .limit(10);
+
+    if (Array.isArray(rows)) {
+      for (const row of rows as Array<Record<string, any>>) {
+        const patch: Record<string, string> = {};
+        for (const col of [
+          'link_url',
+          'dm_template',
+          'dm_welcome_message',
+          'dm_knowledge_base',
+          'follow_verified_message',
+        ]) {
+          const updated = replacePrev(row[col]);
+          if (updated !== null) patch[col] = updated;
+        }
+        if (Object.keys(patch).length > 0 && row.id) {
+          await supabaseAdmin.from('instagram_automation_config').update(patch).eq('id', row.id);
+        }
+      }
+    }
+  } catch (err) {
+    logger.debug('syncWorkspaceSubdomainUrls: instagram_automation_config skipped', { workspaceId, err });
+  }
+
+  // 2. instagram_campaigns
+  try {
+    const { data: rows } = await supabaseAdmin
+      .from('instagram_campaigns')
+      .select('id, dm_cta_url, ab_variant_b_cta_url, dm_message, follow_up_message')
+      .eq('workspace_id', workspaceId)
+      .limit(100);
+
+    if (Array.isArray(rows)) {
+      for (const row of rows as Array<Record<string, any>>) {
+        const patch: Record<string, string> = {};
+        for (const col of ['dm_cta_url', 'ab_variant_b_cta_url', 'dm_message', 'follow_up_message']) {
+          const updated = replacePrev(row[col]);
+          if (updated !== null) patch[col] = updated;
+        }
+        if (Object.keys(patch).length > 0 && row.id) {
+          await supabaseAdmin.from('instagram_campaigns').update(patch).eq('id', row.id);
+        }
+      }
+    }
+  } catch (err) {
+    logger.debug('syncWorkspaceSubdomainUrls: instagram_campaigns skipped', { workspaceId, err });
+  }
+
+  // 3. tracked_links (+ Edge KV invalidation)
+  try {
+    const { data: rows } = await supabaseAdmin
+      .from('tracked_links')
+      .select('id, code, destination_url')
+      .eq('workspace_id', workspaceId)
+      .limit(200);
+
+    if (Array.isArray(rows)) {
+      const kv = await getEdgeKv().catch(() => null);
+      for (const row of rows as Array<Record<string, any>>) {
+        const updatedDest = replacePrev(row.destination_url);
+        if (updatedDest !== null && row.id) {
+          await supabaseAdmin
+            .from('tracked_links')
+            .update({ destination_url: updatedDest })
+            .eq('id', row.id);
+          if (kv && typeof row.code === 'string' && row.code) {
+            await kv.delete(`go:${row.code}`).catch(() => {});
+          }
+        }
+      }
+    }
+  } catch (err) {
+    logger.debug('syncWorkspaceSubdomainUrls: tracked_links skipped', { workspaceId, err });
+  }
+
+  // 4. facebook_automation_config & threads_automation_config
+  for (const table of ['facebook_automation_config', 'threads_automation_config'] as const) {
+    try {
+      const { data: rows } = await supabaseAdmin
+        .from(table)
+        .select('id, link_url')
+        .eq('workspace_id', workspaceId)
+        .limit(10);
+
+      if (Array.isArray(rows)) {
+        for (const row of rows as Array<Record<string, any>>) {
+          const updated = replacePrev(row.link_url);
+          if (updated !== null && row.id) {
+            await supabaseAdmin.from(table).update({ link_url: updated }).eq('id', row.id);
+          }
+        }
+      }
+    } catch (err) {
+      logger.debug(`syncWorkspaceSubdomainUrls: ${table} skipped`, { workspaceId, err });
+    }
+  }
+}
+
+/**
  * Resolves the creator's delivery link for comments and DMs (including Follow-to-Unlock).
  *
  * Precedence:
@@ -153,9 +384,14 @@ export async function resolveCreatorDeliveryLink(
     }
   }
 
-  // 2. Explicit configured link_url in automation settings
+  // 2. Explicit configured link_url in automation settings (canonicalize stale *.unool.co subdomains)
   if (typeof configuredLinkUrl === 'string' && configuredLinkUrl.trim().length > 0) {
-    return configuredLinkUrl.trim();
+    const trimmed = configuredLinkUrl.trim();
+    if (UNOOL_SUBDOMAIN_IN_URL_REGEX.test(trimmed)) {
+      const activeSub = await getSubdomain();
+      return rewriteStaleUnoolSubdomainUrl(trimmed, activeSub);
+    }
+    return trimmed;
   }
 
   // 3 & 4. Automatic fallback to creator's claimed UNOOL subdomain + latest published page slug

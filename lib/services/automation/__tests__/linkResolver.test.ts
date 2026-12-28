@@ -48,7 +48,12 @@ vi.mock('@supabase/supabase-js', () => ({
   }),
 }));
 
-import { buildSubdomainDeliveryUrl, resolveCreatorDeliveryLink } from '../linkResolver';
+import {
+  buildSubdomainDeliveryUrl,
+  resolveCreatorDeliveryLink,
+  rewriteStaleUnoolSubdomainUrl,
+  rewriteStaleUnoolSubdomainsInText,
+} from '../linkResolver';
 
 describe('linkResolver', () => {
   beforeEach(() => {
@@ -106,6 +111,39 @@ describe('linkResolver', () => {
     });
 
     expect(url).toBeUndefined();
+  });
+
+  it('rewriteStaleUnoolSubdomainUrl rewrites stale creator subdomains and preserves external/reserved URLs', () => {
+    expect(
+      rewriteStaleUnoolSubdomainUrl('https://usha.unool.co/hey-checkout-this-shirt-and-co', 'newname')
+    ).toBe('https://newname.unool.co/hey-checkout-this-shirt-and-co');
+    expect(rewriteStaleUnoolSubdomainUrl('https://shop.example.com/item', 'newname')).toBe(
+      'https://shop.example.com/item'
+    );
+    expect(rewriteStaleUnoolSubdomainUrl('https://app.unool.co/dashboard', 'newname')).toBe(
+      'https://app.unool.co/dashboard'
+    );
+    expect(rewriteStaleUnoolSubdomainUrl('https://www.unool.co/', 'newname')).toBe(
+      'https://www.unool.co/'
+    );
+  });
+
+  it('resolveCreatorDeliveryLink automatically rewrites a stale configured *.unool.co link to the active subdomain', async () => {
+    state.profilesByWorkspace = [{ subdomain: 'newname', deleted_at: null }];
+
+    const url = await resolveCreatorDeliveryLink('ws_1', {
+      configuredLinkUrl: 'https://usha.unool.co/hey-checkout-this-shirt-and-co',
+    });
+
+    expect(url).toBe('https://newname.unool.co/hey-checkout-this-shirt-and-co');
+  });
+
+  it('rewriteStaleUnoolSubdomainsInText rewrites stale embedded creator links while preserving reserved/external URLs', () => {
+    const input =
+      'Check https://usha.unool.co/shirt and also https://app.unool.co/dashboard or https://example.com/p!';
+    expect(rewriteStaleUnoolSubdomainsInText(input, 'newname')).toBe(
+      'Check https://newname.unool.co/shirt and also https://app.unool.co/dashboard or https://example.com/p!'
+    );
   });
 });
 

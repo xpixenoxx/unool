@@ -65,11 +65,13 @@ export async function GET(request: NextRequest) {
     const data = configResult.data;
 
     // ── Phase 12.3: Bio-link / Brand Materials Subdomain+Slug default ────────
-    // When linkUrl is not explicitly set, resolve from creator's UNOOL subdomain
-    // and published brand materials page slug (e.g. https://subdomain.unool.co/slug).
-    const defaultLinkUrl: string | null = data?.link_url
-      ? null
-      : (await resolveCreatorDeliveryLink(workspaceId, { userId: auth.userId })) || null;
+    // Resolve canonical linkUrl from creator's active UNOOL subdomain (rewriting any
+    // stale *.unool.co subdomain stored in link_url) or falling back to subdomain/slug.
+    const defaultLinkUrl: string | null =
+      (await resolveCreatorDeliveryLink(workspaceId, {
+        configuredLinkUrl: data?.link_url,
+        userId: auth.userId,
+      })) || null;
 
     // Return defaults if not configured yet
     if (!data) {
@@ -126,8 +128,8 @@ export async function GET(request: NextRequest) {
       autoReplyQuestions: data.auto_reply_questions ?? true,
       autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
       autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
-      // Use stored linkUrl or fall back to creator subdomain/slug URL if not set
-      linkUrl: data.link_url || defaultLinkUrl,
+      // Always reflect canonical subdomain-rewritten linkUrl or fallback default
+      linkUrl: defaultLinkUrl,
       customInstructions: data.custom_instructions,
       brandPersona: data.brand_persona,
       flagNegative: data.flag_negative ?? true,

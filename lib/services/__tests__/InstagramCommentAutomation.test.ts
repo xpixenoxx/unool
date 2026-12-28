@@ -446,6 +446,129 @@ describe('InstagramCommentAutomation', () => {
       expect(result.shouldAutoReply).toBe(true);
       expect(result.suggestedReply).toContain('https://unool.com/u/testbrand');
     });
+
+    it('blocks personal creator questions with 0 Groq calls when no Knowledge Repository or Post Context is set', async () => {
+      const personalDms = [
+        'Where are u',
+        'Which studio',
+        'What are you doing in Mumbai ????',
+        'But u r from Paris',
+      ];
+      mockClassifyAndGenerate.mockClear();
+
+      for (const text of personalDms) {
+        const res = await automation.classifyAndReplyDM(
+          makeDmEvent(text),
+          {
+            ...baseConfig,
+            dmAutoReplyEnabled: true,
+            dmKnowledgeBase: '',
+            postContext: '',
+            allowedFactsText: '',
+            customInstructions: '',
+          }
+        );
+        expect(res.shouldAutoReply, text).toBe(false);
+        expect(res.shouldEscalate, text).toBe(true);
+        expect(res.requiresHumanReview, text).toBe(true);
+        expect(res.infoFoundInContext, text).toBe(false);
+        expect(res.suggestedReply, text).toBe('');
+      }
+      expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+    });
+
+    it('forces Triage review when info_found_in_context is false or unconfirmed on a personal question even with Knowledge Base', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.91,
+        info_found_in_context: false,
+        requires_human_review: false,
+        suggestedReply: 'Maybe tomorrow!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Not in knowledge base.',
+      });
+
+      const missingInfo = await automation.classifyAndReplyDM(
+        makeDmEvent('Do you ship internationally to Brazil?'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: 'Brown shirts cost Rs 999.' }
+      );
+      expect(missingInfo.shouldAutoReply).toBe(false);
+      expect(missingInfo.shouldEscalate).toBe(true);
+      expect(missingInfo.requiresHumanReview).toBe(true);
+      expect(missingInfo.infoFoundInContext).toBe(false);
+      expect(missingInfo.suggestedReply).toBe('');
+
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.9,
+        suggestedReply: 'I am around!',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model omitted info_found_in_context.',
+      });
+
+      const unconfirmedPersonal = await automation.classifyAndReplyDM(
+        makeDmEvent('Where are u'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: 'Brown shirts cost Rs 999.' }
+      );
+      expect(unconfirmedPersonal.shouldAutoReply).toBe(false);
+      expect(unconfirmedPersonal.shouldEscalate).toBe(true);
+      expect(unconfirmedPersonal.requiresHumanReview).toBe(true);
+      expect(unconfirmedPersonal.suggestedReply).toBe('');
+    });
+
+    it('allows grounded personal/location DM replies when Post Context or Knowledge Base explicitly provides the answer', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.96,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: 'Our studio is in Bandra, Mumbai — open 10am to 6pm!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Grounded directly in supplied Post Context.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Which studio'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          postContext: 'Studio location: Bandra, Mumbai (open 10am to 6pm)',
+        }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(false);
+      expect(res.suggestedReply).toContain('Bandra, Mumbai');
+    });
+
+    it('hard-stops hallucinated Mumbai studio DM reply and routes to Triage', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.94,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: "Hey! I'm in my tiny Mumbai studio juggling a few projects.",
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model hallucinated personal studio location.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Which studio'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: 'Shirts available in M and L.' }
+      );
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.requiresHumanReview).toBe(true);
+      expect(res.stoppedByQualityGate).toBe(true);
+      expect(res.stopReason).toContain('Ungrounded personal or location claim');
+    });
   });
 
   // ─── Follow-to-Unlock Gate Tests ────────────────────────────────────────────

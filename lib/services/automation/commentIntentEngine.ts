@@ -240,6 +240,53 @@ const SKIPPABLE_SMALL_TALK_REGEX =
  * Emoji-only comments (e.g. "🔥", "👍") and punctuation-only comments (e.g. "..")
  * return false so they continue through the banter/emoji paths.
  */
+const PERSONAL_CREATOR_QUESTION_PATTERNS: RegExp[] = [
+  // Whereabouts / location / origin / studio
+  /\b(?:where|whr)\s+(?:are|r)\s+(?:u|you)\b/i,
+  /\b(?:where|whr)\s+do\s+(?:u|you)\s+(?:live|stay|work|come\s+from|reside)\b/i,
+  /\bwhich\s+(?:city|country|state|place|area|studio|office|town)\b/i,
+  /\bwhere\s+(?:is|'s)\s+(?:your|ur)\s+(?:studio|office|home|house|place|shop|store)\b/i,
+  /\b(?:are|r)\s+(?:u|you)\s+(?:in|from|at)\s+[a-z]{2,}\b/i,
+  /\b(?:but\s+)?(?:u|you)\s+(?:r|are|were)\s+(?:in|from)\s+[a-z]{2,}\b/i,
+  /\bwhy\s+(?:are|r)\s+(?:u|you)\s+in\s+[a-z]{2,}\b/i,
+  /^(?!(?:but|and|then|so|wait|hey|ok|okay|tell|ask|wonder|not|that|this|just|only|really|also|still|now|oh|ah|hmm)\b)[a-z]{3,20}\s+why[?!.\s]*$/i,
+  // Personal activity / schedule
+  /\bwhat\s+(?:are|r)\s+(?:u|you)\s+doing\b/i,
+  /\bwh?atcha\s+doing\b/i,
+  /\bwyd\b/i,
+  /\bwho\s+(?:are|r)\s+(?:u|you)\s+with\b/i,
+  /\bwhere\s+did\s+(?:u|you)\s+(?:go|travel|study|grow\s+up)\b/i,
+  /\bwhen\s+(?:are|r)\s+(?:u|you)\s+(?:coming|going|visiting|free)\b/i,
+  // Biography / identity / relationships
+  /\bhow\s+old\s+(?:are|r)\s+(?:u|you)\b/i,
+  /\bwhat(?:'s|\s+is)\s+(?:your|ur)\s+(?:age|real\s+name|full\s+name|dob|birthday|salary|income|net\s+worth|hometown|home\s+address|personal\s+number|email|phone)\b/i,
+  /\b(?:are|r)\s+(?:u|you)\s+(?:married|single|engaged|dating|in\s+a\s+relationship)\b/i,
+  /\bdo\s+(?:u|you)\s+have\s+a\s+(?:bf|gf|boyfriend|girlfriend|wife|husband|kids|children)\b/i,
+  /\bwho\s+is\s+(?:your|ur)\s+(?:bf|gf|boyfriend|girlfriend|wife|husband|partner)\b/i,
+  // Romanized Indic (Telugu / Hindi)
+  /\bekkada\s+unnav(?:u)?\b/i,
+  /\bmeeru\s+ekkada\b/i,
+  /\b(?:em|emi)\s+chestunnav(?:u)?\b|\bchestunnaru\b/i,
+  /\b(?:nee|mee)\s+peru\s+enti\b/i,
+  /\bkahan?\s+ho\b/i,
+  /\bkahan\s+se\s+ho\b/i,
+  /\bkya\s+kar\s+rahe\s+ho\b/i,
+  /\b(?:aap|tum)\s+kahan?\s+rehte\b/i,
+];
+
+/**
+ * Deterministic detector for personal questions about the creator/owner
+ * (whereabouts, studio, city/country, current activity, travel, identity,
+ * age, relationships, etc.) that must NOT be answered unless explicitly
+ * grounded in the creator's Knowledge Repository or Post Context.
+ */
+export function isPersonalCreatorQuestion(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (isToolAttributionQuestion(raw)) return false;
+  return PERSONAL_CREATOR_QUESTION_PATTERNS.some((pattern) => pattern.test(raw));
+}
+
 export function isSkippableLowValueComment(text: string): boolean {
   const raw = (text || '').trim();
   if (!raw) return false;
@@ -1049,11 +1096,13 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       intent !== 'HUMOR' &&
       intent !== 'SARCASM');
 
-  if (isInfoQuestionIntent && effectiveInfoFoundInContext === false) {
+  if (!isToolAsk && effectiveInfoFoundInContext === false) {
     const questionClassification: LegacyCommentClassification =
       intent === 'PRICE_INQUIRY' || input.legacyClassification === 'purchase_intent'
         ? 'purchase_intent'
-        : 'question';
+        : isInfoQuestionIntent
+          ? 'question'
+          : classification;
     return buildResolved({
       classification: questionClassification,
       intent,
@@ -1073,6 +1122,37 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         input.reviewReason ||
         'Question asks for information not present in the post context — flagged with a suggested reply for your review.',
       suggestedReply: (effectiveSuggestedReply || '').trim(),
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
+
+  // Safeguard 7b: Personal questions about the creator (whereabouts, studio, city, bio, etc.)
+  // without confirmed grounding in Post Context or Knowledge Base → always flag for owner review.
+  if (!isToolAsk && isPersonalCreatorQuestion(text) && effectiveInfoFoundInContext !== true) {
+    return buildResolved({
+      classification: 'question',
+      intent: isInfoQuestionIntent ? intent : 'INFORMATION_SEEKING',
+      secondaryIntent,
+      interpretation,
+      sentiment: sentiment === 'NEGATIVE' ? 'NEGATIVE' : 'NEUTRAL',
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: effectiveConfidence,
+      infoFoundInContext: false,
+      responseStrategy: 'HUMAN_REVIEW',
+      action: 'FLAG',
+      shouldAutoReply: false,
+      shouldFlagForReview: true,
+      requiresHumanReview: true,
+      reviewReason:
+        input.reviewReason ||
+        'Personal question about the creator not covered in Post Context or Knowledge Base — flagged for your review.',
+      suggestedReply: '',
       structuredReply: null,
       needsContextualEvaluation: false,
       thresholds,

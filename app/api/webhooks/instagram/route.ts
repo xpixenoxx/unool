@@ -24,7 +24,10 @@ import { getHumanizedDelaySeconds, humanizedSleep } from '@/lib/services/automat
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
-import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
+import {
+  getPostAutomationContext,
+  listWorkspacePostContexts,
+} from '@/lib/services/automation/postContextService';
 import { handleFollowWebhookEvent } from '@/lib/follow-gate/service';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { resolveInstagramConnection } from '@/lib/platforms/instagram/identityResolver';
@@ -2508,6 +2511,21 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     }
   }
 
+  try {
+    const contexts = await listWorkspacePostContexts(connection.workspace_id);
+    if (Array.isArray(contexts)) {
+      const enabledTexts = contexts
+        .filter((c) => c?.automation_enabled === true && typeof c?.post_context === 'string' && c.post_context.trim().length > 0)
+        .slice(0, 5)
+        .map((c) => c.post_context.trim());
+      if (enabledTexts.length > 0) {
+        automationConfig.postContext = enabledTexts.join('\n---\n');
+      }
+    }
+  } catch {
+    // Non-fatal: continue without Post Context snippets
+  }
+
   const result = await automation.classifyAndReplyDM(
     dmEvent,
     automationConfig,
@@ -2642,6 +2660,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     if (
       !result.shouldAutoReply &&
       !alreadyEscalated &&
+      !result.stoppedByQualityGate &&
+      !result.requiresHumanReview &&
       result.suggestedReply &&
       result.suggestedReply !== 'SKIP' &&
       result.classification !== 'harmful' &&

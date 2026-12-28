@@ -16,6 +16,7 @@ import {
   resolveEffectiveTemplateId,
 } from '@/lib/profile/templateVisibility';
 import { analytics } from '@/lib/analytics/track';
+import { syncWorkspaceSubdomainUrls } from '@/lib/services/automation/linkResolver';
 
 const profileRepository = new SupabaseProfileRepository();
 
@@ -295,6 +296,17 @@ async function upsertProfile(request: NextRequest) {
   }
 
   invalidateProfileCache([previousSubdomain, profile.subdomain]);
+
+  if (previousSubdomain && profile.subdomain && previousSubdomain !== profile.subdomain) {
+    try {
+      await syncWorkspaceSubdomainUrls(workspaceId, previousSubdomain, profile.subdomain);
+    } catch (syncErr) {
+      logger.warn('Failed to sync workspace URLs after subdomain change', {
+        workspaceId,
+        error: syncErr instanceof Error ? syncErr.message : String(syncErr),
+      });
+    }
+  }
 
   return NextResponse.json({
     success: true,

@@ -28,6 +28,7 @@ import {
   classifyCommentRootCause,
   ensureUnoolCoAttributionReply,
   hasGenuineComplaintOrNegativeCue,
+  isPersonalCreatorQuestion,
   isSensitiveOrDisputeMessage,
   isSkippableLowValueComment,
   isToolAttributionQuestion,
@@ -400,6 +401,9 @@ const dmClassificationSchema = z.object({
   sentiment: z.enum(COMMENT_SENTIMENTS).optional(),
   is_sarcastic: z.boolean().optional(),
   sarcasm_confidence: z.number().min(0).max(1).optional(),
+  info_found_in_context: z.boolean().nullable().optional(),
+  requires_human_review: z.boolean().optional(),
+  review_reason: z.string().nullable().optional(),
 });
 
 // ─── Outbound Link Allowlist Sanitizer (P1-4 Prompt-Injection Defense) ──────
@@ -650,6 +654,7 @@ export class InstagramCommentAutomation {
   * Clear praise/compliments/greetings/humor → action=AUTO_REPLY, shouldAutoReply=true, shouldFlagForReview=false (snappy 5–16 word banter).
   * Playful non-negative sarcasm (high confidence) → response_strategy=PLAYFUL_WITTY_SARCASM, action=AUTO_REPLY, shouldAutoReply=true.
   * Info/price/product questions: if answer IS in context/caption/verified business info → info_found_in_context=true, action=AUTO_REPLY, shouldAutoReply=true. If NOT present → info_found_in_context=false, action=FLAG, shouldAutoReply=false, shouldFlagForReview=true, requires_human_review=true (still provide a polite draft in suggestedReply).
+  * Personal creator questions (whereabouts, city/country, studio, biography, daily activity, age, personal life): if NOT explicitly answered in Post Context / caption / Verified Business Info → info_found_in_context=false, action=FLAG, shouldAutoReply=false, shouldFlagForReview=true, requires_human_review=true, suggestedReply="" (NEVER improvise or invent personal details).
   * Negative/complaint/frustration/provocation/negative sarcasm/abuse/sensitive/ambiguous → action=FLAG, shouldAutoReply=false, shouldFlagForReview=true, requires_human_review=true (no sarcasm; clear review_reason). Spam → action=SKIP, shouldAutoReply=false, shouldFlagForReview=true.
   * AI automation / auto-reply / content publishing / scheduler / Unool asks ONLY → classification="question", intent="QUESTION", info_found_in_context=true, action=AUTO_REPLY, shouldAutoReply=true; casual first-person friend tone mentioning exact "unool.co" (never bare "unool" or ad slogans; never mention on normal comments/edits/compliments).
   * Punctuation-only/gibberish/off-topic banter ("..", "asdff", "my exam is tomorrow") → classification="positive", intent="HUMOR"|"SARCASM", sentiment="POSITIVE", PLAYFUL_WITTY_SARCASM, action=AUTO_REPLY.
@@ -1363,9 +1368,46 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
           .join('\n')
         : '(No previous messages — this is the first turn in this DM interaction)';
 
-    const productKnowledge = config.dmKnowledgeBase?.trim()
-      ? config.dmKnowledgeBase
-      : '(No product knowledge configured by the account owner. Do NOT invent products or links. Ask clarifying questions to understand what the follower is looking for.)';
+    const dmTruthCorpus = [
+      config.dmKnowledgeBase,
+      config.postContext,
+      config.allowedFactsText,
+      config.customInstructions,
+    ]
+      .filter((s) => typeof s === 'string' && s.trim().length > 0)
+      .join('\n')
+      .trim();
+
+    // Deterministic guard: never call the LLM to improvise answers to personal creator questions
+    // when the creator has not configured any Knowledge Repository or Post Context.
+    if (isPersonalCreatorQuestion(dm.text) && !dmTruthCorpus) {
+      const reason =
+        'Personal question about the creator — no DM Knowledge Repository or Post Context configured. Routed to Triage for human review.';
+      return {
+        classification: 'question',
+        confidence: 0.95,
+        suggestedReply: '',
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        requiresHumanReview: true,
+        infoFoundInContext: false,
+        reviewReason: reason,
+        reasoning: reason,
+      };
+    }
+
+    const knowledgeParts: string[] = [];
+    if (config.dmKnowledgeBase?.trim()) {
+      knowledgeParts.push(`DM Knowledge Repository:\n${config.dmKnowledgeBase.trim()}`);
+    }
+    if (config.postContext?.trim()) {
+      knowledgeParts.push(`Post Context:\n${config.postContext.trim()}`);
+    }
+    const productKnowledge =
+      knowledgeParts.length > 0
+        ? knowledgeParts.join('\n\n')
+        : '(No product knowledge configured by the account owner. Do NOT invent products, personal details, locations, or links. Flag personal or factual questions for human review.)';
 
     // dmWelcomeMessage & dmTemplate: inject into prompt for Turn 1
     const welcomeText = config.dmWelcomeMessage?.trim();
@@ -1413,6 +1455,15 @@ Product & Brand Knowledge:
 ${productKnowledge}
 
 ═══════════════════════════════════════════════════════════
+STRICT GROUNDING & ANTI-HALLUCINATION RULES (NON-NEGOTIABLE)
+═══════════════════════════════════════════════════════════
+- ONLY state facts explicitly written in DM Knowledge Repository (Product & Brand Knowledge), Post Context, or Creator's Configured Link / Instructions.
+- NEVER invent or roleplay personal whereabouts, cities, studios, birthplaces, travel, daily activities, relationships, prices, specs, materials, or shipping policies (e.g. NEVER say "I'm in my Mumbai studio", "born in Paris", "juggling a few projects", etc. unless explicitly written in the supplied knowledge).
+- If the DM asks a personal question about the creator (where they are, which studio/city/country, what they're doing, biography, age, personal life) OR an informational/factual question (product specs, location, contact info, shipping, pricing, availability, schedule) whose answer is NOT explicitly present in the supplied Knowledge Repository or Post Context:
+  * Set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "", "review_reason": "<short reason>".
+- If the answer IS explicitly present in the supplied Knowledge Repository or Post Context, set "info_found_in_context": true and answer using only those exact facts.
+
+═══════════════════════════════════════════════════════════
 HOW TO WRITE (CRITICAL — READ CAREFULLY)
 ═══════════════════════════════════════════════════════════
 1. SOUND LIKE A REAL PERSON (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD):
@@ -1438,7 +1489,8 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
    - Curiosity Loop / Hook: Unless it is the final 15th turn or spam/harmful, every reply on product turns should end with an engaging question or curiosity gap to keep the conversation going naturally.
 
 4. OFF-TOPIC QUESTIONS & ANTI-LOOP RULE:
-   - If they ask about something completely off-topic (weather, homework, sports, politics, random trivia):
+   - ONLY redirect obvious general-world trivia (weather, homework, sports scores, politics, random trivia) — NEVER treat personal creator questions (where you are, studio, city, bio, daily activity) or unanswered business/product questions as casual chat/deflection. Flag those with info_found_in_context=false, requires_human_review=true, shouldAutoReply=false, shouldEscalate=true, suggestedReply="".
+   - For genuine general-world trivia only:
    - DO NOT answer the off-topic question.
    - Redirect casually and warmly — like a human who just doesn't know that stuff: "Ha, not my department! But hey, while I have you..."
    - NEVER say "I'm hardwired for", "I only know about", "I'm an AI", "my brain is for X", or anything that sounds robotic.
@@ -1503,7 +1555,10 @@ Return ONLY valid JSON:
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
   "confidence": 0.94,
-  "suggestedReply": "the DM reply text (or SKIP)",
+  "info_found_in_context": true,
+  "requires_human_review": false,
+  "review_reason": null,
+  "suggestedReply": "the DM reply text (empty string if flagged for review, or SKIP)",
   "leadScore": 0-3,
   "shouldAutoReply": true/false,
   "shouldEscalate": true/false,
@@ -1572,11 +1627,17 @@ Return ONLY valid JSON:
       sentiment: isSensitiveDm ? 'NEGATIVE' : rawDm.sentiment,
       isSarcastic: isSensitiveDm ? false : Boolean(rawDm.is_sarcastic),
       sarcasmConfidence: isSensitiveDm ? 0 : (rawDm.sarcasm_confidence ?? 0),
+      infoFoundInContext: rawDm.info_found_in_context ?? null,
+      requiresHumanReview: rawDm.requires_human_review ?? false,
+      reviewReason: rawDm.review_reason ?? null,
     };
+
+    const isDmToolAsk = isToolAttributionQuestion(dm.text);
 
     if (isSensitiveDm) {
       classifiedDm.shouldAutoReply = false;
       classifiedDm.shouldEscalate = true;
+      classifiedDm.requiresHumanReview = true;
       classifiedDm.reasoning = `${classifiedDm.reasoning} [Safety Escalation: sensitive medical/legal/payment/refund/delivery dispute]`;
     } else if (
       hasNegativeCriticismCue &&
@@ -1607,7 +1668,7 @@ Return ONLY valid JSON:
         classifiedDm.shouldEscalate = true;
       }
     } else if (
-      isToolAttributionQuestion(dm.text) &&
+      isDmToolAsk &&
       rawDm.classification !== 'spam' &&
       rawDm.classification !== 'harmful'
     ) {
@@ -1618,6 +1679,32 @@ Return ONLY valid JSON:
         classifiedDm.suggestedReply,
         dm.text
       );
+    }
+
+    if (!isDmToolAsk) {
+      if (rawDm.info_found_in_context === false || rawDm.requires_human_review === true) {
+        const missingReason =
+          rawDm.review_reason ||
+          'Requested information is not explicitly present in the DM Knowledge Repository or Post Context — routed to Triage for human review.';
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
+        classifiedDm.infoFoundInContext = false;
+        classifiedDm.reviewReason = missingReason;
+        classifiedDm.suggestedReply = '';
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Grounding Guard: ${missingReason}]`;
+      } else if (isPersonalCreatorQuestion(dm.text) && rawDm.info_found_in_context !== true) {
+        const personalReason =
+          rawDm.review_reason ||
+          'Personal question about the creator not explicitly covered in the DM Knowledge Repository or Post Context — routed to Triage for human review.';
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
+        classifiedDm.infoFoundInContext = false;
+        classifiedDm.reviewReason = personalReason;
+        classifiedDm.suggestedReply = '';
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Personal Question Guard: ${personalReason}]`;
+      }
     }
 
     if (
@@ -1644,6 +1731,7 @@ Return ONLY valid JSON:
 
     const dmFactsCorpus = [
       config.dmKnowledgeBase,
+      config.postContext,
       config.allowedFactsText,
       config.customInstructions,
       config.dmWelcomeMessage,
@@ -1677,7 +1765,8 @@ Return ONLY valid JSON:
       if ((preQuality.shouldStop || hasHardHallucination) && classifiedDm.shouldAutoReply) {
         const stopReason = preQuality.stopReason || preQuality.hallucinatedFacts[0];
         classifiedDm.shouldAutoReply = false;
-        classifiedDm.shouldEscalate = config.dmEscalationEnabled ?? true;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
         classifiedDm.stoppedByQualityGate = true;
         classifiedDm.stopReason = stopReason;
         classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${stopReason}]`;
@@ -1745,7 +1834,8 @@ Return ONLY valid JSON:
       classifiedDm.suggestedReply = finalDmQuality.cleanedReply;
       if (finalDmQuality.shouldStop) {
         classifiedDm.shouldAutoReply = false;
-        classifiedDm.shouldEscalate = config.dmEscalationEnabled ?? true;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
         classifiedDm.stoppedByQualityGate = true;
         classifiedDm.stopReason = finalDmQuality.stopReason;
         classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${finalDmQuality.stopReason}]`;

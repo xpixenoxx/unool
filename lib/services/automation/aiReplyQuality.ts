@@ -517,6 +517,85 @@ export function isPhoneAllowedInFacts(phoneText: string, allowedFactsText?: stri
   });
 }
 
+const IGNORED_IN_PLACE_WORDS = new Set([
+  'touch',
+  'love',
+  'charge',
+  'stock',
+  'progress',
+  'town',
+  'mind',
+  'awe',
+  'luck',
+  'favor',
+  'favour',
+  'line',
+  'debt',
+  'time',
+  'trouble',
+  'mode',
+  'transit',
+  'detail',
+  'general',
+  'total',
+  'fact',
+]);
+
+/**
+ * Detects fabricated first-person personal/location/biographical claims (e.g.
+ * "I'm in my tiny Mumbai studio", "born in Paris", "thriving in Mumbai") that
+ * are NOT explicitly grounded in the creator's Knowledge Repository or Post Context.
+ */
+export function detectUngroundedPersonalClaim(
+  replyText: string,
+  allowedFactsText?: string
+): string | null {
+  const text = (replyText || '').trim();
+  if (!text) return null;
+  const allowedLower = (allowedFactsText || '').toLowerCase();
+
+  // 1. First-person studio/office/home/apartment/hotel/hometown location claims
+  const studioRe =
+    /\b(?:i(?:'m| am)\s+(?:currently\s+)?(?:in|at)\s+(?:my\s+|the\s+)?(?:tiny\s+|little\s+|small\s+|home\s+)?(studio|office|apartment|flat|hotel|hometown)|in\s+my\s+(?:tiny\s+|little\s+|small\s+)?([a-z]+)\s+studio)\b/i;
+  const studioMatch = text.match(studioRe);
+  if (studioMatch) {
+    const placeWord = (studioMatch[1] || studioMatch[2] || '').trim();
+    const isMissingPlace = placeWord && !allowedLower.includes(placeWord.toLowerCase());
+    const isMissingStudio = Boolean(studioMatch[2]) && !allowedLower.includes('studio');
+    if (isMissingPlace || isMissingStudio) {
+      return `Ungrounded personal or location claim ("${placeWord || 'studio'}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 2. First-person birthplace / residence / relocation / thriving claims
+  const bioPlaceRe =
+    /\b(?:born\s+in|grew\s+up\s+in|i(?:'m| am)\s+(?:originally\s+)?from|i\s+live\s+in|living\s+in|based\s+in|staying\s+in|moved\s+to|thriving\s+in)\s+([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b/;
+  const bioMatch = text.match(bioPlaceRe);
+  if (bioMatch) {
+    const place = bioMatch[1].trim();
+    if (place && !allowedLower.includes(place.toLowerCase())) {
+      return `Ungrounded personal or location claim ("${place}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 3. First-person "I'm in <CapitalizedPlace>"
+  const imInPlaceRe =
+    /\bi(?:'m| am)\s+(?:currently\s+|right\s+now\s+)?in\s+([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b/;
+  const imInMatch = text.match(imInPlaceRe);
+  if (imInMatch) {
+    const place = imInMatch[1].trim();
+    if (
+      place &&
+      !IGNORED_IN_PLACE_WORDS.has(place.toLowerCase()) &&
+      !allowedLower.includes(place.toLowerCase())
+    ) {
+      return `Ungrounded personal or location claim ("${place}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  return null;
+}
+
 /**
  * Evaluates a candidate AI reply for human naturalness, factual grounding, novelty,
  * and confidence. Returns `shouldStop=true` when sending the reply would hurt the
@@ -658,6 +737,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   const hasPublicPiiLeak =
     publicEmailMatches.some((email) => !isEmailAllowedInFacts(email, allowedFactsText)) ||
     publicPhoneMatches.some((phone) => !isPhoneAllowedInFacts(phone, allowedFactsText));
+  const ungroundedPersonalClaim = detectUngroundedPersonalClaim(cleanedReply, allowedFactsText);
   const failedConfidenceThreshold =
     normalizedMinConfidencePct > 0 && confidencePct < normalizedMinConfidencePct;
   const failedQualityThreshold = enforceStopOnLowQuality && clampedScore < minQualityScore;
@@ -670,6 +750,8 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     stopReason = 'AI identity leak detected — stopped before sending.';
   } else if (hasPublicPiiLeak) {
     stopReason = 'Potential private customer information detected in public reply — stopped before sending.';
+  } else if (ungroundedPersonalClaim) {
+    stopReason = ungroundedPersonalClaim;
   } else if (failedHallucinationGuard) {
     stopReason = hallucinatedFacts[0];
   } else if (failedConfidenceThreshold) {

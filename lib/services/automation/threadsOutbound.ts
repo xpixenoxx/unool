@@ -10,6 +10,7 @@ import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
 import { queueService, type ThreadsOutboundJobParams } from '@/lib/services/QueueService';
 import { threadsAdapter, clampThreadsText } from '@/lib/platforms/ThreadsAdapter';
+import { rewriteWorkspaceUnoolSubdomainUrl } from '@/lib/services/automation/linkResolver';
 
 export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams) {
   const { jobId, jobType, workspaceId, connectionId, threadsUserId, replyId, replyText, eventType } = params;
@@ -191,7 +192,9 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
         autoReplyQuestions: cfg?.auto_reply_questions ?? true,
         autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
         autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-        linkUrl: cfg?.link_url || undefined,
+        linkUrl: cfg?.link_url
+          ? await rewriteWorkspaceUnoolSubdomainUrl(workspaceId, cfg.link_url)
+          : undefined,
         customInstructions: cfg?.custom_instructions || undefined,
         brandPersona: cfg?.brand_persona || undefined,
         flagNegative: cfg?.flag_negative ?? true,

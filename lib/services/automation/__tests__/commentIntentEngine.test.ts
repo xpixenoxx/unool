@@ -29,6 +29,7 @@ import {
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
   ensureUnoolCoAttributionReply,
+  isPersonalCreatorQuestion,
   isPlayfulNonsenseOrPunctuation,
   isSkippableLowValueComment,
   isToolAttributionQuestion,
@@ -2661,6 +2662,53 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(deSlopPrompt).toContain('Never mention competitors');
       expect(deSlopPrompt).toContain('professional');
       expect(deSlopPrompt).toContain('Thread chaining is DISABLED');
+    });
+
+    it('detects personal creator questions and flags them in resolveCommentDecision when ungrounded', () => {
+      for (const personal of [
+        'Where are u',
+        'Which studio',
+        'Mumbai why',
+        'What are you doing in Mumbai ????',
+        'But u r from Paris',
+        'How old are you?',
+        'Are you married?',
+      ]) {
+        expect(isPersonalCreatorQuestion(personal), `Expected personal: ${personal}`).toBe(true);
+      }
+
+      for (const nonPersonal of [
+        'Hello',
+        'Nice shirt',
+        'What is the weather in Tokyo right now?',
+        'Are you using AI automation?',
+      ]) {
+        expect(isPersonalCreatorQuestion(nonPersonal), `Expected non-personal: ${nonPersonal}`).toBe(
+          false
+        );
+      }
+
+      for (const text of ['Which studio are you in?', 'Where are you from?']) {
+        const res = resolveCommentDecision({
+          commentText: text,
+          legacyClassification: 'unrelated',
+          intent: 'GENERAL_CONVERSATION',
+          sentiment: 'NEUTRAL',
+          confidence: 0.92,
+          suggestedReply: "I'm in my tiny Mumbai studio!",
+          shouldAutoReplyModel: true,
+          shouldFlagForReviewModel: false,
+          languageCode: 'en',
+          detectedScript: 'latin',
+          config: baseConfig,
+        });
+        expect(res.action, text).toBe('FLAG');
+        expect(res.shouldAutoReply, text).toBe(false);
+        expect(res.shouldFlagForReview, text).toBe(true);
+        expect(res.requiresHumanReview, text).toBe(true);
+        expect(res.infoFoundInContext, text).toBe(false);
+        expect(res.suggestedReply, text).toBe('');
+      }
     });
   });
 });

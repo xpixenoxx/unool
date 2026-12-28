@@ -24,7 +24,10 @@ import { drainDmBurstBufferIfLatest } from '@/lib/services/automation/dmDebounce
 import { loadAdaptiveAiContext, recordAiReplyFeedback } from '@/lib/services/automation/voiceContextLoader';
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
 import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
-import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
+import {
+  getPostAutomationContext,
+  listWorkspacePostContexts,
+} from '@/lib/services/automation/postContextService';
 import {
   classifyStoryEmojiReaction,
   processStoryReplyInbound,
@@ -1022,6 +1025,22 @@ async function handleJob(params: InstagramOutboundJobParams) {
         adaptiveDmCtx = await loadAdaptiveAiContext(workspaceId, 'dm');
       }
 
+      let combinedPostContext: string | undefined;
+      try {
+        const contexts = await listWorkspacePostContexts(workspaceId);
+        if (Array.isArray(contexts)) {
+          const enabledTexts = contexts
+            .filter((c) => c?.automation_enabled === true && typeof c?.post_context === 'string' && c.post_context.trim().length > 0)
+            .slice(0, 5)
+            .map((c) => c.post_context.trim());
+          if (enabledTexts.length > 0) {
+            combinedPostContext = enabledTexts.join('\n---\n');
+          }
+        }
+      } catch {
+        // Non-fatal: continue without Post Context snippets
+      }
+
       const classified = await automation.classifyAndReplyDM(
         dmEventObj,
         {
@@ -1056,6 +1075,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           writingScript: cfg?.writing_script || 'match_customer',
           creatorVoiceContext: adaptiveDmCtx?.combinedPromptBlock || undefined,
           allowedFactsText: adaptiveDmCtx?.allowedFactsText || undefined,
+          postContext: combinedPostContext,
         },
         conversationHistory,
         priorTurnCount + 1,
@@ -1083,6 +1103,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
         if (
           classified.shouldEscalate &&
           !alreadyEscalated &&
+          !classified.stoppedByQualityGate &&
+          !classified.requiresHumanReview &&
           handoffReply &&
           handoffReply !== 'SKIP' &&
           classified.classification !== 'harmful' &&
