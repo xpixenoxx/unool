@@ -34,8 +34,28 @@ BEGIN
           'live_comment',
           'dm_keyword',
           'ad_referral',
-          'reel_share'
+          'reel_share',
+          'post_share'
         ]::text[]
+      );
+  END IF;
+
+  IF to_regclass('public.instagram_campaigns') IS NOT NULL THEN
+    ALTER TABLE public.instagram_campaigns
+      DROP CONSTRAINT IF EXISTS instagram_campaigns_trigger_surface_check;
+    ALTER TABLE public.instagram_campaigns
+      ADD CONSTRAINT instagram_campaigns_trigger_surface_check
+      CHECK (
+        trigger_surface IN (
+          'comment',
+          'story_reply',
+          'story_mention',
+          'live_comment',
+          'dm_keyword',
+          'ad_referral',
+          'reel_share',
+          'post_share'
+        )
       );
   END IF;
 END $$;

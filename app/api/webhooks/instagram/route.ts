@@ -1379,6 +1379,18 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const storyUrl = typeof replyToStory?.url === 'string' ? replyToStory.url : undefined;
   const adId = typeof referral?.ad_id === 'string' ? referral.ad_id : undefined;
 
+  const isReelShareAttachment =
+    attachmentType === 'ig_reel' ||
+    attachmentType === 'reel' ||
+    (attachmentType === 'share' &&
+      (Boolean(firstAttachment?.payload?.reel_video_id) ||
+        String(firstAttachment?.payload?.url || '').includes('/reel')));
+  const isPostShareAttachment =
+    !isReelShareAttachment &&
+    (attachmentType === 'share' ||
+      attachmentType === 'ig_post' ||
+      attachmentType === 'media_share');
+
   let triggerSurface: CampaignTriggerSurface = 'dm_keyword';
   if (
     syntheticStoryReaction ||
@@ -1389,7 +1401,8 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     triggerSurface = 'story_reply';
   } else if (adId) triggerSurface = 'ad_referral';
   else if (attachmentType === 'story_mention') triggerSurface = 'story_mention';
-  else if (attachmentType === 'ig_reel' || attachmentType === 'share') triggerSurface = 'reel_share';
+  else if (isReelShareAttachment) triggerSurface = 'reel_share';
+  else if (isPostShareAttachment) triggerSurface = 'post_share';
 
   const postbackPayload =
     (postback?.payload as string | undefined) ||
@@ -1421,8 +1434,10 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     resolvedText = '❤️';
   } else if (!resolvedText && attachmentType === 'story_mention') {
     resolvedText = '[Story Mention]';
-  } else if (!resolvedText && (attachmentType === 'ig_reel' || attachmentType === 'share')) {
+  } else if (!resolvedText && triggerSurface === 'reel_share') {
     resolvedText = '[Shared Reel]';
+  } else if (!resolvedText && triggerSurface === 'post_share') {
+    resolvedText = '[Shared Post]';
   }
 
   const dmEvent: DmEvent = {

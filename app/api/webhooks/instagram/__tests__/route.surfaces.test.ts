@@ -22,6 +22,7 @@ const {
   mockClassifyAndReplyDM,
   mockSendPrivateMessage,
   mockExecuteMatchedCampaign,
+  mockLoadedCampaigns,
   supabaseInserts,
   supabaseUpdates,
   cfgState,
@@ -34,6 +35,7 @@ const {
   mockClassifyAndReplyDM: vi.fn(),
   mockSendPrivateMessage: vi.fn(),
   mockExecuteMatchedCampaign: vi.fn(),
+  mockLoadedCampaigns: { current: [] as unknown[] },
   supabaseInserts: [] as Array<{ table: string; data: unknown }>,
   supabaseUpdates: [] as Array<{ table: string; data: unknown }>,
   cfgState: {
@@ -151,7 +153,7 @@ vi.mock('@/lib/services/automation/campaignMatcher', async () => {
   );
   return {
     ...actual,
-    loadActiveWorkspaceCampaigns: async () => [],
+    loadActiveWorkspaceCampaigns: async () => mockLoadedCampaigns.current,
   };
 });
 
@@ -334,6 +336,7 @@ describe('Instagram Webhook New Surfaces & Safeguards', () => {
     vi.clearAllMocks();
     supabaseInserts.length = 0;
     supabaseUpdates.length = 0;
+    mockLoadedCampaigns.current = [];
     cfgState.dmAutoReplyEnabled = true;
     cfgState.voiceNoteTranscriptionEnabled = false;
     cfgState.adaptiveVoiceEnabled = true;
@@ -742,6 +745,77 @@ describe('Instagram Webhook New Surfaces & Safeguards', () => {
         existingEnrollmentId: 'enroll_pb_99',
         surface: 'dm_keyword',
         platformUserId: 'fan_pb_1',
+      })
+    );
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
+  });
+
+  it('classifies shared post DM attachment as post_share with [Shared Post] and triggers matching campaign', async () => {
+    mockLoadedCampaigns.current = [
+      {
+        id: 'camp_post_share_1',
+        workspace_id: 'ws_1',
+        name: 'Shared Post Funnel',
+        trigger_surface: 'post_share',
+        trigger_surfaces: ['comment', 'post_share'],
+        trigger_mode: 'fuzzy',
+        keywords: ['LINK'],
+        exclude_keywords: [],
+        ignore_sub_comments: false,
+        ignore_tag_only_comments: false,
+        dedup_user_post_hours: 24,
+        total_sends: 0,
+        public_replies: [],
+        dm_opening_enabled: false,
+        dm_message: 'Here is the link for that post!',
+        dm_extra_bubbles: [],
+        require_follow: false,
+        max_follow_reminders: 1,
+        capture_email: false,
+        capture_phone: false,
+        skip_if_already_captured: true,
+        send_email_delivery: false,
+        ab_split_pct: 50,
+        nudge_enabled: false,
+        nudge_delay_minutes: 180,
+        priority: 100,
+        is_active: true,
+      },
+    ];
+
+    const req = buildWebhookRequest({
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig_biz_999',
+          time: Date.now(),
+          messaging: [
+            {
+              sender: { id: 'fan_post_share_1', username: 'post_sharer' },
+              recipient: { id: 'ig_biz_999' },
+              timestamp: Date.now(),
+              message: {
+                mid: 'mid_post_share_1',
+                attachments: [
+                  {
+                    type: 'share',
+                    payload: { url: 'https://www.instagram.com/p/ABC123/' },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(mockExecuteMatchedCampaign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        surface: 'post_share',
+        inboundText: '[Shared Post]',
+        platformUserId: 'fan_post_share_1',
       })
     );
     expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();

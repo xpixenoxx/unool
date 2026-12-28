@@ -25,6 +25,7 @@ const SURFACE_LABELS: Record<CampaignTriggerSurface, string> = {
   dm_keyword: 'Inbound DM Keyword',
   ad_referral: 'Click-to-DM Ad',
   reel_share: 'Shared Reel DM',
+  post_share: 'Shared Post DM',
 };
 
 const EMPTY_FORM = {
@@ -700,7 +701,7 @@ export default function CampaignsPanel({
                   })}
                 </div>
                 <div style={{ fontSize: 11, color: '#8B7355', marginTop: 6, lineHeight: 1.35 }}>
-                  Any checked surface can fire this campaign. Bare Shared Reels &amp; Story Mentions trigger automatically even without typed text.
+                  Any checked surface can fire this campaign. Bare Shared Posts, Shared Reels &amp; Story Mentions trigger automatically even without typed text.
                 </div>
               </fieldset>
 

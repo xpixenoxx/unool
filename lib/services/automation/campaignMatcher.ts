@@ -8,7 +8,8 @@ export type CampaignTriggerSurface =
   | 'live_comment'
   | 'dm_keyword'
   | 'ad_referral'
-  | 'reel_share';
+  | 'reel_share'
+  | 'post_share';
 
 export const ALL_CAMPAIGN_TRIGGER_SURFACES: CampaignTriggerSurface[] = [
   'comment',
@@ -18,6 +19,7 @@ export const ALL_CAMPAIGN_TRIGGER_SURFACES: CampaignTriggerSurface[] = [
   'dm_keyword',
   'ad_referral',
   'reel_share',
+  'post_share',
 ];
 
 const VALID_SURFACE_SET = new Set<string>(ALL_CAMPAIGN_TRIGGER_SURFACES);
@@ -457,11 +459,12 @@ export function matchCampaignWaterfall(
     // Negative / exclude keywords check
     if (containsExclusion(normalizedText, camp.exclude_keywords || [])) continue;
 
-    // Bare Shared Reel / bare Story Mention events carry no typed keyword from the user,
+    // Bare Shared Post / Shared Reel / Story Mention events carry no typed keyword from the user,
     // so allow them to match whenever that surface is explicitly enabled on the campaign.
     const trimmedRaw = (input.text || '').trim();
     const isBareSurfaceEvent =
       (input.surface === 'reel_share' && trimmedRaw === '[Shared Reel]') ||
+      (input.surface === 'post_share' && trimmedRaw === '[Shared Post]') ||
       (input.surface === 'story_mention' && trimmedRaw === '[Story Mention]');
     const kwRes = isBareSurfaceEvent
       ? { matched: true, keyword: null, matchType: 'any' as const }

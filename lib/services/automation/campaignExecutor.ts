@@ -319,7 +319,8 @@ export async function executeMatchedCampaign(
     surface === 'story_mention' ||
     surface === 'dm_keyword' ||
     surface === 'ad_referral' ||
-    surface === 'reel_share';
+    surface === 'reel_share' ||
+    surface === 'post_share';
 
   let profile = input.profile || null;
   if (!profile && isDmSurface && platformUserId) {

@@ -213,6 +213,34 @@ describe('campaignMatcher — Hybrid Deterministic Waterfall Engine', () => {
       })?.campaign.id
     ).toBe('multi-1');
 
+    // Matches bare and keyword-accompanied Shared Post DM when post_share is enabled
+    const postShareCamp = makeCampaign({
+      id: 'post-share-1',
+      trigger_surface: 'post_share',
+      trigger_surfaces: ['comment', 'post_share'],
+      trigger_mode: 'fuzzy',
+      keywords: ['LINK'],
+      media_id: 'media-99',
+    });
+    expect(
+      matchCampaignWaterfall([postShareCamp], {
+        surface: 'post_share',
+        text: '[Shared Post]',
+      })?.campaign.id
+    ).toBe('post-share-1');
+    expect(
+      matchCampaignWaterfall([postShareCamp], {
+        surface: 'post_share',
+        text: 'send me this link',
+      })?.campaign.id
+    ).toBe('post-share-1');
+    expect(
+      matchCampaignWaterfall([postShareCamp], {
+        surface: 'reel_share',
+        text: '[Shared Reel]',
+      })
+    ).toBeNull();
+
     // Still blocks excluded keyword and unselected surface
     expect(
       matchCampaignWaterfall([multiCamp], {
