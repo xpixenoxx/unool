@@ -97,6 +97,7 @@ export interface FlaggedComment {
   status: string;
   lead_score: number;
   priority: string;
+  is_vip?: boolean;
   owner_reply?: string;
   created_at: string;
   window_status?: 'open' | 'expiring_soon' | 'expired';

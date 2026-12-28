@@ -188,6 +188,12 @@ export default function AutomationClient({
   const [storyEventCount, setStoryEventCount] = useState<number>(0);
   const [flagged, setFlagged] = useState<FlaggedComment[]>([]);
   const [statusFilter, setStatusFilter] = useState('pending');
+  const [flaggedType, setFlaggedType] = useState<'all' | 'dms' | 'comments'>('all');
+  const [flaggedTypeCounts, setFlaggedTypeCounts] = useState<{ all: number; dms: number; comments: number }>({
+    all: 0,
+    dms: 0,
+    comments: 0,
+  });
   const [inboxLoading, setInboxLoading] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [editReplies, setEditReplies] = useState<Record<string, string>>({});
@@ -402,14 +408,20 @@ export default function AutomationClient({
     if (!workspaceId) return;
     setInboxLoading(true);
     try {
-      const res = await fetch(`/api/instagram/flagged?workspaceId=${workspaceId}&status=${statusFilter}`);
+      const res = await fetch(
+        `/api/instagram/flagged?workspaceId=${workspaceId}&status=${statusFilter}&type=${flaggedType}&limit=100`,
+        { cache: 'no-store' }
+      );
       const data = await res.json();
       setFlagged(data.flagged || []);
       setPendingCount(data.statusCounts?.pending || 0);
+      if (data.typeCounts) {
+        setFlaggedTypeCounts(data.typeCounts);
+      }
     } finally {
       setInboxLoading(false);
     }
-  }, [workspaceId, statusFilter]);
+  }, [workspaceId, statusFilter, flaggedType]);
 
   const loadDms = useCallback(async () => {
     if (!workspaceId) return;
@@ -2369,13 +2381,104 @@ export default function AutomationClient({
                           Human Triage Queue
                         </h2>
                         <p style={{ color: '#8B7355', fontSize: 13.5, margin: '4px 0 0' }}>
-                          Interactions flagged for personal creator follow-up. High commercial priority items appear first.
+                          VIP contacts appear first, followed by newest items so active 24h DM windows are never buried.
                         </p>
                       </div>
                       <button className="un-btn un-btn-secondary" onClick={loadFlagged} style={{ fontSize: 12.5 }}>
                         <SvgRefresh />
                         <span>Refresh Queue</span>
                       </button>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        marginBottom: 14,
+                        padding: 6,
+                        background: '#FAF7F2',
+                        border: '1px solid #E8E0D4',
+                        borderRadius: 12,
+                      }}
+                    >
+                      {([
+                        {
+                          id: 'all',
+                          label: 'All',
+                          count: flaggedTypeCounts.all,
+                          activeBg: '#3D2B1F',
+                          activeColor: '#FFFFFF',
+                          activeBorder: '#3D2B1F',
+                          badgeBg: 'rgba(255,255,255,0.2)',
+                          badgeColor: '#FFFFFF',
+                          idleBadgeBg: '#EDE5DA',
+                          idleBadgeColor: '#5D4330',
+                        },
+                        {
+                          id: 'dms',
+                          label: 'Direct Messages',
+                          count: flaggedTypeCounts.dms,
+                          activeBg: '#F5F3FF',
+                          activeColor: '#6D28D9',
+                          activeBorder: '#C4B5FD',
+                          badgeBg: '#6D28D9',
+                          badgeColor: '#FFFFFF',
+                          idleBadgeBg: '#F5F3FF',
+                          idleBadgeColor: '#6D28D9',
+                        },
+                        {
+                          id: 'comments',
+                          label: 'Comments',
+                          count: flaggedTypeCounts.comments,
+                          activeBg: '#EFF6FF',
+                          activeColor: '#1D4ED8',
+                          activeBorder: '#93C5FD',
+                          badgeBg: '#1D4ED8',
+                          badgeColor: '#FFFFFF',
+                          idleBadgeBg: '#EFF6FF',
+                          idleBadgeColor: '#1D4ED8',
+                        },
+                      ] as const).map(tab => {
+                        const isActive = flaggedType === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setFlaggedType(tab.id)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '7px 14px',
+                              borderRadius: 9,
+                              fontSize: 12.5,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              border: `1px solid ${isActive ? tab.activeBorder : 'transparent'}`,
+                              background: isActive ? tab.activeBg : 'transparent',
+                              color: isActive ? tab.activeColor : '#6B5540',
+                              transition: 'all 140ms ease',
+                            }}
+                          >
+                            <span>{tab.label}</span>
+                            <span
+                              style={{
+                                minWidth: 20,
+                                textAlign: 'center',
+                                padding: '1px 7px',
+                                borderRadius: 10,
+                                fontSize: 11,
+                                fontWeight: 800,
+                                background: isActive ? tab.badgeBg : tab.idleBadgeBg,
+                                color: isActive ? tab.badgeColor : tab.idleBadgeColor,
+                              }}
+                            >
+                              {tab.count}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div className="un-filter-pills" style={{ marginBottom: 18 }}>
@@ -2403,11 +2506,23 @@ export default function AutomationClient({
                     ) : flagged.length === 0 ? (
                       <div className="un-card" style={{ textAlign: 'center', padding: '64px 20px' }}>
                         <div className="un-logo-jewel" style={{ margin: '0 auto 16px', width: 44, height: 44 }}><SvgCheck /></div>
-                        <h4 className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F', marginBottom: 4 }}>Triage Queue Clear</h4>
-                        <p style={{ color: '#8B7355', fontSize: 13 }}>All pending items have been resolved or approved.</p>
+                        <h4 className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F', marginBottom: 4 }}>
+                          {flaggedType === 'dms'
+                            ? 'No Escalated DMs'
+                            : flaggedType === 'comments'
+                              ? 'No Flagged Comments'
+                              : 'Triage Queue Clear'}
+                        </h4>
+                        <p style={{ color: '#8B7355', fontSize: 13 }}>
+                          {flaggedType === 'dms'
+                            ? `No escalated DMs match the "${statusFilter}" filter.`
+                            : flaggedType === 'comments'
+                              ? `No flagged comments match the "${statusFilter}" filter.`
+                              : 'All pending items have been resolved or approved.'}
+                        </p>
                       </div>
-                    ) : (
-                      flagged.map(item => {
+                    ) : (() => {
+                      const renderTriageCard = (item: FlaggedComment) => {
                         const style = CLASSIFICATION_STYLES[item.classification] || CLASSIFICATION_STYLES['unrelated'];
                         const isEdit = editMode[item.id];
                         return (
@@ -2416,6 +2531,11 @@ export default function AutomationClient({
                               <div style={{ flex: 1 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                                   <span style={{ fontWeight: 700, color: '#3D2B1F', fontSize: 13 }}>@{item.commenter_username || 'unknown'}</span>
+                                  {item.is_vip && (
+                                    <span style={{ fontSize: 10.5, background: '#FEF3C7', color: '#92400E', border: '1px solid #F59E0B', borderRadius: 10, padding: '1px 7px', fontWeight: 800 }}>
+                                      ★ VIP
+                                    </span>
+                                  )}
                                   <span style={{ fontSize: 11, background: item.item_type === 'dm' ? '#F5F3FF' : '#EFF6FF', color: item.item_type === 'dm' ? '#6D28D9' : '#1D4ED8', border: `1px solid ${item.item_type === 'dm' ? '#DDD6FE' : '#BFDBFE'}`, borderRadius: 10, padding: '1px 7px', fontWeight: 700 }}>
                                     {item.item_type === 'dm' ? 'Escalated Direct Message' : 'Flagged Comment'}
                                   </span>
@@ -2466,23 +2586,34 @@ export default function AutomationClient({
 
                             {item.status === 'pending' && (
                               <>
-                                {item.suggested_reply && item.suggested_reply !== 'SKIP' && (
+                                {!isEdit && item.suggested_reply && item.suggested_reply !== 'SKIP' && (
                                   <div style={{ marginBottom: 12 }}>
                                     <div style={{ fontSize: 11, fontWeight: 700, color: '#8B7355', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
-                                      Suggested Draft {isEdit ? '(Editing)' : ''}:
+                                      Suggested Draft:
                                     </div>
-                                    {isEdit ? (
-                                      <textarea
-                                        className="un-input un-textarea"
-                                        value={editReplies[item.id] ?? item.suggested_reply}
-                                        onChange={e => setEditReplies(prev => ({ ...prev, [item.id]: e.target.value }))}
-                                        style={{ minHeight: 70 }}
-                                      />
-                                    ) : (
-                                      <div style={{ background: '#FAF7F2', border: '1px solid #E8E0D4', borderRadius: 9, padding: '10px 14px', fontSize: 13, color: '#3D2B1F' }}>
-                                        {editReplies[item.id] ?? item.suggested_reply}
-                                      </div>
-                                    )}
+                                    <div style={{ background: '#FAF7F2', border: '1px solid #E8E0D4', borderRadius: 9, padding: '10px 14px', fontSize: 13, color: '#3D2B1F' }}>
+                                      {editReplies[item.id] ?? item.suggested_reply}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {isEdit && (
+                                  <div style={{ marginBottom: 12 }}>
+                                    <div style={{ fontSize: 11, fontWeight: 700, color: '#8B7355', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 4 }}>
+                                      {item.suggested_reply && item.suggested_reply !== 'SKIP' ? 'Suggested Draft (Editing):' : 'Your Reply:'}
+                                    </div>
+                                    <textarea
+                                      className="un-input un-textarea"
+                                      placeholder="Write your personal reply..."
+                                      value={
+                                        editReplies[item.id] ??
+                                        (item.suggested_reply && item.suggested_reply !== 'SKIP'
+                                          ? item.suggested_reply
+                                          : '')
+                                      }
+                                      onChange={e => setEditReplies(prev => ({ ...prev, [item.id]: e.target.value }))}
+                                      style={{ minHeight: 70 }}
+                                    />
                                   </div>
                                 )}
 
@@ -2501,14 +2632,33 @@ export default function AutomationClient({
                                     style={{ fontSize: 12, padding: '6px 14px' }}
                                     onClick={() => setEditMode(prev => ({ ...prev, [item.id]: !prev[item.id] }))}
                                   >
-                                    {isEdit ? 'Cancel' : 'Edit Custom Draft'}
+                                    {isEdit
+                                      ? 'Cancel'
+                                      : item.suggested_reply && item.suggested_reply !== 'SKIP'
+                                        ? 'Edit Custom Draft'
+                                        : 'Write Reply'}
                                   </button>
                                   {isEdit && (
                                     <button
                                       className="un-btn un-btn-primary"
                                       style={{ fontSize: 12, padding: '6px 14px' }}
+                                      disabled={
+                                        !(
+                                          editReplies[item.id] ??
+                                          (item.suggested_reply && item.suggested_reply !== 'SKIP'
+                                            ? item.suggested_reply
+                                            : '')
+                                        ).trim()
+                                      }
                                       onClick={() => {
-                                        flaggedAction(item.id, 'reply', editReplies[item.id] ?? item.suggested_reply);
+                                        const draft = (
+                                          editReplies[item.id] ??
+                                          (item.suggested_reply && item.suggested_reply !== 'SKIP'
+                                            ? item.suggested_reply
+                                            : '')
+                                        ).trim();
+                                        if (!draft) return;
+                                        flaggedAction(item.id, 'reply', draft);
                                         setEditMode(prev => ({ ...prev, [item.id]: false }));
                                       }}
                                     >
@@ -2534,8 +2684,129 @@ export default function AutomationClient({
                             )}
                           </div>
                         );
-                      })
-                    )}
+                      };
+
+                      if (flaggedType !== 'all') {
+                        return flagged.map(renderTriageCard);
+                      }
+
+                      const dmItems = flagged.filter(item => item.item_type === 'dm');
+                      const commentItems = flagged.filter(item => item.item_type !== 'dm');
+
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+                          <section>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: 8,
+                                padding: '10px 14px',
+                                marginBottom: 12,
+                                borderRadius: 10,
+                                background: '#F5F3FF',
+                                border: '1px solid #DDD6FE',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#6D28D9' }} />
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: '#6D28D9' }}>
+                                  Direct Messages
+                                </span>
+                                <span
+                                  style={{
+                                    background: '#6D28D9',
+                                    color: '#FFFFFF',
+                                    borderRadius: 10,
+                                    padding: '1px 8px',
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  {dmItems.length}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: 11.5, color: '#6D28D9', fontWeight: 500 }}>
+                                Reply within Meta&apos;s 24h messaging window
+                              </span>
+                            </div>
+                            {dmItems.length === 0 ? (
+                              <div
+                                style={{
+                                  padding: '16px 18px',
+                                  borderRadius: 10,
+                                  border: '1px dashed #DDD6FE',
+                                  background: '#FCFAFF',
+                                  color: '#6D28D9',
+                                  fontSize: 12.5,
+                                }}
+                              >
+                                No escalated DMs in this filter.
+                              </div>
+                            ) : (
+                              dmItems.map(renderTriageCard)
+                            )}
+                          </section>
+
+                          <section>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: 8,
+                                padding: '10px 14px',
+                                marginBottom: 12,
+                                borderRadius: 10,
+                                background: '#EFF6FF',
+                                border: '1px solid #BFDBFE',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#1D4ED8' }} />
+                                <span style={{ fontSize: 13.5, fontWeight: 800, color: '#1D4ED8' }}>
+                                  Comments
+                                </span>
+                                <span
+                                  style={{
+                                    background: '#1D4ED8',
+                                    color: '#FFFFFF',
+                                    borderRadius: 10,
+                                    padding: '1px 8px',
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  {commentItems.length}
+                                </span>
+                              </div>
+                              <span style={{ fontSize: 11.5, color: '#1D4ED8', fontWeight: 500 }}>
+                                Public replies posted directly under the Instagram comment
+                              </span>
+                            </div>
+                            {commentItems.length === 0 ? (
+                              <div
+                                style={{
+                                  padding: '16px 18px',
+                                  borderRadius: 10,
+                                  border: '1px dashed #BFDBFE',
+                                  background: '#F8FBFF',
+                                  color: '#1D4ED8',
+                                  fontSize: 12.5,
+                                }}
+                              >
+                                No flagged comments in this filter.
+                              </div>
+                            ) : (
+                              commentItems.map(renderTriageCard)
+                            )}
+                          </section>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
