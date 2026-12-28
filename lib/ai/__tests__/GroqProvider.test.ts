@@ -934,6 +934,48 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
     expect(res.ok).toBe(false);
     expect(sentModels).toEqual(['openai/gpt-oss-120b']);
   });
+
+  it('never calls unavailable llama-3.3-70b-versatile, caps allam-2-7b under 6K TPM, and preserves primary error', async () => {
+    const calls: Array<{ model: string; maxTokens: number }> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      calls.push({ model: String(body.model), maxTokens: Number(body.max_tokens) });
+      if (calls.length === 1) {
+        return {
+          ok: false,
+          status: 413,
+          headers: new Headers(),
+          json: async () => ({
+            error: { message: 'Request too large on TPM: Limit 8000, Requested 8378' },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'retry-after': '60' }),
+        json: async () => ({
+          error: { message: `Rate limit reached for ${body.model}` },
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Classify comment '.repeat(200), testSchema, {
+      systemPrompt: 'S'.repeat(3000),
+      maxTokens: 2000,
+    });
+
+    expect(res.ok).toBe(false);
+    expect(calls.some((c) => c.model === 'llama-3.3-70b-versatile')).toBe(false);
+    const allamCall = calls.find((c) => c.model === 'allam-2-7b');
+    expect(allamCall).toBeDefined();
+    expect(allamCall!.maxTokens).toBeLessThanOrEqual(1200);
+    if (!res.ok) {
+      expect(res.error.message).toContain('Request too large on TPM');
+      expect(res.error.message).toContain('allam-2-7b');
+    }
+  });
 });
 
 describe('PostAdapter.adaptForPlatform prompt construction', () => {

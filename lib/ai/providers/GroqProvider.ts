@@ -128,16 +128,22 @@ export class GroqProvider implements AIProvider {
         model.includes('qwen') ||
         model.includes('deepseek-r1'));
     // Reasoning models consume internal reasoning tokens before generating output JSON/text,
-    // but Groq counts prompt_tokens + max_tokens toward its on-demand 8,000 TPM limit.
+    // and Groq counts prompt_tokens + max_tokens toward each model's on-demand TPM limit
+    // (8,000 TPM on gpt-oss/qwen, 6,000 TPM on allam-2-7b).
+    const isAllamModel = isGroqEndpoint && model.includes('allam');
     const GROQ_REASONING_TPM_SAFE_BUDGET = 7400;
+    const GROQ_ALLAM_TPM_SAFE_BUDGET = 5400;
     const estimatedPromptTokens = Math.ceil((systemPrompt.length + prompt.length) / 3.2) + 120;
     const rawReasoningMax = Math.max(requestedMaxTokens, 6000);
     const remainingBudget = GROQ_REASONING_TPM_SAFE_BUDGET - estimatedPromptTokens;
+    const remainingAllamBudget = GROQ_ALLAM_TPM_SAFE_BUDGET - estimatedPromptTokens;
     const maxTokens = isReasoningModel
       ? remainingBudget >= 1200
         ? Math.min(rawReasoningMax, remainingBudget)
         : Math.max(400, remainingBudget)
-      : requestedMaxTokens;
+      : isAllamModel
+        ? Math.max(300, Math.min(requestedMaxTokens, remainingAllamBudget))
+        : requestedMaxTokens;
     const temperature = options?.temperature ?? 0.7;
 
     const requestBody: Record<string, unknown> = {
@@ -409,7 +415,8 @@ export class GroqProvider implements AIProvider {
 
     const tryNonReasoningFallback = async (
       fallbackPrompt: string,
-      allowAnyGroqModel = false
+      allowAnyGroqModel = false,
+      primaryError?: AIError
     ): Promise<Result<z.infer<T>, AIError> | null> => {
       if (this.baseUrl.includes('api.openai.com')) return null;
       if (!allowAnyGroqModel && !isGroqReasoningModel) return tryOpenAiFallback(fallbackPrompt);
@@ -419,8 +426,7 @@ export class GroqProvider implements AIProvider {
         ...(envFallback ? [{ model: envFallback, responseFormatJson: false, maxTokens: 2000 }] : []),
         { model: 'qwen/qwen3.8-27b', responseFormatJson: false, maxTokens: 2000 },
         { model: 'openai/gpt-oss-20b', responseFormatJson: false, maxTokens: 4000 },
-        { model: 'allam-2-7b', responseFormatJson: false, maxTokens: 1600 },
-        { model: 'llama-3.3-70b-versatile', responseFormatJson: true, maxTokens: 2400 },
+        { model: 'allam-2-7b', responseFormatJson: false, maxTokens: 1200 },
         { model: 'openai/gpt-oss-120b', responseFormatJson: false, maxTokens: 6000 },
       ];
 
@@ -432,6 +438,7 @@ export class GroqProvider implements AIProvider {
       });
 
       let lastError: AIError | null = null;
+      let lastFailedModel: string | null = null;
       for (const cand of candidates) {
         if (deadlineMs - Date.now() < MIN_ATTEMPT_REMAINING_MS) {
           logger.warn('Groq fallback budget exhausted, stopping model cascade', {
@@ -455,6 +462,7 @@ export class GroqProvider implements AIProvider {
         });
         if (!fallbackRes.ok) {
           lastError = fallbackRes.error;
+          lastFailedModel = cand.model;
           const fbStatus = (fallbackRes.error as GroqErrorWithGeneration).statusCode;
           if (fbStatus === 401 || fbStatus === 403) {
             logger.warn('Groq fallback returned auth error, aborting Groq cascade', {
@@ -484,20 +492,29 @@ export class GroqProvider implements AIProvider {
             retryable: false,
             name: 'GroqError',
           };
+          lastFailedModel = cand.model;
         }
       }
 
       const openAiAttempt = await tryOpenAiFallback(fallbackPrompt);
       if (openAiAttempt) return openAiAttempt;
 
+      if (primaryError && lastError && primaryError.message !== lastError.message) {
+        return err({
+          ...primaryError,
+          message: `${primaryError.message} (fallback ${lastFailedModel || 'model'} also failed: ${lastError.message})`,
+        });
+      }
+
       return err(
-        lastError || {
-          code: 'ALL_FALLBACKS_FAILED',
-          message: 'All Groq fallback models failed',
-          provider: this.name,
-          retryable: false,
-          name: 'GroqError',
-        }
+        lastError ||
+          primaryError || {
+            code: 'ALL_FALLBACKS_FAILED',
+            message: 'All Groq fallback models failed',
+            provider: this.name,
+            retryable: false,
+            name: 'GroqError',
+          }
       );
     };
 
@@ -553,19 +570,20 @@ export class GroqProvider implements AIProvider {
             return ok(validated);
           } catch (retryParseErr: unknown) {
             const errorObj = retryParseErr instanceof Error ? retryParseErr : new Error(String(retryParseErr));
-            logger.error('Groq retry JSON parse/validation error', { error: errorObj, text: retryResult.value.text });
-            const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt);
-            if (fallbackAttempt) return fallbackAttempt;
-            return err({
+            const parseAiErr: AIError = {
               code: 'PARSE_ERROR',
               message: errorObj.message,
               provider: this.name,
               retryable: false,
               name: 'GroqError',
-            });
+            };
+            logger.error('Groq retry JSON parse/validation error', { error: errorObj, text: retryResult.value.text });
+            const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt, false, parseAiErr);
+            if (fallbackAttempt) return fallbackAttempt;
+            return err(parseAiErr);
           }
         }
-        const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt);
+        const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt, false, retryResult.error);
         if (fallbackAttempt) return fallbackAttempt;
         return err(retryResult.error);
       }
@@ -576,7 +594,7 @@ export class GroqProvider implements AIProvider {
           groqErr.message
         )
       ) {
-        const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt, true);
+        const fallbackAttempt = await tryNonReasoningFallback(enhancedPrompt, true, result.error);
         if (fallbackAttempt) return fallbackAttempt;
       }
 
@@ -612,23 +630,24 @@ export class GroqProvider implements AIProvider {
           return ok(validated);
         } catch (retryParseErr: unknown) {
           const retryErrObj = retryParseErr instanceof Error ? retryParseErr : new Error(String(retryParseErr));
-          logger.error('Groq JSON parse/validation error after retry', {
-            error: retryErrObj,
-            text: retryResult.value.text,
-          });
-          const fallbackAttempt = await tryNonReasoningFallback(retryPrompt);
-          if (fallbackAttempt) return fallbackAttempt;
-          return err({
+          const parseAiErr: AIError = {
             code: 'PARSE_ERROR',
             message: retryErrObj.message,
             provider: this.name,
             retryable: false,
             name: 'GroqError',
+          };
+          logger.error('Groq JSON parse/validation error after retry', {
+            error: retryErrObj,
+            text: retryResult.value.text,
           });
+          const fallbackAttempt = await tryNonReasoningFallback(retryPrompt, false, parseAiErr);
+          if (fallbackAttempt) return fallbackAttempt;
+          return err(parseAiErr);
         }
       }
 
-      const fallbackAttempt = await tryNonReasoningFallback(retryPrompt);
+      const fallbackAttempt = await tryNonReasoningFallback(retryPrompt, false, retryResult.error);
       if (fallbackAttempt) return fallbackAttempt;
 
       logger.error('Groq JSON parse/validation error', { error: errorObj, text: result.value.text });

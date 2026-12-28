@@ -751,5 +751,38 @@ describe('Intent-Based Promotional Link Sharing (Spec Sections 3–11)', () => {
         })
       );
     });
+
+    it('keeps full Instagram comment classification prompt compact (comfortably under Groq 8K/6K TPM)', async () => {
+      mockLlmResponse({
+        intent: 'PRODUCT_INQUIRY',
+        promotional_intent_category: 'product_info',
+        link_sharing_eligible: true,
+        suggestedReply: 'We craft these in small batches with pure linen.',
+      });
+
+      const engine = new InstagramCommentAutomation('gsk_test');
+      await engine.classifyAndGenerateReply(
+        makeComment('do you have more shirts like this?', 'budget_1'),
+        'hey checkout this shirt and comment for link',
+        {
+          ...baseConfig,
+          postContext: 'contact number : 98744 54567\naddress - bspur colony mumb, 76567',
+        },
+        [
+          'Vibe ki thanks!',
+          'Feeling the love!',
+          'Glad you liked it!',
+          'Awesome look right there!',
+          'Thanks for dropping by!',
+          'Always bringing the heat!',
+        ]
+      );
+
+      const [promptArg, , optionsArg] = mockGenerateObject.mock.calls[0];
+      const totalChars = String(optionsArg?.systemPrompt || '').length + String(promptArg || '').length;
+      const estimatedTokens = Math.ceil(totalChars / 3.2) + 120;
+      expect(totalChars).toBeLessThan(10_000);
+      expect(estimatedTokens).toBeLessThan(3_500);
+    });
   });
 });
