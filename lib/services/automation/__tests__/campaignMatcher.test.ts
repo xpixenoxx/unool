@@ -5,6 +5,8 @@ import {
   isWithinActiveHours,
   analyzeCampaignKeywords,
   selectAbVariant,
+  getCampaignSurfaces,
+  levenshteinDistance,
   CAMPAIGN_PLAYBOOK_PRESETS,
   type InstagramCampaign,
 } from '@/lib/services/automation/campaignMatcher';
@@ -155,5 +157,85 @@ describe('campaignMatcher — Hybrid Deterministic Waterfall Engine', () => {
     expect(giveaway).toBeDefined();
     expect(giveaway?.defaults.dm_opening_enabled).toBe(true);
     expect(giveaway?.defaults.capture_email).toBe(true);
+  });
+
+  it('supports multi-surface campaigns including bare shared reels and cross-surface collision detection', () => {
+    const legacy = makeCampaign({ trigger_surface: 'story_reply', trigger_surfaces: undefined });
+    expect(getCampaignSurfaces(legacy)).toEqual(['story_reply']);
+
+    const deduped = makeCampaign({
+      trigger_surface: 'comment',
+      trigger_surfaces: ['comment', 'reel_share', 'comment'],
+    });
+    expect(getCampaignSurfaces(deduped)).toEqual(['comment', 'reel_share']);
+
+    const multiCamp = makeCampaign({
+      id: 'multi-1',
+      name: 'Comment + Share + DM',
+      trigger_surface: 'comment',
+      trigger_surfaces: ['comment', 'reel_share', 'dm_keyword'],
+      trigger_mode: 'fuzzy',
+      keywords: ['LINK'],
+      exclude_keywords: ['scam'],
+      media_id: 'media-42',
+    });
+
+    // Matches comment on the bound post
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'comment',
+        text: 'link please',
+        mediaId: 'media-42',
+      })?.campaign.id
+    ).toBe('multi-1');
+
+    // Matches fuzzy DM keyword (adjacent swap LIKN->LINK + deletion LNK->LINK) even without mediaId
+    expect(levenshteinDistance('likn', 'link')).toBe(1);
+    expect(levenshteinDistance('giude', 'guide')).toBe(1);
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'dm_keyword',
+        text: 'LIKN',
+      })?.campaign.id
+    ).toBe('multi-1');
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'dm_keyword',
+        text: 'LNK',
+      })?.campaign.id
+    ).toBe('multi-1');
+
+    // Matches bare Shared Reel DM with no typed keyword and no mediaId
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'reel_share',
+        text: '[Shared Reel]',
+      })?.campaign.id
+    ).toBe('multi-1');
+
+    // Still blocks excluded keyword and unselected surface
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'dm_keyword',
+        text: 'this link is a scam',
+      })
+    ).toBeNull();
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'story_reply',
+        text: 'LINK',
+      })
+    ).toBeNull();
+
+    // Detects keyword collisions when multi-surface sets overlap
+    const collisionCheck = analyzeCampaignKeywords(
+      ['LINK'],
+      ['story_reply', 'reel_share'],
+      'media-42',
+      [multiCamp]
+    );
+    expect(collisionCheck.collisions).toEqual([
+      { keyword: 'LINK', campaignName: 'Comment + Share + DM' },
+    ]);
   });
 });

@@ -4,6 +4,7 @@ import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { logger } from '@/lib/logger';
 import {
+  ALL_CAMPAIGN_TRIGGER_SURFACES,
   CAMPAIGN_PLAYBOOK_PRESETS,
   analyzeCampaignKeywords,
   type InstagramCampaign,
@@ -110,7 +111,23 @@ export async function POST(request: NextRequest) {
     const name = String(body.name || '').trim();
     if (!name) return NextResponse.json({ error: 'Campaign name is required' }, { status: 400 });
 
-    const triggerSurface: CampaignTriggerSurface = body.trigger_surface || 'comment';
+    const validSurfaceSet = new Set<string>(ALL_CAMPAIGN_TRIGGER_SURFACES);
+    const rawSurfaces: CampaignTriggerSurface[] = Array.isArray(body.trigger_surfaces)
+      ? Array.from(
+          new Set(
+            body.trigger_surfaces.filter((s: unknown): s is CampaignTriggerSurface =>
+              typeof s === 'string' && validSurfaceSet.has(s)
+            )
+          )
+        )
+      : [];
+    const fallbackSurface: CampaignTriggerSurface =
+      typeof body.trigger_surface === 'string' && validSurfaceSet.has(body.trigger_surface)
+        ? (body.trigger_surface as CampaignTriggerSurface)
+        : 'comment';
+    const triggerSurfaces: CampaignTriggerSurface[] =
+      rawSurfaces.length > 0 ? rawSurfaces : [fallbackSurface];
+    const triggerSurface: CampaignTriggerSurface = triggerSurfaces[0];
     const keywords = Array.isArray(body.keywords)
       ? body.keywords.map((k: unknown) => String(k).trim()).filter(Boolean)
       : typeof body.keywords === 'string'
@@ -137,7 +154,7 @@ export async function POST(request: NextRequest) {
 
     const keywordAnalysis = analyzeCampaignKeywords(
       keywords,
-      triggerSurface,
+      triggerSurfaces,
       body.media_id || null,
       (existingRows || []) as InstagramCampaign[]
     );
@@ -147,6 +164,7 @@ export async function POST(request: NextRequest) {
       name,
       playbook_id: body.playbook_id || null,
       trigger_surface: triggerSurface,
+      trigger_surfaces: triggerSurfaces,
       media_id: body.media_id?.trim() || null,
       post_id: body.post_id || null,
       ad_id: body.ad_id?.trim() || null,
@@ -200,8 +218,20 @@ export async function POST(request: NextRequest) {
       .select('*')
       .single();
 
-    if (error && (error.code === 'PGRST204' || error.code === '42703' || String(error.message || '').includes('humanize_opening'))) {
-      delete insertPayload.humanize_opening;
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        String(error.message || '').includes('humanize_opening') ||
+        String(error.message || '').includes('trigger_surfaces'))
+    ) {
+      const msg = String(error.message || '');
+      if (msg.includes('humanize_opening') || !msg.includes('trigger_surfaces')) {
+        delete insertPayload.humanize_opening;
+      }
+      if (msg.includes('trigger_surfaces') || !msg.includes('humanize_opening')) {
+        delete insertPayload.trigger_surfaces;
+      }
       const retry = await supabaseAdmin
         .from('instagram_campaigns')
         .insert(insertPayload)

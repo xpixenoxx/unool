@@ -10,6 +10,39 @@ export type CampaignTriggerSurface =
   | 'ad_referral'
   | 'reel_share';
 
+export const ALL_CAMPAIGN_TRIGGER_SURFACES: CampaignTriggerSurface[] = [
+  'comment',
+  'story_reply',
+  'story_mention',
+  'live_comment',
+  'dm_keyword',
+  'ad_referral',
+  'reel_share',
+];
+
+const VALID_SURFACE_SET = new Set<string>(ALL_CAMPAIGN_TRIGGER_SURFACES);
+
+/**
+ * Returns the deduplicated list of active trigger surfaces for a campaign,
+ * falling back gracefully to legacy single `trigger_surface`.
+ */
+export function getCampaignSurfaces(
+  camp: Pick<InstagramCampaign, 'trigger_surface' | 'trigger_surfaces'>
+): CampaignTriggerSurface[] {
+  if (Array.isArray(camp.trigger_surfaces) && camp.trigger_surfaces.length > 0) {
+    const valid = Array.from(
+      new Set(
+        camp.trigger_surfaces.filter((s): s is CampaignTriggerSurface => VALID_SURFACE_SET.has(s))
+      )
+    );
+    if (valid.length > 0) return valid;
+  }
+  const fallback = VALID_SURFACE_SET.has(camp.trigger_surface)
+    ? camp.trigger_surface
+    : 'comment';
+  return [fallback];
+}
+
 export type CampaignTriggerMode = 'exact' | 'contains' | 'fuzzy' | 'any';
 
 export interface InstagramCampaign {
@@ -18,6 +51,7 @@ export interface InstagramCampaign {
   name: string;
   playbook_id?: string | null;
   trigger_surface: CampaignTriggerSurface;
+  trigger_surfaces?: CampaignTriggerSurface[] | null;
   media_id?: string | null;
   post_id?: string | null;
   ad_id?: string | null;
@@ -273,8 +307,11 @@ export function levenshteinDistance(a: string, b: string): number {
   if (!b.length) return a.length;
   if (Math.abs(a.length - b.length) > 2) return 3;
 
-  const prev = new Array<number>(b.length + 1);
-  const curr = new Array<number>(b.length + 1);
+  // Optimal String Alignment (Damerau-Levenshtein) so a single adjacent swap
+  // like "likn" -> "link" or "giude" -> "guide" has distance 1.
+  let prevPrev = new Array<number>(b.length + 1).fill(0);
+  let prev = new Array<number>(b.length + 1);
+  let curr = new Array<number>(b.length + 1);
   for (let j = 0; j <= b.length; j++) prev[j] = j;
 
   for (let i = 1; i <= a.length; i++) {
@@ -282,8 +319,14 @@ export function levenshteinDistance(a: string, b: string): number {
     for (let j = 1; j <= b.length; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        curr[j] = Math.min(curr[j], prevPrev[j - 2] + 1);
+      }
     }
-    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+    const tmp = prevPrev;
+    prevPrev = prev;
+    prev = curr;
+    curr = tmp;
   }
   return prev[b.length];
 }
@@ -376,7 +419,8 @@ export function matchCampaignWaterfall(
 
   for (const camp of campaigns) {
     if (!camp.is_active) continue;
-    if (camp.trigger_surface !== input.surface) continue;
+    const surfaces = getCampaignSurfaces(camp);
+    if (!surfaces.includes(input.surface)) continue;
 
     // Schedule window check
     if (camp.starts_at && Date.parse(camp.starts_at) > nowMs) continue;
@@ -400,16 +444,28 @@ export function matchCampaignWaterfall(
       continue;
     }
 
-    // Post scope check
+    // Post scope check — enforce media_id on comment surfaces (or whenever mediaId is supplied)
+    // so a post-scoped campaign that also enables DM surfaces (reel_share / dm_keyword) still fires on DMs.
     const isPostScoped = Boolean(camp.media_id && camp.media_id.trim());
-    if (isPostScoped) {
+    const enforceMediaScope =
+      isPostScoped &&
+      (input.surface === 'comment' || input.surface === 'live_comment' || Boolean(input.mediaId));
+    if (enforceMediaScope) {
       if (!input.mediaId || camp.media_id!.trim() !== input.mediaId.trim()) continue;
     }
 
     // Negative / exclude keywords check
     if (containsExclusion(normalizedText, camp.exclude_keywords || [])) continue;
 
-    const kwRes = matchKeywords(normalizedText, camp.keywords || [], camp.trigger_mode);
+    // Bare Shared Reel / bare Story Mention events carry no typed keyword from the user,
+    // so allow them to match whenever that surface is explicitly enabled on the campaign.
+    const trimmedRaw = (input.text || '').trim();
+    const isBareSurfaceEvent =
+      (input.surface === 'reel_share' && trimmedRaw === '[Shared Reel]') ||
+      (input.surface === 'story_mention' && trimmedRaw === '[Story Mention]');
+    const kwRes = isBareSurfaceEvent
+      ? { matched: true, keyword: null, matchType: 'any' as const }
+      : matchKeywords(normalizedText, camp.keywords || [], camp.trigger_mode);
     if (!kwRes.matched) continue;
 
     let tier = 5;
@@ -519,13 +575,16 @@ export function isWithinActiveHours(config: {
  */
 export function analyzeCampaignKeywords(
   proposedKeywords: string[],
-  surface: CampaignTriggerSurface,
+  surfaceOrSurfaces: CampaignTriggerSurface | CampaignTriggerSurface[],
   mediaId: string | null | undefined,
   existingCampaigns: InstagramCampaign[],
   editingCampaignId?: string
 ): { warnings: string[]; collisions: Array<{ keyword: string; campaignName: string }> } {
   const warnings: string[] = [];
   const collisions: Array<{ keyword: string; campaignName: string }> = [];
+  const proposedSurfaces = Array.isArray(surfaceOrSurfaces)
+    ? surfaceOrSurfaces
+    : [surfaceOrSurfaces];
 
   for (const raw of proposedKeywords) {
     const kw = normalizeKeywordText(raw);
@@ -535,7 +594,8 @@ export function analyzeCampaignKeywords(
     }
     for (const other of existingCampaigns) {
       if (!other.is_active || other.id === editingCampaignId) continue;
-      if (other.trigger_surface !== surface) continue;
+      const otherSurfaces = getCampaignSurfaces(other);
+      if (!proposedSurfaces.some((s) => otherSurfaces.includes(s))) continue;
       const sameScope = (other.media_id || null) === (mediaId || null);
       if (!sameScope) continue;
       const otherKws = (other.keywords || []).map(normalizeKeywordText);
@@ -550,26 +610,26 @@ export function analyzeCampaignKeywords(
 
 /**
  * Loads active campaigns for a workspace (resilient to missing table / test mocks).
+ * Filters by `trigger_surfaces` (falling back to `trigger_surface`) in memory so
+ * multi-surface campaigns match every checked surface without requiring an extra index migration first.
  */
 export async function loadActiveWorkspaceCampaigns(
   workspaceId: string,
   surface?: CampaignTriggerSurface
 ): Promise<InstagramCampaign[]> {
   try {
-    let query = supabaseAdmin
+    const { data, error } = await supabaseAdmin
       .from('instagram_campaigns')
       .select('*')
       .eq('workspace_id', workspaceId)
       .eq('is_active', true)
-      .order('priority', { ascending: true });
+      .order('priority', { ascending: true })
+      .limit(100);
 
-    if (surface) {
-      query = query.eq('trigger_surface', surface);
-    }
-
-    const { data, error } = await query.limit(100);
     if (error || !Array.isArray(data)) return [];
-    return data as InstagramCampaign[];
+    const rows = data as InstagramCampaign[];
+    if (!surface) return rows;
+    return rows.filter((c) => getCampaignSurfaces(c).includes(surface));
   } catch (err) {
     logger.debug('loadActiveWorkspaceCampaigns degraded cleanly', {
       workspaceId,

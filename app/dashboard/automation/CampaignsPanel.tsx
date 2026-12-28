@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useId } from 'react';
-import type {
-  InstagramCampaign,
-  CampaignPlaybookPreset,
-  CampaignTriggerSurface,
-  CampaignTriggerMode,
+import {
+  ALL_CAMPAIGN_TRIGGER_SURFACES,
+  getCampaignSurfaces,
+  type InstagramCampaign,
+  type CampaignPlaybookPreset,
+  type CampaignTriggerSurface,
+  type CampaignTriggerMode,
 } from '@/lib/services/automation/campaignMatcher';
 import type { CampaignDiagnostic, CampaignFunnelMetrics } from '@/lib/services/automation/campaignDoctor';
 
@@ -27,7 +29,7 @@ const SURFACE_LABELS: Record<CampaignTriggerSurface, string> = {
 
 const EMPTY_FORM = {
   name: '',
-  trigger_surface: 'comment' as CampaignTriggerSurface,
+  trigger_surfaces: ['comment'] as CampaignTriggerSurface[],
   trigger_mode: 'fuzzy' as CampaignTriggerMode,
   media_id: '',
   ad_id: '',
@@ -126,11 +128,15 @@ export default function CampaignsPanel({
 
   const applyPreset = (preset: CampaignPlaybookPreset) => {
     const d = preset.defaults;
+    const presetSurfaces: CampaignTriggerSurface[] =
+      Array.isArray(d.trigger_surfaces) && d.trigger_surfaces.length > 0
+        ? d.trigger_surfaces
+        : [d.trigger_surface || 'comment'];
     setForm({
       ...EMPTY_FORM,
       name: d.name || preset.title,
       playbook_id: preset.id,
-      trigger_surface: d.trigger_surface || 'comment',
+      trigger_surfaces: presetSurfaces,
       trigger_mode: d.trigger_mode || 'fuzzy',
       keywords: (d.keywords || []).join(', '),
       exclude_keywords: (d.exclude_keywords || []).join(', '),
@@ -164,7 +170,7 @@ export default function CampaignsPanel({
       ...EMPTY_FORM,
       name: camp.name || '',
       playbook_id: camp.playbook_id || '',
-      trigger_surface: camp.trigger_surface || 'comment',
+      trigger_surfaces: getCampaignSurfaces(camp),
       trigger_mode: camp.trigger_mode || 'fuzzy',
       media_id: camp.media_id || '',
       ad_id: camp.ad_id || '',
@@ -203,10 +209,34 @@ export default function CampaignsPanel({
     setShowBuilder(true);
   };
 
+  const toggleTriggerSurface = (surface: CampaignTriggerSurface) => {
+    setForm((prev) => {
+      const exists = prev.trigger_surfaces.includes(surface);
+      if (exists) {
+        if (prev.trigger_surfaces.length <= 1) {
+          onToast('Select at least one trigger surface', 'error');
+          return prev;
+        }
+        return {
+          ...prev,
+          trigger_surfaces: prev.trigger_surfaces.filter((s) => s !== surface),
+        };
+      }
+      return {
+        ...prev,
+        trigger_surfaces: [...prev.trigger_surfaces, surface],
+      };
+    });
+  };
+
   const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
       onToast('Enter a campaign name', 'error');
+      return;
+    }
+    if (form.trigger_surfaces.length === 0) {
+      onToast('Select at least one trigger surface', 'error');
       return;
     }
     setSaving(true);
@@ -214,6 +244,8 @@ export default function CampaignsPanel({
       const payload = {
         workspaceId,
         ...form,
+        trigger_surface: form.trigger_surfaces[0],
+        trigger_surfaces: form.trigger_surfaces,
         keywords: form.keywords.split(',').map((s) => s.trim()).filter(Boolean),
         exclude_keywords: form.exclude_keywords.split(',').map((s) => s.trim()).filter(Boolean),
         public_replies: form.public_replies.split('\n').map((s) => s.trim()).filter(Boolean),
@@ -635,20 +667,42 @@ export default function CampaignsPanel({
                 />
               </div>
 
-              <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-surface`}>Official Trigger Surface</label>
-                <select
-                  id={`${formUid}-surface`}
-                  name="trigger_surface"
-                  className="un-input"
-                  value={form.trigger_surface}
-                  onChange={(e) => setForm({ ...form, trigger_surface: e.target.value as CampaignTriggerSurface })}
-                >
-                  {(Object.keys(SURFACE_LABELS) as CampaignTriggerSurface[]).map((s) => (
-                    <option key={s} value={s}>{SURFACE_LABELS[s]}</option>
-                  ))}
-                </select>
-              </div>
+              <fieldset className="un-field" style={{ border: '1px solid #E8E0D4', borderRadius: 12, padding: '10px 12px' }}>
+                <legend className="un-label" style={{ padding: '0 6px', marginBottom: 0 }}>
+                  Official Trigger Surfaces (select one or more)
+                </legend>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginTop: 6, fontSize: 12.5 }}>
+                  {ALL_CAMPAIGN_TRIGGER_SURFACES.map((surface) => {
+                    const checked = form.trigger_surfaces.includes(surface);
+                    return (
+                      <label
+                        key={surface}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: 'pointer',
+                          padding: '4px 6px',
+                          borderRadius: 8,
+                          background: checked ? '#FAF4E8' : 'transparent',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          name="trigger_surfaces"
+                          value={surface}
+                          checked={checked}
+                          onChange={() => toggleTriggerSurface(surface)}
+                        />
+                        <span>{SURFACE_LABELS[surface]}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div style={{ fontSize: 11, color: '#8B7355', marginTop: 6, lineHeight: 1.35 }}>
+                  Any checked surface can fire this campaign. Bare Shared Reels &amp; Story Mentions trigger automatically even without typed text.
+                </div>
+              </fieldset>
 
               <div className="un-field">
                 <label className="un-label" htmlFor={`${formUid}-mode`}>Matching Mode</label>
@@ -704,7 +758,7 @@ export default function CampaignsPanel({
                 />
               </div>
 
-              {form.trigger_surface === 'ad_referral' && (
+              {form.trigger_surfaces.includes('ad_referral') && (
                 <div className="un-field">
                   <label className="un-label" htmlFor={`${formUid}-ad-id`}>Click-to-DM Ad ID (optional — leave blank for all ads)</label>
                   <input
@@ -962,9 +1016,14 @@ export default function CampaignsPanel({
                       <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 20, background: camp.is_active ? '#ECFDF5' : '#F1F5F9', color: camp.is_active ? '#047857' : '#64748B' }}>
                         {camp.is_active ? 'LIVE' : 'PAUSED'}
                       </span>
-                      <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 20, background: '#FAF4E8', color: '#8B6914' }}>
-                        {SURFACE_LABELS[camp.trigger_surface]}
-                      </span>
+                      {getCampaignSurfaces(camp).map((s) => (
+                        <span
+                          key={s}
+                          style={{ fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 20, background: '#FAF4E8', color: '#8B6914' }}
+                        >
+                          {SURFACE_LABELS[s]}
+                        </span>
+                      ))}
                       {camp.require_follow && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: '#EFF6FF', color: '#1D4ED8' }}>Follow-Gate</span>}
                       {(camp.capture_email || camp.capture_phone) && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: '#F5F3FF', color: '#6D28D9' }}>Lead Capture</span>}
                     </div>
@@ -975,7 +1034,7 @@ export default function CampaignsPanel({
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {camp.trigger_surface === 'comment' && (
+                    {getCampaignSurfaces(camp).includes('comment') && (
                       <button
                         type="button"
                         className="un-btn un-btn-secondary"
