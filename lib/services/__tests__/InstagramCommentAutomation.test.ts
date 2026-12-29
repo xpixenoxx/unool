@@ -1448,5 +1448,78 @@ describe('InstagramCommentAutomation', () => {
       expect(res.suggestedReply).toBe('');
       expect(res.reasoning).toContain('Fabricated History Guard');
     });
+
+    it('deterministically flags off-context definition questions ("define machine learning", "ppython means", "define Artificial engineering") without calling Groq', async () => {
+      for (const msg of [
+        'define machine learning',
+        'ppython means',
+        'define Artificial engineering',
+      ]) {
+        mockClassifyAndGenerate.mockClear();
+        const res = await automation.classifyAndReplyDM(
+          makeDmEvent(msg),
+          {
+            ...baseConfig,
+            dmAutoReplyEnabled: true,
+            dmKnowledgeBase: 'World wide shipping available. Returns accepted within 5 days.',
+          }
+        );
+
+        expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+        expect(res.shouldAutoReply).toBe(false);
+        expect(res.shouldEscalate).toBe(true);
+        expect(res.requiresHumanReview).toBe(true);
+        expect(res.infoFoundInContext).toBe(false);
+        expect(res.suggestedReply).toBe('');
+        expect(res.reasoning).toContain('Grounding Guard: Definition not present');
+      }
+    });
+
+    it('allows definition questions when the subject IS covered in dmKnowledgeBase and never blocks tool-attribution queries like "What is Unool?"', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.94,
+        info_found_in_context: true,
+        suggestedReply: 'We teach machine learning fundamentals in our 6-week cohort!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Covered in KB',
+      });
+
+      const kbRes = await automation.classifyAndReplyDM(
+        makeDmEvent('define machine learning'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          dmKnowledgeBase: 'Our 6-week cohort covers machine learning fundamentals and deployment.',
+        }
+      );
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+      expect(kbRes.shouldAutoReply).toBe(true);
+
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.95,
+        info_found_in_context: true,
+        suggestedReply: 'Hey! I use unool.co to automate DMs and publish everywhere.',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Tool attribution query',
+      });
+
+      const toolRes = await automation.classifyAndReplyDM(
+        makeDmEvent('What is Unool?'),
+        { ...baseConfig, dmAutoReplyEnabled: true }
+      );
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+      expect(toolRes.shouldAutoReply).toBe(true);
+      expect(toolRes.suggestedReply).toContain('unool.co');
+    });
   });
 });

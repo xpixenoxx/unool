@@ -33,6 +33,7 @@ import {
   hasSubstantiveConversationContext,
   isCollabOrPromotionInquiry,
   isExplicitDmLinkOrPurchaseAsk,
+  isOffContextDefinitionQuestion,
   isPersonalCreatorQuestion,
   isSensitiveOrDisputeMessage,
   isSkippableLowValueComment,
@@ -1439,6 +1440,37 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       };
     }
 
+    const multilingualPrefs = normalizeMultilingualPreferences({
+      responseLanguage: config.responseLanguage,
+      responseStyle: config.responseStyle,
+      writingScript: config.writingScript,
+    });
+    const dmLangCtx = deriveConversationLanguageContext(dm.text, conversationHistory, multilingualPrefs);
+
+    // Deterministic guard: never let the LLM answer general/encyclopedia definitions
+    // ("define machine learning", "ppython means", "what is X") from pretrained knowledge
+    // when the subject is missing from the DM Knowledge Repository / Post Context.
+    const offContextDef = isOffContextDefinitionQuestion(dm.text, dmTruthCorpus, productName);
+    if (offContextDef.isOffContext) {
+      const reason = `Definition or general-knowledge question about "${offContextDef.subject}" is not present in the DM Knowledge Repository or Post Context — routed to Triage for human review.`;
+      return {
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.95,
+        suggestedReply: '',
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        requiresHumanReview: true,
+        infoFoundInContext: false,
+        reviewReason: reason,
+        reasoning: `${reason} [Grounding Guard: Definition not present in provided knowledge base]`,
+        detectedLanguage: dmLangCtx.primary_language,
+        detectedScript: dmLangCtx.detected_script,
+        isCodeMixed: dmLangCtx.is_code_mixed,
+      };
+    }
+
     const knowledgeParts: string[] = [];
     if (config.dmKnowledgeBase?.trim()) {
       knowledgeParts.push(`DM Knowledge Repository:\n${config.dmKnowledgeBase.trim()}`);
@@ -1463,12 +1495,6 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
     const dmTemplateInstruction = templateText
       ? `TEMPLATE FOR FIRST MESSAGE (Turn 1): If this is the very first message (Turn 1), you MUST start your reply with this exact template text then continue naturally: "${templateText}"`
       : '';
-    const multilingualPrefs = normalizeMultilingualPreferences({
-      responseLanguage: config.responseLanguage,
-      responseStyle: config.responseStyle,
-      writingScript: config.writingScript,
-    });
-    const dmLangCtx = deriveConversationLanguageContext(dm.text, conversationHistory, multilingualPrefs);
     const dmMultilingualBlock = buildMultilingualPromptBlock(dmLangCtx, 'dm', multilingualPrefs);
     const adaptiveDmContext = config.creatorVoiceContext?.trim()
       ? `\n${config.creatorVoiceContext.trim()}\n`
@@ -1503,7 +1529,7 @@ STRICT GROUNDING & ANTI-HALLUCINATION RULES (NON-NEGOTIABLE)
 ═══════════════════════════════════════════════════════════
 - ONLY state facts explicitly written in DM Knowledge Repository (Product & Brand Knowledge), Post Context, or Creator's Configured Link / Instructions.
 - NEVER invent or roleplay personal whereabouts, cities, studios, birthplaces, travel, daily activities, relationships, prices, specs, materials, or shipping policies (e.g. NEVER say "I'm in my Mumbai studio", "born in Paris", "juggling a few projects", etc. unless explicitly written in the supplied knowledge).
-- If the DM asks a personal question about the creator (where they are, which studio/city/country, what they're doing, biography, age, personal life) OR an informational/factual question (product specs, location, contact info, shipping, pricing, availability, schedule) whose answer is NOT explicitly present in the supplied Knowledge Repository or Post Context:
+- If the DM asks a personal question about the creator (where they are, which studio/city/country, what they're doing, biography, age, personal life), an informational/factual question (product specs, location, contact info, shipping, pricing, availability, schedule), OR a general textbook/encyclopedia definition ("define X", "what is X", "X means") whose answer is NOT explicitly present in the supplied Knowledge Repository or Post Context:
   * Set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "", "review_reason": "<short reason>".
 - If the answer IS explicitly present in the supplied Knowledge Repository or Post Context, set "info_found_in_context": true and answer using only those exact facts.
 - CLARIFICATION BEFORE LINK RULE: If the follower uses a vague/unspecified reference like "I need that one", "I want this", or "send me that" WITHOUT naming which product/item/service they want (and Recent Conversation History does not already identify a specific item), DO NOT share ${hasLink ? targetLink : 'any link'} or guess a product. Ask ONE short, warm clarifying question first (no URL) asking which specific item/product they mean. Once they clarify: if that item/detail IS explicitly in DM Knowledge Repository or Account Post Context, answer/share the relevant link; if it is NOT in your knowledge base, DO NOT guess — set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "".
@@ -1602,7 +1628,7 @@ Return ONLY valid JSON:
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
   "confidence": 0.94,
-  "info_found_in_context": true,
+  "info_found_in_context": null,
   "requires_human_review": false,
   "review_reason": null,
   "suggestedReply": "the DM reply text (empty string if flagged for review, or SKIP)",

@@ -445,6 +445,92 @@ export function hasFabricatedConversationReference(replyText: string): boolean {
   return FABRICATED_CONVERSATION_REF_REGEX.test(raw);
 }
 
+const EXCLUDED_DEFINITION_SUBJECT_REGEX =
+  /^(?:up|new|good|happening|going\s+on|this|that|it|your\s+name|the\s+price|price|cost|rate|shipping|delivery|return|refund|cod|payment|discount|offer|link|size|order|track|status|hours|timing|location|address|contact|store|shop|product|policy|warranty|weather|time|date|score)\b/i;
+
+const EXCLUDED_DEFINITION_TERM_REGEX =
+  /\b(?:price|cost|rate|shipping|delivery|return|refund|cod|payment|discount|offer|link|size|order|track|status|hours|timing|location|address|contact|store|shop|policy|warranty|weather|time|date|score|my\s+order|your\s+name)\b/i;
+
+const DEFINITION_QUERY_PATTERNS: RegExp[] = [
+  /^\s*(?:please\s+)?(?:define|explain)\s+(?:what\s+is\s+)?(?:an?\s+|the\s+)?([^?.!]{2,80})[?.!\s]*$/i,
+  /^\s*what\s+(?:is|are)\s+the\s+(?:meaning|definition)\s+of\s+(?:an?\s+|the\s+)?([^?.!]{2,80})[?.!\s]*$/i,
+  /^\s*(?:meaning|definition)\s+of\s+(?:an?\s+|the\s+)?([^?.!]{2,80})[?.!\s]*$/i,
+  /^\s*what\s+(?:does|do)\s+(?:an?\s+|the\s+)?([^?.!]{2,80}?)\s+mean[?.!\s]*$/i,
+  /^\s*([^?.!]{2,60}?)\s+means?\??\s*$/i,
+  /^\s*(?:what\s+is|what's)\s+(?:an?\s+|the\s+)?([^?.!]{2,60})[?.!\s]*$/i,
+];
+
+const DEFINITION_STOPWORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'about']);
+
+/**
+ * Extracts the target subject from explicit definition/explanation questions
+ * such as "define machine learning", "ppython means", "what is X", or
+ * "meaning of X". Returns null for tool-attribution queries, casual greetings,
+ * and standard commercial/support/trivia questions.
+ */
+export function extractGeneralDefinitionSubject(text: string): string | null {
+  const raw = (text || '').trim();
+  if (!raw) return null;
+  if (isToolAttributionQuestion(raw)) return null;
+
+  for (const pattern of DEFINITION_QUERY_PATTERNS) {
+    const match = raw.match(pattern);
+    if (!match?.[1]) continue;
+    const candidate = match[1].replace(/\s+/g, ' ').replace(/^[\s"'`]+|[\s"'`.,!?]+$/g, '').trim();
+    if (!candidate || candidate.length < 2) return null;
+    if (candidate.split(/\s+/).length > 6) return null;
+    if (
+      EXCLUDED_DEFINITION_SUBJECT_REGEX.test(candidate) ||
+      EXCLUDED_DEFINITION_TERM_REGEX.test(candidate)
+    ) {
+      return null;
+    }
+    return candidate;
+  }
+
+  return null;
+}
+
+/**
+ * Deterministically checks whether an explicit definition/explanation question
+ * asks about a subject missing from the creator's DM Knowledge Repository,
+ * Post Context, and brand identity.
+ */
+export function isOffContextDefinitionQuestion(
+  text: string,
+  truthCorpus: string,
+  brandName?: string
+): { isOffContext: boolean; subject: string | null } {
+  const subject = extractGeneralDefinitionSubject(text);
+  if (!subject) {
+    return { isOffContext: false, subject: null };
+  }
+
+  const corpus = `${truthCorpus || ''}\n${brandName || ''}`.toLowerCase();
+  const normalizedSubject = subject.toLowerCase();
+
+  if (corpus.trim().length > 0) {
+    const escapedPhrase = normalizedSubject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const phraseRe =
+      normalizedSubject.length <= 4
+        ? new RegExp(`\\b${escapedPhrase}\\b`, 'i')
+        : new RegExp(escapedPhrase, 'i');
+    if (phraseRe.test(corpus)) {
+      return { isOffContext: false, subject };
+    }
+
+    const tokens = normalizedSubject
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !DEFINITION_STOPWORDS.has(t));
+    if (tokens.length > 0 && tokens.every((t) => corpus.includes(t))) {
+      return { isOffContext: false, subject };
+    }
+  }
+
+  return { isOffContext: true, subject };
+}
+
 export function isSkippableLowValueComment(text: string): boolean {
   const raw = (text || '').trim();
   if (!raw) return false;
