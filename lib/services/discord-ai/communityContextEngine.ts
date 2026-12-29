@@ -66,10 +66,47 @@ export function defaultDiscordAIConfig(workspaceId: string, guildId: string, gui
   };
 }
 
+export function resolveEffectiveCommunityName(params: {
+  savedCommunityName?: string | null;
+  savedGuildName?: string | null;
+  currentGuildName?: string | null;
+  otherGuildNames?: string[];
+}): { communityName: string; healed: boolean } {
+  const saved = (params.savedCommunityName || '').trim();
+  const savedGuild = (params.savedGuildName || '').trim();
+  const currentGuild = (params.currentGuildName || '').trim();
+
+  if (!saved) {
+    return { communityName: currentGuild, healed: Boolean(currentGuild) };
+  }
+
+  if (currentGuild) {
+    if (
+      savedGuild &&
+      savedGuild.toLowerCase() !== currentGuild.toLowerCase() &&
+      saved.toLowerCase() === savedGuild.toLowerCase()
+    ) {
+      return { communityName: currentGuild, healed: true };
+    }
+
+    const matchesOtherGuild = (params.otherGuildNames || []).some(
+      (other) =>
+        other.trim().toLowerCase() === saved.toLowerCase() &&
+        other.trim().toLowerCase() !== currentGuild.toLowerCase()
+    );
+    if (matchesOtherGuild) {
+      return { communityName: currentGuild, healed: true };
+    }
+  }
+
+  return { communityName: saved, healed: false };
+}
+
 export async function getOrDefaultServerConfig(
   workspaceId: string,
   guildId: string,
-  guildName?: string | null
+  guildName?: string | null,
+  options?: { otherGuildNames?: string[] }
 ): Promise<DiscordAIConfig> {
   const { data } = await supabaseAdmin
     .from('discord_ai_configs')
@@ -81,9 +118,37 @@ export async function getOrDefaultServerConfig(
   if (!data) {
     return defaultDiscordAIConfig(workspaceId, guildId, guildName);
   }
+
+  const { communityName, healed } = resolveEffectiveCommunityName({
+    savedCommunityName: data.community_name,
+    savedGuildName: data.guild_name,
+    currentGuildName: guildName,
+    otherGuildNames: options?.otherGuildNames,
+  });
+  const nextGuildName = guildName?.trim() || data.guild_name || null;
+
+  if (
+    data.id &&
+    (healed || (guildName?.trim() && guildName.trim() !== (data.guild_name || '').trim()))
+  ) {
+    void Promise.resolve(
+      supabaseAdmin
+        .from('discord_ai_configs')
+        .update({
+          community_name: communityName,
+          guild_name: nextGuildName,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('workspace_id', workspaceId)
+        .eq('guild_id', guildId)
+    ).catch(() => {});
+  }
+
   return {
     ...defaultDiscordAIConfig(workspaceId, guildId, guildName),
     ...data,
+    community_name: communityName,
+    guild_name: nextGuildName,
     confidence_threshold: Number(data.confidence_threshold ?? 0.72),
     recommended_channels: Array.isArray(data.recommended_channels) ? data.recommended_channels : [],
     onboarding_links: Array.isArray(data.onboarding_links) ? data.onboarding_links : [],

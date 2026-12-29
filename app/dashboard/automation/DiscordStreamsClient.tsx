@@ -910,6 +910,7 @@ export default function DiscordStreamsClient({
           activeAiGuild ? (
             discordTab === 'ai' ? (
               <DiscordAIAutomationPanel
+                key={activeAiGuild.guildId}
                 workspaceId={workspaceId}
                 guildId={activeAiGuild.guildId}
                 guildName={activeAiGuild.guildName}
@@ -917,18 +918,21 @@ export default function DiscordStreamsClient({
               />
             ) : discordTab === 'moderation' ? (
               <DiscordModerationPanel
+                key={activeAiGuild.guildId}
                 workspaceId={workspaceId}
                 guildId={activeAiGuild.guildId}
                 availableChannels={activeAiGuild.channels}
               />
             ) : discordTab === 'intelligence' ? (
               <DiscordIntelligencePanel
+                key={activeAiGuild.guildId}
                 workspaceId={workspaceId}
                 guildId={activeAiGuild.guildId}
                 availableChannels={activeAiGuild.channels}
               />
             ) : (
               <DiscordKnowledgeBasePanel
+                key={activeAiGuild.guildId}
                 workspaceId={workspaceId}
                 guildId={activeAiGuild.guildId}
                 availableChannels={activeAiGuild.channels}

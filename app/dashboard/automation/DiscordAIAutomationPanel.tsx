@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 interface ChannelOption {
   id: string;
@@ -29,8 +29,11 @@ const FEATURE_LABELS: Array<{ key: string; label: string; desc: string }> = [
 
 export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildName, availableChannels }: Props) {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const loadSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: 'ok' | 'err' } | null>(null);
   const [serverConfig, setServerConfig] = useState<any>(null);
   const [channelConfigs, setChannelConfigs] = useState<any[]>([]);
@@ -51,36 +54,80 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
   };
 
   const loadAll = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+
     setLoading(true);
+    setLoadError(null);
+    setServerConfig(null);
+    setChannelConfigs([]);
+    setOptOuts([]);
+    setResponses([]);
+    setSyncSummary(null);
+    setSimResult(null);
+    setEditingResponseId(null);
+
     try {
       const [cfgRes, respRes] = await Promise.all([
-        fetch(`/api/discord/ai/config?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}`, { cache: 'no-store' }),
-        fetch(`/api/discord/ai/responses?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}&status=pending`, { cache: 'no-store' }),
+        fetch(`/api/discord/ai/config?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        }),
+        fetch(`/api/discord/ai/responses?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}&status=pending`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        }),
       ]);
       const cfgData = await cfgRes.json();
-      if (cfgData.ok) {
-        setServerConfig(cfgData.serverConfig);
+      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
+
+      if (cfgData.ok && cfgData.serverConfig) {
+        setServerConfig({
+          ...cfgData.serverConfig,
+          guild_id: cfgData.serverConfig.guild_id || guildId,
+          community_name:
+            typeof cfgData.serverConfig.community_name === 'string' && cfgData.serverConfig.community_name.trim()
+              ? cfgData.serverConfig.community_name
+              : guildName || '',
+        });
         setChannelConfigs(cfgData.channelConfigs || []);
         setOptOuts(cfgData.optOuts || []);
         setHealth(cfgData.health || null);
       } else {
-        flash(cfgData.error || 'Failed to load AI config', 'err');
+        const msg = cfgData.error || 'Failed to load AI config';
+        setLoadError(msg);
+        flash(msg, 'err');
       }
       const respData = await respRes.json();
+      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (respData.ok) setResponses(respData.responses || []);
-    } catch {
-      flash('Network error loading Discord AI settings', 'err');
+    } catch (err) {
+      if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
+        return;
+      }
+      if (seq === loadSeqRef.current) {
+        const msg = 'Network error loading Discord AI settings';
+        setLoadError(msg);
+        flash(msg, 'err');
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [workspaceId, guildId]);
+  }, [workspaceId, guildId, guildName]);
 
   useEffect(() => {
     void loadAll();
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [loadAll]);
 
   const saveServerConfig = async () => {
-    if (!serverConfig) return;
+    if (!serverConfig || (serverConfig.guild_id && serverConfig.guild_id !== guildId)) return;
     setSaving(true);
     try {
       const { id, workspace_id, guild_id, created_at, updated_at, ...payload } = serverConfig;
@@ -231,10 +278,21 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
     }
   };
 
-  if (loading || !serverConfig) {
+  if (loading) {
     return (
       <div className="un-card" style={{ padding: 32, textAlign: 'center', color: '#8B7355' }}>
         Loading Discord AI configuration...
+      </div>
+    );
+  }
+
+  if (!serverConfig) {
+    return (
+      <div className="un-card" style={{ padding: 32, textAlign: 'center', color: '#8B7355', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+        <div>{loadError || 'Failed to load Discord AI configuration.'}</div>
+        <button type="button" className="un-btn un-btn-secondary" onClick={() => void loadAll()}>
+          Retry
+        </button>
       </div>
     );
   }

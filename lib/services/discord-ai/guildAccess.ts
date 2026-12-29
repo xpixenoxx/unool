@@ -95,13 +95,22 @@ export async function verifyGuildBelongsToWorkspace(
   allowed: boolean;
   connections: WorkspaceDiscordConnection[];
   guildName: string | null;
+  otherGuildNames: string[];
 }> {
   const all = await resolveWorkspaceDiscordConnections(workspaceId);
   const matching = all.filter((c) => c.guildId === guildId);
+  const otherGuildNames = Array.from(
+    new Set(
+      all
+        .filter((c) => c.guildId && c.guildId !== guildId && c.guildName?.trim())
+        .map((c) => c.guildName!.trim())
+    )
+  );
   return {
     allowed: matching.length > 0,
     connections: matching,
     guildName: matching.find((c) => c.guildName)?.guildName || null,
+    otherGuildNames,
   };
 }
 

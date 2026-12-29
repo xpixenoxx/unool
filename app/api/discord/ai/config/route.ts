@@ -44,7 +44,9 @@ export async function GET(request: NextRequest) {
     }
 
     const [serverConfig, channelConfigs, optOutsRes, logsRes, guildChannels] = await Promise.all([
-      getOrDefaultServerConfig(workspaceId, guildId, guildCheck.guildName),
+      getOrDefaultServerConfig(workspaceId, guildId, guildCheck.guildName, {
+        otherGuildNames: guildCheck.otherGuildNames,
+      }),
       listChannelConfigs(workspaceId, guildId),
       supabaseAdmin
         .from('discord_member_opt_outs')
