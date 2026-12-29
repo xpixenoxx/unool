@@ -1319,5 +1319,134 @@ describe('InstagramCommentAutomation', () => {
       expect(res.shouldEscalate).toBe(true);
       expect(res.suggestedReply).toBe('ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.');
     });
+
+    it('asks for clarification with no URL when DM says "I need that one." without prior product context', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'purchase_intent',
+        intent: 'PURCHASE_INTENT',
+        confidence: 0.92,
+        info_found_in_context: true,
+        suggestedReply:
+          'Got it! Here’s the link to order: https://usha.unool.co/checkout-this-materials 😊 Let me know if you have any questions or need help with sizes.',
+        leadScore: 3,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Sent product link',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('I need that one.'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          linkUrl: 'https://usha.unool.co/checkout-this-materials',
+        },
+        [
+          { role: 'user', text: 'zzzzzzzz' },
+          { role: 'user', text: 'How much?' },
+        ],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(false);
+      expect(res.requiresHumanReview).toBe(false);
+      expect(res.intent).toBe('AMBIGUOUS');
+      expect(res.suggestedReply).not.toMatch(/https?:\/\//i);
+      expect(res.suggestedReply.toLowerCase()).toContain('which item');
+      expect(res.reasoning).toContain('Clarification Guard');
+    });
+
+    it('allows grounded link delivery once the follower has clarified a specific product in history', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'purchase_intent',
+        intent: 'PURCHASE_INTENT',
+        confidence: 0.95,
+        info_found_in_context: true,
+        suggestedReply: 'Here is the link for the linen shirt: https://usha.unool.co/checkout-this-materials',
+        leadScore: 3,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Product already clarified in prior turn',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('I need that one.'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          linkUrl: 'https://usha.unool.co/checkout-this-materials',
+        },
+        [{ role: 'user', text: 'I want the linen shirt' }],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.suggestedReply).toContain('https://usha.unool.co/checkout-this-materials');
+    });
+
+    it('flags for human review when clarified item is not in knowledge base', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        confidence: 0.88,
+        info_found_in_context: false,
+        requires_human_review: true,
+        review_reason: 'Requested leather jacket is not in knowledge base.',
+        suggestedReply: '',
+        leadScore: 2,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        reasoning: 'Missing product info',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Do you have the black leather jacket in XL?'),
+        { ...baseConfig, dmAutoReplyEnabled: true },
+        [{ role: 'user', text: 'I want a leather jacket' }],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.requiresHumanReview).toBe(true);
+      expect(res.suggestedReply).toBe('');
+    });
+
+    it('blocks and flags fabricated claims about prior discussion when conversation history has no product context', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.85,
+        info_found_in_context: true,
+        suggestedReply:
+          "I picked it based on the details you shared – the shirt you described and the specs we've discussed.",
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Explained selection',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent("how do you know this is the one i'm asking for ?"),
+        { ...baseConfig, dmAutoReplyEnabled: true },
+        [
+          { role: 'user', text: 'zzzzzzzz' },
+          { role: 'user', text: 'How much?' },
+          { role: 'user', text: 'I need that one.' },
+        ],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.requiresHumanReview).toBe(true);
+      expect(res.suggestedReply).toBe('');
+      expect(res.reasoning).toContain('Fabricated History Guard');
+    });
   });
 });

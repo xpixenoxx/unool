@@ -358,6 +358,93 @@ export function isExplicitDmLinkOrPurchaseAsk(text: string): boolean {
   return EXPLICIT_DM_LINK_OR_PURCHASE_REGEX.test(raw);
 }
 
+const DEICTIC_SUBSTANTIVE_STOPWORDS = new Set([
+  'i', 'me', 'my', 'mine', 'you', 'u', 'your', 'yours', 'we', 'us', 'our', 'they', 'them',
+  'hi', 'hey', 'heyy', 'hello', 'yo', 'sup', 'ok', 'okay', 'kk', 'yes', 'no', 'yeah', 'yep', 'nope',
+  'thanks', 'thank', 'thx', 'ty', 'please', 'pls', 'plz', 'bro', 'sis', 'sir', 'mam', 'maam', 'buddy', 'friend',
+  'how', 'much', 'what', 'where', 'when', 'why', 'who', 'which', 'is', 'are', 'am', 'was', 'were',
+  'do', 'does', 'did', 'can', 'could', 'will', 'would', 'should', 'have', 'has', 'had',
+  'need', 'want', 'wanna', 'like', 'get', 'buy', 'order', 'purchase', 'send', 'share', 'give', 'drop',
+  'show', 'tell', 'check', 'interested', 'looking', 'help', 'let', 'know', 'got', 'here', 'there',
+  'this', 'that', 'these', 'those', 'it', 'one', 'ones', 'same', 'also', 'just', 'still', 'really',
+  'the', 'a', 'an', 'for', 'of', 'to', 'in', 'on', 'at', 'by', 'with', 'about', 'from', 'and', 'or', 'but',
+  'link', 'links', 'url', 'website', 'site', 'page', 'price', 'pricing', 'cost', 'rate', 'rates', 'mrp',
+  'details', 'detail', 'info', 'kitna', 'kitne', 'entha', 'enta', 'dhara', 'evlo', 'eshtu', 'ethra',
+  'koto', 'kiti', 'kavali', 'chahiye', 'venum', 'beku', 'venam', 'lagbe', 'pahije',
+  'adi', 'idi', 'wo', 'woh', 'ye', 'yeh', 'unka', 'uska', 'iska',
+]);
+
+const DEICTIC_REQUEST_VERB_REGEX =
+  /\b(?:need|want|wanna|get|buy|order|purchase|send|share|give|drop|interested|looking\s+for|how\s+much|price|cost|link|kavali|chahiye|venum|beku)\b|(?:కావాలి|चाहिए|ఎంత|कितना)/i;
+
+const DEICTIC_DEMONSTRATIVE_REGEX =
+  /\b(?:that(?:\s+one)?|this(?:\s+one)?|it|the\s+one|same(?:\s+one)?|adi|idi|woh?|yeh?)\b|(?:అది|ఇది|वो|ये)/i;
+
+const FABRICATED_CONVERSATION_REF_REGEX =
+  /\b(?:you\s+(?:described|mentioned|shared|specified|told\s+me\s+about)|details\s+you\s+shared|specs?\s+we(?:'ve|\s+have)?\s+discussed|what\s+we(?:'ve|\s+have)?\s+discussed|as\s+we\s+discussed|based\s+on\s+(?:the\s+details\s+)?you\s+(?:shared|described|mentioned))\b/i;
+
+function extractSubstantiveTokens(text: string): string[] {
+  const withoutUrls = (text || '')
+    .replace(/https?:\/\/\S+|www\.\S+/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  return withoutUrls
+    .split(/\s+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter((token) => {
+      if (!token) return false;
+      if (DEICTIC_SUBSTANTIVE_STOPWORDS.has(token)) return false;
+      // Ignore gibberish repeated-character runs like "zzzzzzzz" or "aaaaaa"
+      if (/(.)\1{3,}/u.test(token)) return false;
+      const isNonLatin = /[^\x00-\x7F]/.test(token);
+      return isNonLatin ? token.length >= 2 : token.length >= 3;
+    });
+}
+
+/**
+ * Returns true if any prior message in the DM conversation history names a
+ * substantive product, item, or topic (ignoring greetings, gibberish, and bare
+ * price/link asks like "How much?" or "zzzzzzzz").
+ */
+export function hasSubstantiveConversationContext(
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>
+): boolean {
+  if (!Array.isArray(conversationHistory) || conversationHistory.length === 0) {
+    return false;
+  }
+  return conversationHistory.some((m) => extractSubstantiveTokens(m?.text || '').length > 0);
+}
+
+/**
+ * Returns true when an inbound DM is a vague/unspecified request using only a
+ * demonstrative reference (e.g. "I need that one.", "Send me this", "How much for that?")
+ * with no product/item named in the message, no substantive prior DM context, and
+ * no attached post/story context.
+ */
+export function isUnspecifiedDeicticProductRequest(
+  text: string,
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>,
+  options?: { hasAttachedPostOrStoryContext?: boolean }
+): boolean {
+  if (options?.hasAttachedPostOrStoryContext) return false;
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (!DEICTIC_REQUEST_VERB_REGEX.test(raw)) return false;
+  if (!DEICTIC_DEMONSTRATIVE_REGEX.test(raw)) return false;
+  if (extractSubstantiveTokens(raw).length > 0) return false;
+  if (hasSubstantiveConversationContext(conversationHistory)) return false;
+  return true;
+}
+
+/**
+ * Detects AI replies that falsely claim the sender previously described,
+ * mentioned, shared details about, or discussed product specs.
+ */
+export function hasFabricatedConversationReference(replyText: string): boolean {
+  const raw = (replyText || '').trim();
+  if (!raw) return false;
+  return FABRICATED_CONVERSATION_REF_REGEX.test(raw);
+}
+
 export function isSkippableLowValueComment(text: string): boolean {
   const raw = (text || '').trim();
   if (!raw) return false;

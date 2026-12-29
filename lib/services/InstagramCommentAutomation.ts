@@ -28,13 +28,16 @@ import {
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
   ensureUnoolCoAttributionReply,
+  hasFabricatedConversationReference,
   hasGenuineComplaintOrNegativeCue,
+  hasSubstantiveConversationContext,
   isCollabOrPromotionInquiry,
   isExplicitDmLinkOrPurchaseAsk,
   isPersonalCreatorQuestion,
   isSensitiveOrDisputeMessage,
   isSkippableLowValueComment,
   isToolAttributionQuestion,
+  isUnspecifiedDeicticProductRequest,
   mapLanguageNameToCode,
   resolveCommentDecision,
   runDeSlopHumanizationLayer,
@@ -1441,7 +1444,9 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       knowledgeParts.push(`DM Knowledge Repository:\n${config.dmKnowledgeBase.trim()}`);
     }
     if (config.postContext?.trim()) {
-      knowledgeParts.push(`Post Context:\n${config.postContext.trim()}`);
+      knowledgeParts.push(
+        `Account Post Context (general catalog/post background — do NOT assume this DM sender referenced a specific post unless they explicitly mention it in Recent Conversation History):\n${config.postContext.trim()}`
+      );
     }
     const productKnowledge =
       knowledgeParts.length > 0
@@ -1501,6 +1506,8 @@ STRICT GROUNDING & ANTI-HALLUCINATION RULES (NON-NEGOTIABLE)
 - If the DM asks a personal question about the creator (where they are, which studio/city/country, what they're doing, biography, age, personal life) OR an informational/factual question (product specs, location, contact info, shipping, pricing, availability, schedule) whose answer is NOT explicitly present in the supplied Knowledge Repository or Post Context:
   * Set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "", "review_reason": "<short reason>".
 - If the answer IS explicitly present in the supplied Knowledge Repository or Post Context, set "info_found_in_context": true and answer using only those exact facts.
+- CLARIFICATION BEFORE LINK RULE: If the follower uses a vague/unspecified reference like "I need that one", "I want this", or "send me that" WITHOUT naming which product/item/service they want (and Recent Conversation History does not already identify a specific item), DO NOT share ${hasLink ? targetLink : 'any link'} or guess a product. Ask ONE short, warm clarifying question first (no URL) asking which specific item/product they mean. Once they clarify: if that item/detail IS explicitly in DM Knowledge Repository or Account Post Context, answer/share the relevant link; if it is NOT in your knowledge base, DO NOT guess — set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "".
+- STRICT HISTORY TRUTH RULE: NEVER claim the follower "described", "mentioned", "shared details about", or "discussed" any item or spec unless those exact details literally appear in Recent Conversation History above.
 
 ═══════════════════════════════════════════════════════════
 HOW TO WRITE (CRITICAL — READ CAREFULLY)
@@ -1568,9 +1575,9 @@ CLASSIFICATION CATEGORIES
 - "greeting": Simple opener — "Hi", "Hey", "Hello", "What's up", emoji wave. Respond warmly as a person. No product push yet.
 - "question": Genuine question about the product, features, pricing, or getting started.
 - "link_request": Asking for the link, URL, access, or how to sign up.
-  ${hasLink ? `Share the creator's link naturally: "${targetLink}"` : 'NO link configured — ask a friendly clarifying question instead (e.g. "Which of my things are you looking for? I want to make sure I send you the right one 😊"). NEVER send any URL.'}
+  ${hasLink ? `ONLY share the creator's link ("${targetLink}") if the follower has specified what item/product they want (or explicitly asked for the main store/website link). If they just say "I need that one" or "send me that" with no product identified in the message or history, ask ONE warm clarifying question first with NO URL.` : 'NO link configured — ask a friendly clarifying question instead (e.g. "Which of my things are you looking for? I want to make sure I send you the right one 😊"). NEVER send any URL.'}
 - "purchase_intent": Inquiring about plans, pricing, or buying.
-  ${hasLink ? `Share the creator's link naturally: "${targetLink}"` : 'NO link configured — ask what they are interested in and offer to share more details personally.'}
+  ${hasLink ? `ONLY share the creator's link ("${targetLink}") if the follower has specified what item/product they want. If the item is unspecified, ask which item they mean first with NO URL.` : 'NO link configured — ask what they are interested in and offer to share more details personally.'}
 - "support": Legitimate technical issue or complaint about their account.
 - "negative": Angry criticism, insults, disgust, or rhetorical insulting questions about the product (even if phrased as a question like "Do you only sell such pathetic/trash shirts?" or in Telugu/Hindi such as "ఇలాంటి దరిద్రమైన షర్ట్స్ ఏ దొరుకుతాయా?"). NEVER classify insulting/sarcastic criticism as "question" and NEVER send a cheerful sales pitch or smiling emoji (😊). Note: [Voice Note] transcripts may have minor phonetic speech-to-text typos (e.g. శేర్ట్సే for షర్ట్స్, చత for చెత్త) — judge intent from the spoken meaning. (Respond with empathy, offer to help personally).
 - "unrelated": Off-topic question. (Redirect warmly and naturally — no robotic deflection).
@@ -1768,6 +1775,68 @@ Return ONLY valid JSON:
       allowedDmSources,
       targetLink
     );
+
+    const hasAttachedContext = Boolean(dm.storyId || dm.storyUrl);
+    const isUnspecifiedRef = isUnspecifiedDeicticProductRequest(dm.text, conversationHistory, {
+      hasAttachedPostOrStoryContext: hasAttachedContext,
+    });
+    const hasPriorProductCtx = hasSubstantiveConversationContext(conversationHistory);
+
+    // Deterministic Clarification-Before-Link Guard:
+    // When a DM says "I need that one" / "send me that" with no product named in the message,
+    // no substantive prior DM context, and no attached post/story, ALWAYS ask for clarification
+    // first instead of guessing a link, fabricating prior context, or prematurely flagging.
+    if (
+      isUnspecifiedRef &&
+      !isDmToolAsk &&
+      classifiedDm.classification !== 'spam' &&
+      classifiedDm.classification !== 'harmful' &&
+      classifiedDm.classification !== 'negative'
+    ) {
+      const replyText = (classifiedDm.suggestedReply || '').trim();
+      const hasUrlOrLinkPitch =
+        /https?:\/\/|www\./i.test(replyText) ||
+        /\b(?:here'?s\s+the\s+link|link\s+to\s+order|link\s+you\s+asked\s+for|check\s+out\s+this\s+link|dropping\s+the\s+link|sending\s+the\s+link)\b/i.test(
+          replyText
+        );
+      const hasFabricatedRef = hasFabricatedConversationReference(replyText);
+      const isEmptyOrFlagged = !replyText || replyText === 'SKIP' || !classifiedDm.shouldAutoReply;
+
+      if (hasUrlOrLinkPitch || hasFabricatedRef || isEmptyOrFlagged) {
+        classifiedDm.classification = 'question';
+        classifiedDm.intent = 'AMBIGUOUS';
+        classifiedDm.shouldAutoReply = true;
+        classifiedDm.shouldEscalate = false;
+        classifiedDm.requiresHumanReview = false;
+        classifiedDm.leadScore = Math.min(classifiedDm.leadScore ?? 1, 1);
+        classifiedDm.suggestedReply =
+          'Which item or product are you looking for? Tell me the name or share the post so I can help with the right one 😊';
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Clarification Guard: unspecified reference — asked for clarification before sharing any link]`;
+      }
+    }
+
+    // Deterministic Fabricated History Guard:
+    // Block AI claims that the follower "described"/"shared"/"discussed" details when there is
+    // no substantive prior product context in the conversation history.
+    if (
+      !isUnspecifiedRef &&
+      !hasPriorProductCtx &&
+      !hasAttachedContext &&
+      classifiedDm.shouldAutoReply &&
+      classifiedDm.suggestedReply &&
+      classifiedDm.suggestedReply !== 'SKIP' &&
+      hasFabricatedConversationReference(classifiedDm.suggestedReply)
+    ) {
+      const fabricatedReason =
+        'AI attempted to reference prior product details not present in conversation history — flagged for human review.';
+      classifiedDm.shouldAutoReply = false;
+      classifiedDm.shouldEscalate = true;
+      classifiedDm.requiresHumanReview = true;
+      classifiedDm.infoFoundInContext = false;
+      classifiedDm.suggestedReply = '';
+      classifiedDm.reviewReason = fabricatedReason;
+      classifiedDm.reasoning = `${classifiedDm.reasoning} [Fabricated History Guard: blocked ungrounded claim about prior discussion]`;
+    }
 
     // Deterministic unsolicited-link guard: never send a product URL or "here's the link you asked for"
     // on greetings/casual chat when the follower did not explicitly ask for a link, price, or product.
