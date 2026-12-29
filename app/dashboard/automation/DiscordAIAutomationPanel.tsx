@@ -689,10 +689,26 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {recentLogs.slice(0, 10).map((log) => {
-              const statusLabel = log.selected_action || log.processing_status || 'processed';
-              const isPending = statusLabel === 'pending';
-              const isAuto = statusLabel === 'auto_published';
-              const isFailed = log.processing_status === 'failed' || statusLabel === 'failed';
+              const statusKey = log.selected_action || log.processing_status || 'processed';
+              const statusLabel =
+                statusKey === 'approved_published'
+                  ? 'Approved & Sent'
+                  : statusKey === 'auto_published'
+                    ? 'Auto Replied'
+                    : statusKey === 'pending'
+                      ? 'Pending'
+                      : statusKey === 'rejected'
+                        ? 'Rejected'
+                        : statusKey === 'dismissed'
+                          ? 'Dismissed'
+                          : statusKey === 'skipped'
+                            ? 'Skipped'
+                            : statusKey === 'failed'
+                              ? 'Failed'
+                              : statusKey;
+              const isPending = statusKey === 'pending';
+              const isSuccess = statusKey === 'auto_published' || statusKey === 'approved_published';
+              const isFailed = log.processing_status === 'failed' || statusKey === 'failed';
               const pendingResp = log.discord_message_id
                 ? responses.find((r) => r.discord_message_id === log.discord_message_id)
                 : null;
@@ -738,8 +754,8 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
                         padding: '3px 8px',
                         borderRadius: 999,
                         whiteSpace: 'nowrap',
-                        background: isAuto ? '#ECFDF5' : isPending ? '#EEF2FF' : isFailed ? '#FEF2F2' : '#F3ECE0',
-                        color: isAuto ? '#047857' : isPending ? '#3730A3' : isFailed ? '#B91C1C' : '#6E5A47',
+                        background: isSuccess ? '#ECFDF5' : isPending ? '#EEF2FF' : isFailed ? '#FEF2F2' : '#F3ECE0',
+                        color: isSuccess ? '#047857' : isPending ? '#3730A3' : isFailed ? '#B91C1C' : '#6E5A47',
                       }}
                     >
                       {statusLabel}

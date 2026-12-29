@@ -65,6 +65,40 @@ export async function GET(request: NextRequest) {
       discordAdapter.fetchGuildChannels(guildId),
     ]);
 
+    const rawLogs = (logsRes.data || []) as Array<Record<string, unknown>>;
+    const pendingMsgIds = Array.from(
+      new Set(
+        rawLogs
+          .filter((l) => l.selected_action === 'pending' && typeof l.discord_message_id === 'string')
+          .map((l) => String(l.discord_message_id))
+      )
+    );
+    let reconciledLogs = rawLogs;
+    if (pendingMsgIds.length > 0) {
+      const { data: respStatuses } = await supabaseAdmin
+        .from('discord_ai_responses')
+        .select('discord_message_id, approval_status')
+        .eq('workspace_id', workspaceId)
+        .eq('guild_id', guildId)
+        .in('discord_message_id', pendingMsgIds);
+
+      if (Array.isArray(respStatuses) && respStatuses.length > 0) {
+        const statusByMsgId = new Map<string, string>();
+        for (const r of respStatuses as Array<{ discord_message_id?: string; approval_status?: string }>) {
+          if (r.discord_message_id && r.approval_status && r.approval_status !== 'pending') {
+            statusByMsgId.set(r.discord_message_id, r.approval_status);
+          }
+        }
+        if (statusByMsgId.size > 0) {
+          reconciledLogs = rawLogs.map((l) => {
+            const msgId = typeof l.discord_message_id === 'string' ? l.discord_message_id : '';
+            const resolved = l.selected_action === 'pending' ? statusByMsgId.get(msgId) : undefined;
+            return resolved ? { ...l, selected_action: resolved } : l;
+          });
+        }
+      }
+    }
+
     const botTokenConfigured = Boolean((config.DISCORD_BOT_TOKEN || process.env.DISCORD_BOT_TOKEN || '').trim());
     const publicKeyConfigured = Boolean((config.DISCORD_PUBLIC_KEY || process.env.DISCORD_PUBLIC_KEY || '').trim());
     const aiProviderConfigured = Boolean(
@@ -78,7 +112,7 @@ export async function GET(request: NextRequest) {
         channelConfigs,
         availableChannels: guildChannels.ok ? guildChannels.channels : [],
         optOuts: optOutsRes.data || [],
-        recentLogs: logsRes.data || [],
+        recentLogs: reconciledLogs,
         health: {
           botTokenConfigured,
           publicKeyConfigured,

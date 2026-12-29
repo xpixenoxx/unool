@@ -373,4 +373,57 @@ describe('DiscordAIAutomationPanel server switching', () => {
       root.unmount();
     });
   });
+
+  it('renders Approved & Sent status label for approved_published logs in Recent AI Activity', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (input.includes('/api/discord/ai/config')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              serverConfig: makeServerConfig('guild-usha', "Usha's server", "Usha's server"),
+              channelConfigs: [],
+              optOuts: [],
+              recentLogs: [
+                {
+                  id: 'log-approved',
+                  discord_message_id: 'msg-999',
+                  author_username: 'chetna0606',
+                  detected_intent: 'question',
+                  message_excerpt: 'What are the rules for this server?',
+                  processing_status: 'processed',
+                  selected_action: 'approved_published',
+                  created_at: new Date().toISOString(),
+                },
+              ],
+              health: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true, responses: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <DiscordAIAutomationPanel
+          workspaceId="ws-1"
+          guildId="guild-usha"
+          guildName="Usha's server"
+          availableChannels={[]}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain('Approved & Sent');
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

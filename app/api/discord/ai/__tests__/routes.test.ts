@@ -7,12 +7,16 @@ const {
   mockRequireWorkspaceRole,
   mockVerifyGuildBelongsToWorkspace,
   mockReviewModerationEvent,
+  mockSupabaseFrom,
+  mockSendChannelMessage,
 } = vi.hoisted(() => ({
   mockGetUser: vi.fn(),
   mockVerifyWorkspaceAccess: vi.fn(),
   mockRequireWorkspaceRole: vi.fn(),
   mockVerifyGuildBelongsToWorkspace: vi.fn(),
   mockReviewModerationEvent: vi.fn(),
+  mockSupabaseFrom: vi.fn(),
+  mockSendChannelMessage: vi.fn(),
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -33,11 +37,19 @@ vi.mock('@/lib/services/discord-ai/moderationEngine', () => ({
 }));
 
 vi.mock('@/lib/supabase/admin', () => ({
-  supabaseAdmin: { from: vi.fn() },
+  supabaseAdmin: { from: mockSupabaseFrom },
+}));
+
+vi.mock('@/lib/platforms/DiscordAdapter', () => ({
+  discordAdapter: {
+    sendChannelMessage: mockSendChannelMessage,
+    fetchGuildChannels: vi.fn().mockResolvedValue({ ok: true, channels: [] }),
+  },
 }));
 
 import { GET as getModeration, POST as postModeration } from '../moderation/route';
 import { PUT as putConfig } from '../config/route';
+import { POST as postResponse } from '../responses/route';
 import { verifyDiscordInteractionSignature } from '@/app/api/webhooks/discord/route';
 import { DiscordAIConfigUpdateSchema } from '@/lib/services/discord-ai/types';
 
@@ -141,5 +153,91 @@ describe('Discord AI API Routes & Webhook Signature Verification', () => {
     expect(json.error).toContain('Invalid server configuration');
     expect(json.error).toContain('community_purpose');
     expect(json.details?.fieldErrors?.community_purpose?.length).toBeGreaterThan(0);
+  });
+
+  it('updates discord_ai_processing_logs.selected_action on reject and approve', async () => {
+    const logUpdates: Array<{ table: string; payload: Record<string, unknown> }> = [];
+    const makeBuilder = (table: string) => {
+      const builder: any = {
+        select: () => builder,
+        eq: () => builder,
+        update: (payload: Record<string, unknown>) => {
+          logUpdates.push({ table, payload });
+          return builder;
+        },
+        maybeSingle: async () => ({
+          data: {
+            id: 'resp-1',
+            workspace_id: 'ws-1',
+            guild_id: 'g-1',
+            channel_id: '123456789012345678',
+            discord_message_id: 'msg-1',
+            response_type: 'auto_reply',
+            generated_response: 'Be respectful and avoid spam.',
+          },
+          error: null,
+        }),
+        then: (resolve: (val: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(resolve),
+      };
+      return builder;
+    };
+
+    mockSupabaseFrom.mockImplementation((table: string) => makeBuilder(table));
+    mockSendChannelMessage.mockResolvedValue({ ok: true, message: { id: 'sent-1' } });
+
+    // Reject
+    mockVerifyGuildBelongsToWorkspace.mockResolvedValueOnce({
+      allowed: true,
+      connections: [],
+      guildName: "Usha's server",
+      otherGuildNames: [],
+    });
+    const rejRes = await postResponse(
+      new NextRequest('http://localhost/api/discord/ai/responses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-1',
+          guildId: 'g-1',
+          responseId: 'resp-1',
+          action: 'reject',
+        }),
+      })
+    );
+    expect(rejRes.status).toBe(200);
+    expect(logUpdates).toContainEqual(
+      expect.objectContaining({
+        table: 'discord_ai_processing_logs',
+        payload: expect.objectContaining({ selected_action: 'rejected' }),
+      })
+    );
+
+    // Approve
+    logUpdates.length = 0;
+    mockVerifyGuildBelongsToWorkspace.mockResolvedValueOnce({
+      allowed: true,
+      connections: [],
+      guildName: "Usha's server",
+      otherGuildNames: [],
+    });
+    const appRes = await postResponse(
+      new NextRequest('http://localhost/api/discord/ai/responses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-1',
+          guildId: 'g-1',
+          responseId: 'resp-1',
+          action: 'approve',
+        }),
+      })
+    );
+    expect(appRes.status).toBe(200);
+    expect(logUpdates).toContainEqual(
+      expect.objectContaining({
+        table: 'discord_ai_processing_logs',
+        payload: expect.objectContaining({ selected_action: 'approved_published' }),
+      })
+    );
   });
 });

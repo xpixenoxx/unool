@@ -98,16 +98,22 @@ export async function POST(request: NextRequest) {
 
     if (action === 'reject' || action === 'dismiss') {
       const nextStatus = action === 'reject' ? 'rejected' : 'dismissed';
+      const nowIso = new Date().toISOString();
       await supabaseAdmin
         .from('discord_ai_responses')
         .update({
           approval_status: nextStatus,
           reviewed_by: user.id,
-          reviewed_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          reviewed_at: nowIso,
+          updated_at: nowIso,
         })
         .eq('id', responseId)
         .eq('workspace_id', workspaceId);
+      await supabaseAdmin
+        .from('discord_ai_processing_logs')
+        .update({ selected_action: nextStatus, updated_at: nowIso })
+        .eq('workspace_id', workspaceId)
+        .eq('discord_message_id', String(row.discord_message_id));
       return NextResponse.json({ ok: true, status: nextStatus }, { status: 200, headers: NO_STORE });
     }
 
@@ -132,6 +138,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, error: sendRes.error }, { status: 502, headers: NO_STORE });
     }
 
+    const nowIso = new Date().toISOString();
     await supabaseAdmin
       .from('discord_ai_responses')
       .update({
@@ -139,17 +146,24 @@ export async function POST(request: NextRequest) {
         edited_response: action === 'edit_and_publish' ? safety.sanitizedText : null,
         published_message_id: sendRes.message.id,
         reviewed_by: user.id,
-        reviewed_at: new Date().toISOString(),
+        reviewed_at: nowIso,
         error_message: null,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
       .eq('id', responseId)
       .eq('workspace_id', workspaceId);
 
+    // Keep Recent AI Activity log in sync with the approved response status
+    await supabaseAdmin
+      .from('discord_ai_processing_logs')
+      .update({ selected_action: 'approved_published', updated_at: nowIso })
+      .eq('workspace_id', workspaceId)
+      .eq('discord_message_id', String(row.discord_message_id));
+
     // Mark matching unanswered question as answered_by_ai
     await supabaseAdmin
       .from('discord_unanswered_questions')
-      .update({ status: 'answered_by_ai', updated_at: new Date().toISOString() })
+      .update({ status: 'answered_by_ai', updated_at: nowIso })
       .eq('workspace_id', workspaceId)
       .eq('discord_message_id', String(row.discord_message_id));
 
