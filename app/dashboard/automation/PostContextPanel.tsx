@@ -11,6 +11,7 @@ import {
   validatePostContextForAutomation,
   type PostAutomationContextRecord,
 } from '@/lib/services/automation/postContextShared';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 
 interface InstagramPostItem {
   id: string;
@@ -54,6 +55,11 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
   const [saving, setSaving] = useState<boolean>(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const postContextHint = useFeatureHint(
+    workspaceId,
+    'post_context',
+    !loading && Object.keys(contextsByMedia).length > 0
+  );
 
   const hydrateEditorForMedia = useCallback(
     (mediaId: string, map: Record<string, PostAutomationContextRecord>) => {
@@ -174,6 +180,9 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
     if (validationError && trimmed.length > 0) {
       setValidationError(null);
     }
+    if (trimmed.length > 0) {
+      postContextHint.complete();
+    }
   };
 
   const handleToggleEnabled = (nextEnabled: boolean) => {
@@ -238,6 +247,9 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
       setPostContext(saved.post_context);
       setAutomationEnabled(saved.automation_enabled);
       setSelectedMediaId(saved.platform_media_id);
+      if (saved.post_context?.trim()) {
+        postContextHint.complete();
+      }
       onToast(
         saved.automation_enabled && saved.post_context
           ? 'Post context saved — AI will refer to it when replying to this post.'
@@ -566,6 +578,20 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
 
           {/* Mandatory Post Context Field */}
           <div className="un-field" style={{ marginBottom: 0 }}>
+            <FeatureDiscoveryCallout
+              visible={!loading && posts.length > 0 && postContextHint.visible}
+              testId="hint-post-context"
+              eyebrow="Make AI Sound Like You"
+              message="Drop the real details for this post — prices, links, dates, or FAQs — so replies answer like you actually wrote them, not a generic bot."
+              pointer="bottom"
+              actionLabel="Write context"
+              onAction={() => {
+                textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                textareaRef.current?.focus();
+              }}
+              onDismiss={postContextHint.dismiss}
+              style={{ marginTop: 0, marginBottom: 12 }}
+            />
             <label
               className="un-label"
               htmlFor="ig-post-context-textarea"

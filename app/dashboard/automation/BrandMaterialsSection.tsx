@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 import {
   ExternalLink,
   Copy,
@@ -158,6 +159,11 @@ export default function BrandMaterialsSection({
   const [isInstagramConnected, setIsInstagramConnected] = useState<boolean>(false);
   const [instagramUsername, setInstagramUsername] = useState<string>('');
   const [linkedPostIds, setLinkedPostIds] = useState<string[]>([]);
+  const brandMaterialsHint = useFeatureHint(
+    workspaceId,
+    'brand_materials',
+    !loading && (pages.length > 0 || materials.length > 0)
+  );
   const [postSearchQuery, setPostSearchQuery] = useState<string>('');
   const [manualPostUrl, setManualPostUrl] = useState<string>('');
   const [savingPostLinks, setSavingPostLinks] = useState<boolean>(false);
@@ -789,6 +795,7 @@ export default function BrandMaterialsSection({
 
   // Add material item to local state
   const handleAddMaterial = () => {
+    brandMaterialsHint.complete();
     let effectiveTitle = matTitle.trim();
     if (!effectiveTitle) {
       if (matType === 'text' && matContent.trim()) {
@@ -826,6 +833,7 @@ export default function BrandMaterialsSection({
 
   // Save all & publish page
   const handleSavePage = async () => {
+    brandMaterialsHint.complete();
     await persistBrandPage('full');
   };
 
@@ -840,6 +848,15 @@ export default function BrandMaterialsSection({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <FeatureDiscoveryCallout
+        visible={!loading && brandMaterialsHint.visible}
+        testId="hint-brand-materials"
+        eyebrow="One Resource Page Per Post"
+        message="Bundle your links, PDFs, or lookbooks into a sleek page — Unool drops that exact post's page into DMs whenever someone asks for the link."
+        pointer="bottom"
+        onDismiss={brandMaterialsHint.dismiss}
+        style={{ marginTop: 0, marginBottom: 0 }}
+      />
       {/* ── Success Celebration Banner ── */}
       {successBanner && (
         <div style={{
@@ -1037,7 +1054,10 @@ export default function BrandMaterialsSection({
               className="un-input"
               placeholder="e.g. Aura Skincare &amp; Daily Essentials"
               value={title}
-              onChange={e => setTitle(e.target.value)}
+              onChange={e => {
+                if (e.target.value.trim()) brandMaterialsHint.complete();
+                setTitle(e.target.value);
+              }}
             />
           </div>
 

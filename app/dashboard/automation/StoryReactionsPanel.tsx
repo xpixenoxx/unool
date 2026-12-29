@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 
 export interface StoryActivityEvent {
   id: string;
@@ -75,6 +76,11 @@ export function StoryReactionsPanel({
   const [loading, setLoading] = useState<boolean>(true);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [lastSyncErrors, setLastSyncErrors] = useState<Array<{ username: string | null; error: string }>>([]);
+  const storyReactionsHint = useFeatureHint(
+    workspaceId,
+    'story_reactions',
+    !loading && Boolean(data && data.events.length > 0)
+  );
 
   const loadActivity = useCallback(
     async (opts?: { checkWebhooks?: boolean }) => {
@@ -118,6 +124,7 @@ export function StoryReactionsPanel({
 
   const handleSyncStories = async () => {
     if (!workspaceId) return;
+    storyReactionsHint.complete();
     setSyncing(true);
     setLastSyncErrors([]);
     try {
@@ -234,6 +241,16 @@ export function StoryReactionsPanel({
         </div>
 
         {/* Connected Account Webhook Status Pills */}
+        <FeatureDiscoveryCallout
+          visible={!loading && storyReactionsHint.visible}
+          testId="hint-story-reactions"
+          eyebrow="Catch Every Story Spark"
+          message="Every heart, fire emoji, and Story reply shows up here — turn quick Story taps into real DM conversations while the 24h window is hot."
+          pointer="bottom"
+          onDismiss={storyReactionsHint.dismiss}
+          style={{ marginTop: 0, marginBottom: 14 }}
+        />
+
         {accounts.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: lastSyncErrors.length > 0 ? 12 : 0 }}>
             {accounts.map((acct) => {
@@ -388,7 +405,10 @@ export function StoryReactionsPanel({
             data-testid={`story-activity-filter-${pill.id}`}
             className={`un-btn ${filter === pill.id ? 'un-btn-primary' : 'un-btn-ghost'}`}
             style={{ fontSize: 12, padding: '6px 12px' }}
-            onClick={() => setFilter(pill.id)}
+            onClick={() => {
+              storyReactionsHint.complete();
+              setFilter(pill.id);
+            }}
           >
             {pill.label}
           </button>

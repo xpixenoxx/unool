@@ -13,6 +13,7 @@ import LeadsVaultPanel from './LeadsVaultPanel';
 import './automation.css';
 import { StoryReactionsPanel } from './StoryReactionsPanel';
 import { PostContextPanel } from './PostContextPanel';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
 
 // ─── Semantic Style Tokens (Light Premium Biscuit & Champagne) ───────────────
@@ -213,6 +214,10 @@ export default function AutomationClient({
   const [simDmText, setSimDmText] = useState('');
   const [simResult, setSimResult] = useState<SimulateResult | null>(null);
   const [simLoading, setSimLoading] = useState(false);
+  const powerHint = useFeatureHint(workspaceId, 'automation_power', Boolean(config?.enabled));
+  const followGateHint = useFeatureHint(workspaceId, 'force_follow_dm', Boolean(config?.requireFollowForDm));
+  const triageHint = useFeatureHint(workspaceId, 'triage_queue', false);
+  const intentLabHint = useFeatureHint(workspaceId, 'intent_lab', Boolean(simResult));
   const [syncingWebhook, setSyncingWebhook] = useState(false);
   const [syncingComments, setSyncingComments] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
@@ -588,6 +593,7 @@ export default function AutomationClient({
     if (!workspaceId) return;
     const inputText = simType === 'comment' ? simComment : simDmText;
     if (!inputText.trim()) return;
+    intentLabHint.complete();
     setSimLoading(true);
     setSimResult(null);
     try {
@@ -619,6 +625,7 @@ export default function AutomationClient({
         body: JSON.stringify({ workspaceId, action, ownerReply }),
       });
       if (res.ok) {
+        triageHint.complete();
         showToast(action === 'reject' ? 'Dismissed item' : 'Response dispatched');
         loadFlagged();
       } else {
@@ -931,7 +938,10 @@ export default function AutomationClient({
                         <input
                           type="checkbox"
                           checked={config.enabled}
-                          onChange={e => updateConfig({ enabled: e.target.checked }, 'immediate')}
+                          onChange={e => {
+                            if (e.target.checked) powerHint.complete();
+                            updateConfig({ enabled: e.target.checked }, 'immediate');
+                          }}
                         />
                         <div className="un-master-track" />
                         <div className="un-master-thumb">
@@ -941,6 +951,21 @@ export default function AutomationClient({
                         </div>
                       </label>
                     </div>
+
+                    <FeatureDiscoveryCallout
+                      visible={powerHint.visible && !config.enabled}
+                      testId="hint-automation-power"
+                      eyebrow="Wake Up Your Engine"
+                      message="Flip the switch above so Unool catches comments & DMs the second they drop — you stay in control, it handles the rush."
+                      pointer="top-right"
+                      actionLabel="Turn On Engine"
+                      onAction={() => {
+                        powerHint.complete();
+                        updateConfig({ enabled: true }, 'immediate');
+                      }}
+                      onDismiss={powerHint.dismiss}
+                      style={{ marginTop: -8, marginBottom: 20 }}
+                    />
 
                     {/* Mandatory Post-Specific Context Intelligence */}
                     {workspaceId && (
@@ -1628,6 +1653,16 @@ export default function AutomationClient({
                             </label>
                           </div>
 
+                          <FeatureDiscoveryCallout
+                            visible={followGateHint.visible && Boolean(config.enabled)}
+                            testId="hint-force-follow-dm"
+                            eyebrow="Turn Comments Into Followers"
+                            message={'Gate your drop behind a live follow check — visitors tap "I\'ve Followed!" in DM, verify automatically, and unlock your link.'}
+                            pointer="bottom"
+                            onDismiss={followGateHint.dismiss}
+                            style={{ marginTop: 4, marginBottom: 10 }}
+                          />
+
                           <div className="un-rule-row">
                             <div>
                               <div className="un-rule-name">Force-Follow Before Unlocking Link</div>
@@ -1637,7 +1672,10 @@ export default function AutomationClient({
                               <input
                                 type="checkbox"
                                 checked={Boolean(config.requireFollowForDm)}
-                                onChange={e => updateConfig({ requireFollowForDm: e.target.checked })}
+                                onChange={e => {
+                                  if (e.target.checked) followGateHint.complete();
+                                  updateConfig({ requireFollowForDm: e.target.checked });
+                                }}
                               />
                               <div className="un-channel-track" />
                               <div className="un-channel-thumb">
@@ -1788,6 +1826,16 @@ export default function AutomationClient({
                       </p>
                     </div>
 
+                    <FeatureDiscoveryCallout
+                      visible={intentLabHint.visible}
+                      testId="hint-intent-lab"
+                      eyebrow="Rehearse Before Going Live"
+                      message="Try any real comment or DM here to see exactly how your AI classifies, scores, and replies — nothing gets posted to Instagram."
+                      pointer="bottom"
+                      onDismiss={intentLabHint.dismiss}
+                      style={{ marginTop: -8, marginBottom: 16 }}
+                    />
+
                     <div className="un-grid-2">
                       {/* Left Bench: Input Form */}
                       <div className="un-card">
@@ -1819,6 +1867,7 @@ export default function AutomationClient({
                                 type="button"
                                 className="un-chip-preset"
                                 onClick={() => {
+                                  intentLabHint.complete();
                                   if (simType === 'comment') {
                                     setSimComment(preset.text);
                                     if ('caption' in preset && typeof preset.caption === 'string') setSimCaption(preset.caption);
@@ -1841,7 +1890,10 @@ export default function AutomationClient({
                                 className="un-input un-textarea"
                                 placeholder="e.g. Could you send the link to this workflow? Need to share with my co-founder."
                                 value={simComment}
-                                onChange={e => setSimComment(e.target.value)}
+                                onChange={e => {
+                                  if (e.target.value.trim()) intentLabHint.complete();
+                                  setSimComment(e.target.value);
+                                }}
                               />
                             </div>
                             <div className="un-field">
@@ -1870,7 +1922,10 @@ export default function AutomationClient({
                               className="un-input un-textarea"
                               placeholder="e.g. Hi there! How much does your enterprise coaching tier cost?"
                               value={simDmText}
-                              onChange={e => setSimDmText(e.target.value)}
+                              onChange={e => {
+                                if (e.target.value.trim()) intentLabHint.complete();
+                                setSimDmText(e.target.value);
+                              }}
                             />
                           </div>
                         )}
@@ -2404,6 +2459,16 @@ export default function AutomationClient({
                       </button>
                     </div>
 
+                    <FeatureDiscoveryCallout
+                      visible={triageHint.visible}
+                      testId="hint-triage-queue"
+                      eyebrow="Your Human Safety Net"
+                      message="Tricky questions, brand collabs, and unsure drafts wait here first — approve, tweak, or dismiss in one click, and the AI learns your real voice from every edit."
+                      pointer="bottom"
+                      onDismiss={triageHint.dismiss}
+                      style={{ marginTop: -6, marginBottom: 14 }}
+                    />
+
                     <div
                       style={{
                         display: 'flex',
@@ -2483,7 +2548,10 @@ export default function AutomationClient({
                           <button
                             key={tab.id}
                             type="button"
-                            onClick={() => setFlaggedType(tab.id)}
+                            onClick={() => {
+                              triageHint.complete();
+                              setFlaggedType(tab.id);
+                            }}
                             style={{
                               display: 'inline-flex',
                               alignItems: 'center',

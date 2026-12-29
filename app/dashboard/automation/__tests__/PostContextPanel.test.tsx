@@ -9,6 +9,7 @@ describe('PostContextPanel', () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    window.localStorage.clear();
     container = document.createElement('div');
     document.body.appendChild(container);
   });
@@ -141,6 +142,63 @@ describe('PostContextPanel', () => {
 
     expect(container.textContent).toContain('ID: 18123901220136399');
     expect(textarea?.value).toBe('');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('shows first-time Post Context hint when no contexts exist and dismisses as soon as user types', async () => {
+    const onToast = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/instagram/posts')) {
+          return {
+            ok: true,
+            json: async () => ({
+              posts: [
+                {
+                  id: '18123901220136555',
+                  caption: 'Fresh launch post',
+                  media_type: 'IMAGE',
+                  permalink: 'https://www.instagram.com/p/fresh/',
+                  timestamp: '2026-12-29T08:00:00Z',
+                },
+              ],
+            }),
+          };
+        }
+        if (url.startsWith('/api/instagram/post-contexts')) {
+          return {
+            ok: true,
+            json: async () => ({ contexts: [] }),
+          };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      })
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<PostContextPanel workspaceId="ws-first-time" onToast={onToast} />);
+    });
+
+    const hint = container.querySelector('[data-testid="hint-post-context"]');
+    expect(hint).toBeTruthy();
+    expect(hint?.textContent).toContain('Make AI Sound Like You');
+
+    const textarea = container.querySelector('#ig-post-context-textarea') as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(textarea, 'Price is ₹999');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    expect(container.querySelector('[data-testid="hint-post-context"]')).toBeNull();
 
     await act(async () => {
       root.unmount();

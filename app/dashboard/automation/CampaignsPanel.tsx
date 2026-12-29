@@ -10,6 +10,7 @@ import {
   type CampaignTriggerMode,
 } from '@/lib/services/automation/campaignMatcher';
 import type { CampaignDiagnostic, CampaignFunnelMetrics } from '@/lib/services/automation/campaignDoctor';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 
 interface CampaignsPanelProps {
   workspaceId: string;
@@ -98,6 +99,9 @@ export default function CampaignsPanel({
   const [iceBreakers, setIceBreakers] = useState<Array<{ question: string; payload: string }>>([]);
   const [persistentMenu, setPersistentMenu] = useState<Array<{ type: 'web_url' | 'postback'; title: string; url?: string; payload?: string }>>([]);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const campaignsHint = useFeatureHint(workspaceId, 'campaigns', !loading && campaigns.length > 0);
+  const iceBreakersHint = useFeatureHint(workspaceId, 'ice_breakers', !loading && iceBreakers.length > 0);
 
   const loadCampaigns = useCallback(async () => {
     setLoading(true);
@@ -432,7 +436,10 @@ export default function CampaignsPanel({
           <button
             type="button"
             className="un-btn un-btn-secondary"
-            onClick={() => setShowMessengerProfile((v) => !v)}
+            onClick={() => {
+              iceBreakersHint.complete();
+              setShowMessengerProfile((v) => !v);
+            }}
           >
             {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
           </button>
@@ -440,6 +447,7 @@ export default function CampaignsPanel({
             type="button"
             className="un-btn un-btn-primary"
             onClick={() => {
+              campaignsHint.complete();
               setEditingCampaignId(null);
               setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
               setShowBuilder((v) => !v);
@@ -449,6 +457,29 @@ export default function CampaignsPanel({
           </button>
         </div>
       </div>
+
+      {/* First-Time Discovery Callouts (at most one shown at a time) */}
+      {!loading && !showBuilder && campaignsHint.visible ? (
+        <FeatureDiscoveryCallout
+          visible
+          testId="hint-campaigns"
+          eyebrow="Zero-Miss Keyword Flows"
+          message={'Pick a magic word like "LINK" or "GUIDE" — every comment, story reply, or reel share gets an instant DM automatically.'}
+          pointer="top-right"
+          onDismiss={campaignsHint.dismiss}
+          style={{ marginTop: -8, marginBottom: 0 }}
+        />
+      ) : !loading && !showMessengerProfile && iceBreakersHint.visible ? (
+        <FeatureDiscoveryCallout
+          visible
+          testId="hint-ice-breakers"
+          eyebrow="Start DMs With One Tap"
+          message="Add up to 4 clickable Ice Breaker prompts to your Instagram DM screen so new visitors never stare at a blank chat."
+          pointer="top-right"
+          onDismiss={iceBreakersHint.dismiss}
+          style={{ marginTop: -8, marginBottom: 0 }}
+        />
+      ) : null}
 
       {/* Campaign Doctor Live Diagnostics */}
       {diagnostics.length > 0 && (
@@ -536,7 +567,10 @@ export default function CampaignsPanel({
                 <button
                   type="button"
                   className="un-btn un-btn-secondary"
-                  onClick={() => setIceBreakers([...iceBreakers, { question: '', payload: '' }])}
+                  onClick={() => {
+                    iceBreakersHint.complete();
+                    setIceBreakers([...iceBreakers, { question: '', payload: '' }]);
+                  }}
                 >
                   + Add Ice Breaker ({iceBreakers.length}/4)
                 </button>
