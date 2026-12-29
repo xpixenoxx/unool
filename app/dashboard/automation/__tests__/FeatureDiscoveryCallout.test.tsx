@@ -59,6 +59,10 @@ describe('FeatureDiscoveryCallout & useFeatureHint', () => {
 
     const callout = container.querySelector('[data-testid="callout"]');
     expect(callout).toBeTruthy();
+    expect(callout?.className).toContain('un-hint-pill');
+    expect(callout?.className).toContain('un-hint-float-below-right');
+    expect(callout?.querySelector('.un-hint-medallion')).toBeTruthy();
+    expect(callout?.querySelector('.un-hint-live-dot')).toBeTruthy();
     expect(callout?.textContent).toContain('Make AI Sound Like You');
 
     const closeBtn = container.querySelector('button[aria-label="Close tip"]') as HTMLButtonElement;

@@ -13,7 +13,7 @@ import LeadsVaultPanel from './LeadsVaultPanel';
 import './automation.css';
 import { StoryReactionsPanel } from './StoryReactionsPanel';
 import { PostContextPanel } from './PostContextPanel';
-import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
+import { FeatureDiscoveryCallout, useFeatureHint, useFeatureHintStatus } from './FeatureDiscoveryCallout';
 import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
 
 // ─── Semantic Style Tokens (Light Premium Biscuit & Champagne) ───────────────
@@ -215,6 +215,7 @@ export default function AutomationClient({
   const [simResult, setSimResult] = useState<SimulateResult | null>(null);
   const [simLoading, setSimLoading] = useState(false);
   const powerHint = useFeatureHint(workspaceId, 'automation_power', Boolean(config?.enabled));
+  const postContextStatus = useFeatureHintStatus(workspaceId, 'post_context');
   const followGateHint = useFeatureHint(workspaceId, 'force_follow_dm', Boolean(config?.requireFollowForDm));
   const triageHint = useFeatureHint(workspaceId, 'triage_queue', false);
   const intentLabHint = useFeatureHint(workspaceId, 'intent_lab', Boolean(simResult));
@@ -913,63 +914,71 @@ export default function AutomationClient({
                     )}
 
                     {/* Master Power Command Hero */}
-                    <div className="un-master-hero">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-                              Autonomous Engine Dispatcher
-                            </h3>
-                            <span className={`un-hero-status-pill ${config.enabled ? 'un-hero-status-live' : 'un-hero-status-idle'}`}>
-                              {config.enabled && <span className="un-pulse-dot" />}
-                              {config.enabled ? 'Real-Time Active' : 'Standby Mode'}
-                            </span>
+                    <div style={{ position: 'relative' }}>
+                      <div className="un-master-hero">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                              <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
+                                Autonomous Engine Dispatcher
+                              </h3>
+                              <span className={`un-hero-status-pill ${config.enabled ? 'un-hero-status-live' : 'un-hero-status-idle'}`}>
+                                {config.enabled && <span className="un-pulse-dot" />}
+                                {config.enabled ? 'Real-Time Active' : 'Standby Mode'}
+                              </span>
+                            </div>
+                            <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0', fontWeight: 500 }}>
+                              {config.enabled
+                                ? 'Inbound comments and DMs are parsed through natural language intent filters. Replies are dispatched with randomized human jitter.'
+                                : 'Automation is currently paused. Received interactions will be recorded in the ledger without dispatching automated responses.'}
+                            </p>
                           </div>
-                          <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0', fontWeight: 500 }}>
-                            {config.enabled
-                              ? 'Inbound comments and DMs are parsed through natural language intent filters. Replies are dispatched with randomized human jitter.'
-                              : 'Automation is currently paused. Received interactions will be recorded in the ledger without dispatching automated responses.'}
-                          </p>
                         </div>
+
+                        {/* The Horology Master Switch */}
+                        <label className="un-master-switch" title={config.enabled ? 'Click to pause automation' : 'Click to activate automation'}>
+                          <input
+                            type="checkbox"
+                            checked={config.enabled}
+                            onChange={e => {
+                              if (e.target.checked) powerHint.complete();
+                              updateConfig({ enabled: e.target.checked }, 'immediate');
+                            }}
+                          />
+                          <div className="un-master-track" />
+                          <div className="un-master-thumb">
+                            <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
+                              <path d="M7 1v5M3.5 3.5A5 5 0 1010.5 3.5" stroke={config.enabled ? '#C4A265' : '#A69279'} strokeWidth="2" strokeLinecap="round" />
+                            </svg>
+                          </div>
+                        </label>
                       </div>
 
-                      {/* The Horology Master Switch */}
-                      <label className="un-master-switch" title={config.enabled ? 'Click to pause automation' : 'Click to activate automation'}>
-                        <input
-                          type="checkbox"
-                          checked={config.enabled}
-                          onChange={e => {
-                            if (e.target.checked) powerHint.complete();
-                            updateConfig({ enabled: e.target.checked }, 'immediate');
-                          }}
-                        />
-                        <div className="un-master-track" />
-                        <div className="un-master-thumb">
-                          <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
-                            <path d="M7 1v5M3.5 3.5A5 5 0 1010.5 3.5" stroke={config.enabled ? '#C4A265' : '#A69279'} strokeWidth="2" strokeLinecap="round" />
-                          </svg>
-                        </div>
-                      </label>
+                      <FeatureDiscoveryCallout
+                        visible={powerHint.visible && !config.enabled}
+                        testId="hint-automation-power"
+                        icon="bolt"
+                        eyebrow="Wake Up Engine"
+                        message="Flip the switch to catch comments & DMs automatically while you create."
+                        pointer="top-right"
+                        placement="below-right"
+                        actionLabel="Turn On"
+                        onAction={() => {
+                          powerHint.complete();
+                          updateConfig({ enabled: true }, 'immediate');
+                        }}
+                        onDismiss={powerHint.dismiss}
+                        style={{ top: 'calc(100% - 14px)', right: 20 }}
+                      />
                     </div>
-
-                    <FeatureDiscoveryCallout
-                      visible={powerHint.visible && !config.enabled}
-                      testId="hint-automation-power"
-                      eyebrow="Wake Up Your Engine"
-                      message="Flip the switch above so Unool catches comments & DMs the second they drop — you stay in control, it handles the rush."
-                      pointer="top-right"
-                      actionLabel="Turn On Engine"
-                      onAction={() => {
-                        powerHint.complete();
-                        updateConfig({ enabled: true }, 'immediate');
-                      }}
-                      onDismiss={powerHint.dismiss}
-                      style={{ marginTop: -8, marginBottom: 20 }}
-                    />
 
                     {/* Mandatory Post-Specific Context Intelligence */}
                     {workspaceId && (
-                      <PostContextPanel workspaceId={workspaceId} onToast={showToast} />
+                      <PostContextPanel
+                        workspaceId={workspaceId}
+                        onToast={showToast}
+                        suppressHint={powerHint.visible && !config.enabled}
+                      />
                     )}
 
                     {/* 2-Column Rules Architecture */}
@@ -1653,35 +1662,38 @@ export default function AutomationClient({
                             </label>
                           </div>
 
-                          <FeatureDiscoveryCallout
-                            visible={followGateHint.visible && Boolean(config.enabled)}
-                            testId="hint-force-follow-dm"
-                            eyebrow="Turn Comments Into Followers"
-                            message={'Gate your drop behind a live follow check — visitors tap "I\'ve Followed!" in DM, verify automatically, and unlock your link.'}
-                            pointer="bottom"
-                            onDismiss={followGateHint.dismiss}
-                            style={{ marginTop: 4, marginBottom: 10 }}
-                          />
+                          <div style={{ position: 'relative' }}>
+                            <FeatureDiscoveryCallout
+                              visible={followGateHint.visible && Boolean(config.enabled) && postContextStatus !== null}
+                              testId="hint-force-follow-dm"
+                              icon="lock"
+                              eyebrow="Turn Comments Into Followers"
+                              message={'Gate your link behind a live "I\'ve Followed!" check inside DM.'}
+                              pointer="bottom-right"
+                              placement="above-right"
+                              onDismiss={followGateHint.dismiss}
+                            />
 
-                          <div className="un-rule-row">
-                            <div>
-                              <div className="un-rule-name">Force-Follow Before Unlocking Link</div>
-                              <div className="un-rule-desc">Check whether each DM sender follows you before delivering your link &amp; page details</div>
-                            </div>
-                            <label className="un-channel-switch">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(config.requireFollowForDm)}
-                                onChange={e => {
-                                  if (e.target.checked) followGateHint.complete();
-                                  updateConfig({ requireFollowForDm: e.target.checked });
-                                }}
-                              />
-                              <div className="un-channel-track" />
-                              <div className="un-channel-thumb">
-                                <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
+                            <div className="un-rule-row">
+                              <div>
+                                <div className="un-rule-name">Force-Follow Before Unlocking Link</div>
+                                <div className="un-rule-desc">Check whether each DM sender follows you before delivering your link &amp; page details</div>
                               </div>
-                            </label>
+                              <label className="un-channel-switch">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(config.requireFollowForDm)}
+                                  onChange={e => {
+                                    if (e.target.checked) followGateHint.complete();
+                                    updateConfig({ requireFollowForDm: e.target.checked });
+                                  }}
+                                />
+                                <div className="un-channel-track" />
+                                <div className="un-channel-thumb">
+                                  <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
+                                </div>
+                              </label>
+                            </div>
                           </div>
 
                           {config.requireFollowForDm && (
@@ -1826,16 +1838,6 @@ export default function AutomationClient({
                       </p>
                     </div>
 
-                    <FeatureDiscoveryCallout
-                      visible={intentLabHint.visible}
-                      testId="hint-intent-lab"
-                      eyebrow="Rehearse Before Going Live"
-                      message="Try any real comment or DM here to see exactly how your AI classifies, scores, and replies — nothing gets posted to Instagram."
-                      pointer="bottom"
-                      onDismiss={intentLabHint.dismiss}
-                      style={{ marginTop: -8, marginBottom: 16 }}
-                    />
-
                     <div className="un-grid-2">
                       {/* Left Bench: Input Form */}
                       <div className="un-card">
@@ -1856,7 +1858,17 @@ export default function AutomationClient({
                           </button>
                         </div>
 
-                        <div style={{ marginBottom: 16 }}>
+                        <div style={{ position: 'relative', marginBottom: 16 }}>
+                          <FeatureDiscoveryCallout
+                            visible={intentLabHint.visible}
+                            testId="hint-intent-lab"
+                            icon="flask"
+                            eyebrow="Rehearse First"
+                            message="Test any real comment or DM live — zero posts touched on Instagram."
+                            pointer="bottom-left"
+                            placement="above-left"
+                            onDismiss={intentLabHint.dismiss}
+                          />
                           <div style={{ fontSize: 11.5, fontWeight: 700, color: '#8B7355', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>
                             Quick Archetype Scenarios
                           </div>
@@ -2444,7 +2456,7 @@ export default function AutomationClient({
                 {/* ════ TAB 4: FLAGGED INBOX ════ */}
                 {activeTab === 'inbox' && (
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
                       <div>
                         <h2 className="un-editorial-font" style={{ fontSize: 24, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
                           Human Triage Queue
@@ -2457,17 +2469,17 @@ export default function AutomationClient({
                         <SvgRefresh />
                         <span>Refresh Queue</span>
                       </button>
+                      <FeatureDiscoveryCallout
+                        visible={triageHint.visible}
+                        testId="hint-triage-queue"
+                        icon="shield"
+                        eyebrow="Human Safety Net"
+                        message="Unsure drafts & collabs wait here — every edit trains your AI's voice."
+                        pointer="top-right"
+                        placement="below-right"
+                        onDismiss={triageHint.dismiss}
+                      />
                     </div>
-
-                    <FeatureDiscoveryCallout
-                      visible={triageHint.visible}
-                      testId="hint-triage-queue"
-                      eyebrow="Your Human Safety Net"
-                      message="Tricky questions, brand collabs, and unsure drafts wait here first — approve, tweak, or dismiss in one click, and the AI learns your real voice from every edit."
-                      pointer="bottom"
-                      onDismiss={triageHint.dismiss}
-                      style={{ marginTop: -6, marginBottom: 14 }}
-                    />
 
                     <div
                       style={{

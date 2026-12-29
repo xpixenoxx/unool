@@ -848,15 +848,6 @@ export default function BrandMaterialsSection({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      <FeatureDiscoveryCallout
-        visible={!loading && brandMaterialsHint.visible}
-        testId="hint-brand-materials"
-        eyebrow="One Resource Page Per Post"
-        message="Bundle your links, PDFs, or lookbooks into a sleek page — Unool drops that exact post's page into DMs whenever someone asks for the link."
-        pointer="bottom"
-        onDismiss={brandMaterialsHint.dismiss}
-        style={{ marginTop: 0, marginBottom: 0 }}
-      />
       {/* ── Success Celebration Banner ── */}
       {successBanner && (
         <div style={{
@@ -1047,7 +1038,17 @@ export default function BrandMaterialsSection({
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-          <div className="un-field" style={{ marginBottom: 0 }}>
+          <div className="un-field" style={{ position: 'relative', marginBottom: 0 }}>
+            <FeatureDiscoveryCallout
+              visible={!loading && brandMaterialsHint.visible}
+              testId="hint-brand-materials"
+              icon="layers"
+              eyebrow="One Page Per Post"
+              message="Bundle links or PDFs here — Unool auto-DMs each post's exact page."
+              pointer="bottom-left"
+              placement="above-left"
+              onDismiss={brandMaterialsHint.dismiss}
+            />
             <label className="un-label">Brand / Product Showcase Title</label>
             <input
               type="text"

@@ -42,9 +42,10 @@ function draftKey(workspaceId: string, mediaId: string): string {
 interface PostContextPanelProps {
   workspaceId: string;
   onToast: (message: string, type?: 'success' | 'error') => void;
+  suppressHint?: boolean;
 }
 
-export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps) {
+export function PostContextPanel({ workspaceId, onToast, suppressHint = false }: PostContextPanelProps) {
   const [posts, setPosts] = useState<InstagramPostItem[]>([]);
   const [contextsByMedia, setContextsByMedia] = useState<Record<string, PostAutomationContextRecord>>({});
   const [selectedMediaId, setSelectedMediaId] = useState<string>('');
@@ -577,20 +578,21 @@ export function PostContextPanel({ workspaceId, onToast }: PostContextPanelProps
           )}
 
           {/* Mandatory Post Context Field */}
-          <div className="un-field" style={{ marginBottom: 0 }}>
+          <div className="un-field" style={{ position: 'relative', marginBottom: 0 }}>
             <FeatureDiscoveryCallout
-              visible={!loading && posts.length > 0 && postContextHint.visible}
+              visible={!suppressHint && !loading && posts.length > 0 && postContextHint.visible}
               testId="hint-post-context"
+              icon="sparkle"
               eyebrow="Make AI Sound Like You"
-              message="Drop the real details for this post — prices, links, dates, or FAQs — so replies answer like you actually wrote them, not a generic bot."
-              pointer="bottom"
-              actionLabel="Write context"
+              message="Add prices, links & FAQs for this post so replies read like you wrote them."
+              pointer="bottom-left"
+              placement="above-left"
+              actionLabel="Write"
               onAction={() => {
                 textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 textareaRef.current?.focus();
               }}
               onDismiss={postContextHint.dismiss}
-              style={{ marginTop: 0, marginBottom: 12 }}
             />
             <label
               className="un-label"

@@ -194,6 +194,7 @@ export function StoryReactionsPanel({
       <div className="un-card" style={{ marginBottom: 20 }}>
         <div
           style={{
+            position: 'relative',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -238,19 +239,19 @@ export function StoryReactionsPanel({
               Signal Analytics
             </Link>
           </div>
+          <FeatureDiscoveryCallout
+            visible={!loading && storyReactionsHint.visible}
+            testId="hint-story-reactions"
+            icon="flame"
+            eyebrow="Catch Story Sparks"
+            message="Every emoji tap & Story reply lands here — turn them into live DMs."
+            pointer="top-right"
+            placement="below-right"
+            onDismiss={storyReactionsHint.dismiss}
+          />
         </div>
 
         {/* Connected Account Webhook Status Pills */}
-        <FeatureDiscoveryCallout
-          visible={!loading && storyReactionsHint.visible}
-          testId="hint-story-reactions"
-          eyebrow="Catch Every Story Spark"
-          message="Every heart, fire emoji, and Story reply shows up here — turn quick Story taps into real DM conversations while the 24h window is hot."
-          pointer="bottom"
-          onDismiss={storyReactionsHint.dismiss}
-          style={{ marginTop: 0, marginBottom: 14 }}
-        />
-
         {accounts.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: lastSyncErrors.length > 0 ? 12 : 0 }}>
             {accounts.map((acct) => {

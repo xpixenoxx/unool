@@ -423,63 +423,69 @@ export default function CampaignsPanel({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Header Bar */}
-      <div className="un-master-hero" style={{ padding: '20px 24px' }}>
-        <div>
-          <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-            Hybrid Keyword Campaigns &amp; Playbooks
-          </h3>
-          <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0' }}>
-            Deterministic zero-miss keyword triggers (Comments, Stories, Mentions, Live, Ads, Shared Reels) with AI fallback when no rule matches.
-          </p>
+      <div style={{ position: 'relative' }}>
+        <div className="un-master-hero" style={{ padding: '20px 24px', marginBottom: 0 }}>
+          <div>
+            <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
+              Hybrid Keyword Campaigns &amp; Playbooks
+            </h3>
+            <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0' }}>
+              Deterministic zero-miss keyword triggers (Comments, Stories, Mentions, Live, Ads, Shared Reels) with AI fallback when no rule matches.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="un-btn un-btn-secondary"
+              onClick={() => {
+                iceBreakersHint.complete();
+                setShowMessengerProfile((v) => !v);
+              }}
+            >
+              {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
+            </button>
+            <button
+              type="button"
+              className="un-btn un-btn-primary"
+              onClick={() => {
+                campaignsHint.complete();
+                setEditingCampaignId(null);
+                setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
+                setShowBuilder((v) => !v);
+              }}
+            >
+              {showBuilder ? 'Close Builder' : '+ New Campaign'}
+            </button>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="un-btn un-btn-secondary"
-            onClick={() => {
-              iceBreakersHint.complete();
-              setShowMessengerProfile((v) => !v);
-            }}
-          >
-            {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
-          </button>
-          <button
-            type="button"
-            className="un-btn un-btn-primary"
-            onClick={() => {
-              campaignsHint.complete();
-              setEditingCampaignId(null);
-              setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
-              setShowBuilder((v) => !v);
-            }}
-          >
-            {showBuilder ? 'Close Builder' : '+ New Campaign'}
-          </button>
-        </div>
-      </div>
 
-      {/* First-Time Discovery Callouts (at most one shown at a time) */}
-      {!loading && !showBuilder && campaignsHint.visible ? (
-        <FeatureDiscoveryCallout
-          visible
-          testId="hint-campaigns"
-          eyebrow="Zero-Miss Keyword Flows"
-          message={'Pick a magic word like "LINK" or "GUIDE" — every comment, story reply, or reel share gets an instant DM automatically.'}
-          pointer="top-right"
-          onDismiss={campaignsHint.dismiss}
-          style={{ marginTop: -8, marginBottom: 0 }}
-        />
-      ) : !loading && !showMessengerProfile && iceBreakersHint.visible ? (
-        <FeatureDiscoveryCallout
-          visible
-          testId="hint-ice-breakers"
-          eyebrow="Start DMs With One Tap"
-          message="Add up to 4 clickable Ice Breaker prompts to your Instagram DM screen so new visitors never stare at a blank chat."
-          pointer="top-right"
-          onDismiss={iceBreakersHint.dismiss}
-          style={{ marginTop: -8, marginBottom: 0 }}
-        />
-      ) : null}
+        {/* Floating Obsidian Coach Pill (at most one shown at a time) */}
+        {!loading && !showBuilder && campaignsHint.visible ? (
+          <FeatureDiscoveryCallout
+            visible
+            testId="hint-campaigns"
+            icon="target"
+            eyebrow="Zero-Miss Keywords"
+            message={'Pick a magic word like "LINK" — every comment or story reply triggers an instant DM.'}
+            pointer="top-right"
+            placement="below-right"
+            onDismiss={campaignsHint.dismiss}
+            style={{ top: 'calc(100% + 10px)', right: 16 }}
+          />
+        ) : !loading && !showMessengerProfile && iceBreakersHint.visible ? (
+          <FeatureDiscoveryCallout
+            visible
+            testId="hint-ice-breakers"
+            icon="chat"
+            eyebrow="One-Tap DM Starters"
+            message="Add up to 4 clickable Ice Breakers so visitors never face a blank DM."
+            pointer="top-right"
+            placement="below-right"
+            onDismiss={iceBreakersHint.dismiss}
+            style={{ top: 'calc(100% + 10px)', right: 16 }}
+          />
+        ) : null}
+      </div>
 
       {/* Campaign Doctor Live Diagnostics */}
       {diagnostics.length > 0 && (
