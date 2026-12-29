@@ -13,6 +13,7 @@ export default function DiscordIntelligencePanel({ workspaceId, guildId, availab
   const [unanswered, setUnanswered] = useState<any[]>([]);
   const [channelId, setChannelId] = useState(availableChannels[0]?.id || '');
   const [period, setPeriod] = useState('24h');
+  const [activeAction, setActiveAction] = useState<'channel_summary' | 'daily_digest' | 'trending' | 'moderator_report'>('channel_summary');
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -30,6 +31,14 @@ export default function DiscordIntelligencePanel({ workspaceId, guildId, availab
   }, [load]);
 
   const runAction = async (action: string, extra?: Record<string, unknown>) => {
+    if (
+      action === 'channel_summary' ||
+      action === 'daily_digest' ||
+      action === 'trending' ||
+      action === 'moderator_report'
+    ) {
+      setActiveAction(action);
+    }
     setBusy(action);
     try {
       const res = await fetch('/api/discord/ai/intelligence', {
@@ -66,12 +75,38 @@ export default function DiscordIntelligencePanel({ workspaceId, guildId, availab
           <select className="un-input" style={{ width: 'auto' }} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
             {availableChannels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
           </select>
-          <button type="button" className="un-btn un-btn-primary" disabled={Boolean(busy) || !channelId} onClick={() => void runAction('channel_summary', { channelId, channelName: availableChannels.find((c) => c.id === channelId)?.name })}>
+          <button
+            type="button"
+            className={activeAction === 'channel_summary' ? 'un-btn un-btn-primary' : 'un-btn un-btn-secondary'}
+            disabled={Boolean(busy) || !channelId}
+            onClick={() => void runAction('channel_summary', { channelId, channelName: availableChannels.find((c) => c.id === channelId)?.name })}
+          >
             {busy === 'channel_summary' ? 'Summarizing...' : 'Channel Summary'}
           </button>
-          <button type="button" className="un-btn un-btn-secondary" disabled={Boolean(busy)} onClick={() => void runAction('daily_digest')}>Daily Digest</button>
-          <button type="button" className="un-btn un-btn-secondary" disabled={Boolean(busy)} onClick={() => void runAction('trending')}>Trending Topics</button>
-          <button type="button" className="un-btn un-btn-secondary" disabled={Boolean(busy)} onClick={() => void runAction('moderator_report')}>Moderator Report</button>
+          <button
+            type="button"
+            className={activeAction === 'daily_digest' ? 'un-btn un-btn-primary' : 'un-btn un-btn-secondary'}
+            disabled={Boolean(busy)}
+            onClick={() => void runAction('daily_digest')}
+          >
+            {busy === 'daily_digest' ? 'Generating...' : 'Daily Digest'}
+          </button>
+          <button
+            type="button"
+            className={activeAction === 'trending' ? 'un-btn un-btn-primary' : 'un-btn un-btn-secondary'}
+            disabled={Boolean(busy)}
+            onClick={() => void runAction('trending')}
+          >
+            {busy === 'trending' ? 'Analyzing...' : 'Trending Topics'}
+          </button>
+          <button
+            type="button"
+            className={activeAction === 'moderator_report' ? 'un-btn un-btn-primary' : 'un-btn un-btn-secondary'}
+            disabled={Boolean(busy)}
+            onClick={() => void runAction('moderator_report')}
+          >
+            {busy === 'moderator_report' ? 'Generating...' : 'Moderator Report'}
+          </button>
         </div>
       </div>
 
