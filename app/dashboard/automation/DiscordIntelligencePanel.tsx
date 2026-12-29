@@ -117,15 +117,124 @@ export default function DiscordIntelligencePanel({ workspaceId, guildId, availab
           <div style={{ color: '#8B7355', fontSize: 13 }}>No reports generated yet. Use the controls above to create one.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {insights.map((ins) => (
-              <div key={ins.id} style={{ padding: 12, borderRadius: 10, background: '#FAF6EE', border: '1px solid #E8DFD0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
-                  <strong style={{ fontSize: 13.5, color: '#3D2B1F' }}>{ins.title}</strong>
-                  <span style={{ fontSize: 11.5, color: '#8B7355' }}>{ins.insight_type} · {ins.message_count} msgs</span>
+            {insights.map((ins) => {
+              const data = (ins.structured_data && typeof ins.structured_data === 'object') ? ins.structured_data : {};
+              const modHighlights = data.moderationHighlights;
+              const byCategory: Record<string, number> = modHighlights?.byCategory || {};
+              const recurringIssues: any[] = Array.isArray(data.recurringIssues) ? data.recurringIssues : [];
+              const urgentDiscussions: string[] = Array.isArray(data.urgentDiscussions) ? data.urgentDiscussions : [];
+              const faqRecommendations: string[] = Array.isArray(data.faqRecommendations) ? data.faqRecommendations : [];
+              const topics: string[] = Array.isArray(data.topics) ? data.topics : [];
+              const importantQuestions: string[] = Array.isArray(data.importantQuestions) ? data.importantQuestions : [];
+              const unresolvedIssues: string[] = Array.isArray(data.unresolvedIssues) ? data.unresolvedIssues : [];
+              const flagTotal = Number(modHighlights?.totalFlags ?? data.moderationFlagCount ?? 0);
+              const flagPending = Number(modHighlights?.pendingFlags ?? 0);
+
+              return (
+                <div key={ins.id} style={{ padding: 12, borderRadius: 10, background: '#FAF6EE', border: '1px solid #E8DFD0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                    <strong style={{ fontSize: 13.5, color: '#3D2B1F' }}>{ins.title}</strong>
+                    <span style={{ fontSize: 11.5, color: '#8B7355' }}>{ins.insight_type} · {ins.message_count} msgs</span>
+                  </div>
+                  <div style={{ fontSize: 13, color: '#3D2B1F', whiteSpace: 'pre-wrap' }}>{ins.summary}</div>
+
+                  {flagTotal > 0 && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#FEF3C7', color: '#92400E' }}>
+                        {flagTotal} flag(s){flagPending > 0 ? ` · ${flagPending} pending` : ''}
+                      </span>
+                      {Object.entries(byCategory).map(([cat, count]) => (
+                        <span key={cat} style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: '#F3ECE0', color: '#6E5A47' }}>
+                          {cat.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}: {count}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {recurringIssues.length > 0 && (
+                    <div style={{ background: '#FFFDF9', border: '1px solid #E8DFD0', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#3D2B1F' }}>Recurring Issues</div>
+                      {recurringIssues.map((issue, idx) => (
+                        <div key={`${ins.id}-issue-${idx}`} style={{ fontSize: 12.5, color: '#3D2B1F', borderTop: idx > 0 ? '1px solid #F3ECE0' : 'none', paddingTop: idx > 0 ? 6 : 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <strong>{issue.title}</strong>
+                            <span style={{ fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: '#FFEDD5', color: '#C2410C' }}>
+                              {issue.reportCount} report{issue.reportCount === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          {Array.isArray(issue.symptoms) && issue.symptoms.length > 0 && (
+                            <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: 12, color: '#6B5744' }}>
+                              {issue.symptoms.map((sym: string, sIdx: number) => (
+                                <li key={sIdx}>{sym}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {issue.suggestedModeratorResponse && (
+                            <div style={{ fontSize: 12, color: '#4B5563', marginTop: 4 }}>
+                              <strong>Suggested Action:</strong> {issue.suggestedModeratorResponse}
+                            </div>
+                          )}
+                          {Array.isArray(issue.messageLinks) && issue.messageLinks.length > 0 && (
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                              {issue.messageLinks.map((url: string, lIdx: number) => (
+                                <a key={lIdx} href={url} target="_blank" rel="noopener noreferrer" style={{ fontSize: 11.5, color: '#4338CA', fontWeight: 600 }}>
+                                  Jump #{lIdx + 1}
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {urgentDiscussions.length > 0 && (
+                    <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: 8, padding: 10 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#B91C1C', marginBottom: 4 }}>Urgent Discussions</div>
+                      <ul style={{ margin: '0 0 0 18px', padding: 0, fontSize: 12, color: '#7F1D1D', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {urgentDiscussions.map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {faqRecommendations.length > 0 && (
+                    <div style={{ background: '#EEF2FF', border: '1px solid #C7D2FE', borderRadius: 8, padding: 10 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#3730A3', marginBottom: 4 }}>FAQ Recommendations</div>
+                      <ul style={{ margin: '0 0 0 18px', padding: 0, fontSize: 12, color: '#312E81', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {faqRecommendations.map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {topics.length > 0 && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: '#6B5744' }}>Topics:</span>
+                      {topics.map((t, idx) => (
+                        <span key={idx} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: '#F3ECE0', color: '#3D2B1F' }}>
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {importantQuestions.length > 0 && (
+                    <div style={{ fontSize: 12, color: '#4B5563' }}>
+                      <strong>Key Questions:</strong> {importantQuestions.join(' · ')}
+                    </div>
+                  )}
+
+                  {unresolvedIssues.length > 0 && (
+                    <div style={{ fontSize: 12, color: '#92400E' }}>
+                      <strong>Unresolved:</strong> {unresolvedIssues.join(' · ')}
+                    </div>
+                  )}
                 </div>
-                <div style={{ fontSize: 13, color: '#3D2B1F', whiteSpace: 'pre-wrap' }}>{ins.summary}</div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

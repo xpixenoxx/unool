@@ -32,6 +32,9 @@ function makeQuery(table: string) {
     insert: (d: any) => { mode = 'insert'; payload = d; return b; },
     eq: (c: string, v: any) => { filters.push((r) => r[c] === v); return b; },
     in: (c: string, vs: any[]) => { filters.push((r) => vs.includes(r[c])); return b; },
+    gte: () => b,
+    limit: () => b,
+    order: () => b,
     maybeSingle: async () => ({ data: exec().data[0] || null, error: null }),
     single: async () => ({ data: exec().data[0] || exec().data || null, error: null }),
     then: (resolve: any) => Promise.resolve(exec()).then(resolve),
@@ -51,7 +54,12 @@ vi.mock('@/lib/platforms/DiscordAdapter', () => ({
 }));
 
 import { runDeterministicModerationChecks } from '../moderationEngine';
-import { computeTrendingTopics, generateChannelSummary, reconcileUnansweredQuestions } from '../intelligenceEngine';
+import {
+  computeTrendingTopics,
+  generateChannelSummary,
+  generateModeratorReport,
+  reconcileUnansweredQuestions,
+} from '../intelligenceEngine';
 import type { DiscordStreamMessage } from '@/lib/platforms/DiscordAdapter';
 
 const makeMsg = (overrides: Partial<DiscordStreamMessage>): DiscordStreamMessage => ({
@@ -220,5 +228,70 @@ describe('Discord AI Moderation & Intelligence Engines', () => {
     const updated = mockDbState.tables.get('discord_unanswered_questions')![0];
     expect(updated.status).toBe('answered_by_community');
     expect(updated.resolved_by_username).toBe('Mod Sam');
+  });
+
+  it('produces a detailed deterministic Moderator Report fallback with categories, recurringIssues, urgentDiscussions, and faqRecommendations', async () => {
+    const providerMod = await import('@/lib/ai/provider');
+    vi.spyOn(providerMod, 'generateWithFallback').mockResolvedValueOnce({
+      ok: false,
+      error: new Error('schema mismatch'),
+    } as any);
+
+    mockDbState.tables.set('discord_channel_ai_configs', [
+      { workspace_id: 'ws-1', guild_id: 'g-1', channel_id: 'ch-1', context_authorized: true },
+    ]);
+    mockDbState.tables.set('discord_moderation_events', [
+      {
+        workspace_id: 'ws-1',
+        guild_id: 'g-1',
+        author_username: 'chetna0606',
+        original_message: 'Claim your free Discord Nitro here!',
+        violation_category: 'scam_attempt',
+        severity: 'critical',
+        review_status: 'pending',
+        ai_explanation: 'Known phishing language detected.',
+        message_jump_url: 'https://discord.com/channels/g-1/ch-1/m-scam',
+      },
+      {
+        workspace_id: 'ws-1',
+        guild_id: 'g-1',
+        author_username: 'chetna0606',
+        original_message: 'Join my server: example.com',
+        violation_category: 'unwanted_self_promotion',
+        severity: 'medium',
+        review_status: 'resolved',
+        ai_explanation: 'Unsolicited server invitation.',
+        message_jump_url: 'https://discord.com/channels/g-1/ch-1/m-promo',
+      },
+    ]);
+    mockFetchChannelMessages.mockResolvedValueOnce({
+      ok: true,
+      messages: [
+        makeMsg({ id: 'q1', content: 'What are the rules for this server?' }),
+      ],
+    });
+
+    const res = await generateModeratorReport({
+      workspaceId: 'ws-1',
+      guildId: 'g-1',
+      period: '24h',
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.insight.summary).toContain('Scam Attempt (1)');
+    expect(res.insight.summary).toContain('Unwanted Self Promotion (1)');
+    expect(res.insight.summary).not.toBe('Analyzed 1 messages and 2 moderation flag(s).');
+    expect(res.insight.structured_data.moderationHighlights).toEqual({
+      totalFlags: 2,
+      pendingFlags: 1,
+      byCategory: { scam_attempt: 1, unwanted_self_promotion: 1 },
+      bySeverity: { critical: 1, medium: 1 },
+    });
+    expect(res.insight.structured_data.recurringIssues).toHaveLength(2);
+    expect(res.insight.structured_data.urgentDiscussions).toHaveLength(1);
+    expect(res.insight.structured_data.urgentDiscussions[0]).toContain('CRITICAL');
+    expect(res.insight.structured_data.faqRecommendations).toEqual([
+      'What are the rules for this server?',
+    ]);
   });
 });
