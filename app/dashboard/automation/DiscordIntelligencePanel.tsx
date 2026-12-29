@@ -75,6 +75,26 @@ export default function DiscordIntelligencePanel({ workspaceId, guildId, availab
         </div>
       </div>
 
+      {/* Recent Insights */}
+      <div className="un-card" style={{ padding: 18, background: '#FFFDF9' }}>
+        <div style={{ fontSize: 15, fontWeight: 700, color: '#3D2B1F', marginBottom: 10 }}>Generated Reports &amp; Summaries ({insights.length})</div>
+        {insights.length === 0 ? (
+          <div style={{ color: '#8B7355', fontSize: 13 }}>No reports generated yet. Use the controls above to create one.</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {insights.map((ins) => (
+              <div key={ins.id} style={{ padding: 12, borderRadius: 10, background: '#FAF6EE', border: '1px solid #E8DFD0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                  <strong style={{ fontSize: 13.5, color: '#3D2B1F' }}>{ins.title}</strong>
+                  <span style={{ fontSize: 11.5, color: '#8B7355' }}>{ins.insight_type} · {ins.message_count} msgs</span>
+                </div>
+                <div style={{ fontSize: 13, color: '#3D2B1F', whiteSpace: 'pre-wrap' }}>{ins.summary}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Unanswered Questions */}
       <div className="un-card" style={{ padding: 18, background: '#FFFDF9' }}>
         <div style={{ fontSize: 15, fontWeight: 700, color: '#3D2B1F', marginBottom: 10 }}>Unanswered Questions ({unanswered.length})</div>
@@ -109,26 +129,6 @@ export default function DiscordIntelligencePanel({ workspaceId, guildId, availab
                     </button>
                   )}
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Recent Insights */}
-      <div className="un-card" style={{ padding: 18, background: '#FFFDF9' }}>
-        <div style={{ fontSize: 15, fontWeight: 700, color: '#3D2B1F', marginBottom: 10 }}>Generated Reports &amp; Summaries ({insights.length})</div>
-        {insights.length === 0 ? (
-          <div style={{ color: '#8B7355', fontSize: 13 }}>No reports generated yet. Use the controls above to create one.</div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {insights.map((ins) => (
-              <div key={ins.id} style={{ padding: 12, borderRadius: 10, background: '#FAF6EE', border: '1px solid #E8DFD0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
-                  <strong style={{ fontSize: 13.5, color: '#3D2B1F' }}>{ins.title}</strong>
-                  <span style={{ fontSize: 11.5, color: '#8B7355' }}>{ins.insight_type} · {ins.message_count} msgs</span>
-                </div>
-                <div style={{ fontSize: 13, color: '#3D2B1F', whiteSpace: 'pre-wrap' }}>{ins.summary}</div>
               </div>
             ))}
           </div>
