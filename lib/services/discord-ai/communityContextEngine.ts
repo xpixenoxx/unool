@@ -646,7 +646,7 @@ export async function retrieveCommunityContext(params: {
           .eq('workspace_id', params.workspaceId)
           .eq('guild_id', params.guildId)
           .eq('chunk_index', 0)
-          .limit(4);
+          .limit(8);
         overviewCandidates = (overviewRes.data || []).filter((c: any) => {
           const meta = (c.metadata || {}) as Record<string, any>;
           return meta.source_type !== 'pinned_messages';
@@ -655,7 +655,7 @@ export async function retrieveCommunityContext(params: {
 
       let addedOverview = 0;
       for (const chunk of overviewCandidates) {
-        if (addedOverview >= 2) break;
+        if (addedOverview >= 4) break;
         const idStr = String(chunk.id);
         if (matchedKnowledgeIds.has(idStr)) continue;
         if (

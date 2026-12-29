@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 interface Props {
   workspaceId: string;
@@ -19,9 +19,13 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
   const [srcType, setSrcType] = useState<'url' | 'document' | 'pinned_messages'>('url');
   const [srcUrl, setSrcUrl] = useState('');
   const [srcContent, setSrcContent] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [srcChannelId, setSrcChannelId] = useState(availableChannels[0]?.id || '');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<'success' | 'error'>('success');
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/discord/ai/knowledge?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}`, { cache: 'no-store' });
@@ -56,9 +60,13 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
       const data = await res.json();
       if (data.ok) {
         setFaqQ(''); setFaqA(''); setFaqUrl(''); setFaqKeywords('');
+        setNoticeTone('success');
         setNotice('FAQ added!');
         await load();
-      } else setNotice(data.error || 'Failed to add FAQ');
+      } else {
+        setNoticeTone('error');
+        setNotice(data.error || 'Failed to add FAQ');
+      }
     } finally {
       setBusy(false);
     }
@@ -78,8 +86,59 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
     await load();
   };
 
+  const clearSelectedFile = () => {
+    setSelectedFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const acceptLocalFile = (file: File | undefined | null) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setNoticeTone('error');
+      setNotice('File exceeds the 5 MB limit. Please choose a smaller document.');
+      return;
+    }
+    setSrcType('document');
+    setSelectedFile(file);
+    if (!srcTitle.trim()) {
+      setSrcTitle(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim());
+    }
+    setNotice(null);
+  };
+
   const addSource = async () => {
-    if (!srcTitle.trim()) return;
+    if (srcType === 'document' && selectedFile) {
+      setBusy(true);
+      try {
+        const form = new FormData();
+        form.append('workspaceId', workspaceId);
+        form.append('guildId', guildId);
+        form.append('title', srcTitle.trim() || selectedFile.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim());
+        form.append('file', selectedFile);
+        const res = await fetch('/api/discord/ai/knowledge', {
+          method: 'POST',
+          body: form,
+        });
+        const data = await res.json();
+        setNoticeTone(data.ok ? 'success' : 'error');
+        setNotice(data.ok ? `Uploaded & indexed ${data.indexResult?.chunkCount || 0} chunk(s) from ${selectedFile.name}!` : data.error || 'Document upload failed');
+        if (data.ok) {
+          setSrcTitle('');
+          setSrcContent('');
+          clearSelectedFile();
+        }
+        await load();
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (!srcTitle.trim()) {
+      setNoticeTone('error');
+      setNotice('Please enter a source title.');
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch('/api/discord/ai/knowledge', {
@@ -97,6 +156,7 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
         }),
       });
       const data = await res.json();
+      setNoticeTone(data.ok ? 'success' : 'error');
       setNotice(data.ok ? `Indexed ${data.indexResult?.chunkCount || 0} chunk(s)!` : data.error || 'Indexing failed');
       if (data.ok) {
         setSrcTitle(''); setSrcUrl(''); setSrcContent('');
@@ -116,6 +176,7 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
         body: JSON.stringify({ workspaceId, guildId, kind: 'reindex', sourceId }),
       });
       const data = await res.json();
+      setNoticeTone(data.ok ? 'success' : 'error');
       setNotice(data.ok ? `Re-indexed ${data.chunkCount} chunk(s)` : data.error || 'Re-index failed');
       await load();
     } finally {
@@ -123,19 +184,24 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    setSrcType('document');
-    if (!srcTitle) setSrcTitle(file.name);
-    setSrcContent(text.slice(0, 120_000));
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    acceptLocalFile(e.target.files?.[0]);
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {notice && (
-        <div style={{ padding: '10px 14px', borderRadius: 10, background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#047857', fontSize: 13, fontWeight: 600 }}>
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 10,
+            background: noticeTone === 'error' ? '#FEF2F2' : '#ECFDF5',
+            border: `1px solid ${noticeTone === 'error' ? '#FECACA' : '#A7F3D0'}`,
+            color: noticeTone === 'error' ? '#B91C1C' : '#047857',
+            fontSize: 13,
+            fontWeight: 600,
+          }}
+        >
           {notice}
         </div>
       )}
@@ -171,21 +237,126 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
       {/* Knowledge Sources Manager */}
       <div className="un-card" style={{ padding: 18, background: '#FFFDF9' }}>
         <div style={{ fontSize: 15, fontWeight: 700, color: '#3D2B1F', marginBottom: 10 }}>External &amp; Pinned Knowledge Sources ({sources.length})</div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8, marginBottom: 8 }}>
-          <input className="un-input" placeholder="Source title" value={srcTitle} onChange={(e) => setSrcTitle(e.target.value)} />
-          <select className="un-input" value={srcType} onChange={(e) => setSrcType(e.target.value as any)}>
-            <option value="url">Public Docs / Help URL</option>
-            <option value="document">Paste or Upload Document (.txt/.md/.csv/.json)</option>
-            <option value="pinned_messages">Sync Authorized Channel Pins</option>
-          </select>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+          {(
+            [
+              { id: 'url', label: 'Public Docs / URL' },
+              { id: 'document', label: 'Upload Document / Text' },
+              { id: 'pinned_messages', label: 'Channel Pins' },
+            ] as const
+          ).map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => setSrcType(mode.id)}
+              style={{
+                padding: '7px 14px',
+                borderRadius: 10,
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+                border: srcType === mode.id ? '1px solid #2A1D13' : '1px solid #E8DFD0',
+                background: srcType === mode.id ? '#2A1D13' : '#FAF6EE',
+                color: srcType === mode.id ? '#FFFFFF' : '#3D2B1F',
+              }}
+            >
+              {mode.label}
+            </button>
+          ))}
         </div>
+
+        <input
+          className="un-input"
+          placeholder={srcType === 'document' ? 'Source title (auto-filled from file name)' : 'Source title'}
+          value={srcTitle}
+          onChange={(e) => setSrcTitle(e.target.value)}
+          style={{ marginBottom: 8 }}
+        />
+
         {srcType === 'url' && (
           <input className="un-input" placeholder="https://docs.example.com/guide" value={srcUrl} onChange={(e) => setSrcUrl(e.target.value)} style={{ marginBottom: 8 }} />
         )}
         {srcType === 'document' && (
-          <div style={{ marginBottom: 8 }}>
-            <input type="file" accept=".txt,.md,.csv,.json" onChange={(e) => void handleFileUpload(e)} style={{ marginBottom: 6, fontSize: 12 }} />
-            <textarea className="un-input" rows={3} placeholder="Paste documentation, FAQ, or guide text..." value={srcContent} onChange={(e) => setSrcContent(e.target.value)} />
+          <div style={{ marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(true);
+              }}
+              onDragLeave={() => setIsDraggingFile(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingFile(false);
+                acceptLocalFile(e.dataTransfer.files?.[0]);
+              }}
+              onClick={() => fileInputRef.current?.click()}
+              style={{
+                padding: '16px 14px',
+                borderRadius: 12,
+                border: `1.5px dashed ${isDraggingFile ? '#C8613D' : '#D5C7B2'}`,
+                background: isDraggingFile ? '#FFF5EF' : '#FAF6EE',
+                textAlign: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.html,.htm"
+                onChange={handleFileUpload}
+                style={{ display: 'none' }}
+              />
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#3D2B1F' }}>
+                Click to choose a file from your device or drag &amp; drop here
+              </div>
+              <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 4 }}>
+                Supports PDF, DOCX, TXT, MD, CSV, JSON, HTML · up to 5 MB
+              </div>
+            </div>
+
+            {selectedFile && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '8px 12px',
+                  borderRadius: 10,
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  fontSize: 12.5,
+                  color: '#065F46',
+                }}
+              >
+                <span>
+                  <strong>{selectedFile.name}</strong> ({(selectedFile.size / 1024).toFixed(1)} KB) — ready to upload &amp; index
+                </span>
+                <button
+                  type="button"
+                  onClick={clearSelectedFile}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#B91C1C',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+
+            <textarea
+              className="un-input"
+              rows={3}
+              placeholder="Or paste documentation, FAQ, or guide text directly..."
+              value={srcContent}
+              onChange={(e) => setSrcContent(e.target.value)}
+            />
           </div>
         )}
         {srcType === 'pinned_messages' && (
@@ -193,7 +364,9 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
             {availableChannels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
           </select>
         )}
-        <button type="button" className="un-btn un-btn-primary" disabled={busy} onClick={() => void addSource()}>Add &amp; Index Source</button>
+        <button type="button" className="un-btn un-btn-primary" disabled={busy} onClick={() => void addSource()}>
+          {busy ? 'Indexing…' : selectedFile && srcType === 'document' ? 'Upload & Index Document' : 'Add & Index Source'}
+        </button>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
           {sources.map((s) => (

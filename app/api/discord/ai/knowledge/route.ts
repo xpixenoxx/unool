@@ -5,6 +5,10 @@ import { requireWorkspaceRole, verifyWorkspaceAccess } from '@/lib/auth/workspac
 import { validateUrlForFetch } from '@/lib/utils/url-validation';
 import { verifyGuildBelongsToWorkspace } from '@/lib/services/discord-ai/guildAccess';
 import { indexKnowledgeSource } from '@/lib/services/discord-ai/communityContextEngine';
+import {
+  extractDocumentText,
+  MAX_KNOWLEDGE_FILE_BYTES,
+} from '@/lib/services/discord-ai/documentExtractor';
 import { logger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
@@ -67,6 +71,91 @@ export async function POST(request: NextRequest) {
       data: { user },
     } = await userClient.auth.getUser();
     if (!user) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401, headers: NO_STORE });
+
+    const contentType = (request.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('multipart/form-data')) {
+      const form = await request.formData();
+      const workspaceId = String(form.get('workspaceId') || '').trim();
+      const guildId = String(form.get('guildId') || '').trim();
+      const rawTitle = String(form.get('title') || '').trim().slice(0, 160);
+      const uploaded = form.get('file');
+
+      if (!workspaceId || !guildId || !(uploaded instanceof File)) {
+        return NextResponse.json(
+          { ok: false, error: 'workspaceId, guildId, and file are required' },
+          { status: 400, headers: NO_STORE }
+        );
+      }
+
+      const roleCheck = await requireWorkspaceRole(user.id, workspaceId, ['owner', 'admin', 'editor']);
+      if (!roleCheck.allowed) return NextResponse.json({ ok: false, error: 'Forbidden' }, { status: 403, headers: NO_STORE });
+
+      const guildCheck = await verifyGuildBelongsToWorkspace(workspaceId, guildId);
+      if (!guildCheck.allowed) {
+        return NextResponse.json({ ok: false, error: 'Discord server not connected to this workspace' }, { status: 403, headers: NO_STORE });
+      }
+
+      if (uploaded.size > MAX_KNOWLEDGE_FILE_BYTES) {
+        return NextResponse.json(
+          { ok: false, error: 'File exceeds the 5 MB limit. Please upload a smaller document.' },
+          { status: 400, headers: NO_STORE }
+        );
+      }
+
+      const bytes = new Uint8Array(await uploaded.arrayBuffer());
+      const extracted = await extractDocumentText({
+        fileName: uploaded.name,
+        mimeType: uploaded.type,
+        bytes,
+      });
+      if (!extracted.ok) {
+        return NextResponse.json({ ok: false, error: extracted.error }, { status: 400, headers: NO_STORE });
+      }
+
+      const defaultTitle = uploaded.name
+        .replace(/\.[^.]+$/, '')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .slice(0, 160);
+      const title = rawTitle || defaultTitle || 'Uploaded Document';
+
+      const { data: created, error } = await supabaseAdmin
+        .from('discord_knowledge_sources')
+        .insert({
+          workspace_id: workspaceId,
+          guild_id: guildId,
+          title,
+          source_type: 'document',
+          source_url: null,
+          channel_id: null,
+          raw_content: extracted.text,
+          status: 'pending',
+        })
+        .select('*')
+        .single();
+      if (error || !created) {
+        return NextResponse.json({ ok: false, error: error?.message || 'Failed to save document' }, { status: 500, headers: NO_STORE });
+      }
+
+      const idxRes = await indexKnowledgeSource(String(created.id), workspaceId, guildId);
+      const { data: updated } = await supabaseAdmin
+        .from('discord_knowledge_sources')
+        .select('id, workspace_id, guild_id, title, source_type, source_url, channel_id, status, chunk_count, last_error, last_indexed_at, created_at, updated_at')
+        .eq('id', created.id)
+        .eq('workspace_id', workspaceId)
+        .single();
+
+      return NextResponse.json(
+        {
+          ok: idxRes.ok,
+          source: updated || created,
+          indexResult: idxRes,
+          extractedFormat: extracted.format,
+          ...(idxRes.ok ? {} : { error: idxRes.error }),
+        },
+        { status: idxRes.ok ? 201 : 200, headers: NO_STORE }
+      );
+    }
 
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const workspaceId = typeof body?.workspaceId === 'string' ? body.workspaceId.trim() : '';
