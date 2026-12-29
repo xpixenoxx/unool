@@ -217,6 +217,8 @@ export default function AutomationClient({
   const powerHint = useFeatureHint(workspaceId, 'automation_power', Boolean(config?.enabled));
   const postContextStatus = useFeatureHintStatus(workspaceId, 'post_context');
   const followGateHint = useFeatureHint(workspaceId, 'force_follow_dm', Boolean(config?.requireFollowForDm));
+  const dmFaqTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dmFaqHint = useFeatureHint(workspaceId, 'dm_faq', Boolean(config?.dmKnowledgeBase?.trim()));
   const triageHint = useFeatureHint(workspaceId, 'triage_queue', false);
   const intentLabHint = useFeatureHint(workspaceId, 'intent_lab', Boolean(simResult));
   const [syncingWebhook, setSyncingWebhook] = useState(false);
@@ -1747,14 +1749,33 @@ export default function AutomationClient({
                             />
                           </div>
 
-                          <div className="un-field">
+                          <div className="un-field" style={{ position: 'relative' }}>
+                            <FeatureDiscoveryCallout
+                              visible={dmFaqHint.visible && !(powerHint.visible && !config.enabled)}
+                              testId="hint-dm-faq"
+                              icon="book"
+                              eyebrow="Train Your DM Brain"
+                              message="Add pricing, refund & offer FAQs so AI answers DMs accurately with zero guessing."
+                              pointer="bottom-left"
+                              placement="above-left"
+                              actionLabel="Write"
+                              onAction={() => {
+                                dmFaqTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                dmFaqTextareaRef.current?.focus();
+                              }}
+                              onDismiss={dmFaqHint.dismiss}
+                            />
                             <label className="un-label">DM Knowledge Repository (FAQ &amp; Product Truths)</label>
                             <textarea
+                              ref={dmFaqTextareaRef}
                               className="un-input un-textarea"
                               style={{ minHeight: 110 }}
                               placeholder={"Product FAQs:\n- Enterprise package includes 1-on-1 team onboarding\n- Next cohort enrollment opens on the 1st\n- Refund policy: 14-day complete satisfaction guarantee"}
                               value={config.dmKnowledgeBase || ''}
-                              onChange={e => updateConfig({ dmKnowledgeBase: e.target.value || null })}
+                              onChange={e => {
+                                if (e.target.value.trim().length > 0) dmFaqHint.complete();
+                                updateConfig({ dmKnowledgeBase: e.target.value || null });
+                              }}
                             />
                           </div>
                         </div>

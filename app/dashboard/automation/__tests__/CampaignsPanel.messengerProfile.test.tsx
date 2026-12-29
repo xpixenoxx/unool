@@ -23,6 +23,7 @@ describe('CampaignsPanel Ice Breakers & Persistent Menu', () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    window.localStorage.clear();
     container = document.createElement('div');
     document.body.appendChild(container);
   });
@@ -154,6 +155,77 @@ describe('CampaignsPanel Ice Breakers & Persistent Menu', () => {
 
     await act(async () => {
       root.unmount();
+    });
+  });
+
+  it('shows campaigns and ice breakers hints independently and transitions to studio hint until first starter is added', async () => {
+    const onToast = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/instagram/campaigns')) {
+          return {
+            ok: true,
+            json: async () => ({
+              campaigns: [],
+              metricsByCampaign: {},
+              diagnostics: [],
+              presets: [],
+            }),
+          };
+        }
+        if (url.startsWith('/api/instagram/messenger-profile')) {
+          return {
+            ok: true,
+            json: async () => ({
+              iceBreakers: [],
+              persistentMenu: [],
+            }),
+          };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      })
+    );
+
+    const root1 = createRoot(container);
+    await act(async () => {
+      root1.render(<CampaignsPanel workspaceId="ws-hints-1" onToast={onToast} />);
+    });
+
+    expect(container.querySelector('[data-testid="hint-campaigns"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="hint-ice-breakers"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="hint-ice-breakers-studio"]')).toBeNull();
+
+    // Opening the studio via "Set Up" hides header hint and shows in-studio hint
+    await act(async () => {
+      clickButtonByText(container, 'Set Up');
+    });
+
+    expect(container.querySelector('[data-testid="hint-ice-breakers"]')).toBeNull();
+    expect(container.querySelector('[data-testid="hint-ice-breakers-studio"]')).toBeTruthy();
+
+    // Adding the first ice breaker hides studio hint and persists completion
+    await act(async () => {
+      clickButtonByText(container, '+ Add Ice Breaker');
+    });
+
+    expect(container.querySelector('[data-testid="hint-ice-breakers-studio"]')).toBeNull();
+
+    await act(async () => {
+      root1.unmount();
+    });
+
+    const root2 = createRoot(container);
+    await act(async () => {
+      root2.render(<CampaignsPanel workspaceId="ws-hints-1" onToast={onToast} />);
+    });
+
+    expect(container.querySelector('[data-testid="hint-ice-breakers"]')).toBeNull();
+    expect(container.querySelector('[data-testid="hint-campaigns"]')).toBeTruthy();
+
+    await act(async () => {
+      root2.unmount();
     });
   });
 });

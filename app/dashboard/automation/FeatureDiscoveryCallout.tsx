@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 export type FeatureHintId =
   | 'automation_power'
   | 'post_context'
   | 'force_follow_dm'
+  | 'dm_faq'
   | 'campaigns'
   | 'ice_breakers'
   | 'triage_queue'
@@ -19,6 +20,7 @@ export type FeatureHintIcon =
   | 'bolt'
   | 'sparkle'
   | 'lock'
+  | 'book'
   | 'target'
   | 'chat'
   | 'shield'
@@ -45,20 +47,50 @@ export type FeatureHintPlacement =
 const STORAGE_PREFIX = 'unool_feature_hints_v1:';
 const HINT_SYNC_EVENT = 'unool-feature-hint-updated';
 
-function getStorageKey(workspaceId?: string | null): string {
-  return `${STORAGE_PREFIX}${workspaceId?.trim() || 'default'}`;
+// Dismissals live only in memory for the current page session so hints
+// reappear on every fresh open until the user actually completes the feature.
+const sessionDismissedMap = new Map<string, Set<FeatureHintId>>();
+
+export function resetSessionDismissedHints(): void {
+  sessionDismissedMap.clear();
 }
 
-function readHintMap(workspaceId?: string | null): Record<string, FeatureHintStatus> {
+function getWorkspaceKey(workspaceId?: string | null): string {
+  return workspaceId?.trim() || 'default';
+}
+
+function getStorageKey(workspaceId?: string | null): string {
+  return `${STORAGE_PREFIX}${getWorkspaceKey(workspaceId)}`;
+}
+
+function readCompletedMap(workspaceId?: string | null): Record<string, FeatureHintStatus> {
   if (typeof window === 'undefined') return {};
   try {
     const raw = window.localStorage.getItem(getStorageKey(workspaceId));
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, FeatureHintStatus>) : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const completed: Record<string, FeatureHintStatus> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (v === 'completed') completed[k] = 'completed';
+    }
+    return completed;
   } catch {
     return {};
   }
+}
+
+function readHintStatus(
+  workspaceId: string | null | undefined,
+  hintId: FeatureHintId
+): FeatureHintStatus | null {
+  if (readCompletedMap(workspaceId)[hintId] === 'completed') {
+    return 'completed';
+  }
+  if (sessionDismissedMap.get(getWorkspaceKey(workspaceId))?.has(hintId)) {
+    return 'dismissed';
+  }
+  return null;
 }
 
 function writeHintStatus(
@@ -67,20 +99,33 @@ function writeHintStatus(
   status: FeatureHintStatus
 ): void {
   if (typeof window === 'undefined') return;
-  try {
-    const key = getStorageKey(workspaceId);
-    const current = readHintMap(workspaceId);
-    if (current[hintId] === status) return;
-    current[hintId] = status;
-    window.localStorage.setItem(key, JSON.stringify(current));
-    window.dispatchEvent(
-      new CustomEvent(HINT_SYNC_EVENT, {
-        detail: { workspaceId: workspaceId?.trim() || 'default', hintId, status },
-      })
-    );
-  } catch {
-    // Gracefully ignore storage quota/privacy-mode errors
+  const wsKey = getWorkspaceKey(workspaceId);
+  const currentStatus = readHintStatus(workspaceId, hintId);
+  if (currentStatus === status) return;
+
+  if (status === 'completed') {
+    sessionDismissedMap.get(wsKey)?.delete(hintId);
+    try {
+      const completed = readCompletedMap(workspaceId);
+      completed[hintId] = 'completed';
+      window.localStorage.setItem(getStorageKey(workspaceId), JSON.stringify(completed));
+    } catch {
+      // Gracefully ignore storage quota/privacy-mode errors
+    }
+  } else {
+    let dismissedSet = sessionDismissedMap.get(wsKey);
+    if (!dismissedSet) {
+      dismissedSet = new Set<FeatureHintId>();
+      sessionDismissedMap.set(wsKey, dismissedSet);
+    }
+    dismissedSet.add(hintId);
   }
+
+  window.dispatchEvent(
+    new CustomEvent(HINT_SYNC_EVENT, {
+      detail: { workspaceId: wsKey, hintId, status },
+    })
+  );
 }
 
 export function markFeatureHintCompleted(
@@ -97,12 +142,12 @@ export function useFeatureHintStatus(
   const [status, setStatus] = useState<FeatureHintStatus | null>(null);
 
   useEffect(() => {
-    setStatus(readHintMap(workspaceId)[hintId] ?? null);
+    setStatus(readHintStatus(workspaceId, hintId));
   }, [workspaceId, hintId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const targetWs = workspaceId?.trim() || 'default';
+    const targetWs = getWorkspaceKey(workspaceId);
     const onSync = (event: Event) => {
       const detail = (
         event as CustomEvent<{ workspaceId?: string; hintId?: string; status?: FeatureHintStatus }>
@@ -127,14 +172,13 @@ export function useFeatureHint(
   const [status, setStatus] = useState<FeatureHintStatus | null>(null);
 
   useEffect(() => {
-    const map = readHintMap(workspaceId);
-    setStatus(map[hintId] ?? null);
+    setStatus(readHintStatus(workspaceId, hintId));
     setHydrated(true);
   }, [workspaceId, hintId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const targetWs = workspaceId?.trim() || 'default';
+    const targetWs = getWorkspaceKey(workspaceId);
     const onSync = (event: Event) => {
       const detail = (
         event as CustomEvent<{ workspaceId?: string; hintId?: string; status?: FeatureHintStatus }>
@@ -180,6 +224,13 @@ function HintIconGlyph({ icon }: { icon: FeatureHintIcon }) {
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
           <rect x="3.2" y="7" width="9.6" height="6.8" rx="1.8" stroke="currentColor" strokeWidth="1.5" />
           <path d="M5.4 7V5.2a2.6 2.6 0 015.2 0V7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'book':
+      return (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <path d="M2.4 3.4h4.1A1.5 1.5 0 018 4.9v8.5a1.2 1.2 0 00-1.2-1.2H2.4V3.4z" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
+          <path d="M13.6 3.4H9.5A1.5 1.5 0 008 4.9v8.5a1.2 1.2 0 011.2-1.2h4.4V3.4z" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
         </svg>
       );
     case 'target':
@@ -262,16 +313,144 @@ export function FeatureDiscoveryCallout({
   testId,
   style,
 }: FeatureDiscoveryCalloutProps) {
+  const swipeStartRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    locked: 'x' | 'y' | null;
+    active: boolean;
+  }>({ x: 0, y: 0, time: 0, locked: null, active: false });
+  const exitTimerRef = useRef<number | null>(null);
+  const [swipeX, setSwipeX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const [swipeExitDir, setSwipeExitDir] = useState<-1 | 0 | 1>(0);
+
+  useEffect(() => {
+    if (visible) {
+      setSwipeX(0);
+      setIsSwiping(false);
+      setSwipeExitDir(0);
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (swipeExitDir !== 0 || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    swipeStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: Date.now(),
+      locked: null,
+      active: true,
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    if (!start.active || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (start.locked === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        start.locked = 'x';
+        setIsSwiping(true);
+      } else {
+        start.locked = 'y';
+        return;
+      }
+    }
+
+    if (start.locked === 'x') {
+      setSwipeX(dx);
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    if (!start.active) return;
+    const priorLock = start.locked;
+    const startX = start.x;
+    const startTime = start.time;
+    start.active = false;
+    start.locked = null;
+
+    if (priorLock !== 'x') {
+      setIsSwiping(false);
+      setSwipeX(0);
+      return;
+    }
+
+    const endTouch = e.changedTouches?.[0];
+    const finalDx = endTouch ? endTouch.clientX - startX : swipeX;
+    const velocity = Math.abs(finalDx) / Math.max(1, Date.now() - startTime);
+
+    if (Math.abs(finalDx) >= 60 || (Math.abs(finalDx) >= 28 && velocity >= 0.4)) {
+      const dir: -1 | 1 = finalDx >= 0 ? 1 : -1;
+      setIsSwiping(false);
+      setSwipeExitDir(dir);
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+      }
+      exitTimerRef.current = window.setTimeout(() => {
+        exitTimerRef.current = null;
+        onDismiss();
+      }, 180);
+    } else {
+      setIsSwiping(false);
+      setSwipeX(0);
+    }
+  };
+
+  const handleTouchCancel = () => {
+    swipeStartRef.current.active = false;
+    swipeStartRef.current.locked = null;
+    setIsSwiping(false);
+    setSwipeX(0);
+  };
+
   if (!visible) return null;
 
   const placementClass = placement !== 'inline' ? `un-hint-float-${placement}` : '';
+  const swipeStyle: React.CSSProperties | undefined =
+    swipeExitDir !== 0
+      ? {
+          transform: `translateX(${swipeExitDir * 120}%)`,
+          opacity: 0,
+          transition: 'transform 180ms cubic-bezier(0.32, 0, 0.67, 0), opacity 180ms ease',
+          animation: 'none',
+        }
+      : isSwiping
+        ? {
+            transform: `translateX(${swipeX}px)`,
+            opacity: Math.max(0.2, 1 - Math.abs(swipeX) / 220),
+            transition: 'none',
+            animation: 'none',
+          }
+        : undefined;
 
   return (
     <div
       role="note"
       data-testid={testId}
+      data-swiping={isSwiping ? 'true' : undefined}
+      data-swipe-exit={swipeExitDir !== 0 ? (swipeExitDir > 0 ? 'right' : 'left') : undefined}
       className={`un-hint-pill ${placementClass}`.trim()}
-      style={style}
+      style={swipeStyle ? { ...style, ...swipeStyle } : style}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
     >
       {pointer !== 'none' && (
         <span aria-hidden="true" className={`un-hint-tail un-hint-tail-${pointer}`} />
@@ -300,6 +479,7 @@ export function FeatureDiscoveryCallout({
           ×
         </button>
       </div>
+      <span aria-hidden="true" className="un-hint-swipe-bar" />
     </div>
   );
 }

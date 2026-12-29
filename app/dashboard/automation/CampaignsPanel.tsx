@@ -400,7 +400,10 @@ export default function CampaignsPanel({
       });
       const data = await res.json();
       if (res.ok) {
-        if (Array.isArray(data.iceBreakers)) setIceBreakers(data.iceBreakers);
+        if (Array.isArray(data.iceBreakers)) {
+          setIceBreakers(data.iceBreakers);
+          if (data.iceBreakers.length > 0) iceBreakersHint.complete();
+        }
         if (Array.isArray(data.persistentMenu)) setPersistentMenu(data.persistentMenu);
         const syncErrors: string[] = Array.isArray(data.metaSync?.errors)
           ? data.metaSync.errors.filter(Boolean)
@@ -438,7 +441,6 @@ export default function CampaignsPanel({
               type="button"
               className="un-btn un-btn-secondary"
               onClick={() => {
-                iceBreakersHint.complete();
                 setShowMessengerProfile((v) => !v);
               }}
             >
@@ -459,8 +461,23 @@ export default function CampaignsPanel({
           </div>
         </div>
 
-        {/* Floating Obsidian Coach Pill (at most one shown at a time) */}
-        {!loading && !showBuilder && campaignsHint.visible ? (
+        {/* Floating Obsidian Coach Pills */}
+        {!loading && !showMessengerProfile && iceBreakersHint.visible && (
+          <FeatureDiscoveryCallout
+            visible
+            testId="hint-ice-breakers"
+            icon="chat"
+            eyebrow="One-Tap DM Starters"
+            message="Add up to 4 clickable Ice Breakers so visitors never face a blank DM."
+            pointer="bottom-right"
+            placement="above-right"
+            actionLabel="Set Up"
+            onAction={() => setShowMessengerProfile(true)}
+            onDismiss={iceBreakersHint.dismiss}
+            style={{ bottom: 'calc(100% + 10px)', right: 16 }}
+          />
+        )}
+        {!loading && !showBuilder && campaignsHint.visible && (
           <FeatureDiscoveryCallout
             visible
             testId="hint-campaigns"
@@ -472,19 +489,7 @@ export default function CampaignsPanel({
             onDismiss={campaignsHint.dismiss}
             style={{ top: 'calc(100% + 10px)', right: 16 }}
           />
-        ) : !loading && !showMessengerProfile && iceBreakersHint.visible ? (
-          <FeatureDiscoveryCallout
-            visible
-            testId="hint-ice-breakers"
-            icon="chat"
-            eyebrow="One-Tap DM Starters"
-            message="Add up to 4 clickable Ice Breakers so visitors never face a blank DM."
-            pointer="top-right"
-            placement="below-right"
-            onDismiss={iceBreakersHint.dismiss}
-            style={{ top: 'calc(100% + 10px)', right: 16 }}
-          />
-        ) : null}
+        )}
       </div>
 
       {/* Campaign Doctor Live Diagnostics */}
@@ -544,7 +549,19 @@ export default function CampaignsPanel({
             </button>
           </div>
           <div className="un-grid-2">
-            <div>
+            <div style={{ position: 'relative' }}>
+              <FeatureDiscoveryCallout
+                visible={!loading && iceBreakers.length === 0 && iceBreakersHint.visible}
+                testId="hint-ice-breakers-studio"
+                icon="chat"
+                eyebrow="Add Your First Starter"
+                message="Followers tap these questions before typing — link them to a keyword campaign or AI reply."
+                pointer="bottom-left"
+                placement="above-left"
+                actionLabel="Add First"
+                onAction={() => setIceBreakers((prev) => (prev.length === 0 ? [{ question: '', payload: '' }] : prev))}
+                onDismiss={iceBreakersHint.dismiss}
+              />
               <div className="un-label" style={{ marginBottom: 8 }}>DM Starter Questions (Shown before a follower types)</div>
               {iceBreakers.map((ib, idx) => (
                 <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
