@@ -312,6 +312,68 @@ export function stripHtmlToText(html: string): string {
     .trim();
 }
 
+export async function fetchPublicKnowledgeUrl(
+  targetUrl: string,
+  options: {
+    maxRedirects?: number;
+    timeoutMs?: number;
+    validateUrl?: typeof validateUrlForFetch;
+    fetchFn?: typeof fetch;
+  } = {}
+): Promise<{ finalUrl: string; contentType: string; rawBody: string }> {
+  const {
+    maxRedirects = 5,
+    timeoutMs = 10_000,
+    validateUrl = validateUrlForFetch,
+    fetchFn = fetch,
+  } = options;
+
+  let currentUrl = targetUrl.trim();
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const validation = await validateUrl(currentUrl);
+    if (!validation.allowed) {
+      throw new Error(`Blocked URL (${validation.reason || 'unsafe target'})`);
+    }
+
+    // Cloudflare Workers rejects `redirect: 'error'` without the `fetch_redirect_error`
+    // compatibility flag; manual redirects also let us re-validate every hop against SSRF.
+    const res = await fetchFn(currentUrl, {
+      headers: {
+        'User-Agent': 'UnoolDiscordKnowledgeIndexer/1.0',
+        Accept: 'text/html, text/plain, application/xhtml+xml;q=0.9, */*;q=0.8',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) {
+        throw new Error(`Redirect (${res.status}) missing Location header`);
+      }
+      if (hop === maxRedirects) {
+        throw new Error('Too many redirects while fetching URL');
+      }
+      try {
+        currentUrl = new URL(location, currentUrl).toString();
+      } catch {
+        throw new Error('Invalid redirect URL');
+      }
+      continue;
+    }
+
+    if (!res.ok) {
+      throw new Error(`Failed to fetch URL (HTTP ${res.status})`);
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const rawBody = await res.text();
+    return { finalUrl: currentUrl, contentType, rawBody };
+  }
+
+  throw new Error('Too many redirects while fetching URL');
+}
+
 export async function indexKnowledgeSource(sourceId: string, workspaceId: string, guildId: string): Promise<{
   ok: boolean;
   chunkCount: number;
@@ -339,20 +401,7 @@ export async function indexKnowledgeSource(sourceId: string, workspaceId: string
     let content = '';
     if (source.source_type === 'url') {
       const targetUrl = String(source.source_url || '').trim();
-      const validation = await validateUrlForFetch(targetUrl);
-      if (!validation.allowed) {
-        throw new Error(`Blocked URL (${validation.reason || 'unsafe target'})`);
-      }
-      const res = await fetch(targetUrl, {
-        headers: { 'User-Agent': 'UnoolDiscordKnowledgeIndexer/1.0' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) {
-        throw new Error(`Failed to fetch URL (HTTP ${res.status})`);
-      }
-      const contentType = (res.headers.get('content-type') || '').toLowerCase();
-      const rawBody = await res.text();
+      const { contentType, rawBody } = await fetchPublicKnowledgeUrl(targetUrl);
       if (rawBody.length > 500_000) {
         content = rawBody.slice(0, 500_000);
       } else {
