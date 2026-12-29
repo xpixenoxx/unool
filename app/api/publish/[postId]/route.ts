@@ -5,6 +5,10 @@ import { SupabasePostRepository } from '@/lib/repositories/supabase/SupabasePost
 import { logger } from '@/lib/logger';
 import { config } from '@/lib/config/schema';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import {
+  reconcileStalePublishingVariants,
+  STALE_PUBLISHING_TIMEOUT_MS,
+} from '@/lib/services/PublishService';
 
 const postRepository = new SupabasePostRepository();
 
@@ -36,7 +40,33 @@ export async function GET(
     const connections = await platformRepo.findByWorkspaceId(auth.workspaceId);
     const connectedPlatforms = new Set(connections.filter(c => c.status === 'connected').map(c => c.platform));
 
-    const allVariants = await postRepository.findVariantsByPostId(postId);
+    let currentPost = post;
+    let allVariants = await postRepository.findVariantsByPostId(postId);
+
+    const hasStalePublishing = allVariants.some(
+      (v) =>
+        v.status === 'publishing' &&
+        Date.now() - v.updatedAt.getTime() >= STALE_PUBLISHING_TIMEOUT_MS
+    );
+    if (hasStalePublishing) {
+      try {
+        const rec = await reconcileStalePublishingVariants({ postIds: [postId] });
+        if (rec.failedVariantIds.length > 0) {
+          const [refreshedPost, refreshedVariants] = await Promise.all([
+            postRepository.findById(postId),
+            postRepository.findVariantsByPostId(postId),
+          ]);
+          if (refreshedPost) currentPost = refreshedPost;
+          allVariants = refreshedVariants;
+        }
+      } catch (recErr) {
+        logger.warn('Failed to reconcile stale publishing variants on GET /api/publish/[postId]', {
+          traceId,
+          postId,
+          error: recErr,
+        });
+      }
+    }
 
     // Look up platform_posts for each variant to get the live platformUrl
     const variantPlatformUrls: Record<string, string> = {};
@@ -51,8 +81,8 @@ export async function GET(
 
     logger.info('Post with variants fetched', { traceId, postId, variantCount: allVariants.length });
 
-    const isFlightPlan = Boolean(post.arcId || post.adaptationPromptVersion === 'schedule-engine-v1');
-    const isQuickBroadcast = post.adaptationPromptVersion === 'direct-broadcast';
+    const isFlightPlan = Boolean(currentPost.arcId || currentPost.adaptationPromptVersion === 'schedule-engine-v1');
+    const isQuickBroadcast = currentPost.adaptationPromptVersion === 'direct-broadcast';
     const origin: 'flightplan' | 'quick-broadcast' | 'ai-composer' = isFlightPlan
       ? 'flightplan'
       : isQuickBroadcast
@@ -79,18 +109,18 @@ export async function GET(
 
     return NextResponse.json({
       post: {
-        id: post.id,
-        profileId: post.profileId,
-        workspaceId: post.workspaceId,
-        content: post.content,
-        status: post.status,
-        scheduledAt: post.scheduledAt?.toISOString() ?? null,
-        scheduleStrategy: post.scheduleStrategy,
-        arcId: post.arcId,
-        adaptationPromptVersion: post.adaptationPromptVersion ?? null,
+        id: currentPost.id,
+        profileId: currentPost.profileId,
+        workspaceId: currentPost.workspaceId,
+        content: currentPost.content,
+        status: currentPost.status,
+        scheduledAt: currentPost.scheduledAt?.toISOString() ?? null,
+        scheduleStrategy: currentPost.scheduleStrategy,
+        arcId: currentPost.arcId,
+        adaptationPromptVersion: currentPost.adaptationPromptVersion ?? null,
         origin,
-        createdAt: post.createdAt.toISOString(),
-        updatedAt: post.updatedAt.toISOString(),
+        createdAt: currentPost.createdAt.toISOString(),
+        updatedAt: currentPost.updatedAt.toISOString(),
       },
       variants: allVariants.map((v) => {
         const connMeta = v.platformConnectionId ? connectionMetaById[v.platformConnectionId] : undefined;

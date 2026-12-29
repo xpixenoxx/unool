@@ -640,15 +640,30 @@ export class PublishService {
       }
     }
 
-    // Publish each variant to its platform in parallel
+    // Publish variants with bounded concurrency so video uploads never exhaust Worker RAM/sockets
+    const hasVideo = variants.some(
+      (v) =>
+        Array.isArray(v.mediaUrls) &&
+        v.mediaUrls.some((m: any) =>
+          typeof m === 'string'
+            ? /\.(mp4|mov|webm|m4v)(\?|$)/i.test(m)
+            : m?.type === 'video' ||
+              /^video\//i.test(String(m?.mimeType || '')) ||
+              /\.(mp4|mov|webm|m4v)(\?|$)/i.test(String(m?.url || ''))
+        )
+    );
+    const concurrency = hasVideo ? 2 : 4;
+
     logger.info('PublishService: publishing to all platforms', {
       postId,
       workspaceId: resolvedWorkspaceId,
       variantCount: variants.length,
+      concurrency,
+      hasVideo,
       platforms: variants.map(v => v.platform),
     });
 
-    const publishPromises = variants.map(async (variant) => {
+    const publishedResults = await runWithConcurrency(variants, concurrency, async (variant) => {
       const resultKey =
         (platformCounts.get(variant.platform) || 0) > 1
           ? `${variant.platform}:${variant.platformConnectionId || variant.id}`
@@ -674,13 +689,32 @@ export class PublishService {
         platform: variant.platform,
         platformConnectionId: variant.platformConnectionId ?? undefined,
       });
-      const result = await this.publishPost({
-        postVariantId: variant.id,
-        platform: variant.platform,
-        platformConnectionId: variant.platformConnectionId,
-        workspaceId: resolvedWorkspaceId,
-        deferFirstCommentToQStash: options?.deferFirstCommentToQStash,
-      });
+
+      let result: Result<PublishJobResult, Error>;
+      try {
+        result = await this.publishPost({
+          postVariantId: variant.id,
+          platform: variant.platform,
+          platformConnectionId: variant.platformConnectionId,
+          workspaceId: resolvedWorkspaceId,
+          deferFirstCommentToQStash: options?.deferFirstCommentToQStash,
+        });
+      } catch (unexpectedErr) {
+        const thrown = unexpectedErr instanceof Error ? unexpectedErr : new Error(String(unexpectedErr));
+        logger.error(`PublishService: unexpected error publishing ${variant.platform}`, {
+          postId,
+          variantId: variant.id,
+          error: thrown,
+        });
+        await postRepository
+          .updateVariant(variant.id, {
+            status: 'failed',
+            error: { code: 'UNEXPECTED_PUBLISH_ERROR', message: thrown.message },
+          })
+          .catch(() => {});
+        result = err(thrown);
+      }
+
       const jobResult = result.ok ? result.value : { success: false, error: result.error?.message };
       logger.info(`PublishService: finished publish for ${variant.platform}`, {
         postId,
@@ -691,8 +725,6 @@ export class PublishService {
       });
       return { resultKey, result };
     });
-
-    const publishedResults = await Promise.all(publishPromises);
 
     for (const { resultKey, result } of publishedResults) {
       results[resultKey] = result.ok ? result.value : { success: false, error: result.error?.message };
@@ -753,6 +785,94 @@ export class PublishService {
 
     await platformRepository.delete(connectionId);
   }
+}
+
+export const STALE_PUBLISHING_TIMEOUT_MS = 10 * 60 * 1000;
+
+export async function runWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const cap = Math.max(1, Math.min(limit, items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx]);
+    }
+  }
+
+  await Promise.all(Array.from({ length: cap }, () => runWorker()));
+  return results;
+}
+
+/**
+ * Automatically fails variants stuck in `publishing` past `staleAfterMs` (default 10m)
+ * and reconciles their parent `posts.status` so no post spins forever after a crash.
+ */
+export async function reconcileStalePublishingVariants(params: {
+  postIds: string[];
+  staleAfterMs?: number;
+}): Promise<{ failedVariantIds: string[]; reconciledPostIds: string[] }> {
+  const uniquePostIds = Array.from(new Set((params.postIds || []).filter(Boolean)));
+  if (uniquePostIds.length === 0) {
+    return { failedVariantIds: [], reconciledPostIds: [] };
+  }
+
+  const nowIso = new Date().toISOString();
+  const cutoffIso = new Date(
+    Date.now() - (params.staleAfterMs ?? STALE_PUBLISHING_TIMEOUT_MS)
+  ).toISOString();
+
+  const { data: updatedRows, error: updateErr } = await supabaseAdmin
+    .from('post_variants')
+    .update({
+      status: 'failed',
+      error: {
+        code: 'PUBLISH_TIMEOUT',
+        message:
+          'Publishing timed out before the platform confirmed completion. Click Retry to republish this channel.',
+      },
+      updated_at: nowIso,
+    })
+    .in('post_id', uniquePostIds)
+    .eq('status', 'publishing')
+    .lte('updated_at', cutoffIso)
+    .select('id, post_id');
+
+  if (updateErr || !Array.isArray(updatedRows) || updatedRows.length === 0) {
+    return { failedVariantIds: [], reconciledPostIds: [] };
+  }
+
+  const failedVariantIds = updatedRows.map((r: any) => String(r.id));
+  const affectedPostIds = Array.from(new Set(updatedRows.map((r: any) => String(r.post_id))));
+  const reconciledPostIds: string[] = [];
+
+  for (const postId of affectedPostIds) {
+    const { data: siblings } = await supabaseAdmin
+      .from('post_variants')
+      .select('status')
+      .eq('post_id', postId);
+    if (!Array.isArray(siblings) || siblings.length === 0) continue;
+
+    const anyPending = siblings.some(
+      (s: any) => s.status === 'publishing' || s.status === 'scheduled'
+    );
+    if (!anyPending) {
+      const anyPublished = siblings.some((s: any) => s.status === 'published');
+      await supabaseAdmin
+        .from('posts')
+        .update({ status: anyPublished ? 'published' : 'failed', updated_at: nowIso })
+        .eq('id', postId);
+      reconciledPostIds.push(postId);
+    }
+  }
+
+  return { failedVariantIds, reconciledPostIds };
 }
 
 export const publishService = new PublishService();

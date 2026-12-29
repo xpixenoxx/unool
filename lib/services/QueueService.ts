@@ -201,6 +201,127 @@ class QueueService {
   }
 
   /**
+   * Enqueues a single isolated publish job for one channel variant.
+   * Each variant gets its own Cloudflare Worker invocation, memory budget, and retry cycle.
+   */
+  async enqueuePublishVariantTask(
+    postId: string,
+    workspaceId: string,
+    variantId: string
+  ): Promise<string | null> {
+    if (!this.client) {
+      logger.error('Cannot enqueue publish variant task: QStash client is not initialized');
+      return null;
+    }
+
+    try {
+      const res = await this.client.publishJSON({
+        url: this.webhookUrl,
+        body: { postId, workspaceId, variantId, isScheduled: false },
+        retries: 3,
+        headers: {
+          'Upstash-Timeout': '300s',
+        },
+      });
+
+      logger.info('Enqueued isolated variant publish task', {
+        messageId: res.messageId,
+        postId,
+        variantId,
+      });
+      return res.messageId;
+    } catch (error) {
+      logger.error('Failed to enqueue isolated variant publish task', {
+        error: new Error(error instanceof Error ? error.message : String(error)),
+        postId,
+        variantId,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Fans out one isolated QStash job per variant so all selected channels publish
+   * simultaneously in separate Worker isolates without exhausting RAM or connections.
+   */
+  async enqueuePublishVariantsBatch(
+    postId: string,
+    workspaceId: string,
+    variantIds: string[]
+  ): Promise<{ enqueuedIds: string[]; failedVariantIds: string[] }> {
+    const uniqueVariantIds = Array.from(
+      new Set(variantIds.map((id) => (id || '').trim()).filter(Boolean))
+    );
+    if (uniqueVariantIds.length === 0 || !this.client) {
+      return { enqueuedIds: [], failedVariantIds: uniqueVariantIds };
+    }
+
+    if (uniqueVariantIds.length === 1) {
+      const msgId = await this.enqueuePublishVariantTask(postId, workspaceId, uniqueVariantIds[0]);
+      return msgId
+        ? { enqueuedIds: [msgId], failedVariantIds: [] }
+        : { enqueuedIds: [], failedVariantIds: [uniqueVariantIds[0]] };
+    }
+
+    const enqueuedIds: string[] = [];
+    const failedVariantIds: string[] = [];
+
+    if (typeof this.client.batchJSON === 'function') {
+      try {
+        const responses = await this.client.batchJSON(
+          uniqueVariantIds.map((variantId) => ({
+            url: this.webhookUrl,
+            body: { postId, workspaceId, variantId, isScheduled: false },
+            retries: 3,
+            headers: {
+              'Upstash-Timeout': '300s',
+            },
+          }))
+        );
+
+        const missingVariantIds: string[] = [];
+        for (let i = 0; i < uniqueVariantIds.length; i++) {
+          const item = Array.isArray(responses) ? responses[i] : undefined;
+          const messageId = item && 'messageId' in item ? String(item.messageId || '') : '';
+          if (messageId) {
+            enqueuedIds.push(messageId);
+          } else {
+            missingVariantIds.push(uniqueVariantIds[i]);
+          }
+        }
+
+        for (const variantId of missingVariantIds) {
+          const retryId = await this.enqueuePublishVariantTask(postId, workspaceId, variantId);
+          if (retryId) enqueuedIds.push(retryId);
+          else failedVariantIds.push(variantId);
+        }
+
+        logger.info('Fanned out variant publish batch to QStash', {
+          postId,
+          total: uniqueVariantIds.length,
+          enqueued: enqueuedIds.length,
+          failed: failedVariantIds.length,
+        });
+        return { enqueuedIds, failedVariantIds };
+      } catch (error) {
+        logger.warn('QStash batchJSON failed — falling back to individual variant enqueue', {
+          postId,
+          variantCount: uniqueVariantIds.length,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    for (const variantId of uniqueVariantIds) {
+      const msgId = await this.enqueuePublishVariantTask(postId, workspaceId, variantId);
+      if (msgId) enqueuedIds.push(msgId);
+      else failedVariantIds.push(variantId);
+    }
+
+    return { enqueuedIds, failedVariantIds };
+  }
+
+  /**
    * Enqueues a delayed task to publish a post at a future time.
    * Uses QStash notBefore to delay delivery up to 7 days.
    * Supports per-variant cascading mode and auto-first-comment dispatch.

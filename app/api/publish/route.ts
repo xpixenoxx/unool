@@ -257,6 +257,7 @@ export async function POST(request: NextRequest) {
         }
       } else {
         for (const v of existingVariants) {
+          if (v.status === 'published') continue;
           const variantVideoCover =
             (v.platform === 'instagram' || v.platform === 'facebook') && defaultVideoCover
               ? defaultVideoCover
@@ -297,14 +298,29 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Try enqueuing via QStash if token is configured
+      // Fan out one isolated QStash job per publishing channel variant
       let enqueued = false;
       if (config.QSTASH_TOKEN) {
         try {
+          const currentVariants = await postRepository.findVariantsByPostId(postId);
+          const publishingVariantIds = currentVariants
+            .filter((v) => v.status === 'publishing')
+            .map((v) => v.id);
           const { queueService } = await import('@/lib/services/QueueService');
-          const messageId = await queueService.enqueuePublishTask(postId, resolvedWorkspaceId);
-          if (messageId) {
-            enqueued = true;
+          if (publishingVariantIds.length > 0) {
+            const batch = await queueService.enqueuePublishVariantsBatch(
+              postId,
+              resolvedWorkspaceId,
+              publishingVariantIds
+            );
+            if (batch.enqueuedIds.length > 0 && batch.failedVariantIds.length === 0) {
+              enqueued = true;
+            }
+          } else {
+            const messageId = await queueService.enqueuePublishTask(postId, resolvedWorkspaceId);
+            if (messageId) {
+              enqueued = true;
+            }
           }
         } catch (queueErr) {
           logger.warn('Failed to enqueue publish task to QStash, using fallback', { postId, error: queueErr });

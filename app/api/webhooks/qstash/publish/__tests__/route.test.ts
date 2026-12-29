@@ -552,4 +552,82 @@ describe('/api/webhooks/qstash/publish route', () => {
       })
     );
   });
+
+  it('runs immediate single-variant fan-out without claimVariantForPublishing and reconciles parent post', async () => {
+    mockFindById.mockResolvedValue({
+      id: 'post-fanout-1',
+      workspaceId: 'ws-1',
+      status: 'publishing',
+    });
+    mockFindVariantById.mockResolvedValue({
+      id: 'var-1',
+      postId: 'post-fanout-1',
+      platform: 'discord',
+      platformConnectionId: 'conn-1',
+      status: 'publishing',
+    });
+    mockPublishPost.mockResolvedValue({
+      ok: true,
+      value: { success: true, platformPostId: 'disc-123' },
+    });
+    mockFindVariantsByPostId.mockResolvedValue([
+      { id: 'var-1', status: 'published' },
+      { id: 'var-2', status: 'published' },
+    ]);
+
+    const res = await POST(
+      new NextRequest('https://app.unool.co/api/webhooks/qstash/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          postId: 'post-fanout-1',
+          workspaceId: 'ws-1',
+          variantId: 'var-1',
+          isScheduled: false,
+        }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockClaimVariantForPublishing).not.toHaveBeenCalled();
+    expect(mockPublishPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        postVariantId: 'var-1',
+        platform: 'discord',
+        platformConnectionId: 'conn-1',
+        workspaceId: 'ws-1',
+      })
+    );
+    expect(mockUpdateStatus).toHaveBeenCalledWith('post-fanout-1', 'published');
+  });
+
+  it('skips duplicate immediate retry when variant is already published', async () => {
+    mockFindById.mockResolvedValue({
+      id: 'post-dup-1',
+      workspaceId: 'ws-1',
+      status: 'publishing',
+    });
+    mockFindVariantById.mockResolvedValue({
+      id: 'var-dup-1',
+      postId: 'post-dup-1',
+      platform: 'telegram',
+      status: 'published',
+    });
+
+    const res = await POST(
+      new NextRequest('https://app.unool.co/api/webhooks/qstash/publish', {
+        method: 'POST',
+        body: JSON.stringify({
+          postId: 'post-dup-1',
+          workspaceId: 'ws-1',
+          variantId: 'var-dup-1',
+          isScheduled: false,
+        }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ skipped: true, reason: 'already_published' });
+    expect(mockPublishPost).not.toHaveBeenCalled();
+  });
 });

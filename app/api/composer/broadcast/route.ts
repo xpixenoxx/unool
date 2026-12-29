@@ -195,6 +195,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Create identical variants for each selected target account with 'publishing' status
+      const publishingVariantIds: string[] = [];
       for (const target of activeTargets) {
         const { platform, platformConnectionId } = target;
         // Normalize mediaItems to PostMedia objects with {url, type}
@@ -242,7 +243,7 @@ export async function POST(request: NextRequest) {
           ...(platform === 'reddit' && sanitizedRedditOptions ? { reddit: sanitizedRedditOptions } : {}),
         };
 
-        await postRepository.createVariant({
+        const createdVariant = await postRepository.createVariant({
           postId: post.id,
           platform,
           platformConnectionId: platformConnectionId ?? null,
@@ -256,6 +257,9 @@ export async function POST(request: NextRequest) {
           error: errorObj,
           ...(Object.keys(variantMetadata).length > 0 ? { platformMetadata: variantMetadata } : {}),
         });
+        if (status === 'publishing' && createdVariant?.id) {
+          publishingVariantIds.push(createdVariant.id);
+        }
       }
 
       logger.info('Broadcast variants created, triggering publish', {
@@ -263,14 +267,25 @@ export async function POST(request: NextRequest) {
         postId: post.id,
       });
 
-      // Enqueue a background job in QStash if configured, otherwise use direct background publish
+      // Fan out one isolated QStash job per publishing channel variant
       let enqueued = false;
       if (config.QSTASH_TOKEN) {
         try {
           const { queueService } = await import('@/lib/services/QueueService');
-          const messageId = await queueService.enqueuePublishTask(post.id, workspaceId);
-          if (messageId) {
-            enqueued = true;
+          if (publishingVariantIds.length > 0) {
+            const batch = await queueService.enqueuePublishVariantsBatch(
+              post.id,
+              workspaceId,
+              publishingVariantIds
+            );
+            if (batch.enqueuedIds.length > 0 && batch.failedVariantIds.length === 0) {
+              enqueued = true;
+            }
+          } else {
+            const messageId = await queueService.enqueuePublishTask(post.id, workspaceId);
+            if (messageId) {
+              enqueued = true;
+            }
           }
         } catch (queueErr) {
           logger.warn('Failed to enqueue broadcast task to QStash, using fallback', { postId: post.id, error: queueErr });

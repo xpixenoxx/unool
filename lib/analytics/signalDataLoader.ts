@@ -11,6 +11,10 @@ import { queryInChunks, selectPrimaryPlatformPost } from '@/lib/supabase/chunked
 import { logger } from '@/lib/logger';
 import { getWorkspacePlanInfo } from '@/lib/plan-enforcement';
 import {
+  reconcileStalePublishingVariants,
+  STALE_PUBLISHING_TIMEOUT_MS,
+} from '@/lib/services/PublishService';
+import {
   computeSignalAnalytics,
   type SignalAccountSnapshotInput,
   type SignalAnalyticsPayload,
@@ -243,6 +247,54 @@ export async function loadWorkspaceSignalAnalytics(
     const bMs = b?.created_at ? Date.parse(String(b.created_at)) : 0;
     return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
   });
+
+  // Auto-recover variants stuck in `publishing` beyond STALE_PUBLISHING_TIMEOUT_MS
+  const staleCutoffMs = Date.now() - STALE_PUBLISHING_TIMEOUT_MS;
+  const stalePostIds = Array.from(
+    new Set(
+      rawVariants
+        .filter((v: any) => {
+          if (v?.status !== 'publishing') return false;
+          const updatedMs = v?.updated_at ? Date.parse(String(v.updated_at)) : 0;
+          return Number.isFinite(updatedMs) && updatedMs > 0 && updatedMs <= staleCutoffMs;
+        })
+        .map((v: any) => String(v.post_id))
+    )
+  );
+  if (stalePostIds.length > 0) {
+    try {
+      const rec = await reconcileStalePublishingVariants({ postIds: stalePostIds });
+      if (rec.failedVariantIds.length > 0) {
+        const failedSet = new Set(rec.failedVariantIds);
+        const timeoutErr = {
+          code: 'PUBLISH_TIMEOUT',
+          message:
+            'Publishing timed out before the platform confirmed completion. Click Retry to republish this channel.',
+        };
+        for (const v of rawVariants as any[]) {
+          if (failedSet.has(String(v.id))) {
+            v.status = 'failed';
+            v.error = timeoutErr;
+          }
+        }
+        const reconciledSet = new Set(rec.reconciledPostIds);
+        for (const p of rawPosts as any[]) {
+          if (reconciledSet.has(String(p.id))) {
+            const siblings = rawVariants.filter((v: any) => String(v.post_id) === String(p.id));
+            const anyPublished = siblings.some((v: any) => v.status === 'published');
+            p.status = anyPublished ? 'published' : 'failed';
+          }
+        }
+      }
+    } catch (recErr) {
+      logger.warn('Failed to reconcile stale publishing variants in loadWorkspaceSignalAnalytics', {
+        workspaceId,
+        stalePostIds,
+        error: recErr instanceof Error ? recErr.message : String(recErr),
+      });
+    }
+  }
+
   const variantIds = rawVariants.map((v: any) => v.id);
 
   const platformPostsByVariant: Record<string, any[]> = {};

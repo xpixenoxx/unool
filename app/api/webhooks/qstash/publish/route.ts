@@ -310,7 +310,7 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
       return NextResponse.json({ skipped: true, reason: 'variant_cancelled' });
     }
 
-    if (typeof postRepository.claimVariantForPublishing === 'function') {
+    if (isScheduled && typeof postRepository.claimVariantForPublishing === 'function') {
       const fromStatus =
         variant.status === 'publishing'
           ? 'publishing'
@@ -329,13 +329,31 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
     }
 
     const deferFirstCommentToQStash = Boolean(config.QSTASH_TOKEN);
-    const result = await publishService.publishPost({
-      postVariantId: variantId,
-      platform: variant.platform,
-      platformConnectionId: variant.platformConnectionId,
-      workspaceId,
-      ...(deferFirstCommentToQStash ? { deferFirstCommentToQStash: true } : {}),
-    });
+    let result: Awaited<ReturnType<typeof publishService.publishPost>>;
+    try {
+      result = await publishService.publishPost({
+        postVariantId: variantId,
+        platform: variant.platform,
+        platformConnectionId: variant.platformConnectionId,
+        workspaceId,
+        ...(deferFirstCommentToQStash ? { deferFirstCommentToQStash: true } : {}),
+      });
+    } catch (unexpectedErr) {
+      const err = unexpectedErr instanceof Error ? unexpectedErr : new Error(String(unexpectedErr));
+      logger.error('QStash single-variant publish threw unexpectedly', {
+        postId,
+        variantId,
+        platform: variant.platform,
+        error: err,
+      });
+      await postRepository
+        .updateVariant(variantId, {
+          status: 'failed',
+          error: { code: 'UNEXPECTED_PUBLISH_ERROR', message: err.message },
+        })
+        .catch(() => {});
+      result = { ok: false, error: err };
+    }
 
     const succeeded = result.ok && result.value.success;
 
