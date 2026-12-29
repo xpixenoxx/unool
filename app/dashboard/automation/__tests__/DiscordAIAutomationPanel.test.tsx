@@ -321,12 +321,6 @@ describe('DiscordAIAutomationPanel server switching', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (input.includes('/api/discord/ai/moderation')) {
-        return new Response(JSON.stringify({ ok: true, events: [], stats: {} }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
       throw new Error(`Unexpected fetch: ${input}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -433,8 +427,8 @@ describe('DiscordAIAutomationPanel server switching', () => {
     });
   });
 
-  it('separates moderation_flagged and moderation_auto_deleted into Flagged & Auto-Blocked Review with Unblock & Reply only on flagged items', async () => {
-    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+  it('shows all messages including Flagged and Auto-Blocked cleanly in Recent AI Activity without duplicating the moderation review card', async () => {
+    const fetchMock = vi.fn(async (input: string) => {
       if (input.includes('/api/discord/ai/config')) {
         return new Response(
           JSON.stringify({
@@ -479,47 +473,8 @@ describe('DiscordAIAutomationPanel server switching', () => {
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
-      if (input.includes('/api/discord/ai/moderation') && (!init?.method || init.method === 'GET')) {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            events: [
-              {
-                id: 'ev-flag-1',
-                channel_id: 'ch-1',
-                discord_message_id: 'msg-flag-1',
-                author_username: 'chetna0606',
-                original_message: 'claim your free claude pro here : https://unool.co',
-                violation_category: 'unwanted_self_promotion',
-                severity: 'medium',
-                matched_rule: 'No promotional links',
-                ai_explanation: 'Contains a promotional link requiring review.',
-                suggested_action: 'flag_for_review',
-                review_status: 'pending',
-              },
-              {
-                id: 'ev-del-1',
-                channel_id: 'ch-1',
-                discord_message_id: 'msg-del-1',
-                author_username: 'chetna0606',
-                original_message: 'Claim your free Discord Nitro here! https://sasa.com',
-                violation_category: 'scam_attempt',
-                severity: 'critical',
-                matched_rule: 'No scams or phishing',
-                ai_explanation: 'Message matches high-confidence scam/airdrop/phishing language.',
-                suggested_action: 'auto_deleted',
-                review_status: 'approved_deleted',
-              },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      if (input.includes('/api/discord/ai/moderation') && init?.method === 'POST') {
-        return new Response(
-          JSON.stringify({ ok: true, deleted: false, replied: true, publishedMessageId: 'r-1' }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
+      if (input.includes('/api/discord/ai/moderation')) {
+        throw new Error('DiscordAIAutomationPanel should not fetch moderation review queue directly');
       }
       return new Response(JSON.stringify({ ok: true, responses: [] }), {
         status: 200,
@@ -540,54 +495,17 @@ describe('DiscordAIAutomationPanel server switching', () => {
       );
     });
 
-    // Recent AI Activity excludes moderation items
-    expect(container.textContent).toContain('Recent AI Activity (1)');
-    expect(container.textContent).toContain('Can someone explain Python vs Java?');
+    expect(container.textContent).not.toContain('Flagged & Auto-Blocked Review');
+    expect(container.textContent).not.toContain('Unblock & Reply');
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/api/discord/ai/moderation'))
+    ).toBe(false);
 
-    // Dedicated review card shows both flagged and auto-deleted items with reasons
-    expect(container.textContent).toContain('Flagged & Auto-Blocked Review (2)');
-    expect(container.textContent).toContain('Contains a promotional link requiring review.');
-    expect(container.textContent).toContain('Message matches high-confidence scam/airdrop/phishing language.');
-
-    // Exactly one Unblock & Reply button (only on the flagged item, NOT on auto-deleted)
-    const unblockReplyButtons = Array.from(container.querySelectorAll('button')).filter(
-      (b) => b.textContent?.trim() === 'Unblock & Reply'
-    );
-    expect(unblockReplyButtons).toHaveLength(1);
-
-    await act(async () => {
-      (unblockReplyButtons[0] as HTMLButtonElement).click();
-    });
-
-    const textarea = container.querySelector('textarea[placeholder*="flagged Discord message"]') as HTMLTextAreaElement;
-    expect(textarea).toBeTruthy();
-
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-      setter?.call(textarea, 'Verified safe — thanks for sharing!');
-      textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-
-    const sendBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Send Reply & Unblock'
-    ) as HTMLButtonElement;
-    expect(sendBtn).toBeTruthy();
-
-    await act(async () => {
-      sendBtn.click();
-    });
-
-    const postCall = fetchMock.mock.calls.find(
-      ([url, init]) => String(url).includes('/api/discord/ai/moderation') && init?.method === 'POST'
-    );
-    expect(postCall).toBeTruthy();
-    expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({
-      workspaceId: 'ws-1',
-      guildId: 'guild-usha',
-      eventId: 'ev-flag-1',
-      action: 'unblock_and_reply',
-      replyText: 'Verified safe — thanks for sharing!',
-    });
+    expect(container.textContent).toContain('Recent AI Activity (3)');
+    expect(container.textContent).toContain('Flagged');
+    expect(container.textContent).toContain('Auto-Blocked');
+    expect(container.textContent).toContain('Auto Replied');
+    expect(container.textContent).toContain('review in the AI Moderation tab');
 
     await act(async () => {
       root.unmount();

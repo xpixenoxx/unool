@@ -40,13 +40,6 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
   const [optOuts, setOptOuts] = useState<any[]>([]);
   const [responses, setResponses] = useState<any[]>([]);
   const [recentLogs, setRecentLogs] = useState<any[]>([]);
-  const [moderationEvents, setModerationEvents] = useState<any[]>([]);
-  const [moderationFilter, setModerationFilter] = useState<'all' | 'pending' | 'auto_deleted' | 'reviewed'>('all');
-  const [replyingEventId, setReplyingEventId] = useState<string | null>(null);
-  const [moderationReplyText, setModerationReplyText] = useState('');
-  const [draftingEventId, setDraftingEventId] = useState<string | null>(null);
-  const [submittingModId, setSubmittingModId] = useState<string | null>(null);
-  const [confirmDeleteModId, setConfirmDeleteModId] = useState<string | null>(null);
   const [health, setHealth] = useState<any>(null);
   const [syncSummary, setSyncSummary] = useState<any>(null);
   const [simInput, setSimInput] = useState('');
@@ -74,25 +67,17 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
     setOptOuts([]);
     setResponses([]);
     setRecentLogs([]);
-    setModerationEvents([]);
-    setReplyingEventId(null);
-    setModerationReplyText('');
-    setConfirmDeleteModId(null);
     setSyncSummary(null);
     setSimResult(null);
     setEditingResponseId(null);
 
     try {
-      const [cfgRes, respRes, modRes] = await Promise.all([
+      const [cfgRes, respRes] = await Promise.all([
         fetch(`/api/discord/ai/config?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}`, {
           cache: 'no-store',
           signal: controller.signal,
         }),
         fetch(`/api/discord/ai/responses?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}&status=pending`, {
-          cache: 'no-store',
-          signal: controller.signal,
-        }),
-        fetch(`/api/discord/ai/moderation?workspaceId=${encodeURIComponent(workspaceId)}&guildId=${encodeURIComponent(guildId)}&status=all`, {
           cache: 'no-store',
           signal: controller.signal,
         }),
@@ -122,12 +107,6 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
       if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (respData.ok) setResponses(respData.responses || []);
       else flash(respData.error || 'Failed to load pending AI suggestions', 'err');
-
-      const modData = await modRes.json().catch(() => ({ ok: false }));
-      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
-      if (modData.ok && Array.isArray(modData.events)) {
-        setModerationEvents(modData.events);
-      }
     } catch (err) {
       if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
         return;
@@ -291,72 +270,6 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
       await loadAll();
     } else {
       flash(data.error || 'Action failed', 'err');
-    }
-  };
-
-  const reviewModeration = async (
-    eventId: string,
-    action: 'approve_delete' | 'unblock' | 'unblock_and_reply' | 'resolve' | 'dismiss',
-    replyText?: string
-  ) => {
-    setSubmittingModId(eventId);
-    try {
-      const res = await fetch('/api/discord/ai/moderation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId,
-          guildId,
-          eventId,
-          action,
-          ...(replyText !== undefined ? { replyText } : {}),
-        }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        setReplyingEventId(null);
-        setModerationReplyText('');
-        setConfirmDeleteModId(null);
-        const msg =
-          action === 'unblock_and_reply'
-            ? 'Unblocked and replied on Discord!'
-            : action === 'unblock'
-              ? 'Marked as unblocked.'
-              : action === 'approve_delete'
-                ? 'Deleted message on Discord.'
-                : 'Block confirmed.';
-        flash(msg);
-        await loadAll();
-      } else {
-        flash(data.error || 'Moderation action failed', 'err');
-      }
-    } finally {
-      setSubmittingModId(null);
-    }
-  };
-
-  const draftModerationReply = async (eventId: string) => {
-    setDraftingEventId(eventId);
-    try {
-      const res = await fetch('/api/discord/ai/moderation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId,
-          guildId,
-          eventId,
-          action: 'draft_reply',
-        }),
-      });
-      const data = await res.json();
-      if (data.ok && typeof data.draft === 'string') {
-        setReplyingEventId(eventId);
-        setModerationReplyText(data.draft);
-      } else {
-        flash(data.error || 'Could not draft reply', 'err');
-      }
-    } finally {
-      setDraftingEventId(null);
     }
   };
 
@@ -764,331 +677,41 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         </div>
       </div>
 
-      {/* Flagged & Auto-Blocked Review */}
-      {(() => {
-        const pendingModCount = moderationEvents.filter((e) => e.review_status === 'pending').length;
-        const autoDeletedModCount = moderationEvents.filter(
-          (e) => e.suggested_action === 'auto_deleted'
-        ).length;
-        const reviewedModCount = moderationEvents.filter(
-          (e) => e.review_status !== 'pending' && e.suggested_action !== 'auto_deleted'
-        ).length;
-        const filteredModEvents = moderationEvents.filter((e) => {
-          if (moderationFilter === 'pending') return e.review_status === 'pending';
-          if (moderationFilter === 'auto_deleted') return e.suggested_action === 'auto_deleted';
-          if (moderationFilter === 'reviewed') {
-            return e.review_status !== 'pending' && e.suggested_action !== 'auto_deleted';
-          }
-          return true;
-        });
-
-        const sevBadge = (sev: string) => {
-          if (sev === 'critical') return { bg: '#FEE2E2', text: '#B91C1C' };
-          if (sev === 'high') return { bg: '#FFEDD5', text: '#C2410C' };
-          if (sev === 'medium') return { bg: '#FEF3C7', text: '#92400E' };
-          return { bg: '#EEF2FF', text: '#3730A3' };
-        };
-
-        const formatCat = (cat: string) =>
-          String(cat || 'flagged').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-
-        const getModStatusMeta = (ev: any) => {
-          const decision = String(ev.moderator_decision || '');
-          if (ev.suggested_action === 'auto_deleted' && ev.review_status === 'approved_deleted') {
-            return { label: 'Auto-Deleted', bg: '#FEE2E2', text: '#B91C1C' };
-          }
-          if (ev.review_status === 'pending') {
-            return { label: 'Flagged', bg: '#FEF3C7', text: '#92400E' };
-          }
-          if (decision.startsWith('unblocked_and_replied')) {
-            return { label: 'Unblocked & Replied', bg: '#ECFDF5', text: '#047857' };
-          }
-          if (ev.review_status === 'rejected') {
-            return { label: 'Unblocked', bg: '#ECFDF5', text: '#047857' };
-          }
-          if (ev.review_status === 'approved_deleted') {
-            return { label: 'Deleted', bg: '#FEE2E2', text: '#B91C1C' };
-          }
-          return { label: 'Confirmed Block', bg: '#F3ECE0', text: '#6E5A47' };
-        };
-
-        return (
-          <div className="un-card" style={{ padding: 18, background: '#FFFDF9', border: '1px solid #E8DFD0' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-              <div>
-                <div style={{ fontSize: 14.5, fontWeight: 700, color: '#3D2B1F' }}>
-                  Flagged &amp; Auto-Blocked Review ({moderationEvents.length})
-                </div>
-                <div style={{ fontSize: 12, color: '#8B7355', marginTop: 2 }}>
-                  Automated flagging and blocking runs as configured. Review flagged messages, check why they were caught, and unblock or reply to flagged messages here.
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {([
-                  ['all', `All (${moderationEvents.length})`],
-                  ['pending', `Flagged · Needs Review (${pendingModCount})`],
-                  ['auto_deleted', `Auto-Deleted (${autoDeletedModCount})`],
-                  ['reviewed', `Reviewed (${reviewedModCount})`],
-                ] as const).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={moderationFilter === key ? 'un-btn un-btn-primary' : 'un-btn un-btn-secondary'}
-                    style={{ fontSize: 11.5, padding: '4px 10px' }}
-                    onClick={() => setModerationFilter(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {filteredModEvents.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: '#8B7355' }}>
-                No flagged or auto-blocked messages match this filter.
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {filteredModEvents.map((ev) => {
-                  const sev = sevBadge(ev.severity);
-                  const statusMeta = getModStatusMeta(ev);
-                  const channel = availableChannels.find((c) => c.id === ev.channel_id);
-                  const isAutoDeleted = ev.suggested_action === 'auto_deleted';
-                  const isFlaggedPending = ev.review_status === 'pending' && !isAutoDeleted;
-                  const decisionStr = String(ev.moderator_decision || '');
-                  const sentReply = decisionStr.startsWith('unblocked_and_replied:')
-                    ? decisionStr.replace(/^unblocked_and_replied:\s*/, '')
-                    : null;
-
-                  return (
-                    <div
-                      key={ev.id}
-                      style={{
-                        padding: 12,
-                        borderRadius: 10,
-                        background: '#FAF6EE',
-                        border: isFlaggedPending ? '1.5px solid #FCD34D' : '1px solid #E8DFD0',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <span style={{ padding: '2px 7px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: sev.bg, color: sev.text }}>
-                            {String(ev.severity || 'low').toUpperCase()}
-                          </span>
-                          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#3D2B1F' }}>
-                            @{ev.author_username || 'member'}
-                          </span>
-                          <span style={{ fontSize: 11.5, color: '#8B7355' }}>
-                            · {formatCat(ev.violation_category)}
-                            {channel ? ` · #${channel.name}` : ''}
-                          </span>
-                        </div>
-                        <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: statusMeta.bg, color: statusMeta.text }}>
-                          {statusMeta.label}
-                        </span>
-                      </div>
-
-                      <div style={{ padding: 9, borderRadius: 8, background: '#FFFFFF', border: '1px solid #E8DFD0', fontSize: 13, color: '#3D2B1F', wordBreak: 'break-word' }}>
-                        {ev.original_message}
-                      </div>
-
-                      <div style={{ fontSize: 12, color: '#6B5744', background: '#F5EFE4', padding: '7px 10px', borderRadius: 8 }}>
-                        <div><strong>Matched Rule:</strong> {ev.matched_rule || 'Community safety guidelines'}</div>
-                        <div style={{ marginTop: 2 }}>
-                          <strong>Reason:</strong> {ev.ai_explanation || 'Flagged by automated moderation rules.'}
-                          {!isAutoDeleted && ev.message_jump_url && (
-                            <>
-                              {' · '}
-                              <a href={ev.message_jump_url} target="_blank" rel="noopener noreferrer" style={{ color: '#4338CA', fontWeight: 600 }}>
-                                Jump to message
-                              </a>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {sentReply && (
-                        <div style={{ fontSize: 12, color: '#065F46', background: '#ECFDF5', border: '1px solid #A7F3D0', padding: '7px 10px', borderRadius: 8 }}>
-                          <strong>Sent Reply:</strong> {sentReply}
-                        </div>
-                      )}
-
-                      {isFlaggedPending && (
-                        replyingEventId === ev.id ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
-                            <textarea
-                              className="un-input"
-                              rows={3}
-                              placeholder="Write your reply to this flagged Discord message..."
-                              value={moderationReplyText}
-                              onChange={(e) => setModerationReplyText(e.target.value)}
-                            />
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                              <button
-                                type="button"
-                                className="un-btn un-btn-primary"
-                                disabled={submittingModId === ev.id || !moderationReplyText.trim()}
-                                onClick={() => void reviewModeration(ev.id, 'unblock_and_reply', moderationReplyText.trim())}
-                              >
-                                {submittingModId === ev.id ? 'Sending...' : 'Send Reply & Unblock'}
-                              </button>
-                              <button
-                                type="button"
-                                className="un-btn un-btn-secondary"
-                                disabled={draftingEventId === ev.id}
-                                onClick={() => void draftModerationReply(ev.id)}
-                              >
-                                {draftingEventId === ev.id ? 'Drafting...' : 'Draft AI Reply'}
-                              </button>
-                              <button
-                                type="button"
-                                className="un-btn un-btn-secondary"
-                                onClick={() => { setReplyingEventId(null); setModerationReplyText(''); }}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        ) : confirmDeleteModId === ev.id ? (
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="un-btn"
-                              style={{ background: '#DC2626', color: '#FFF' }}
-                              disabled={submittingModId === ev.id}
-                              onClick={() => void reviewModeration(ev.id, 'approve_delete')}
-                            >
-                              Confirm Delete on Discord
-                            </button>
-                            <button
-                              type="button"
-                              className="un-btn un-btn-secondary"
-                              onClick={() => setConfirmDeleteModId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <button
-                              type="button"
-                              className="un-btn un-btn-primary"
-                              onClick={() => { setReplyingEventId(ev.id); setModerationReplyText(''); setConfirmDeleteModId(null); }}
-                            >
-                              Unblock &amp; Reply
-                            </button>
-                            <button
-                              type="button"
-                              className="un-btn un-btn-secondary"
-                              disabled={submittingModId === ev.id}
-                              onClick={() => void reviewModeration(ev.id, 'unblock')}
-                            >
-                              Unblock Only
-                            </button>
-                            <button
-                              type="button"
-                              className="un-btn"
-                              style={{ background: '#FEE2E2', color: '#B91C1C', border: '1px solid #FECACA' }}
-                              onClick={() => setConfirmDeleteModId(ev.id)}
-                            >
-                              Delete on Discord
-                            </button>
-                            <button
-                              type="button"
-                              className="un-btn un-btn-secondary"
-                              disabled={submittingModId === ev.id}
-                              onClick={() => void reviewModeration(ev.id, 'resolve')}
-                            >
-                              Confirm Block
-                            </button>
-                          </div>
-                        )
-                      )}
-
-                      {isAutoDeleted && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 11.5, color: '#8B7355' }}>
-                            Auto-deleted on Discord — logged here for human review.
-                          </span>
-                          {ev.review_status === 'approved_deleted' && (
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                              <button
-                                type="button"
-                                className="un-btn un-btn-secondary"
-                                style={{ fontSize: 11.5, padding: '4px 10px' }}
-                                disabled={submittingModId === ev.id}
-                                onClick={() => void reviewModeration(ev.id, 'unblock')}
-                              >
-                                Mark False Positive
-                              </button>
-                              <button
-                                type="button"
-                                className="un-btn un-btn-secondary"
-                                style={{ fontSize: 11.5, padding: '4px 10px' }}
-                                disabled={submittingModId === ev.id}
-                                onClick={() => void reviewModeration(ev.id, 'resolve')}
-                              >
-                                Confirm Block
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
       {/* Recent AI Activity Logs */}
-      {(() => {
-        const MODERATION_LOG_ACTIONS = new Set([
-          'moderation_flagged',
-          'moderation_auto_deleted',
-          'unblocked',
-          'unblocked_replied',
-          'moderation_deleted',
-          'moderation_confirmed',
-        ]);
-        const activityLogs = recentLogs.filter((l) => !MODERATION_LOG_ACTIONS.has(String(l.selected_action || '')));
-        return (
       <div className="un-card" style={{ padding: 18, background: '#FFFDF9', border: '1px solid #E8DFD0' }}>
         <div style={{ fontSize: 14.5, fontWeight: 700, color: '#3D2B1F', marginBottom: 8 }}>
-          Recent AI Activity ({activityLogs.length})
+          Recent AI Activity ({recentLogs.length})
         </div>
-        {activityLogs.length === 0 ? (
+        {recentLogs.length === 0 ? (
           <div style={{ fontSize: 12.5, color: '#8B7355' }}>
             No Discord AI activity recorded for this server yet. Send a question in an AI-enabled channel and click Sync Now.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {activityLogs.slice(0, 10).map((log) => {
+            {recentLogs.slice(0, 20).map((log) => {
               const statusKey = log.selected_action || log.processing_status || 'processed';
-              const statusLabel =
-                statusKey === 'approved_published'
-                  ? 'Approved & Sent'
-                  : statusKey === 'auto_published'
-                    ? 'Auto Replied'
-                    : statusKey === 'pending'
-                      ? 'Pending'
-                      : statusKey === 'rejected'
-                        ? 'Rejected'
-                        : statusKey === 'dismissed'
-                          ? 'Dismissed'
-                          : statusKey === 'skipped'
-                            ? 'Skipped'
-                            : statusKey === 'failed'
-                              ? 'Failed'
-                              : statusKey;
-              const isPending = statusKey === 'pending';
-              const isSuccess = statusKey === 'auto_published' || statusKey === 'approved_published';
-              const isFailed = log.processing_status === 'failed' || statusKey === 'failed';
+              const statusMeta: Record<string, { label: string; bg: string; text: string }> = {
+                approved_published: { label: 'Approved & Sent', bg: '#ECFDF5', text: '#047857' },
+                auto_published: { label: 'Auto Replied', bg: '#ECFDF5', text: '#047857' },
+                unblocked_replied: { label: 'Unblocked & Replied', bg: '#ECFDF5', text: '#047857' },
+                unblocked: { label: 'Unblocked', bg: '#ECFDF5', text: '#047857' },
+                pending: { label: 'Pending', bg: '#EEF2FF', text: '#3730A3' },
+                moderation_flagged: { label: 'Flagged', bg: '#FEF3C7', text: '#92400E' },
+                moderation_auto_deleted: { label: 'Auto-Blocked', bg: '#FEE2E2', text: '#B91C1C' },
+                moderation_deleted: { label: 'Blocked', bg: '#FEE2E2', text: '#B91C1C' },
+                moderation_confirmed: { label: 'Blocked', bg: '#FEE2E2', text: '#B91C1C' },
+                skipped: { label: 'Skipped', bg: '#F3ECE0', text: '#6E5A47' },
+                rejected: { label: 'Rejected', bg: '#F3ECE0', text: '#6E5A47' },
+                dismissed: { label: 'Dismissed', bg: '#F3ECE0', text: '#6E5A47' },
+                failed: { label: 'Failed', bg: '#FEF2F2', text: '#B91C1C' },
+              };
+              const pill =
+                statusMeta[statusKey] ||
+                (log.processing_status === 'failed'
+                  ? { label: 'Failed', bg: '#FEF2F2', text: '#B91C1C' }
+                  : { label: String(statusKey).replace(/_/g, ' '), bg: '#F3ECE0', text: '#6E5A47' });
+              const isModerationItem =
+                statusKey === 'moderation_flagged' || statusKey === 'moderation_auto_deleted';
               const pendingResp = log.discord_message_id
                 ? responses.find((r) => r.discord_message_id === log.discord_message_id)
                 : null;
@@ -1126,6 +749,11 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
                           Reason: {String(log.skip_reason).replace(/_/g, ' ')}
                         </div>
                       )}
+                      {isModerationItem && (
+                        <div style={{ color: '#8B7355', fontSize: 11.5, marginTop: 3 }}>
+                          Handled by AI Moderation — review in the AI Moderation tab.
+                        </div>
+                      )}
                     </div>
                     <span
                       style={{
@@ -1134,11 +762,11 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
                         padding: '3px 8px',
                         borderRadius: 999,
                         whiteSpace: 'nowrap',
-                        background: isSuccess ? '#ECFDF5' : isPending ? '#EEF2FF' : isFailed ? '#FEF2F2' : '#F3ECE0',
-                        color: isSuccess ? '#047857' : isPending ? '#3730A3' : isFailed ? '#B91C1C' : '#6E5A47',
+                        background: pill.bg,
+                        color: pill.text,
                       }}
                     >
-                      {statusLabel}
+                      {pill.label}
                     </span>
                   </div>
                   {pendingResp && (
@@ -1180,8 +808,6 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
           </div>
         )}
       </div>
-        );
-      })()}
 
       {/* Onboarding Welcome Template */}
       <div className="un-card" style={{ padding: 18, background: '#FFFDF9', border: '1px solid #E8DFD0' }}>
