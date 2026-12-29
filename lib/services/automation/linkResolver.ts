@@ -155,7 +155,7 @@ async function fetchPublishedBrandPages(workspaceId: string): Promise<Array<Reco
       .eq('workspace_id', workspaceId)
       .eq('is_published', true)
       .order('updated_at', { ascending: false })
-      .limit(20);
+      .limit(100);
 
     return Array.isArray(pages) ? pages : [];
   } catch (err) {
@@ -421,7 +421,11 @@ export async function resolveCreatorDeliveryLink(
   // 1. Post-linked brand materials page takes priority when mediaId matches
   if (mediaId) {
     const pages = await getPages();
-    const matched = pages.find((p) => {
+    const countLinked = (p: any): number => {
+      const l = p?.theme?.linked_posts || p?.linked_posts || [];
+      return Array.isArray(l) ? l.length : 0;
+    };
+    const matches = pages.filter((p) => {
       const linked = p?.theme?.linked_posts || p?.linked_posts || [];
       if (!Array.isArray(linked)) return false;
       return linked.some((lp: any) => {
@@ -435,6 +439,11 @@ export async function resolveCreatorDeliveryLink(
         );
       });
     });
+    // When several pages link the same post (e.g. "Link all posts"), prefer the page dedicated to
+    // the fewest posts (most specific to THIS post); ties keep newest-first order.
+    const matched = matches.length > 1
+      ? [...matches].sort((a, b) => countLinked(a) - countLinked(b))[0]
+      : matches[0];
 
     if (matched) {
       const sub = (await getSubdomain()) || isSafeDnsSubdomainLabel(brandUsername);
@@ -474,4 +483,78 @@ export async function resolveCreatorDeliveryLink(
   }
 
   return undefined;
+}
+
+/**
+ * Links a newly published Instagram/Facebook mediaId to a specific `brand_materials_pages`
+ * row (deduplicated inside `theme.linked_posts`) so future comment/DM link lookups on that
+ * post deterministically return that post's own Brand Materials page instead of a global fallback.
+ */
+export async function linkPublishedMediaToBrandMaterialsPage(params: {
+  workspaceId: string;
+  slug: string;
+  mediaId: string;
+}): Promise<boolean> {
+  const cleanSlug = (params.slug || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\/+/, '')
+    .replace(/[^a-z0-9-_]/g, '');
+  const cleanMediaId = (params.mediaId || '').trim();
+  if (!params.workspaceId || !cleanSlug || !cleanMediaId) {
+    return false;
+  }
+
+  try {
+    const { data: page, error: fetchErr } = await supabaseAdmin
+      .from('brand_materials_pages')
+      .select('id, theme')
+      .eq('workspace_id', params.workspaceId)
+      .eq('slug', cleanSlug)
+      .maybeSingle();
+
+    if (fetchErr || !page?.id) {
+      return false;
+    }
+
+    const theme = (page.theme && typeof page.theme === 'object' ? page.theme : {}) as Record<
+      string,
+      any
+    >;
+    const existingLinked = Array.isArray(theme.linked_posts) ? theme.linked_posts : [];
+    const alreadyLinked = existingLinked.some((lp: any) =>
+      typeof lp === 'string' ? lp.trim() === cleanMediaId : lp?.id === cleanMediaId
+    );
+    if (alreadyLinked) {
+      return true;
+    }
+
+    const { error: updateErr } = await supabaseAdmin
+      .from('brand_materials_pages')
+      .update({
+        theme: { ...theme, linked_posts: [cleanMediaId, ...existingLinked] },
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', page.id);
+
+    if (updateErr) {
+      logger.warn('Failed to link published mediaId to brand materials page', {
+        workspaceId: params.workspaceId,
+        slug: cleanSlug,
+        mediaId: cleanMediaId,
+        error: updateErr.message,
+      });
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    logger.warn('linkPublishedMediaToBrandMaterialsPage threw', {
+      workspaceId: params.workspaceId,
+      slug: cleanSlug,
+      mediaId: cleanMediaId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
 }

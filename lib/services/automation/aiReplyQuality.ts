@@ -35,6 +35,12 @@ export interface ReplyQualityInput {
   minQualityScore?: number; // 0..100, default 65
   minConfidencePct?: number; // 0..100, default 0 (disabled unless configured)
   enforceStopOnLowQuality?: boolean;
+  /**
+   * True when the public reply is only a pointer to a link delivered by DM (resource / link ask).
+   * The public wording is generated separately and must never block the link DM, so
+   * brevity / repetition / naturalness penalties are skipped. Safety checks still apply.
+   */
+  isLinkDelivery?: boolean;
 }
 
 export interface ReplyQualityEvaluation {
@@ -622,6 +628,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     minQualityScore = 62,
     minConfidencePct = 0,
     enforceStopOnLowQuality = false,
+    isLinkDelivery = false,
   } = input;
   const normalizedMinConfidencePct = normalizeConfidenceThresholdPct(minConfidencePct);
 
@@ -670,13 +677,16 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   const inboundLang = analyzeMessageLanguage(inboundText);
   const isShortRegionalOk =
     (replyLang.hasNonAsciiScript || inboundLang.hasNonAsciiScript) && replyWordCount >= 2;
-  if (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || (replyWordCount <= 2 && !isShortRegionalOk)) {
+  if (
+    !isLinkDelivery &&
+    (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || (replyWordCount <= 2 && !isShortRegionalOk))
+  ) {
     score -= 35;
     issues.push('reply is too generic/short without specific context');
   }
 
   // 2b. Comment parroting & awkward dismissive regional opener check
-  if (channel === 'comment') {
+  if (channel === 'comment' && !isLinkDelivery) {
     const naturalnessIssues = detectReplyNaturalnessIssues(cleanedReply, inboundText);
     for (const ni of naturalnessIssues) {
       score -= 30;
@@ -703,7 +713,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   const candTokens = tokenizeForSimilarity(cleanedReply);
   const candOpener = normalizedNoEmoji.split(' ').slice(0, 3).join(' ');
   const allowedFactsNormalized = normalizeForNaturalness(allowedFactsText);
-  for (const prev of recentReplies.slice(0, 15)) {
+  for (const prev of isLinkDelivery ? [] : recentReplies.slice(0, 15)) {
     const prevClean = prev
       .toLowerCase()
       .replace(/@[\w.]+/g, '')

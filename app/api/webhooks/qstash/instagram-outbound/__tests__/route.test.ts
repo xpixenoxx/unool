@@ -721,7 +721,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(mockCheckUserFollowStatus).toHaveBeenCalledWith('IGqx_VALID_TOKEN', 'igsid_loyal_1');
     expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
     const pubText = String(mockPostPublicReply.mock.calls[0]?.[3] ?? '');
-    expect(pubText.toLowerCase()).toContain('check your dm');
+    expect(pubText.toLowerCase()).toMatch(/dm|inbox|messages/);
     expect(pubText.toLowerCase()).not.toContain('dm us');
     expect(mockSendDmForComment).toHaveBeenCalledTimes(1);
     expect(mockSendDmForComment).toHaveBeenCalledWith(

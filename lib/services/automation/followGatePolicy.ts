@@ -46,6 +46,99 @@ const ASK_TO_DM_OR_FOLLOW_REGEX =
 const ALREADY_SAYS_CHECK_DM_REGEX =
   /\bcheck\s+(?:your\s+)?dms?\b|\bsent\b.*\bdm|\bdropped\b.*\bdm|\binbox\b|\bdm\s+(?:chudu|dekho|paaru|pampincha|bhej|anupp)|\b(?:pampincha|bhej\s*diya|anuppi)\b/i;
 
+const UNIQUE_REPLY_OPENERS = [
+  'Done!',
+  'Sent!',
+  'On its way!',
+  'All yours!',
+  'Boom —',
+  'There you go!',
+  'Got it!',
+  'Yep!',
+  'Sorted!',
+  'Just now —',
+  'Okay!',
+  'Hey!',
+];
+const UNIQUE_REPLY_BODIES = [
+  'the link just landed in your DMs',
+  'check your inbox, it is there',
+  'dropped it in your messages',
+  'slid it into your DMs',
+  'it is waiting in your inbox',
+  'your DMs have a little something for you',
+  'peek at your messages for the link',
+  'sent it over, take a look at your DMs',
+];
+const UNIQUE_REPLY_CLOSERS = ['📩', '👀', '🙌', '✨', '💌', '🚀', ''];
+
+function normalizeForReplyCompare(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .replace(/@[\w.]+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sharesWordPhrase(a: string, b: string, size = 3): boolean {
+  const wa = a.split(' ').filter(Boolean);
+  const wb = b.split(' ').filter(Boolean);
+  if (wa.length < size || wb.length < size) return false;
+  const grams = new Set<string>();
+  for (let i = 0; i <= wb.length - size; i++) grams.add(wb.slice(i, i + size).join(' '));
+  for (let i = 0; i <= wa.length - size; i++) {
+    if (grams.has(wa.slice(i, i + size).join(' '))) return true;
+  }
+  return false;
+}
+
+type ReplyRepetitionLevel = 'identical' | 'same_opening' | 'shared_phrase' | 'unique';
+
+function classifyReplyRepetition(candidate: string, recentReplies: string[]): ReplyRepetitionLevel {
+  const c = normalizeForReplyCompare(candidate);
+  const cOpening = c.split(' ').slice(0, 2).join(' ');
+  let level: ReplyRepetitionLevel = 'unique';
+  for (const prev of recentReplies.slice(0, 30)) {
+    const p = normalizeForReplyCompare(prev);
+    if (!p) continue;
+    if (p === c) return 'identical';
+    if (cOpening && p.split(' ').slice(0, 2).join(' ') === cOpening) level = 'same_opening';
+    else if (level === 'unique' && sharesWordPhrase(c, p, 3)) level = 'shared_phrase';
+  }
+  return level;
+}
+
+/**
+ * Builds a fresh "check your DM" public reply (hundreds of combinations) that avoids
+ * repeating any recent reply's wording, opening, or multi-word phrase.
+ */
+function generateUniqueCheckDmReply(recentReplies: string[]): string {
+  const combos: string[] = [];
+  for (const opener of UNIQUE_REPLY_OPENERS) {
+    for (const body of UNIQUE_REPLY_BODIES) {
+      const text = opener.endsWith('!')
+        ? body.charAt(0).toUpperCase() + body.slice(1)
+        : body;
+      for (const closer of UNIQUE_REPLY_CLOSERS) {
+        combos.push(`${opener} ${text}${closer ? ` ${closer}` : '!'}`);
+      }
+    }
+  }
+  // Fisher-Yates shuffle so every call explores a different order
+  for (let i = combos.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [combos[i], combos[j]] = [combos[j], combos[i]];
+  }
+  const levels = combos.map((c) => ({ c, level: classifyReplyRepetition(c, recentReplies) }));
+  const pick =
+    levels.find((x) => x.level === 'unique') ||
+    levels.find((x) => x.level === 'shared_phrase') ||
+    levels.find((x) => x.level === 'same_opening') ||
+    levels[0];
+  return pick.c;
+}
+
 /**
  * Ensures the public reply sent to a verified follower whose link was dispatched via DM
  * tells them to "check your DM" — never "DM us link".
@@ -60,7 +153,8 @@ export function ensureFollowerLinkPublicReply(
     trimmed &&
     trimmed !== 'SKIP' &&
     !ASK_TO_DM_OR_FOLLOW_REGEX.test(trimmed) &&
-    ALREADY_SAYS_CHECK_DM_REGEX.test(trimmed)
+    ALREADY_SAYS_CHECK_DM_REGEX.test(trimmed) &&
+    classifyReplyRepetition(trimmed, recentReplies) === 'unique'
   ) {
     return trimmed;
   }
@@ -78,12 +172,18 @@ export function ensureFollowerLinkPublicReply(
   );
 
   let pool = CHECK_YOUR_DM_VARIANTS;
+  let useGenerator = true;
   if (inboundText?.trim()) {
     const lang = analyzeMessageLanguage(inboundText);
     const regional = CHECK_YOUR_DM_REGIONAL_VARIANTS[lang.primaryLanguage];
     if (regional && regional.length > 0 && lang.script === 'romanized') {
       pool = regional;
+      useGenerator = false;
     }
+  }
+
+  if (useGenerator) {
+    return generateUniqueCheckDmReply(recentReplies);
   }
 
   for (const variant of pool) {

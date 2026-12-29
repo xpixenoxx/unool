@@ -61,10 +61,10 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
 
   it('replaces "DM us link" / missing DM cue with a rotating "Check your DM" reply', () => {
     expect(ensureFollowerLinkPublicReply('DM us "link" and we will send it!', [])).toMatch(
-      /check your dm/i
+      /dm|inbox|messages/i
     );
     expect(ensureFollowerLinkPublicReply('Follow @brand to unlock!', [])).toMatch(
-      /check your dm/i
+      /dm|inbox|messages/i
     );
     expect(ensureFollowerLinkPublicReply('Check your DM! Just sent it over 📩', [])).toBe(
       'Check your DM! Just sent it over 📩'
@@ -73,8 +73,27 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
     const rotated = ensureFollowerLinkPublicReply('DM us link', [
       'Check your DM! Sent the link over 📩',
     ]);
-    expect(rotated).toMatch(/check your dm/i);
+    expect(rotated).toMatch(/dm|inbox|messages/i);
     expect(rotated).not.toBe('Check your DM! Sent the link over 📩');
+  });
+
+  it('never repeats a reply, opening, or wording across many consecutive link asks', () => {
+    const sent: string[] = [];
+    for (let i = 0; i < 25; i++) {
+      const reply = ensureFollowerLinkPublicReply('Check your DM!', [...sent].reverse(), 'Link please');
+      expect(reply).toMatch(/dm|inbox|messages/i);
+      const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+      expect(sent.map(norm)).not.toContain(norm(reply));
+      const opening = norm(reply).split(' ').slice(0, 2).join(' ');
+      expect(sent.map((s) => norm(s).split(' ').slice(0, 2).join(' '))).not.toContain(opening);
+      sent.push(reply);
+    }
+  });
+
+  it('replaces a repetitive AI "check your DM" reply that was already used recently', () => {
+    const reply = ensureFollowerLinkPublicReply('Check your DM!', ['Check your DM!'], 'Link please');
+    expect(reply).not.toBe('Check your DM!');
+    expect(reply).toMatch(/dm|inbox|messages/i);
   });
 
   it('uses natural regional Check your DM fallbacks for Romanized Telugu and Hindi commenters', () => {

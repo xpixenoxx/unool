@@ -36,7 +36,11 @@ export async function POST(request: NextRequest) {
       const { userId, workspaceId } = auth;
 
       const body = await request.json();
-      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
+      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, brandMaterialsSlug, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
+      const sanitizedBrandMaterialsSlug =
+        typeof brandMaterialsSlug === 'string' && brandMaterialsSlug.trim()
+          ? brandMaterialsSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
+          : undefined;
       const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
       const sanitizedYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
@@ -228,6 +232,16 @@ export async function POST(request: NextRequest) {
         
         const finalMedia = await optimizeMediaForPlatform(normalizedMedia, platform);
 
+        const variantMetadata: Record<string, unknown> = {
+          ...(platform === 'pinterest' && sanitizedPinterestOptions ? { pinterest: sanitizedPinterestOptions } : {}),
+          ...((platform === 'instagram' || platform === 'facebook') && sanitizedVideoCover ? { videoCover: sanitizedVideoCover } : {}),
+          ...((platform === 'instagram' || platform === 'facebook') && sanitizedBrandMaterialsSlug
+            ? { brandMaterialsSlug: sanitizedBrandMaterialsSlug }
+            : {}),
+          ...(platform === 'youtube' && sanitizedYouTubeOptions ? { youtube: sanitizedYouTubeOptions } : {}),
+          ...(platform === 'reddit' && sanitizedRedditOptions ? { reddit: sanitizedRedditOptions } : {}),
+        };
+
         await postRepository.createVariant({
           postId: post.id,
           platform,
@@ -240,15 +254,7 @@ export async function POST(request: NextRequest) {
           autoFirstComment: platform === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
           status,
           error: errorObj,
-          ...(platform === 'pinterest' && sanitizedPinterestOptions
-            ? { platformMetadata: { pinterest: sanitizedPinterestOptions } }
-            : (platform === 'instagram' || platform === 'facebook') && sanitizedVideoCover
-              ? { platformMetadata: { videoCover: sanitizedVideoCover } }
-              : platform === 'youtube' && sanitizedYouTubeOptions
-                ? { platformMetadata: { youtube: sanitizedYouTubeOptions } }
-                : platform === 'reddit' && sanitizedRedditOptions
-                  ? { platformMetadata: { reddit: sanitizedRedditOptions } }
-                  : {}),
+          ...(Object.keys(variantMetadata).length > 0 ? { platformMetadata: variantMetadata } : {}),
         });
       }
 

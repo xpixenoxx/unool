@@ -254,7 +254,7 @@ export default function PostBrandMaterialsCard({
           title: effectiveTitle,
           tagline: pageTagline.trim(),
           materials,
-          updateAutomationLink: true,
+          updateAutomationLink: 'if_empty',
         }),
       });
 

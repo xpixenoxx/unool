@@ -1230,6 +1230,9 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         recentReplies,
         minConfidencePct: config.aiConfidenceThreshold ?? 0,
         enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
+        // Link / resource asks: the public reply only points to the DM, so its wording
+        // must never block delivery of the link (public text is varied separately).
+        isLinkDelivery: !isThreads && Boolean(classified.shouldSendDM),
       });
       classified.qualityScore = qualityEval.score;
       classified.qualityIssues = qualityEval.issues;

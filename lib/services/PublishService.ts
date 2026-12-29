@@ -467,6 +467,35 @@ export class PublishService {
           }
         }
 
+        // Non-blocking Brand Materials Auto-Link: bind the published mediaId to the post's attached Brand Materials slug
+        const attachedBrandSlug =
+          typeof (variant.platformMetadata as Record<string, unknown> | null)?.brandMaterialsSlug === 'string'
+            ? String((variant.platformMetadata as Record<string, unknown>).brandMaterialsSlug).trim()
+            : '';
+        if (
+          (input.platform === 'instagram' || input.platform === 'facebook') &&
+          result.platformPostId &&
+          attachedBrandSlug
+        ) {
+          try {
+            const { linkPublishedMediaToBrandMaterialsPage } = await import(
+              '@/lib/services/automation/linkResolver'
+            );
+            await linkPublishedMediaToBrandMaterialsPage({
+              workspaceId: input.workspaceId,
+              slug: attachedBrandSlug,
+              mediaId: result.platformPostId,
+            });
+          } catch (linkErr) {
+            logger.warn('Failed to link published mediaId to brand materials page (non-blocking)', {
+              postId: variant.postId,
+              platformPostId: result.platformPostId,
+              brandMaterialsSlug: attachedBrandSlug,
+              error: linkErr,
+            });
+          }
+        }
+
         // Immediate first-comment for Instagram & LinkedIn whenever the caller is NOT deferring to QStash
         // (X and Threads handle direct publishInput.firstComment inside their adapters when not deferred)
         if (

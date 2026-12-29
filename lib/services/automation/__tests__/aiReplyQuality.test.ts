@@ -26,6 +26,29 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
     expect(res.hallucinatedFacts).toHaveLength(0);
   });
 
+  it('does not stop a short, repeated link-delivery reply (resource ask) but still blocks unsafe content', () => {
+    const base = {
+      replyText: 'Check DM',
+      inboundText: 'Link please',
+      channel: 'comment' as const,
+      modelConfidence: 0.9,
+      recentReplies: ['Check DM', 'Check your DM!'],
+      enforceStopOnLowQuality: true,
+    };
+    expect(evaluateAiReplyQuality(base).shouldStop).toBe(true);
+
+    const delivery = evaluateAiReplyQuality({ ...base, isLinkDelivery: true });
+    expect(delivery.shouldStop).toBe(false);
+    expect(delivery.passed).toBe(true);
+
+    const unsafe = evaluateAiReplyQuality({
+      ...base,
+      replyText: 'As an AI language model, check your DM',
+      isLinkDelivery: true,
+    });
+    expect(unsafe.shouldStop).toBe(true);
+  });
+
   it('hard-stops hallucinated prices and promo codes not present in Brand Materials', () => {
     const priceRes = evaluateAiReplyQuality({
       replyText: 'You can grab the coaching program today for $499 using code SECRET50!',

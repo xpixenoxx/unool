@@ -5,6 +5,7 @@ const { state } = vi.hoisted(() => ({
     profilesByWorkspace: [] as any[],
     profilesByUser: [] as any[],
     brandPages: [] as any[],
+    updatedPayloads: [] as Array<{ table: string; data: any }>,
   },
 }));
 
@@ -33,6 +34,14 @@ vi.mock('@supabase/supabase-js', () => ({
         },
         order: () => chain,
         limit: () => chain,
+        maybeSingle: () => {
+          const row = table === 'brand_materials_pages' ? (state.brandPages[0] ?? null) : null;
+          return Promise.resolve({ data: row, error: null });
+        },
+        update: (data: any) => {
+          state.updatedPayloads.push({ table, data });
+          return chain;
+        },
         then: (resolve: (v: any) => any, reject?: (e: any) => any) => {
           let data: any[] = [];
           if (table === 'profiles') {
@@ -52,6 +61,7 @@ import {
   buildPromotionalSubdomainUrl,
   buildSubdomainDeliveryUrl,
   isValidUnoolSubdomainUrl,
+  linkPublishedMediaToBrandMaterialsPage,
   resolveCreatorDeliveryLink,
   resolveWorkspaceSubdomainUrl,
   rewriteStaleUnoolSubdomainUrl,
@@ -64,6 +74,7 @@ describe('linkResolver', () => {
     state.profilesByWorkspace = [];
     state.profilesByUser = [];
     state.brandPages = [];
+    state.updatedPayloads = [];
   });
 
   it('builds root URL for showcase slug and path URL for named slugs', () => {
@@ -198,6 +209,61 @@ describe('linkResolver', () => {
     state.profilesByWorkspace = [{ subdomain: 'olddeleted', deleted_at: '2026-01-01T00:00:00Z' }];
     state.profilesByUser = [];
     expect(await resolveWorkspaceSubdomainUrl('ws_1')).toBeUndefined();
+  });
+
+  it('prefers the most post-specific brand_materials_pages when multiple pages match the same mediaId', async () => {
+    state.profilesByWorkspace = [{ subdomain: 'usha', deleted_at: null }];
+    state.brandPages = [
+      {
+        slug: 'checkout-this-materials',
+        theme: { linked_posts: ['media_old', 'media_mid', 'media_new'] },
+        is_published: true,
+      },
+      {
+        slug: 'post-a-specific',
+        theme: { linked_posts: ['media_old'] },
+        is_published: true,
+      },
+    ];
+
+    const url = await resolveCreatorDeliveryLink('ws_1', {
+      configuredLinkUrl: 'https://usha.unool.co/checkout-this-materials',
+      mediaId: 'media_old',
+    });
+
+    expect(url).toBe('https://usha.unool.co/post-a-specific');
+  });
+
+  it('linkPublishedMediaToBrandMaterialsPage appends mediaId deduplicated and preserves existing theme fields', async () => {
+    state.brandPages = [
+      {
+        id: 'page_1',
+        slug: 'post-a-materials',
+        theme: { accentColor: '#8B5CF6', linked_posts: ['existing_media_1'] },
+      },
+    ];
+
+    const okFirst = await linkPublishedMediaToBrandMaterialsPage({
+      workspaceId: 'ws_1',
+      slug: 'post-a-materials',
+      mediaId: 'new_media_2',
+    });
+    expect(okFirst).toBe(true);
+    expect(state.updatedPayloads).toHaveLength(1);
+    expect(state.updatedPayloads[0].table).toBe('brand_materials_pages');
+    expect(state.updatedPayloads[0].data.theme).toEqual({
+      accentColor: '#8B5CF6',
+      linked_posts: ['new_media_2', 'existing_media_1'],
+    });
+
+    // Deduplication: linking an already-present mediaId skips DB update
+    const okDup = await linkPublishedMediaToBrandMaterialsPage({
+      workspaceId: 'ws_1',
+      slug: 'post-a-materials',
+      mediaId: 'existing_media_1',
+    });
+    expect(okDup).toBe(true);
+    expect(state.updatedPayloads).toHaveLength(1);
   });
 });
 

@@ -7,6 +7,63 @@ import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { recordAiReplyFeedback } from '@/lib/services/automation/voiceContextLoader';
+import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+
+const APPROVED_LINK_DM_TEMPLATES = [
+  (u: string, link: string) => `Hey @${u}! Here's the link you asked for: ${link}`,
+  (u: string, link: string) => `Thanks for asking, @${u}! Everything's right here: ${link}`,
+  (u: string, link: string) => `@${u} here you go, enjoy! ${link}`,
+  (u: string, link: string) => `Got you, @${u}! Grab it here 👉 ${link}`,
+  (u: string, link: string) => `Hi @${u}, as promised: ${link}`,
+];
+
+/**
+ * After a creator approves / edits a flagged LINK REQUEST comment, the public reply alone
+ * ("Check your DM!") is not enough — the commenter must actually receive the resource link by DM,
+ * exactly like the automatic flow does.
+ */
+async function sendLinkDmForApprovedComment(params: {
+  automation: InstagramCommentAutomation;
+  accessToken: string;
+  connection: { platform_user_id: string; username?: string | null; user_id?: string | null };
+  workspaceId: string;
+  item: { comment_id: string; media_id?: string | null; commenter_username?: string | null };
+}): Promise<{ dmSent: boolean; skipped?: string; link?: string }> {
+  const { automation, accessToken, connection, workspaceId, item } = params;
+  const { data: cfg } = await supabaseAdmin
+    .from('instagram_automation_config')
+    .select('link_url')
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+
+  const link = await resolveCreatorDeliveryLink(workspaceId, {
+    configuredLinkUrl: cfg?.link_url || undefined,
+    brandUsername: connection.username,
+    mediaId: item.media_id,
+    userId: connection.user_id,
+  });
+  if (!link) return { dmSent: false, skipped: 'no_resource_link_configured' };
+
+  const username = (item.commenter_username || 'there').replace(/^@/, '');
+  const text = APPROVED_LINK_DM_TEMPLATES[Math.floor(Math.random() * APPROVED_LINK_DM_TEMPLATES.length)](
+    username,
+    link
+  );
+  const res = await automation.sendDmForComment(
+    accessToken,
+    connection.platform_user_id,
+    item.comment_id,
+    undefined,
+    text
+  );
+  if (!res) return { dmSent: false, skipped: 'meta_rejected_private_reply', link };
+  await supabaseAdmin
+    .from('instagram_comment_logs')
+    .update({ dm_sent: true, dm_message: text })
+    .eq('workspace_id', workspaceId)
+    .eq('comment_id', item.comment_id);
+  return { dmSent: true, link };
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -272,7 +329,43 @@ export async function POST(
       });
 
       logger.info('Flagged comment resolved', { id, action, workspaceId });
-      return NextResponse.json({ success: true, status: 'replied', replyId: result.replyId });
+
+      // Link / resource asks (or replies that promise a DM): also deliver the link by DM
+      let linkDm: { dmSent: boolean; skipped?: string; link?: string } | undefined;
+      const isFollowAskReply = /\b(?:follow\s+@|dm\s+us\s+["']?link|message\s+us\s+["']?link)/i.test(replyText);
+      const promisesDmDelivery = /\b(?:check\s+(?:your\s+)?dms?|sent\s+(?:it|the\s+link)\s+.*dm|dropped\s+.*dm|landed\s+in\s+your\s+dm|in\s+your\s+(?:dms?|inbox|messages))\b/i.test(replyText);
+      const shouldSendLinkDm =
+        !isFollowAskReply && (item.classification === 'link_request' || promisesDmDelivery);
+      if (shouldSendLinkDm) {
+        try {
+          linkDm = await sendLinkDmForApprovedComment({
+            automation,
+            accessToken,
+            connection,
+            workspaceId,
+            item,
+          });
+          if (!linkDm.dmSent) {
+            logger.warn('Approved link-request comment: DM not sent', {
+              id,
+              commentId: item.comment_id,
+              reason: linkDm.skipped,
+            });
+          }
+        } catch (dmErr) {
+          logger.warn('Approved link-request comment: DM delivery threw', {
+            id,
+            error: dmErr instanceof Error ? dmErr.message : String(dmErr),
+          });
+          linkDm = { dmSent: false, skipped: 'dm_delivery_error' };
+        }
+      }
+      return NextResponse.json({
+        success: true,
+        status: 'replied',
+        replyId: result.replyId,
+        ...(linkDm ? { dmSent: linkDm.dmSent, dmSkippedReason: linkDm.skipped ?? null } : {}),
+      });
     }
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));

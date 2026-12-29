@@ -368,51 +368,80 @@ export async function PUT(request: NextRequest) {
     const cleanPageUrl = `https://${subdomain}.unool.co/`;
 
     // When requested (or by default), update the active platform's automation canonical resource link
-    // so any audience asking for links in DMs or comments receives this newly created page!
-    if (updateAutomationLink) {
+    // so any audience asking for links in DMs or comments receives this newly created page.
+    // Pass `updateAutomationLink: 'if_empty'` (used by Composer post-specific attachments) to avoid
+    // overwriting an existing global fallback link for other unlinked posts.
+    if (updateAutomationLink === true || updateAutomationLink === 'if_empty') {
+      const onlyIfEmpty = updateAutomationLink === 'if_empty';
       const targetPlatform = body.platform === 'facebook' ? 'facebook' : 'instagram';
       const nowIso = new Date().toISOString();
       if (targetPlatform === 'facebook') {
         try {
-          await supabaseAdmin
-            .from('facebook_automation_config')
-            .update({ link_url: pageUrl, updated_at: nowIso })
-            .eq('workspace_id', workspaceId);
-          const { data: wsRow } = await supabaseAdmin
-            .from('workspaces')
-            .select('settings')
-            .eq('id', workspaceId)
-            .maybeSingle();
-          const curSettings = (wsRow?.settings as Record<string, any>) || {};
-          if (curSettings.facebook_automation) {
-            await supabaseAdmin
-              .from('workspaces')
-              .update({
-                settings: {
-                  ...curSettings,
-                  facebook_automation: {
-                    ...curSettings.facebook_automation,
-                    link_url: pageUrl,
-                    updated_at: nowIso,
-                  },
-                },
-              })
-              .eq('id', workspaceId);
+          let shouldUpdateFb = true;
+          if (onlyIfEmpty) {
+            const { data: existingFb } = await supabaseAdmin
+              .from('facebook_automation_config')
+              .select('link_url')
+              .eq('workspace_id', workspaceId)
+              .maybeSingle();
+            if (typeof existingFb?.link_url === 'string' && existingFb.link_url.trim().length > 0) {
+              shouldUpdateFb = false;
+            }
           }
-          logger.info('Updated Facebook automation link_url to brand page', { workspaceId, pageUrl });
+          if (shouldUpdateFb) {
+            await supabaseAdmin
+              .from('facebook_automation_config')
+              .update({ link_url: pageUrl, updated_at: nowIso })
+              .eq('workspace_id', workspaceId);
+            const { data: wsRow } = await supabaseAdmin
+              .from('workspaces')
+              .select('settings')
+              .eq('id', workspaceId)
+              .maybeSingle();
+            const curSettings = (wsRow?.settings as Record<string, any>) || {};
+            if (curSettings.facebook_automation) {
+              await supabaseAdmin
+                .from('workspaces')
+                .update({
+                  settings: {
+                    ...curSettings,
+                    facebook_automation: {
+                      ...curSettings.facebook_automation,
+                      link_url: pageUrl,
+                      updated_at: nowIso,
+                    },
+                  },
+                })
+                .eq('id', workspaceId);
+            }
+            logger.info('Updated Facebook automation link_url to brand page', { workspaceId, pageUrl });
+          }
         } catch (linkErr) {
           logger.warn('Failed to auto-update facebook_automation_config link_url', { error: linkErr });
         }
       } else {
         try {
-          await supabaseAdmin
-            .from('instagram_automation_config')
-            .update({
-              link_url: pageUrl,
-              updated_at: nowIso,
-            })
-            .eq('workspace_id', workspaceId);
-          logger.info('Updated Instagram automation link_url to brand page', { workspaceId, pageUrl });
+          let shouldUpdateIg = true;
+          if (onlyIfEmpty) {
+            const { data: existingIg } = await supabaseAdmin
+              .from('instagram_automation_config')
+              .select('link_url')
+              .eq('workspace_id', workspaceId)
+              .maybeSingle();
+            if (typeof existingIg?.link_url === 'string' && existingIg.link_url.trim().length > 0) {
+              shouldUpdateIg = false;
+            }
+          }
+          if (shouldUpdateIg) {
+            await supabaseAdmin
+              .from('instagram_automation_config')
+              .update({
+                link_url: pageUrl,
+                updated_at: nowIso,
+              })
+              .eq('workspace_id', workspaceId);
+            logger.info('Updated Instagram automation link_url to brand page', { workspaceId, pageUrl });
+          }
         } catch (linkErr) {
           logger.warn('Failed to auto-update instagram_automation_config link_url', { error: linkErr });
         }

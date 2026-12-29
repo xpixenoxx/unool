@@ -1568,6 +1568,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           workspaceId,
           mediaItems: effectiveMedia,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
+          ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(ytDraft ? { youtubeOptions } : {}),
@@ -1653,6 +1654,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Publish failed';
       studioToast.error(errorMsg);
@@ -1712,6 +1715,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             postId: postId || undefined,
             scheduledAt: scheduledDateObj.toISOString(),
             strategy: scheduleStrategy,
+            ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
             platforms: readyDrafts.map(d => ({
               platform: d.platform,
               platformConnectionId: d.platformConnectionId ?? undefined,
@@ -1750,6 +1754,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Scheduling failed';
       studioToast.error(errorMsg);
@@ -1847,6 +1853,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           studioProfile: profile?.studioProfile || null,
           postId: postId || undefined,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
+          ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(platformsToUse.includes('youtube') ? { youtubeOptions } : {}),
@@ -1903,6 +1910,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
       setQuickContent('');
       setInstagramFirstComment('');
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Broadcast failed';
       studioToast.error(errorMsg);
