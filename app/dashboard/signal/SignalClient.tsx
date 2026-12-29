@@ -348,13 +348,134 @@ export function SignalClient() {
       }
 
       try {
-        const extraParams = sync
-          ? '&sync=true'
-          : autoSync
-          ? '&sync=auto'
-          : silent
-          ? '&poll=1'
-          : '';
+        type AccountStatusItem = {
+          platform: string;
+          accountLabel: string | null;
+          status: string;
+          note?: string;
+        };
+        type SyncSummaryShape = {
+          syncedCount: number;
+          failedCount: number;
+          skippedCount: number;
+          unsupportedCount: number;
+          expiredTokenCount: number;
+          rateLimitedCount: number;
+          errors: string[];
+        };
+        type AccountSyncShape = {
+          accountsSynced: number;
+          accountsSkipped: number;
+          accountsFailed: number;
+          nativeMediaSynced: number;
+          platformStatuses: AccountStatusItem[];
+          remainingEligible?: number;
+          processedConnectionIds?: string[];
+        };
+
+        let syncSummary: SyncSummaryShape | null = null;
+        let accountSyncSummary: AccountSyncShape | null = null;
+
+        if (sync) {
+          const isAudienceOnly = view === 'audience';
+          const statusPriority: Record<string, number> = {
+            synced: 4,
+            expired: 3,
+            failed: 3,
+            skipped: 1,
+            unsupported: 0,
+          };
+          const mergedStatusMap = new Map<string, AccountStatusItem>();
+          const seenConnIds = new Set<string>();
+          const maxBatches = isAudienceOnly ? 3 : 1;
+
+          for (let batch = 0; batch < maxBatches; batch++) {
+            const batchParams = new URLSearchParams();
+            batchParams.set('syncOnly', isAudienceOnly ? 'audience' : 'all');
+            if (batch > 0) {
+              batchParams.set('forceRefresh', 'false');
+              if (seenConnIds.size > 0) {
+                batchParams.set('excludeIds', Array.from(seenConnIds).join(','));
+              }
+            }
+            const syncRes = await fetch(
+              `/api/signal/analytics?${queryString}&view=${encodeURIComponent(view)}&${batchParams.toString()}`,
+              { credentials: 'include', cache: 'no-store' }
+            );
+            if (!syncRes.ok) {
+              if (batch === 0) {
+                const errBody = await syncRes.json().catch(() => ({}));
+                const msg = errBody.error || `Request failed (${syncRes.status})`;
+                setSyncNotice(`Sync failed: ${msg}`);
+                toast.error(`Live sync failed: ${msg}`);
+                return;
+              }
+              break;
+            }
+            const syncBody = await syncRes.json();
+            if (syncBody.syncSummary) {
+              syncSummary = syncBody.syncSummary;
+            }
+            const batchAcct: AccountSyncShape | null = syncBody.accountSyncSummary || null;
+            if (batchAcct) {
+              if (!accountSyncSummary) {
+                accountSyncSummary = {
+                  accountsSynced: batchAcct.accountsSynced ?? 0,
+                  accountsSkipped: batchAcct.accountsSkipped ?? 0,
+                  accountsFailed: batchAcct.accountsFailed ?? 0,
+                  nativeMediaSynced: batchAcct.nativeMediaSynced ?? 0,
+                  platformStatuses: [],
+                  remainingEligible: batchAcct.remainingEligible ?? 0,
+                  processedConnectionIds: [],
+                };
+              } else {
+                accountSyncSummary.accountsSynced += batchAcct.accountsSynced ?? 0;
+                accountSyncSummary.accountsSkipped += batchAcct.accountsSkipped ?? 0;
+                accountSyncSummary.accountsFailed += batchAcct.accountsFailed ?? 0;
+                accountSyncSummary.nativeMediaSynced += batchAcct.nativeMediaSynced ?? 0;
+                accountSyncSummary.remainingEligible = batchAcct.remainingEligible ?? 0;
+              }
+
+              for (const st of batchAcct.platformStatuses || []) {
+                const key = `${st.platform}:${st.accountLabel || ''}`;
+                const prev = mergedStatusMap.get(key);
+                if (!prev || (statusPriority[st.status] ?? 0) >= (statusPriority[prev.status] ?? 0)) {
+                  mergedStatusMap.set(key, st);
+                }
+              }
+
+              const processed = batchAcct.processedConnectionIds || [];
+              for (const id of processed) seenConnIds.add(id);
+              accountSyncSummary.platformStatuses = Array.from(mergedStatusMap.values());
+              accountSyncSummary.processedConnectionIds = Array.from(seenConnIds);
+
+              if (!isAudienceOnly || !(batchAcct.remainingEligible && batchAcct.remainingEligible > 0 && processed.length > 0)) {
+                break;
+              }
+            } else {
+              break;
+            }
+          }
+
+          if (Array.isArray(accountSyncSummary?.platformStatuses)) {
+            setLastAccountSyncStatuses(accountSyncSummary.platformStatuses);
+          }
+        } else if (autoSync) {
+          const autoRes = await fetch(
+            `/api/signal/analytics?${queryString}&view=${encodeURIComponent(view)}&syncOnly=auto`,
+            { credentials: 'include', cache: 'no-store' }
+          );
+          if (!autoRes.ok) return;
+          const autoBody = await autoRes.json();
+          const postsUpdated = autoBody.syncSummary?.syncedCount ?? 0;
+          const acctsUpdated = autoBody.accountSyncSummary?.accountsSynced ?? 0;
+          if (Array.isArray(autoBody.accountSyncSummary?.platformStatuses)) {
+            setLastAccountSyncStatuses(autoBody.accountSyncSummary.platformStatuses);
+          }
+          if (postsUpdated === 0 && acctsUpdated === 0) return;
+        }
+
+        const extraParams = sync || autoSync || silent ? '&poll=1' : '';
         const url = `/api/signal/analytics?${queryString}&view=${encodeURIComponent(view)}${extraParams}`;
         const res = await fetch(url, {
           credentials: 'include',
@@ -410,26 +531,37 @@ export function SignalClient() {
           );
         }
 
-        if (sync && (data.syncSummary || data.accountSyncSummary)) {
-          const s = data.syncSummary;
-          const acct = data.accountSyncSummary;
+        const effectiveSync = syncSummary || data.syncSummary;
+        const effectiveAcct = accountSyncSummary || data.accountSyncSummary;
+        if (sync && (effectiveSync || effectiveAcct)) {
+          const s = effectiveSync;
+          const acct = effectiveAcct;
           setLastLiveSyncMeta({
             accountsSynced: acct?.accountsSynced ?? 0,
             nativeMediaSynced: acct?.nativeMediaSynced ?? 0,
             postsSynced: s?.syncedCount ?? 0,
           });
-          if (
-            s &&
-            (s.expiredTokenCount > 0 || s.rateLimitedCount > 0 || s.failedCount > 0)
-          ) {
+          const hasPostErrors = Boolean(
+            s && (s.expiredTokenCount > 0 || s.rateLimitedCount > 0 || s.failedCount > 0)
+          );
+          const hasAcctErrors = Boolean(acct && acct.accountsFailed > 0);
+          if (hasPostErrors || hasAcctErrors) {
             const parts: string[] = [];
-            if (s.syncedCount > 0) parts.push(`${s.syncedCount} post(s) updated`);
-            if (acct?.accountsSynced) parts.push(`${acct.accountsSynced} account(s)`);
+            if ((s?.syncedCount ?? 0) > 0) parts.push(`${s.syncedCount} post(s) updated`);
+            if (acct?.accountsSynced) parts.push(`${acct.accountsSynced} account(s) synced`);
             if (acct?.nativeMediaSynced) parts.push(`${acct.nativeMediaSynced} native post(s)`);
-            if (s.expiredTokenCount > 0) parts.push(`${s.expiredTokenCount} expired token(s)`);
-            if (s.rateLimitedCount > 0) parts.push(`${s.rateLimitedCount} rate limited`);
-            if (s.failedCount - s.expiredTokenCount - s.rateLimitedCount > 0) {
+            if ((s?.expiredTokenCount ?? 0) > 0) parts.push(`${s.expiredTokenCount} expired token(s)`);
+            if ((s?.rateLimitedCount ?? 0) > 0) parts.push(`${s.rateLimitedCount} rate limited`);
+            if (s && s.failedCount - s.expiredTokenCount - s.rateLimitedCount > 0) {
               parts.push(`${s.failedCount - s.expiredTokenCount - s.rateLimitedCount} API error(s)`);
+            }
+            if (acct && acct.accountsFailed > 0) {
+              const firstAcctErr = acct.platformStatuses.find(
+                (st: AccountStatusItem) => st.status === 'failed' || st.status === 'expired'
+              );
+              parts.push(
+                `${acct.accountsFailed} account(s) failed${firstAcctErr?.note ? ` (${firstAcctErr.platform}: ${firstAcctErr.note})` : ''}`
+              );
             }
             const summaryText = `Partial sync: ${parts.join(', ')}. Cached metrics preserved.`;
             setSyncNotice(summaryText);

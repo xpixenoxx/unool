@@ -40,6 +40,12 @@ vi.mock('@/lib/analytics/signalDataLoader', async importOriginal => {
   };
 });
 
+const mockSyncWorkspaceAccountInsights = vi.fn();
+
+vi.mock('@/lib/services/analytics/syncAccountInsights', () => ({
+  syncWorkspaceAccountInsights: (...args: unknown[]) => mockSyncWorkspaceAccountInsights(...args),
+}));
+
 vi.mock('@/lib/services/analytics/syncEngagement', () => ({
   syncWorkspaceEngagement: vi.fn().mockResolvedValue({
     syncedCount: 1,
@@ -365,5 +371,79 @@ describe('Signal API Authorization, Isolation & Export Enforcement', () => {
       postIds: ['p-ig-1'],
       forceRefresh: true,
     });
+  });
+
+  it('handles ?syncOnly=audience without calling syncWorkspaceEngagement or loadWorkspaceSignalAnalytics', async () => {
+    mockGetCurrentAuth.mockResolvedValue({ userId: 'user-1', workspaceId: 'ws-1' });
+    const { syncWorkspaceEngagement } = await import('@/lib/services/analytics/syncEngagement');
+    vi.mocked(syncWorkspaceEngagement).mockClear();
+    mockLoadWorkspaceSignalAnalytics.mockClear();
+    mockSyncWorkspaceAccountInsights.mockResolvedValueOnce({
+      accountsSynced: 3,
+      accountsSkipped: 1,
+      accountsFailed: 0,
+      nativeMediaSynced: 0,
+      platformStatuses: [{ platform: 'instagram', accountLabel: 'creator', status: 'synced', followersCount: 420 }],
+      remainingEligible: 2,
+      processedConnectionIds: ['c-1', 'c-2', 'c-3'],
+    });
+
+    const { GET: getAnalytics } = await import('@/app/api/signal/analytics/route');
+    const res = await getAnalytics(
+      new NextRequest('http://localhost:3000/api/signal/analytics?view=audience&syncOnly=audience&forceRefresh=false&excludeIds=c-0')
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toContain('no-store');
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.syncSummary).toBeNull();
+    expect(json.accountSyncSummary.accountsSynced).toBe(3);
+    expect(json.accountSyncSummary.remainingEligible).toBe(2);
+    expect(mockSyncWorkspaceAccountInsights).toHaveBeenCalledWith('ws-1', expect.objectContaining({
+      forceRefresh: false,
+      includeRecentMedia: false,
+      lookbackDays: 28,
+      excludeConnectionIds: ['c-0'],
+    }));
+    expect(syncWorkspaceEngagement).not.toHaveBeenCalled();
+    expect(mockLoadWorkspaceSignalAnalytics).not.toHaveBeenCalled();
+  });
+
+  it('handles ?syncOnly=all without calling loadWorkspaceSignalAnalytics', async () => {
+    mockGetCurrentAuth.mockResolvedValue({ userId: 'user-1', workspaceId: 'ws-1' });
+    const { syncWorkspaceEngagement } = await import('@/lib/services/analytics/syncEngagement');
+    vi.mocked(syncWorkspaceEngagement).mockResolvedValueOnce({
+      syncedCount: 1,
+      failedCount: 0,
+      skippedCount: 0,
+      unsupportedCount: 0,
+      expiredTokenCount: 0,
+      rateLimitedCount: 0,
+      postsEngagement: {},
+      errors: [],
+    });
+    mockLoadWorkspaceSignalAnalytics.mockClear();
+    mockSyncWorkspaceAccountInsights.mockResolvedValueOnce({
+      accountsSynced: 1,
+      accountsSkipped: 0,
+      accountsFailed: 0,
+      nativeMediaSynced: 0,
+      platformStatuses: [],
+      remainingEligible: 0,
+      processedConnectionIds: ['c-1'],
+    });
+
+    const { GET: getAnalytics } = await import('@/app/api/signal/analytics/route');
+    const res = await getAnalytics(
+      new NextRequest('http://localhost:3000/api/signal/analytics?view=overview&syncOnly=all')
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.syncSummary.syncedCount).toBe(1);
+    expect(json.accountSyncSummary.accountsSynced).toBe(1);
+    expect(syncWorkspaceEngagement).toHaveBeenCalledTimes(1);
+    expect(mockSyncWorkspaceAccountInsights).toHaveBeenCalledTimes(1);
+    expect(mockLoadWorkspaceSignalAnalytics).not.toHaveBeenCalled();
   });
 });

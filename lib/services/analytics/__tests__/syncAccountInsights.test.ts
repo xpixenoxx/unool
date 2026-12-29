@@ -253,4 +253,138 @@ describe('syncWorkspaceAccountInsights', () => {
     expect(summary.accountsFailed).toBe(1);
     expect(summary.platformStatuses[0].status).toBe('failed');
   });
+
+  it('computes previous-day delta from initial snapshots without extra per-account queries and supports excludeConnectionIds batching', async () => {
+    const yesterdayStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const upsertedPayloads: any[] = [];
+    let snapshotSelectCalls = 0;
+
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'platform_connections') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: async () => ({
+                data: [
+                  { id: 'c-1', platform: 'instagram', platform_user_id: 'ig1', access_token_encrypted: 'e' },
+                  { id: 'c-2', platform: 'instagram', platform_user_id: 'ig2', access_token_encrypted: 'e' },
+                  { id: 'c-3', platform: 'instagram', platform_user_id: 'ig3', access_token_encrypted: 'e' },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'account_metrics_snapshots') {
+        return {
+          select: () => {
+            snapshotSelectCalls++;
+            return {
+              eq: () => ({
+                order: () => ({
+                  limit: async () => ({
+                    data: [
+                      { platform_connection_id: 'c-1', snapshot_date: yesterdayStr, followers_count: 90, synced_at: `${yesterdayStr}T10:00:00Z` },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          },
+          upsert: async (rows: any[]) => {
+            upsertedPayloads.push(...rows);
+            return { error: null };
+          },
+        };
+      }
+      return {
+        select: () => ({ eq: () => ({ limit: async () => ({ data: [], error: null }) }) }),
+        upsert: async () => ({ error: null }),
+      };
+    });
+
+    mockGetPlatformAdapter.mockReturnValue({
+      getAccountInsights: vi.fn().mockResolvedValue({
+        platform: 'instagram',
+        followersCount: 105,
+        followersGained: 0,
+        followersLost: 0,
+        netFollowers: 0,
+        reach: 10,
+        views: 20,
+        profileViews: 5,
+        accountsEngaged: 3,
+        websiteClicks: 1,
+        totalInteractions: 4,
+        gainLossSource: 'snapshot_delta',
+      }),
+    });
+
+    const batch1 = await syncWorkspaceAccountInsights('ws-1', { maxAccounts: 1, forceRefresh: true });
+    expect(snapshotSelectCalls).toBe(1);
+    expect(batch1.accountsSynced).toBe(1);
+    expect(batch1.remainingEligible).toBe(2);
+    expect(batch1.processedConnectionIds).toEqual(['c-2']);
+
+    const batch2 = await syncWorkspaceAccountInsights('ws-1', {
+      maxAccounts: 1,
+      forceRefresh: false,
+      excludeConnectionIds: batch1.processedConnectionIds,
+    });
+    expect(batch2.accountsSynced).toBe(1);
+    expect(batch2.remainingEligible).toBe(1);
+    expect(batch2.processedConnectionIds).toEqual(['c-3']);
+
+    const batch3 = await syncWorkspaceAccountInsights('ws-1', {
+      maxAccounts: 1,
+      forceRefresh: false,
+      excludeConnectionIds: [...(batch1.processedConnectionIds || []), ...(batch2.processedConnectionIds || [])],
+    });
+    expect(batch3.accountsSynced).toBe(1);
+    expect(batch3.remainingEligible).toBe(0);
+    expect(batch3.processedConnectionIds).toEqual(['c-1']);
+
+    const c1Row = upsertedPayloads.find((r) => r.platform_connection_id === 'c-1');
+    expect(c1Row.followers_gained).toBe(15);
+    expect(c1Row.net_followers).toBe(15);
+    expect(snapshotSelectCalls).toBe(3); // strictly 1 select per batch, 0 per-account prevRows queries
+  });
+
+  it('stops batch cleanly when encountering Too many subrequests and preserves already-synced accounts', async () => {
+    const getAccountInsights = vi
+      .fn()
+      .mockResolvedValueOnce({
+        platform: 'instagram',
+        followersCount: 100,
+        followersGained: 1,
+        followersLost: 0,
+        netFollowers: 1,
+        reach: 10,
+        views: 10,
+        profileViews: 2,
+        accountsEngaged: 1,
+        websiteClicks: 0,
+        totalInteractions: 1,
+        gainLossSource: 'native_api',
+      })
+      .mockRejectedValueOnce(new Error('Too many subrequests by single Worker invocation.'));
+
+    mockGetPlatformAdapter.mockReturnValue({ getAccountInsights });
+    makeDbMock({
+      connections: [
+        { id: 'c-1', platform: 'instagram', platform_user_id: 'ig1', access_token_encrypted: 'e' },
+        { id: 'c-2', platform: 'instagram', platform_user_id: 'ig2', access_token_encrypted: 'e' },
+        { id: 'c-3', platform: 'instagram', platform_user_id: 'ig3', access_token_encrypted: 'e' },
+      ],
+    });
+
+    const summary = await syncWorkspaceAccountInsights('ws-1', { maxAccounts: 3, forceRefresh: true });
+    expect(summary.accountsSynced).toBe(1);
+    expect(summary.accountsFailed).toBe(0);
+    expect(summary.processedConnectionIds).toEqual(['c-1']);
+    expect(summary.remainingEligible).toBe(2);
+    expect(getAccountInsights).toHaveBeenCalledTimes(2);
+  });
 });

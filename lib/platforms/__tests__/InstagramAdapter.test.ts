@@ -345,4 +345,109 @@ describe('InstagramAdapter OAuth fallbacks and error handling', () => {
     expect(calledUrls.some((u) => u.includes('/me?fields=id'))).toBe(false);
     expect(calledUrls.some((u) => u.endsWith('/media'))).toBe(false);
   });
+
+  it('batches account insights metrics into one call, falls back once on HTTP 400, and uses effectiveId for demographics', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/17841400000000001?fields=followers_count')) {
+        return { ok: false, status: 400, statusText: 'Bad Request', text: async () => '{}', headers: new Headers() };
+      }
+      if (url.includes('/me?fields=id,followers_count')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: '17841499999999999', followers_count: 250, follows_count: 100, media_count: 12 }),
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('metric=reach,views,profile_views,accounts_engaged,profile_links_taps,total_interactions')) {
+        return { ok: false, status: 400, statusText: 'Bad Request', text: async () => '{}', headers: new Headers() };
+      }
+      if (url.includes('metric=reach,profile_views,accounts_engaged,total_interactions')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [
+              { name: 'reach', total_value: { value: 400 } },
+              { name: 'profile_views', total_value: { value: 55 } },
+              { name: 'accounts_engaged', total_value: { value: 30 } },
+              { name: 'total_interactions', total_value: { value: 85 } },
+            ],
+          }),
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('metric=follows_and_unfollows')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [
+              {
+                total_value: {
+                  breakdowns: [
+                    {
+                      results: [
+                        { dimension_values: ['FOLLOWER'], value: 12 },
+                        { dimension_values: ['NON_FOLLOWER'], value: 3 },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('metric=follower_count')) {
+        return { ok: true, status: 200, json: async () => ({ data: [{ values: [] }] }), headers: new Headers() };
+      }
+      if (url.includes('metric=follower_demographics')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [
+              {
+                total_value: {
+                  breakdowns: [{ results: [{ dimension_values: ['25-34'], value: 120 }] }],
+                },
+              },
+            ],
+          }),
+          headers: new Headers(),
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers() };
+    }) as any;
+
+    const adapter = new InstagramAdapter();
+    const res = await adapter.getAccountInsights('IGAA_TEST_TOKEN', '17841400000000001');
+
+    expect(res).not.toBeNull();
+    expect(res?.followersCount).toBe(250);
+    expect(res?.reach).toBe(400);
+    expect(res?.profileViews).toBe(55);
+    expect(res?.accountsEngaged).toBe(30);
+    expect(res?.totalInteractions).toBe(85);
+    expect(res?.followersGained).toBe(12);
+    expect(res?.followersLost).toBe(3);
+
+    // Confirm single batched request + single 4-metric fallback (never 6 individual calls)
+    const totalInsightCalls = calledUrls.filter(
+      (u) => u.includes('/insights?metric=') && u.includes('metric_type=total_value') && !u.includes('follows_and_unfollows') && !u.includes('follower_demographics')
+    );
+    expect(totalInsightCalls).toHaveLength(2);
+    expect(totalInsightCalls[0]).toContain('/17841499999999999/insights?metric=reach,views,profile_views,accounts_engaged,profile_links_taps,total_interactions');
+    expect(totalInsightCalls[1]).toContain('/17841499999999999/insights?metric=reach,profile_views,accounts_engaged,total_interactions');
+
+    // Confirm demographics used effectiveId (resolved from /me) instead of raw platformUserId
+    const demoCalls = calledUrls.filter((u) => u.includes('metric=follower_demographics'));
+    expect(demoCalls).toHaveLength(4);
+    expect(demoCalls.every((u) => u.includes('/17841499999999999/insights?'))).toBe(true);
+  });
 });

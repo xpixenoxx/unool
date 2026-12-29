@@ -671,16 +671,26 @@ export class InstagramAdapter implements PlatformAdapter {
 
       // Step A: Lifetime follower/following/media counts
       let effectiveId = cleanId;
-      let profileRes = await fetchWithRetry(
-        `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}?fields=followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
-        { headers: authHeaders },
-        { maxRetries: 1 }
-      );
-      if (profileRes.status === 401) {
+      let profileRes: Response | null = null;
+      try {
+        profileRes = await fetchWithRetry(
+          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}?fields=followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
+          { headers: authHeaders },
+          { maxRetries: 1 }
+        );
+      } catch (profileErr) {
+        if (profileErr instanceof TokenExpiredError) {
+          throw profileErr;
+        }
+        if (!accessToken.startsWith('IG')) {
+          throw profileErr;
+        }
+      }
+      if (profileRes?.status === 401) {
         throw new TokenExpiredError('Instagram token expired or invalid', 'instagram');
       }
       // Native IG tokens can resolve reliably via /me if the stored ID differs or is stale.
-      if (!profileRes.ok && accessToken.startsWith('IG')) {
+      if ((!profileRes || !profileRes.ok) && accessToken.startsWith('IG')) {
         const meRes = await fetchWithRetry(
           `${apiHost}/${API_VERSIONS.instagram}/me?fields=id,followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
           { headers: authHeaders },
@@ -693,11 +703,11 @@ export class InstagramAdapter implements PlatformAdapter {
           profileRes = meRes;
         }
       }
-      if (!profileRes.ok) {
-        const errText = await profileRes.text().catch(() => '');
+      if (!profileRes || !profileRes.ok) {
+        const errText = profileRes ? await profileRes.text().catch(() => '') : '';
         logger.warn('Instagram account profile metrics fetch failed', {
           platformUserId,
-          status: profileRes.status,
+          status: profileRes?.status ?? 0,
           body: errText.slice(0, 200),
         });
         return null;
@@ -745,22 +755,78 @@ export class InstagramAdapter implements PlatformAdapter {
         return created;
       };
 
-      const fetchTotalInsight = async (metricName: string): Promise<number> => {
-        const res = await fetchWithRetry(
-          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=${metricName}&metric_type=total_value&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
-          { headers: authHeaders },
-          { maxRetries: 0 }
-        );
-        if (!res.ok) return 0;
-        const json = (await res.json().catch(() => ({}))) as {
-          data?: Array<{ total_value?: { value?: unknown }; values?: Array<{ value?: unknown; end_time?: string }> }>;
-        };
-        const entry = json.data?.[0];
-        if (!entry) return 0;
-        if (entry.total_value?.value !== undefined) {
-          return this.parseInsightValue(entry.total_value.value);
+      const applyTotalInsightEntries = (
+        entries: Array<{
+          name?: string;
+          total_value?: { value?: unknown };
+          values?: Array<{ value?: unknown; end_time?: string }>;
+        }>
+      ) => {
+        for (const entry of entries) {
+          if (!entry?.name) continue;
+          const value =
+            entry.total_value?.value !== undefined
+              ? this.parseInsightValue(entry.total_value.value)
+              : (entry.values || []).reduce((sum, v) => sum + this.parseInsightValue(v.value), 0);
+          switch (entry.name) {
+            case 'reach':
+              reach = value;
+              break;
+            case 'views':
+              views = value;
+              break;
+            case 'profile_views':
+              profileViews = value;
+              break;
+            case 'accounts_engaged':
+              accountsEngaged = value;
+              break;
+            case 'profile_links_taps':
+              websiteClicks = value;
+              break;
+            case 'total_interactions':
+              totalInteractions = value;
+              break;
+          }
         }
-        return (entry.values || []).reduce((sum, v) => sum + this.parseInsightValue(v.value), 0);
+      };
+
+      const fetchBatchedTotalInsights = async (): Promise<void> => {
+        const metricSets = [
+          'reach,views,profile_views,accounts_engaged,profile_links_taps,total_interactions',
+          'reach,profile_views,accounts_engaged,total_interactions',
+        ];
+        for (let i = 0; i < metricSets.length; i++) {
+          try {
+            const res = await fetchWithRetry(
+              `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=${metricSets[i]}&metric_type=total_value&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+              { headers: authHeaders },
+              { maxRetries: 0 }
+            );
+            if (res.ok) {
+              const json = (await res.json().catch(() => ({}))) as {
+                data?: Array<{
+                  name?: string;
+                  total_value?: { value?: unknown };
+                  values?: Array<{ value?: unknown; end_time?: string }>;
+                }>;
+              };
+              applyTotalInsightEntries(json.data || []);
+              return;
+            }
+            if (res.status !== 400 || i === metricSets.length - 1) {
+              return;
+            }
+          } catch (batchErr) {
+            const statusCode =
+              batchErr && typeof batchErr === 'object' && 'statusCode' in batchErr
+                ? Number((batchErr as { statusCode?: unknown }).statusCode)
+                : 0;
+            if (statusCode !== 400 || i === metricSets.length - 1) {
+              return;
+            }
+          }
+        }
       };
 
       const fetchFollowsAndUnfollows = async (): Promise<void> => {
@@ -819,24 +885,11 @@ export class InstagramAdapter implements PlatformAdapter {
         }
       };
 
-      const [reachRes, viewsRes, profViewsRes, engagedRes, linkTapsRes, interRes] =
-        await Promise.allSettled([
-          fetchTotalInsight('reach'),
-          fetchTotalInsight('views'),
-          fetchTotalInsight('profile_views'),
-          fetchTotalInsight('accounts_engaged'),
-          fetchTotalInsight('profile_links_taps'),
-          fetchTotalInsight('total_interactions'),
-          fetchFollowsAndUnfollows(),
-          fetchDailyFollowerCount(),
-        ]);
-
-      if (reachRes.status === 'fulfilled') reach = reachRes.value;
-      if (viewsRes.status === 'fulfilled') views = viewsRes.value;
-      if (profViewsRes.status === 'fulfilled') profileViews = profViewsRes.value;
-      if (engagedRes.status === 'fulfilled') accountsEngaged = engagedRes.value;
-      if (linkTapsRes.status === 'fulfilled') websiteClicks = linkTapsRes.value;
-      if (interRes.status === 'fulfilled') totalInteractions = interRes.value;
+      await Promise.allSettled([
+        fetchBatchedTotalInsights(),
+        fetchFollowsAndUnfollows(),
+        fetchDailyFollowerCount(),
+      ]);
 
       // Step C: Demographics (strictly >= 100 followers on Meta Graph API)
       let demographics: AccountDemographics | undefined;
@@ -852,7 +905,7 @@ export class InstagramAdapter implements PlatformAdapter {
           breakdown: 'age' | 'gender' | 'country' | 'city'
         ): Promise<Record<string, number>> => {
           const res = await fetchWithRetry(
-            `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follower_demographics&timeframe=last_30_days&metric_type=total_value&breakdown=${breakdown}&access_token=${encodeURIComponent(accessToken)}`,
+            `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=follower_demographics&timeframe=last_30_days&metric_type=total_value&breakdown=${breakdown}&access_token=${encodeURIComponent(accessToken)}`,
             { headers: authHeaders },
             { maxRetries: 0 }
           );

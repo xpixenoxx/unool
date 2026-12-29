@@ -31,6 +31,8 @@ export interface AccountSyncSummary {
   accountsFailed: number;
   nativeMediaSynced: number;
   platformStatuses: PlatformAccountSyncStatus[];
+  remainingEligible?: number;
+  processedConnectionIds?: string[];
 }
 
 export interface SyncAccountOptions {
@@ -39,9 +41,15 @@ export interface SyncAccountOptions {
   includeRecentMedia?: boolean;
   lookbackDays?: number;
   staleMs?: number;
+  excludeConnectionIds?: string[];
 }
 
 const inflightAccountSyncs = new Map<string, Promise<AccountSyncSummary>>();
+
+function isSubrequestLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /too many subrequests/i.test(msg);
+}
 
 function isMissingTableError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -71,12 +79,17 @@ export async function syncWorkspaceAccountInsights(
     includeRecentMedia = false,
     lookbackDays = 28,
     staleMs = 5 * 60 * 1000,
+    excludeConnectionIds,
   } = options;
 
+  const excludeSet = new Set((excludeConnectionIds || []).filter(Boolean));
+  const useInflightDedupe = excludeSet.size === 0;
   const inflightKey = `${workspaceId}:${forceRefresh ? 'force' : 'auto'}:${includeRecentMedia ? 'media' : 'acct'}`;
-  const existing = inflightAccountSyncs.get(inflightKey);
-  if (existing) {
-    return existing;
+  if (useInflightDedupe) {
+    const existing = inflightAccountSyncs.get(inflightKey);
+    if (existing) {
+      return existing;
+    }
   }
 
   const run = (async (): Promise<AccountSyncSummary> => {
@@ -86,6 +99,8 @@ export async function syncWorkspaceAccountInsights(
       accountsFailed: 0,
       nativeMediaSynced: 0,
       platformStatuses: [],
+      remainingEligible: 0,
+      processedConnectionIds: [],
     };
 
     try {
@@ -102,10 +117,14 @@ export async function syncWorkspaceAccountInsights(
       const todayStr = new Date().toISOString().slice(0, 10);
       const staleCutoffMs = Date.now() - Math.max(0, staleMs);
 
-      // Load latest snapshot per connection to check staleness and calculate deltas
+      // Load latest snapshot per connection (and previous-day snapshot for deltas) in one DB query
       const latestSnapshotByConn = new Map<
         string,
         { snapshot_date: string; followers_count: number; synced_at: string }
+      >();
+      const prevSnapshotByConn = new Map<
+        string,
+        { snapshot_date: string; followers_count: number }
       >();
 
       try {
@@ -131,6 +150,12 @@ export async function syncWorkspaceAccountInsights(
         }>) {
           if (!latestSnapshotByConn.has(row.platform_connection_id)) {
             latestSnapshotByConn.set(row.platform_connection_id, row);
+          }
+          if (row.snapshot_date < todayStr && !prevSnapshotByConn.has(row.platform_connection_id)) {
+            prevSnapshotByConn.set(row.platform_connection_id, {
+              snapshot_date: row.snapshot_date,
+              followers_count: row.followers_count,
+            });
           }
         }
       } catch {
@@ -177,6 +202,18 @@ export async function syncWorkspaceAccountInsights(
           continue;
         }
 
+        if (excludeSet.has(conn.id)) {
+          summary.accountsSkipped++;
+          summary.platformStatuses.push({
+            platform,
+            accountLabel,
+            status: 'skipped',
+            followersCount: latestSnapshotByConn.get(conn.id)?.followers_count,
+            note: 'Already processed in previous batch.',
+          });
+          continue;
+        }
+
         const latestSnap = latestSnapshotByConn.get(conn.id);
         if (!forceRefresh && latestSnap?.synced_at) {
           const lastMs = Date.parse(latestSnap.synced_at);
@@ -204,13 +241,17 @@ export async function syncWorkspaceAccountInsights(
       });
 
       const eligible = needingSync.slice(0, Math.max(1, maxAccounts));
+      summary.remainingEligible = Math.max(0, needingSync.length - eligible.length);
+      summary.processedConnectionIds = [];
 
-      for (const { conn, platform, accountLabel, adapter } of eligible) {
+      for (let i = 0; i < eligible.length; i++) {
+        const { conn, platform, accountLabel, adapter } = eligible[i];
         let accessToken = '';
         try {
           accessToken = await decryptToken(conn.access_token_encrypted);
         } catch {
           summary.accountsFailed++;
+          summary.processedConnectionIds.push(conn.id);
           summary.platformStatuses.push({
             platform,
             accountLabel,
@@ -247,6 +288,7 @@ export async function syncWorkspaceAccountInsights(
 
           if (!insights) {
             summary.accountsFailed++;
+            summary.processedConnectionIds.push(conn.id);
             summary.platformStatuses.push({
               platform,
               accountLabel,
@@ -262,16 +304,7 @@ export async function syncWorkspaceAccountInsights(
           let netFollowers = insights.netFollowers;
           let deltaSource = insights.gainLossSource;
 
-          const { data: prevRows } = await supabaseAdmin
-            .from('account_metrics_snapshots')
-            .select('snapshot_date, followers_count')
-            .eq('workspace_id', workspaceId)
-            .eq('platform_connection_id', conn.id)
-            .lt('snapshot_date', todayStr)
-            .order('snapshot_date', { ascending: false })
-            .limit(1);
-
-          const prevSnap = (prevRows?.[0] as { snapshot_date: string; followers_count: number } | undefined) || undefined;
+          const prevSnap = prevSnapshotByConn.get(conn.id);
 
           if (
             (deltaSource === 'snapshot_delta' || (followersGained === 0 && followersLost === 0)) &&
@@ -348,12 +381,22 @@ export async function syncWorkspaceAccountInsights(
             .upsert(snapshotRows, { onConflict: 'platform_connection_id,snapshot_date' });
 
           if (upsertErr) {
+            if (isSubrequestLimitError(upsertErr)) {
+              logger.warn('Account insights sync hit subrequest limit during upsert; stopping batch early', {
+                workspaceId,
+                platform,
+                processed: summary.processedConnectionIds.length,
+              });
+              summary.remainingEligible = Math.max(0, needingSync.length - i);
+              break;
+            }
             logger.warn('Failed to upsert account metrics snapshot', {
               workspaceId,
               platform,
               error: upsertErr.message,
             });
             summary.accountsFailed++;
+            summary.processedConnectionIds.push(conn.id);
             summary.platformStatuses.push({
               platform,
               accountLabel,
@@ -419,6 +462,7 @@ export async function syncWorkspaceAccountInsights(
           }
 
           summary.accountsSynced++;
+          summary.processedConnectionIds.push(conn.id);
           summary.platformStatuses.push({
             platform,
             accountLabel,
@@ -428,8 +472,19 @@ export async function syncWorkspaceAccountInsights(
             note: insights.limitationNote,
           });
         } catch (err) {
+          if (isSubrequestLimitError(err)) {
+            logger.warn('Account insights sync hit subrequest limit; stopping batch early', {
+              workspaceId,
+              connectionId: conn.id,
+              platform,
+              processed: summary.processedConnectionIds.length,
+            });
+            summary.remainingEligible = Math.max(0, needingSync.length - i);
+            break;
+          }
           const isAuthErr = err instanceof TokenExpiredError || err instanceof AuthenticationError;
           summary.accountsFailed++;
+          summary.processedConnectionIds.push(conn.id);
           summary.platformStatuses.push({
             platform,
             accountLabel,
@@ -454,10 +509,14 @@ export async function syncWorkspaceAccountInsights(
     return summary;
   })();
 
-  inflightAccountSyncs.set(inflightKey, run);
+  if (useInflightDedupe) {
+    inflightAccountSyncs.set(inflightKey, run);
+  }
   try {
     return await run;
   } finally {
-    inflightAccountSyncs.delete(inflightKey);
+    if (useInflightDedupe) {
+      inflightAccountSyncs.delete(inflightKey);
+    }
   }
 }
