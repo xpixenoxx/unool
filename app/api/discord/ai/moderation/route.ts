@@ -3,7 +3,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { requireWorkspaceRole, verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { verifyGuildBelongsToWorkspace } from '@/lib/services/discord-ai/guildAccess';
-import { reviewModerationEvent } from '@/lib/services/discord-ai/moderationEngine';
+import { draftModerationReply, reviewModerationEvent } from '@/lib/services/discord-ai/moderationEngine';
 import { logger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
       query,
       supabaseAdmin
         .from('discord_moderation_events')
-        .select('review_status, violation_category, severity')
+        .select('review_status, violation_category, severity, suggested_action')
         .eq('workspace_id', workspaceId)
         .eq('guild_id', guildId),
     ]);
@@ -78,6 +78,9 @@ export async function GET(request: NextRequest) {
         stats: {
           totalFlagged: statsRows.length,
           pendingReviews: statsRows.filter((r: any) => r.review_status === 'pending').length,
+          autoDeletedCount: statsRows.filter(
+            (r: any) => r.suggested_action === 'auto_deleted' || r.review_status === 'approved_deleted'
+          ).length,
           resolvedCases: statsRows.filter((r: any) => r.review_status !== 'pending').length,
           byCategory,
         },
@@ -105,12 +108,13 @@ export async function POST(request: NextRequest) {
     const eventId = typeof body?.eventId === 'string' ? body.eventId.trim() : '';
     const action = typeof body?.action === 'string' ? body.action.trim() : '';
     const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 400) : undefined;
+    const replyText = typeof body?.replyText === 'string' ? body.replyText.trim().slice(0, 1800) : undefined;
 
     if (
       !workspaceId ||
       !guildId ||
       !eventId ||
-      !['approve_delete', 'reject', 'dismiss', 'resolve'].includes(action)
+      !['approve_delete', 'reject', 'dismiss', 'resolve', 'unblock', 'unblock_and_reply', 'draft_reply'].includes(action)
     ) {
       return NextResponse.json({ ok: false, error: 'Invalid request parameters' }, { status: 400, headers: NO_STORE });
     }
@@ -123,19 +127,35 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Discord server not connected to this workspace' }, { status: 403, headers: NO_STORE });
     }
 
+    if (action === 'draft_reply') {
+      const draftRes = await draftModerationReply({ workspaceId, guildId, eventId });
+      if (!draftRes.ok) {
+        return NextResponse.json({ ok: false, error: draftRes.error }, { status: 400, headers: NO_STORE });
+      }
+      return NextResponse.json({ ok: true, draft: draftRes.draft }, { status: 200, headers: NO_STORE });
+    }
+
     const result = await reviewModerationEvent({
       workspaceId,
       guildId,
       eventId,
-      action: action as 'approve_delete' | 'reject' | 'dismiss' | 'resolve',
+      action: action as 'approve_delete' | 'reject' | 'dismiss' | 'resolve' | 'unblock' | 'unblock_and_reply',
       reviewerUserId: user.id,
       note,
+      ...(replyText !== undefined ? { replyText } : {}),
     });
 
     if (!result.ok) {
       return NextResponse.json({ ok: false, error: result.error }, { status: 400, headers: NO_STORE });
     }
-    return NextResponse.json({ ok: true, deleted: Boolean(result.deleted) }, { status: 200, headers: NO_STORE });
+    return NextResponse.json(
+      {
+        ok: true,
+        deleted: Boolean(result.deleted),
+        ...(result.replied ? { replied: true, publishedMessageId: result.publishedMessageId } : {}),
+      },
+      { status: 200, headers: NO_STORE }
+    );
   } catch (err) {
     logger.error('POST /api/discord/ai/moderation error', { error: err instanceof Error ? err.message : String(err) });
     return NextResponse.json({ ok: false, error: 'Internal server error' }, { status: 500, headers: NO_STORE });

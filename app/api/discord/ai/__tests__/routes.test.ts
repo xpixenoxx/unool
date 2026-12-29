@@ -7,6 +7,7 @@ const {
   mockRequireWorkspaceRole,
   mockVerifyGuildBelongsToWorkspace,
   mockReviewModerationEvent,
+  mockDraftModerationReply,
   mockSupabaseFrom,
   mockSendChannelMessage,
 } = vi.hoisted(() => ({
@@ -15,6 +16,7 @@ const {
   mockRequireWorkspaceRole: vi.fn(),
   mockVerifyGuildBelongsToWorkspace: vi.fn(),
   mockReviewModerationEvent: vi.fn(),
+  mockDraftModerationReply: vi.fn(),
   mockSupabaseFrom: vi.fn(),
   mockSendChannelMessage: vi.fn(),
 }));
@@ -34,6 +36,7 @@ vi.mock('@/lib/services/discord-ai/guildAccess', () => ({
 
 vi.mock('@/lib/services/discord-ai/moderationEngine', () => ({
   reviewModerationEvent: mockReviewModerationEvent,
+  draftModerationReply: mockDraftModerationReply,
 }));
 
 vi.mock('@/lib/supabase/admin', () => ({
@@ -239,5 +242,92 @@ describe('Discord AI API Routes & Webhook Signature Verification', () => {
         payload: expect.objectContaining({ selected_action: 'approved_published' }),
       })
     );
+  });
+
+  it('supports unblock_and_reply, unblock, and draft_reply actions on POST /api/discord/ai/moderation', async () => {
+    mockVerifyGuildBelongsToWorkspace.mockResolvedValue({
+      allowed: true,
+      connections: [],
+      guildName: "Usha's server",
+    });
+
+    mockDraftModerationReply.mockResolvedValueOnce({
+      ok: true,
+      draft: 'Thanks for sharing! Here is the info you asked for.',
+    });
+    const draftRes = await postModeration(
+      new NextRequest('http://localhost/api/discord/ai/moderation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-1',
+          guildId: 'g-1',
+          eventId: 'ev-flag-1',
+          action: 'draft_reply',
+        }),
+      })
+    );
+    expect(draftRes.status).toBe(200);
+    expect(await draftRes.json()).toEqual({
+      ok: true,
+      draft: 'Thanks for sharing! Here is the info you asked for.',
+    });
+
+    mockReviewModerationEvent.mockResolvedValueOnce({
+      ok: true,
+      deleted: false,
+      replied: true,
+      publishedMessageId: 'discord-reply-1',
+      reviewStatus: 'resolved',
+    });
+    const replyRes = await postModeration(
+      new NextRequest('http://localhost/api/discord/ai/moderation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-1',
+          guildId: 'g-1',
+          eventId: 'ev-flag-1',
+          action: 'unblock_and_reply',
+          replyText: 'Looks safe — welcome to the community!',
+        }),
+      })
+    );
+    expect(replyRes.status).toBe(200);
+    expect(await replyRes.json()).toEqual({
+      ok: true,
+      deleted: false,
+      replied: true,
+      publishedMessageId: 'discord-reply-1',
+    });
+    expect(mockReviewModerationEvent).toHaveBeenCalledWith({
+      workspaceId: 'ws-1',
+      guildId: 'g-1',
+      eventId: 'ev-flag-1',
+      action: 'unblock_and_reply',
+      reviewerUserId: 'user-1',
+      note: undefined,
+      replyText: 'Looks safe — welcome to the community!',
+    });
+
+    mockReviewModerationEvent.mockResolvedValueOnce({
+      ok: true,
+      deleted: false,
+      reviewStatus: 'rejected',
+    });
+    const unblockRes = await postModeration(
+      new NextRequest('http://localhost/api/discord/ai/moderation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-1',
+          guildId: 'g-1',
+          eventId: 'ev-flag-2',
+          action: 'unblock',
+        }),
+      })
+    );
+    expect(unblockRes.status).toBe(200);
+    expect(await unblockRes.json()).toEqual({ ok: true, deleted: false });
   });
 });

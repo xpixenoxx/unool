@@ -321,6 +321,12 @@ describe('DiscordAIAutomationPanel server switching', () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      if (input.includes('/api/discord/ai/moderation')) {
+        return new Response(JSON.stringify({ ok: true, events: [], stats: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       throw new Error(`Unexpected fetch: ${input}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -422,6 +428,167 @@ describe('DiscordAIAutomationPanel server switching', () => {
     });
 
     expect(container.textContent).toContain('Approved & Sent');
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('separates moderation_flagged and moderation_auto_deleted into Flagged & Auto-Blocked Review with Unblock & Reply only on flagged items', async () => {
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.includes('/api/discord/ai/config')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            serverConfig: makeServerConfig('guild-usha', "Usha's server", "Usha's server"),
+            channelConfigs: [],
+            optOuts: [],
+            recentLogs: [
+              {
+                id: 'log-flag',
+                discord_message_id: 'msg-flag-1',
+                author_username: 'chetna0606',
+                detected_intent: 'spam',
+                message_excerpt: 'claim your free claude pro here : https://unool.co',
+                processing_status: 'processed',
+                selected_action: 'moderation_flagged',
+                created_at: new Date().toISOString(),
+              },
+              {
+                id: 'log-del',
+                discord_message_id: 'msg-del-1',
+                author_username: 'chetna0606',
+                detected_intent: 'spam',
+                message_excerpt: 'Claim your free Discord Nitro here! https://sasa.com',
+                processing_status: 'processed',
+                selected_action: 'moderation_auto_deleted',
+                created_at: new Date().toISOString(),
+              },
+              {
+                id: 'log-ok',
+                discord_message_id: 'msg-ok-1',
+                author_username: 'chetna0606',
+                detected_intent: 'question',
+                message_excerpt: 'Can someone explain Python vs Java?',
+                processing_status: 'processed',
+                selected_action: 'auto_published',
+                created_at: new Date().toISOString(),
+              },
+            ],
+            health: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (input.includes('/api/discord/ai/moderation') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            events: [
+              {
+                id: 'ev-flag-1',
+                channel_id: 'ch-1',
+                discord_message_id: 'msg-flag-1',
+                author_username: 'chetna0606',
+                original_message: 'claim your free claude pro here : https://unool.co',
+                violation_category: 'unwanted_self_promotion',
+                severity: 'medium',
+                matched_rule: 'No promotional links',
+                ai_explanation: 'Contains a promotional link requiring review.',
+                suggested_action: 'flag_for_review',
+                review_status: 'pending',
+              },
+              {
+                id: 'ev-del-1',
+                channel_id: 'ch-1',
+                discord_message_id: 'msg-del-1',
+                author_username: 'chetna0606',
+                original_message: 'Claim your free Discord Nitro here! https://sasa.com',
+                violation_category: 'scam_attempt',
+                severity: 'critical',
+                matched_rule: 'No scams or phishing',
+                ai_explanation: 'Message matches high-confidence scam/airdrop/phishing language.',
+                suggested_action: 'auto_deleted',
+                review_status: 'approved_deleted',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (input.includes('/api/discord/ai/moderation') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({ ok: true, deleted: false, replied: true, publishedMessageId: 'r-1' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, responses: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <DiscordAIAutomationPanel
+          workspaceId="ws-1"
+          guildId="guild-usha"
+          guildName="Usha's server"
+          availableChannels={[{ id: 'ch-1', name: 'general' }]}
+        />
+      );
+    });
+
+    // Recent AI Activity excludes moderation items
+    expect(container.textContent).toContain('Recent AI Activity (1)');
+    expect(container.textContent).toContain('Can someone explain Python vs Java?');
+
+    // Dedicated review card shows both flagged and auto-deleted items with reasons
+    expect(container.textContent).toContain('Flagged & Auto-Blocked Review (2)');
+    expect(container.textContent).toContain('Contains a promotional link requiring review.');
+    expect(container.textContent).toContain('Message matches high-confidence scam/airdrop/phishing language.');
+
+    // Exactly one Unblock & Reply button (only on the flagged item, NOT on auto-deleted)
+    const unblockReplyButtons = Array.from(container.querySelectorAll('button')).filter(
+      (b) => b.textContent?.trim() === 'Unblock & Reply'
+    );
+    expect(unblockReplyButtons).toHaveLength(1);
+
+    await act(async () => {
+      (unblockReplyButtons[0] as HTMLButtonElement).click();
+    });
+
+    const textarea = container.querySelector('textarea[placeholder*="flagged Discord message"]') as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(textarea, 'Verified safe — thanks for sharing!');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const sendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Send Reply & Unblock'
+    ) as HTMLButtonElement;
+    expect(sendBtn).toBeTruthy();
+
+    await act(async () => {
+      sendBtn.click();
+    });
+
+    const postCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/discord/ai/moderation') && init?.method === 'POST'
+    );
+    expect(postCall).toBeTruthy();
+    expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({
+      workspaceId: 'ws-1',
+      guildId: 'guild-usha',
+      eventId: 'ev-flag-1',
+      action: 'unblock_and_reply',
+      replyText: 'Verified safe — thanks for sharing!',
+    });
+
     await act(async () => {
       root.unmount();
     });
