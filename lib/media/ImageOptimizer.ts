@@ -272,6 +272,17 @@ const PLATFORM_IMAGE_SPECS: Partial<Record<Platform, PlatformImageSpec>> = {
     quality: 80,
     background: { r: 255, g: 255, b: 255, alpha: 1 },
   },
+  mastodon: {                   // Safe across Mastodon 3.x & 4.x instances (<= 16.7M px, <= 10 MB)
+    targetRatio: null,
+    minRatio: 0.4,
+    maxRatio: 2.5,
+    maxWidth: 4096,
+    maxHeight: 4096,
+    maxFileSizeBytes: 10 * 1024 * 1024,
+    format: 'jpeg',
+    quality: 88,
+    background: { r: 255, g: 255, b: 255, alpha: 1 },
+  },
 
   // ── Visual / Creative ──────────────────────────────────────────────────
   pinterest: {
@@ -359,7 +370,7 @@ const PLATFORM_IMAGE_SPECS: Partial<Record<Platform, PlatformImageSpec>> = {
   },
 
   // ─────────────────────────────────────────────────────────────────────
-  // Platforms NOT listed here (mastodon, telegram, discord, slack, reddit,
+  // Platforms NOT listed here (telegram, discord, slack, reddit,
   // medium, devto, warpcast, nostr, lemmy, mewe, skool, whop, and
   // any future platform) automatically use DEFAULT_SPEC.
   // ─────────────────────────────────────────────────────────────────────
@@ -441,6 +452,7 @@ export async function optimizeMediaForPlatform(
           !header ||
           ((!spec.minWidth || header.width >= spec.minWidth) &&
             (!spec.maxWidth || header.width <= spec.maxWidth) &&
+            (!spec.maxHeight || header.height <= spec.maxHeight) &&
             buffer.length <= spec.maxFileSizeBytes);
 
         if (header && formatOk && ratioOk && boundsOk) {
@@ -475,51 +487,75 @@ export async function optimizeMediaForPlatform(
           }
 
           try {
-            const cfRes = await fetch(media.url, {
-              signal: AbortSignal.timeout(15_000),
-              cf: {
-                image: {
-                  width: cfTargetW,
-                  height: cfTargetH,
-                  fit: 'pad',
-                  background: '#ffffff',
-                  format: spec.format,
-                  quality: spec.quality,
+            const runCfImage = async (quality: number) =>
+              fetch(media.url, {
+                signal: AbortSignal.timeout(15_000),
+                cf: {
+                  image: {
+                    width: cfTargetW,
+                    height: cfTargetH,
+                    fit: 'pad',
+                    background: '#ffffff',
+                    format: spec.format,
+                    quality,
+                  },
                 },
-              },
-            } as RequestInit);
+              } as RequestInit);
 
-            if (cfRes.ok) {
-              const transformed = Buffer.from(await cfRes.arrayBuffer());
+            const isTransformedCompliant = (transformed: Buffer) => {
               const transformedHeader = inspectImageBuffer(transformed);
               const tRatio = transformedHeader
                 ? transformedHeader.width / Math.max(1, transformedHeader.height)
                 : null;
-              const transformedOk =
+              return (
                 transformedHeader !== null &&
                 transformedHeader.format === spec.format &&
                 tRatio !== null &&
                 (spec.minRatio === undefined || tRatio >= spec.minRatio) &&
-                (spec.maxRatio === undefined || tRatio <= spec.maxRatio);
+                (spec.maxRatio === undefined || tRatio <= spec.maxRatio) &&
+                (!spec.maxWidth || transformedHeader.width <= spec.maxWidth) &&
+                (!spec.maxHeight || transformedHeader.height <= spec.maxHeight) &&
+                transformed.length <= spec.maxFileSizeBytes
+              );
+            };
 
-              if (transformedOk) {
-                const mimeType =
-                  spec.format === 'png'
-                    ? 'image/png'
-                    : spec.format === 'webp'
-                      ? 'image/webp'
-                      : 'image/jpeg';
-                const ext = spec.format === 'jpeg' ? 'jpg' : spec.format;
-                const key = `optimized/${platform}_${crypto.randomUUID()}.${ext}`;
-                const uploaded = await uploadToR2({
-                  bucket: 'post-media',
-                  key,
-                  body: transformed,
-                  contentType: mimeType,
-                });
-                optimizedMedia.push({ ...media, url: uploaded.url });
-                continue;
+            let cfRes = await runCfImage(spec.quality);
+            let finalTransformed: Buffer | null = null;
+            if (cfRes.ok) {
+              const firstBuf = Buffer.from(await cfRes.arrayBuffer());
+              if (isTransformedCompliant(firstBuf)) {
+                finalTransformed = firstBuf;
+              } else if (firstBuf.length > spec.maxFileSizeBytes) {
+                const retryQuality = Math.max(55, spec.quality - 25);
+                if (retryQuality < spec.quality) {
+                  cfRes = await runCfImage(retryQuality);
+                  if (cfRes.ok) {
+                    const retryBuf = Buffer.from(await cfRes.arrayBuffer());
+                    if (isTransformedCompliant(retryBuf)) {
+                      finalTransformed = retryBuf;
+                    }
+                  }
+                }
               }
+            }
+
+            if (finalTransformed) {
+              const mimeType =
+                spec.format === 'png'
+                  ? 'image/png'
+                  : spec.format === 'webp'
+                    ? 'image/webp'
+                    : 'image/jpeg';
+              const ext = spec.format === 'jpeg' ? 'jpg' : spec.format;
+              const key = `optimized/${platform}_${crypto.randomUUID()}.${ext}`;
+              const uploaded = await uploadToR2({
+                bucket: 'post-media',
+                key,
+                body: finalTransformed,
+                contentType: mimeType,
+              });
+              optimizedMedia.push({ ...media, url: uploaded.url });
+              continue;
             }
           } catch (cfErr) {
             logger.warn('ImageOptimizer: Cloudflare cf.image transform unavailable', {

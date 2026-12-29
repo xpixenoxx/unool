@@ -155,17 +155,20 @@ export class PublishService {
       .filter((m): m is { url: string; type: 'image' | 'video'; alt?: string } => Boolean(m));
 
     let mediaItems = rawMediaItems;
-    if (input.platform === 'instagram' && mediaItems.some(m => m.type === 'image')) {
+    if (
+      ['instagram', 'mastodon', 'bluesky'].includes(input.platform) &&
+      mediaItems.some(m => m.type === 'image')
+    ) {
       try {
         const { optimizeMediaForPlatform } = await import('@/lib/media/ImageOptimizer');
-        const optimized = await optimizeMediaForPlatform(mediaItems, 'instagram');
+        const optimized = await optimizeMediaForPlatform(mediaItems, input.platform);
         mediaItems = optimized.map((m, idx) => ({
           url: m.url,
           type: m.type === 'video' ? 'video' : 'image',
           ...(rawMediaItems[idx]?.alt ? { alt: rawMediaItems[idx].alt } : {}),
         }));
       } catch (optErr) {
-        logger.warn('PublishService: Instagram image optimization check failed (using original media)', {
+        logger.warn(`PublishService: ${input.platform} image optimization check failed (using original media)`, {
           postVariantId: input.postVariantId,
           error: optErr,
         });

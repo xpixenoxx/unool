@@ -27,6 +27,7 @@ import {
   needsInstagramOptimization,
 } from '../clientImageOptimizer';
 import {
+  getImageSpecForPlatform,
   inspectImageBuffer,
   optimizeMediaForPlatform,
   validateInstagramImageBuffer,
@@ -237,6 +238,50 @@ describe('Instagram image optimizer', () => {
 
       expect(mockUploadToR2).not.toHaveBeenCalled();
       expect(out[0].url).toBe('https://cdn.example.com/tall.png');
+    });
+
+    it('returns explicit Mastodon image spec (10 MB, 4096x4096, ratio 0.4..2.5)', () => {
+      const spec = getImageSpecForPlatform('mastodon');
+      expect(spec.maxFileSizeBytes).toBe(10 * 1024 * 1024);
+      expect(spec.maxWidth).toBe(4096);
+      expect(spec.maxHeight).toBe(4096);
+      expect(spec.minRatio).toBe(0.4);
+      expect(spec.maxRatio).toBe(2.5);
+      expect(spec.format).toBe('jpeg');
+    });
+
+    it('enforces maxHeight and retries cf.image at lower quality when output exceeds maxFileSizeBytes', async () => {
+      mockLoadSharp.mockResolvedValue(null);
+      // 1000x5000 JPEG passes maxWidth (4096) but exceeds maxHeight (4096) & minRatio (0.4)
+      const tallJpeg = makeJpegSof0Buffer(1000, 5000);
+      const qualitiesAttempted: number[] = [];
+
+      const fetchSpy = vi.fn().mockImplementation(async (_url: RequestInfo | URL, init?: any) => {
+        if (init?.cf?.image) {
+          const q = init.cf.image.quality as number;
+          qualitiesAttempted.push(q);
+          if (qualitiesAttempted.length === 1) {
+            // Oversized first pass (> 10 MB)
+            const tooBig = Buffer.alloc(10 * 1024 * 1024 + 100);
+            makeJpegSof0Buffer(1600, 4000).copy(tooBig, 0);
+            return new Response(new Uint8Array(tooBig), { status: 200 });
+          }
+          // Compact retry pass (< 10 MB)
+          return new Response(new Uint8Array(makeJpegSof0Buffer(1600, 4000)), { status: 200 });
+        }
+        return new Response(new Uint8Array(tallJpeg), { status: 200 });
+      });
+      globalThis.fetch = fetchSpy as any;
+      mockUploadToR2.mockResolvedValue({ url: 'https://cdn.example.com/optimized/mastodon.jpg' });
+
+      const out = await optimizeMediaForPlatform(
+        [{ url: 'https://cdn.example.com/tall-mastodon.jpg', type: 'image' }],
+        'mastodon'
+      );
+
+      expect(qualitiesAttempted).toEqual([88, 63]);
+      expect(mockUploadToR2).toHaveBeenCalledTimes(1);
+      expect(out[0].url).toBe('https://cdn.example.com/optimized/mastodon.jpg');
     });
   });
 });
