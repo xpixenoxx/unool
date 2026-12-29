@@ -894,8 +894,12 @@ export function SignalClient() {
 
   const availablePlatforms = useMemo(() => {
     if (!analytics) return [];
+    const allChannels =
+      analytics.availableAccounts && analytics.availableAccounts.length > 0
+        ? analytics.availableAccounts
+        : analytics.channelBreakdown;
     const seen = new Map<string, string>();
-    for (const c of analytics.channelBreakdown) {
+    for (const c of allChannels) {
       if (!seen.has(c.platform)) seen.set(c.platform, c.label);
     }
     return Array.from(seen.entries()).map(([id, label]) => ({ id, label }));
@@ -903,7 +907,11 @@ export function SignalClient() {
 
   const availableAccounts = useMemo(() => {
     if (!analytics) return [];
-    return analytics.channelBreakdown.filter(c => platform === 'all' || c.platform === platform);
+    const allChannels =
+      analytics.availableAccounts && analytics.availableAccounts.length > 0
+        ? analytics.availableAccounts
+        : analytics.channelBreakdown;
+    return allChannels.filter(c => platform === 'all' || c.platform === platform);
   }, [analytics, platform]);
 
   const publishedPostsInWindow = useMemo(
@@ -1770,7 +1778,9 @@ export function SignalClient() {
               <div className="bg-[#FAF7F2] border border-[#E8E0D4] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="space-y-1">
                   <div className="text-sm font-semibold text-[#1A1612]">
-                    No follower snapshots synced yet
+                    {accountId !== 'all' || platform !== 'all'
+                      ? 'No follower snapshots synced for this account/channel yet'
+                      : 'No follower snapshots synced yet'}
                   </div>
                   <p className="text-xs text-[#78716C]">
                     Live follower tracking supports Instagram, Facebook, Threads, YouTube, and Pinterest.

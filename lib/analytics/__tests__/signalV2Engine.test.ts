@@ -172,4 +172,97 @@ describe('Signal 2.0 Analytics Engine', () => {
     expect(sanitizeInternalHref('//evil.example.com')).toBe('/dashboard/studio');
     expect(sanitizeInternalHref('javascript:alert(1)')).toBe('/dashboard/studio');
   });
+
+  it('scopes audienceGrowth strictly to the selected accountId or platform while preserving unfiltered availableAccounts', () => {
+    const baseInput = {
+      posts: [],
+      connectedAccounts: [
+        { id: 'conn-ig-1', platform: 'instagram', platformAccountId: 'conn-ig-1', accountLabel: 'moremarha', status: 'connected' },
+        { id: 'conn-ig-2', platform: 'instagram', platformAccountId: 'conn-ig-2', accountLabel: 'dino_saur2926', status: 'connected' },
+        { id: 'conn-threads', platform: 'threads', platformAccountId: 'conn-threads', accountLabel: 'avadika_senakkay', status: 'connected' },
+      ],
+      accountSnapshots: [
+        {
+          platformConnectionId: 'conn-ig-1',
+          platform: 'instagram',
+          accountLabel: 'moremarha',
+          snapshotDate: '2026-12-20',
+          followersCount: 18,
+          followersGained: 2,
+          followersLost: 1,
+          netFollowers: 1,
+          reach: 500,
+          views: 700,
+          profileViews: 40,
+          accountsEngaged: 20,
+          websiteClicks: 3,
+          totalInteractions: 25,
+          rawMetrics: { thresholdLimited: true, limitationNote: 'IG 1 note' },
+        },
+        {
+          platformConnectionId: 'conn-ig-2',
+          platform: 'instagram',
+          accountLabel: 'dino_saur2926',
+          snapshotDate: '2026-12-20',
+          followersCount: 7,
+          followersGained: 1,
+          followersLost: 0,
+          netFollowers: 1,
+          reach: 120,
+          views: 150,
+          profileViews: 19,
+          accountsEngaged: 8,
+          websiteClicks: 1,
+          totalInteractions: 9,
+          rawMetrics: { thresholdLimited: true, limitationNote: 'IG 2 note' },
+        },
+        {
+          platformConnectionId: 'conn-threads',
+          platform: 'threads',
+          accountLabel: 'avadika_senakkay',
+          snapshotDate: '2026-12-20',
+          followersCount: 5,
+          followersGained: 0,
+          followersLost: 0,
+          netFollowers: 0,
+          reach: 80,
+          views: 90,
+          profileViews: 53,
+          accountsEngaged: 4,
+          websiteClicks: 0,
+          totalInteractions: 5,
+          rawMetrics: { thresholdLimited: true, limitationNote: 'Threads note' },
+        },
+      ],
+    };
+
+    const byAccount = computeSignalAnalytics({
+      ...baseInput,
+      options: { range: '30d', timezone: 'UTC', now, platform: 'all', accountId: 'conn-ig-2' },
+    });
+
+    expect(byAccount.audienceGrowth?.totalFollowers).toBe(7);
+    expect(byAccount.audienceGrowth?.followersGained).toBe(1);
+    expect(byAccount.audienceGrowth?.followersLost).toBe(0);
+    expect(byAccount.audienceGrowth?.netFollowers).toBe(1);
+    expect(byAccount.audienceGrowth?.profileViews).toBe(19);
+    expect(byAccount.audienceGrowth?.perPlatform).toHaveLength(1);
+    expect(byAccount.audienceGrowth?.perPlatform[0]?.accountLabel).toBe('dino_saur2926');
+    expect(byAccount.audienceGrowth?.thresholdLimitedAccounts).toHaveLength(1);
+    expect(byAccount.audienceGrowth?.thresholdLimitedAccounts[0]?.reason).toBe('IG 2 note');
+    expect(byAccount.availableAccounts).toHaveLength(3);
+
+    const byPlatform = computeSignalAnalytics({
+      ...baseInput,
+      options: { range: '30d', timezone: 'UTC', now, platform: 'threads', accountId: 'all' },
+    });
+
+    expect(byPlatform.audienceGrowth?.totalFollowers).toBe(5);
+    expect(byPlatform.audienceGrowth?.profileViews).toBe(53);
+    expect(byPlatform.audienceGrowth?.perPlatform).toHaveLength(1);
+    expect(byPlatform.audienceGrowth?.perPlatform[0]?.platform).toBe('threads');
+    expect(byPlatform.audienceGrowth?.thresholdLimitedAccounts).toHaveLength(1);
+    expect(byPlatform.audienceGrowth?.thresholdLimitedAccounts[0]?.reason).toBe('Threads note');
+    expect(byPlatform.availableAccounts).toHaveLength(3);
+  });
 });
