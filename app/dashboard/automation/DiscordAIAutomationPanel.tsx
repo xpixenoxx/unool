@@ -106,6 +106,7 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
       const respData = await respRes.json();
       if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (respData.ok) setResponses(respData.responses || []);
+      else flash(respData.error || 'Failed to load pending AI suggestions', 'err');
     } catch (err) {
       if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
         return;
@@ -692,55 +693,91 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
               const isPending = statusLabel === 'pending';
               const isAuto = statusLabel === 'auto_published';
               const isFailed = log.processing_status === 'failed' || statusLabel === 'failed';
+              const pendingResp = log.discord_message_id
+                ? responses.find((r) => r.discord_message_id === log.discord_message_id)
+                : null;
               return (
                 <div
                   key={log.id || `${log.discord_message_id}-${log.created_at}`}
                   style={{
                     display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    gap: 12,
-                    flexWrap: 'wrap',
+                    flexDirection: 'column',
+                    gap: 8,
                     padding: '9px 12px',
                     borderRadius: 10,
                     background: '#FAF6EE',
-                    border: '1px solid #E8DFD0',
+                    border: pendingResp ? '1.5px solid #C7D2FE' : '1px solid #E8DFD0',
                     fontSize: 12.5,
                   }}
                 >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontWeight: 700, color: '#3D2B1F' }}>
-                      @{log.author_username || 'member'}
-                      {log.detected_intent ? (
-                        <span style={{ fontWeight: 500, color: '#8B7355', marginLeft: 6 }}>
-                          · {log.detected_intent}
-                        </span>
-                      ) : null}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, color: '#3D2B1F' }}>
+                        @{log.author_username || 'member'}
+                        {log.detected_intent ? (
+                          <span style={{ fontWeight: 500, color: '#8B7355', marginLeft: 6 }}>
+                            · {log.detected_intent}
+                          </span>
+                        ) : null}
+                      </div>
+                      {log.message_excerpt && (
+                        <div style={{ color: '#4B3A2C', marginTop: 2, wordBreak: 'break-word' }}>
+                          {log.message_excerpt}
+                        </div>
+                      )}
+                      {log.skip_reason && (
+                        <div style={{ color: '#8B7355', fontSize: 11.5, marginTop: 3 }}>
+                          Reason: {String(log.skip_reason).replace(/_/g, ' ')}
+                        </div>
+                      )}
                     </div>
-                    {log.message_excerpt && (
-                      <div style={{ color: '#4B3A2C', marginTop: 2, wordBreak: 'break-word' }}>
-                        {log.message_excerpt}
-                      </div>
-                    )}
-                    {log.skip_reason && (
-                      <div style={{ color: '#8B7355', fontSize: 11.5, marginTop: 3 }}>
-                        Reason: {String(log.skip_reason).replace(/_/g, ' ')}
-                      </div>
-                    )}
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        whiteSpace: 'nowrap',
+                        background: isAuto ? '#ECFDF5' : isPending ? '#EEF2FF' : isFailed ? '#FEF2F2' : '#F3ECE0',
+                        color: isAuto ? '#047857' : isPending ? '#3730A3' : isFailed ? '#B91C1C' : '#6E5A47',
+                      }}
+                    >
+                      {statusLabel}
+                    </span>
                   </div>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: '3px 8px',
-                      borderRadius: 999,
-                      whiteSpace: 'nowrap',
-                      background: isAuto ? '#ECFDF5' : isPending ? '#EEF2FF' : isFailed ? '#FEF2F2' : '#F3ECE0',
-                      color: isAuto ? '#047857' : isPending ? '#3730A3' : isFailed ? '#B91C1C' : '#6E5A47',
-                    }}
-                  >
-                    {statusLabel}
-                  </span>
+                  {pendingResp && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6, borderTop: '1px solid #E8DFD0' }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#3730A3' }}>
+                        Recommended Reply · Confidence {Math.round(Number(pendingResp.confidence || 0) * 100)}%
+                      </div>
+                      {editingResponseId === pendingResp.id ? (
+                        <textarea
+                          className="un-input"
+                          rows={3}
+                          value={editedText}
+                          onChange={(e) => setEditedText(e.target.value)}
+                        />
+                      ) : (
+                        <div style={{ fontSize: 13, color: '#1F2937', background: '#FFFFFF', padding: 8, borderRadius: 8, border: '1px solid #E8DFD0' }}>
+                          {pendingResp.generated_response}
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {editingResponseId === pendingResp.id ? (
+                          <>
+                            <button type="button" className="un-btn un-btn-primary" onClick={() => void reviewResponse(pendingResp.id, 'edit_and_publish')}>Publish Edited</button>
+                            <button type="button" className="un-btn un-btn-secondary" onClick={() => setEditingResponseId(null)}>Cancel</button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className="un-btn un-btn-primary" onClick={() => void reviewResponse(pendingResp.id, 'approve')}>Approve &amp; Send</button>
+                            <button type="button" className="un-btn un-btn-secondary" onClick={() => { setEditingResponseId(pendingResp.id); setEditedText(pendingResp.generated_response); }}>Edit</button>
+                            <button type="button" className="un-btn un-btn-secondary" onClick={() => void reviewResponse(pendingResp.id, 'reject')}>Reject</button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -423,7 +423,7 @@ export async function processDiscordMessageEvent(
     approvalStatus = 'pending';
   }
 
-  const { data: respRow } = await supabaseAdmin
+  const { data: respRow, error: respErr } = await supabaseAdmin
     .from('discord_ai_responses')
     .upsert(
       {
@@ -452,6 +452,15 @@ export async function processDiscordMessageEvent(
     )
     .select('id')
     .single();
+
+  if (respErr) {
+    logger.error('Failed to persist discord_ai_responses row', {
+      workspaceId,
+      guildId,
+      messageId: message.id,
+      error: respErr.message,
+    });
+  }
 
   // Increment FAQ usage count if answered via FAQ
   if (approvalStatus === 'auto_published' && generated.responseType === 'faq_answer') {

@@ -268,4 +268,109 @@ describe('DiscordAIAutomationPanel server switching', () => {
       root.unmount();
     });
   });
+
+  it('shows inline Recommended Reply and Approve/Edit/Reject buttons in Recent AI Activity for matching pending response', async () => {
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.includes('/api/discord/ai/config')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            serverConfig: makeServerConfig('guild-usha', "Usha's server", "Usha's server"),
+            channelConfigs: [],
+            optOuts: [],
+            recentLogs: [
+              {
+                id: 'log-pending',
+                discord_message_id: 'msg-123',
+                author_username: 'chetna0606',
+                detected_intent: 'question',
+                message_excerpt: 'What are the rules for this server?',
+                processing_status: 'processed',
+                selected_action: 'pending',
+                created_at: new Date().toISOString(),
+              },
+            ],
+            health: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (input.includes('/api/discord/ai/responses') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            responses: [
+              {
+                id: 'resp-123',
+                discord_message_id: 'msg-123',
+                author_username: 'chetna0606',
+                original_message: 'What are the rules for this server?',
+                generated_response: 'Be respectful and avoid spam or phishing links.',
+                response_type: 'auto_reply',
+                confidence: 0.84,
+                approval_status: 'pending',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (input.includes('/api/discord/ai/responses') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ ok: true, status: 'approved_published' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${input}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <DiscordAIAutomationPanel
+          workspaceId="ws-1"
+          guildId="guild-usha"
+          guildName="Usha's server"
+          availableChannels={[]}
+        />
+      );
+    });
+
+    const activityHeading = Array.from(container.querySelectorAll('div')).find((el) =>
+      el.textContent?.trim() === 'Recent AI Activity (1)'
+    );
+    const activityCard = activityHeading?.parentElement;
+    expect(activityCard).toBeTruthy();
+    expect(activityCard?.textContent).toContain('Recommended Reply');
+    expect(activityCard?.textContent).toContain('Be respectful and avoid spam or phishing links.');
+    expect(activityCard?.textContent).toContain('84%');
+    expect(activityCard?.textContent).toContain('Approve & Send');
+    expect(activityCard?.textContent).toContain('Edit');
+    expect(activityCard?.textContent).toContain('Reject');
+
+    const approveBtn = Array.from(activityCard?.querySelectorAll('button') || []).find(
+      (b) => b.textContent?.trim() === 'Approve & Send'
+    ) as HTMLButtonElement;
+    expect(approveBtn).toBeTruthy();
+
+    await act(async () => {
+      approveBtn.click();
+    });
+
+    const postCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes('/api/discord/ai/responses') && init?.method === 'POST'
+    );
+    expect(postCall).toBeTruthy();
+    expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({
+      workspaceId: 'ws-1',
+      guildId: 'guild-usha',
+      responseId: 'resp-123',
+      action: 'approve',
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
