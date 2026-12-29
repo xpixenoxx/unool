@@ -1148,30 +1148,67 @@ export class FacebookAdapter implements PlatformAdapter {
     options: { since?: Date; until?: Date } = {}
   ): Promise<AccountInsightsResult | null> {
     return platformFetch('facebook', async () => {
-      const cleanPageId = encodeURIComponent(platformUserId.trim());
-      if (!cleanPageId) return null;
-
+      let targetPageId = platformUserId.trim();
+      let cleanPageId = encodeURIComponent(targetPageId);
       let pageToken = accessToken;
+      let profileRes: Response | null = null;
+      let resolvedViaFallback = false;
+
       try {
-        const resolved = await this.getPageAccessToken(accessToken, platformUserId.trim());
+        const resolved = await this.getPageAccessToken(accessToken, targetPageId);
         if (resolved) pageToken = resolved;
       } catch {
-        // Token may already be a Page access token
+        // Token may belong to a Facebook User ID rather than a Page ID; fall back below.
       }
 
-      const profileRes = await fetchWithRetry(
-        `${FACEBOOK_API_BASE}/${cleanPageId}?fields=followers_count,fan_count&access_token=${encodeURIComponent(pageToken)}`,
-        { method: 'GET' },
-        { maxRetries: 1 }
-      );
-      if (profileRes.status === 401) {
+      try {
+        profileRes = await fetchWithRetry(
+          `${FACEBOOK_API_BASE}/${cleanPageId}?fields=followers_count,fan_count&access_token=${encodeURIComponent(pageToken)}`,
+          { method: 'GET' },
+          { maxRetries: 1 }
+        );
+      } catch {
+        profileRes = null;
+      }
+
+      if (profileRes?.status === 401) {
         throw new TokenExpiredError('Facebook token expired or invalid', 'facebook');
       }
-      if (!profileRes.ok) {
-        const errText = await profileRes.text().catch(() => '');
+
+      // Facebook connections often store the User ID instead of the Page ID, so `fan_count`
+      // returns 400. Resolve the user's managed Page and retry against that Page ID.
+      if (!profileRes || !profileRes.ok) {
+        try {
+          const pages = await this.getUserPages(accessToken);
+          const page = pages.find((p) => p.id && p.accessToken);
+          if (page) {
+            targetPageId = page.id;
+            cleanPageId = encodeURIComponent(targetPageId);
+            pageToken = page.accessToken;
+            resolvedViaFallback = true;
+            profileRes = await fetchWithRetry(
+              `${FACEBOOK_API_BASE}/${cleanPageId}?fields=followers_count,fan_count&access_token=${encodeURIComponent(pageToken)}`,
+              { method: 'GET' },
+              { maxRetries: 1 }
+            );
+          }
+        } catch (fallbackErr) {
+          if (fallbackErr instanceof TokenExpiredError) {
+            throw fallbackErr;
+          }
+        }
+      }
+
+      if (profileRes?.status === 401) {
+        throw new TokenExpiredError('Facebook token expired or invalid', 'facebook');
+      }
+      if (!profileRes || !profileRes.ok) {
+        const errText = profileRes ? await profileRes.text().catch(() => '') : '';
         logger.warn('Facebook page profile metrics fetch failed', {
           platformUserId,
-          status: profileRes.status,
+          targetPageId,
+          resolvedViaFallback,
+          status: profileRes?.status,
           body: errText.slice(0, 200),
         });
         return null;

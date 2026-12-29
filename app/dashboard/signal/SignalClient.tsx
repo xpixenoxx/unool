@@ -109,6 +109,9 @@ function hasStalePublishedMetrics(data: SignalAnalyticsPayload): boolean {
   if (!data?.syncHealth || data.syncHealth.connectedAccountCount === 0) {
     return false;
   }
+  if ((data.audienceGrowth?.perPlatform?.length ?? 0) === 0) {
+    return true;
+  }
   if (data.syncHealth.pendingVariants > 0) {
     return true;
   }
@@ -224,6 +227,9 @@ export function SignalClient() {
     nativeMediaSynced: number;
     postsSynced: number;
   } | null>(null);
+  const [lastAccountSyncStatuses, setLastAccountSyncStatuses] = useState<
+    Array<{ platform: string; accountLabel: string | null; status: string; note?: string }> | null
+  >(null);
   const [inspectorPost, setInspectorPost] = useState<EnrichedSignalPost | null>(null);
   const [sharePost, setSharePost] = useState<EnrichedSignalPost | null>(null);
   const [storiesData, setStoriesData] = useState<SignalStoriesPayload | null>(null);
@@ -349,7 +355,7 @@ export function SignalClient() {
           : silent
           ? '&poll=1'
           : '';
-        const url = `/api/signal/analytics?${queryString}${extraParams}`;
+        const url = `/api/signal/analytics?${queryString}&view=${encodeURIComponent(view)}${extraParams}`;
         const res = await fetch(url, {
           credentials: 'include',
           ...(sync || autoSync || Boolean(highlightedPostIdRef.current) ? { cache: 'no-store' as const } : {}),
@@ -372,6 +378,9 @@ export function SignalClient() {
         memoryAnalyticsKey = cacheKey;
         hasLoadedOnce.current = true;
         setAnalytics(data);
+        if (Array.isArray(data.accountSyncSummary?.platformStatuses)) {
+          setLastAccountSyncStatuses(data.accountSyncSummary.platformStatuses);
+        }
         if (Array.isArray(data.posts)) {
           setInspectorPost(prev =>
             prev ? data.posts.find((p: EnrichedSignalPost) => p.id === prev.id) ?? prev : null
@@ -450,7 +459,7 @@ export function SignalClient() {
         setIsSyncing(false);
       }
     },
-    [queryString, activeWorkspaceId]
+    [queryString, activeWorkspaceId, view]
   );
 
   useEffect(() => {
@@ -1624,6 +1633,43 @@ export function SignalClient() {
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {analytics && view === 'audience' && analytics.audienceGrowth && (
         <div className="space-y-5">
+          {(analytics.audienceGrowth.perPlatform?.length ?? 0) === 0 &&
+            (analytics.syncHealth?.connectedAccountCount ?? 0) > 0 && (
+              <div className="bg-[#FAF7F2] border border-[#E8E0D4] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-[#1A1612]">
+                    No follower snapshots synced yet
+                  </div>
+                  <p className="text-xs text-[#78716C]">
+                    Live follower tracking supports Instagram, Facebook, Threads, YouTube, and Pinterest.
+                    Click Sync Audience Now to pull account metrics.
+                  </p>
+                  {lastAccountSyncStatuses &&
+                    lastAccountSyncStatuses.some((s) => s.status === 'failed' || s.status === 'expired') && (
+                      <div className="text-[11px] text-rose-700 pt-1 space-y-0.5">
+                        {lastAccountSyncStatuses
+                          .filter((s) => s.status === 'failed' || s.status === 'expired')
+                          .slice(0, 4)
+                          .map((s, idx) => (
+                            <div key={`${s.platform}-${idx}`}>
+                              <span className="font-semibold capitalize">{s.platform}</span>
+                              {s.accountLabel ? ` (${s.accountLabel})` : ''}: {s.note || s.status}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                </div>
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => void fetchAnalytics({ sync: true })}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#3D2B1F] disabled:opacity-50 shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  {isSyncing ? 'Syncing…' : 'Sync Audience Now'}
+                </button>
+              </div>
+            )}
           <FollowerGrowthChart
             growth={analytics.audienceGrowth}
             posts={analytics.posts}

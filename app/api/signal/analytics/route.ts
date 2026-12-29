@@ -38,6 +38,7 @@ export async function GET(request: NextRequest) {
   const shouldSync = syncParam === 'true';
   const shouldAutoSync = syncParam === 'auto';
   const isBackgroundPoll = request.nextUrl.searchParams.get('poll') === '1';
+  const isAudienceView = request.nextUrl.searchParams.get('view') === 'audience';
   let syncSummary = null;
   let accountSyncSummary: AccountSyncSummary | null = null;
 
@@ -81,9 +82,9 @@ export async function GET(request: NextRequest) {
         forceRefresh: true,
       }),
       syncWorkspaceAccountInsights(workspaceId, {
-        maxAccounts: isEdge ? 3 : 8,
+        maxAccounts: isEdge ? 6 : 12,
         forceRefresh: true,
-        includeRecentMedia: true,
+        includeRecentMedia: !isAudienceView,
         lookbackDays: 28,
       }),
     ]);
@@ -112,7 +113,7 @@ export async function GET(request: NextRequest) {
         staleMs: 5 * 60 * 1000,
       }),
       syncWorkspaceAccountInsights(workspaceId, {
-        maxAccounts: isEdge ? 2 : 5,
+        maxAccounts: isEdge ? 4 : 8,
         forceRefresh: false,
         includeRecentMedia: false,
         staleMs: 5 * 60 * 1000,

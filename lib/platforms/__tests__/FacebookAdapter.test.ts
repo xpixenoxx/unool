@@ -665,6 +665,59 @@ describe('FacebookAdapter', () => {
       vi.useRealTimers();
     }
   });
+
+  it('getAccountInsights falls back to getUserPages when platformUserId is a Facebook User ID', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/fb_user_id?fields=access_token')) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ error: { message: 'Nonexisting field access_token' } }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/fb_user_id?fields=followers_count')) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ error: { message: 'Nonexisting field fan_count' } }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/me/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: [{ id: 'page_real_123', name: 'My Page', access_token: 'page_tok_real' }],
+          }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/page_real_123?fields=followers_count')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ followers_count: 321, fan_count: 300 }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/page_real_123/insights')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [] }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, text: async () => '', headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const res = await adapter.getAccountInsights('user_tok', 'fb_user_id');
+    expect(res?.platform).toBe('facebook');
+    expect(res?.followersCount).toBe(321);
+  });
 });
 
 describe('OAuth State redirectUri persistence', () => {

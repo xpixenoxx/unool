@@ -138,18 +138,30 @@ export async function syncWorkspaceAccountInsights(
         return summary;
       }
 
-      const eligible = connections.slice(0, Math.max(1, maxAccounts));
       const untilDate = new Date();
       const sinceDate = new Date(untilDate.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
 
-      for (const conn of eligible as Array<{
+      type ConnectionRow = {
         id: string;
         platform: string;
         platform_user_id: string;
         username?: string | null;
         display_name?: string | null;
         access_token_encrypted: string;
-      }>) {
+      };
+
+      // Filter unsupported and fresh accounts BEFORE slicing by maxAccounts so edge
+      // sync slots are never wasted on platforms without getAccountInsights (Discord,
+      // Telegram, LinkedIn, Mastodon, Bluesky) or already-fresh snapshots.
+      const needingSync: Array<{
+        conn: ConnectionRow;
+        platform: string;
+        accountLabel: string | null;
+        adapter: NonNullable<ReturnType<typeof getPlatformAdapter>>;
+        latestSnap?: { snapshot_date: string; followers_count: number; synced_at: string };
+      }> = [];
+
+      for (const conn of connections as ConnectionRow[]) {
         const platform = canonicalPlatformId(conn.platform);
         const accountLabel = conn.display_name || conn.username || null;
         const adapter = getPlatformAdapter(platform);
@@ -181,6 +193,19 @@ export async function syncWorkspaceAccountInsights(
           }
         }
 
+        needingSync.push({ conn, platform, accountLabel, adapter, latestSnap });
+      }
+
+      // Fair round-robin: prioritize never-synced accounts first, then oldest synced_at.
+      needingSync.sort((a, b) => {
+        const aMs = a.latestSnap?.synced_at ? Date.parse(a.latestSnap.synced_at) : 0;
+        const bMs = b.latestSnap?.synced_at ? Date.parse(b.latestSnap.synced_at) : 0;
+        return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
+      });
+
+      const eligible = needingSync.slice(0, Math.max(1, maxAccounts));
+
+      for (const { conn, platform, accountLabel, adapter } of eligible) {
         let accessToken = '';
         try {
           accessToken = await decryptToken(conn.access_token_encrypted);
@@ -196,10 +221,29 @@ export async function syncWorkspaceAccountInsights(
         }
 
         try {
-          const insights = await adapter.getAccountInsights(accessToken, conn.platform_user_id, {
-            since: sinceDate,
-            until: untilDate,
-          });
+          let insights;
+          try {
+            insights = await adapter.getAccountInsights!(accessToken, conn.platform_user_id, {
+              since: sinceDate,
+              until: untilDate,
+            });
+          } catch (firstErr) {
+            if (firstErr instanceof TokenExpiredError) {
+              const { publishService } = await import('@/lib/services/PublishService');
+              const refreshed = await publishService.refreshPlatformToken(conn.id);
+              if (refreshed.ok) {
+                accessToken = await decryptToken(refreshed.value);
+                insights = await adapter.getAccountInsights!(accessToken, conn.platform_user_id, {
+                  since: sinceDate,
+                  until: untilDate,
+                });
+              } else {
+                throw firstErr;
+              }
+            } else {
+              throw firstErr;
+            }
+          }
 
           if (!insights) {
             summary.accountsFailed++;
@@ -309,6 +353,14 @@ export async function syncWorkspaceAccountInsights(
               platform,
               error: upsertErr.message,
             });
+            summary.accountsFailed++;
+            summary.platformStatuses.push({
+              platform,
+              accountLabel,
+              status: 'failed',
+              note: sanitizeErrorMessage(upsertErr.message),
+            });
+            continue;
           }
 
           let mediaCountSynced = 0;

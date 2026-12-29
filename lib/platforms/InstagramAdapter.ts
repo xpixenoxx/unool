@@ -670,13 +670,28 @@ export class InstagramAdapter implements PlatformAdapter {
       const untilUnix = Math.floor(untilDate.getTime() / 1000);
 
       // Step A: Lifetime follower/following/media counts
-      const profileRes = await fetchWithRetry(
-        `${apiHost}/${API_VERSIONS.instagram}/${cleanId}?fields=followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
+      let effectiveId = cleanId;
+      let profileRes = await fetchWithRetry(
+        `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}?fields=followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
         { headers: authHeaders },
         { maxRetries: 1 }
       );
       if (profileRes.status === 401) {
         throw new TokenExpiredError('Instagram token expired or invalid', 'instagram');
+      }
+      // Native IG tokens can resolve reliably via /me if the stored ID differs or is stale.
+      if (!profileRes.ok && accessToken.startsWith('IG')) {
+        const meRes = await fetchWithRetry(
+          `${apiHost}/${API_VERSIONS.instagram}/me?fields=id,followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
+          { headers: authHeaders },
+          { maxRetries: 1 }
+        ).catch(() => null);
+        if (meRes?.status === 401) {
+          throw new TokenExpiredError('Instagram token expired or invalid', 'instagram');
+        }
+        if (meRes && meRes.ok) {
+          profileRes = meRes;
+        }
       }
       if (!profileRes.ok) {
         const errText = await profileRes.text().catch(() => '');
@@ -689,6 +704,9 @@ export class InstagramAdapter implements PlatformAdapter {
       }
 
       const profileJson = (await profileRes.json().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof profileJson.id === 'string' && profileJson.id.trim()) {
+        effectiveId = encodeURIComponent(profileJson.id.trim());
+      }
       const followersCount = Math.max(0, Number(profileJson.followers_count ?? 0) || 0);
       const followsCount =
         profileJson.follows_count !== undefined ? Math.max(0, Number(profileJson.follows_count) || 0) : undefined;
@@ -729,7 +747,7 @@ export class InstagramAdapter implements PlatformAdapter {
 
       const fetchTotalInsight = async (metricName: string): Promise<number> => {
         const res = await fetchWithRetry(
-          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=${metricName}&metric_type=total_value&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=${metricName}&metric_type=total_value&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
           { headers: authHeaders },
           { maxRetries: 0 }
         );
@@ -747,7 +765,7 @@ export class InstagramAdapter implements PlatformAdapter {
 
       const fetchFollowsAndUnfollows = async (): Promise<void> => {
         const res = await fetchWithRetry(
-          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follows_and_unfollows&metric_type=total_value&breakdown=follow_type&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=follows_and_unfollows&metric_type=total_value&breakdown=follow_type&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
           { headers: authHeaders },
           { maxRetries: 0 }
         );
@@ -781,7 +799,7 @@ export class InstagramAdapter implements PlatformAdapter {
 
       const fetchDailyFollowerCount = async (): Promise<void> => {
         const res = await fetchWithRetry(
-          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follower_count&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=follower_count&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
           { headers: authHeaders },
           { maxRetries: 0 }
         );
