@@ -43,6 +43,27 @@ export type { YouTubePublishOptions, YouTubeExecutionState };
 import type { RedditPublishOptions } from './reddit/options';
 export type { RedditPublishOptions };
 
+export interface PendingMediaState {
+  mediaId: string;
+  platform: 'pinterest' | 'instagram' | 'threads';
+  igAccountId?: string;
+  boardId?: string;
+  attempt?: number;
+  createdAt: string;
+}
+
+export class MediaProcessingPendingError extends Error {
+  readonly pendingMedia: PendingMediaState;
+  readonly retryAfterSeconds: number;
+
+  constructor(message: string, pendingMedia: PendingMediaState, retryAfterSeconds = 15) {
+    super(message);
+    this.name = 'MediaProcessingPendingError';
+    this.pendingMedia = pendingMedia;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export interface PublishInput {
   content: string;
   mediaUrls?: string[];
@@ -60,6 +81,8 @@ export interface PublishInput {
   youtubeOptions?: YouTubePublishOptions;
   /** Optional Reddit publishing options (profile text posting active; subreddit gated) */
   redditOptions?: RedditPublishOptions;
+  /** Optional resumable media container/upload state from a prior async processing attempt */
+  pendingMedia?: PendingMediaState;
 }
 
 export interface PublishResult {

@@ -10,6 +10,7 @@ import {
   AccountInsightsResult,
   AccountDemographics,
   NativeMediaPost,
+  MediaProcessingPendingError,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError, AuthenticationError, ValidationError } from '@/lib/utils/retry';
 
@@ -26,6 +27,13 @@ export interface ThreadsMediaContext {
 const META_AUTH_URL = 'https://threads.net/oauth/authorize';
 const META_TOKEN_URL = 'https://graph.threads.net/oauth/access_token';
 const THREADS_API_BASE = 'https://graph.threads.net/v1.0';
+const DEFAULT_VIDEO_POLL_DELAYS_MS = [1500, 2500, 3500, 5000, 6000, 8000];
+const DEFAULT_POLL_DELAYS_MS = [1000, 2000, 3000, 4000, 5000];
+
+export interface ThreadsAdapterOptions {
+  videoPollDelaysMs?: number[];
+  defaultPollDelaysMs?: number[];
+}
 
 export function clampThreadsText(text?: string): string {
   if (!text) return '';
@@ -39,6 +47,13 @@ export function clampThreadsText(text?: string): string {
 
 export class ThreadsAdapter implements PlatformAdapter {
   readonly platform = 'threads' as const;
+  private readonly videoPollDelaysMs: number[];
+  private readonly defaultPollDelaysMs: number[];
+
+  constructor(options: ThreadsAdapterOptions = {}) {
+    this.videoPollDelaysMs = options.videoPollDelaysMs ?? DEFAULT_VIDEO_POLL_DELAYS_MS;
+    this.defaultPollDelaysMs = options.defaultPollDelaysMs ?? DEFAULT_POLL_DELAYS_MS;
+  }
 
   get authConfig(): PlatformAuthConfig {
     return {
@@ -281,48 +296,78 @@ export class ThreadsAdapter implements PlatformAdapter {
         const mediaUrl = input.mediaUrls?.[0];
 
         if (mediaUrl) {
-          isVideo = /\.(mp4|mov|webm|avi|mkv)(?:\?.*)?$/i.test(mediaUrl);
+          isVideo =
+            input.mediaItems?.[0]?.type === 'video' ||
+            /\.(mp4|mov|webm|avi|mkv)(?:\?.*)?$/i.test(mediaUrl);
           mediaType = isVideo ? 'VIDEO' : 'IMAGE';
         }
 
-        const containerParams = new URLSearchParams({
-          media_type: mediaType,
-          access_token: accessToken,
-        });
+        const resuming =
+          isVideo &&
+          input.pendingMedia?.platform === 'threads' &&
+          Boolean(input.pendingMedia.mediaId);
 
-        if (input.content) {
-          containerParams.set('text', clampThreadsText(input.content));
-        }
+        if (resuming) {
+          creationId = input.pendingMedia!.mediaId;
+        } else {
+          const containerParams = new URLSearchParams({
+            media_type: mediaType,
+            access_token: accessToken,
+          });
 
-        if (mediaUrl) {
-          if (isVideo) {
-            containerParams.set('video_url', mediaUrl);
-          } else {
-            containerParams.set('image_url', mediaUrl);
+          if (input.content) {
+            containerParams.set('text', clampThreadsText(input.content));
           }
+
+          if (mediaUrl) {
+            if (isVideo) {
+              containerParams.set('video_url', mediaUrl);
+            } else {
+              containerParams.set('image_url', mediaUrl);
+            }
+          }
+
+          if (input.firstComment) {
+            containerParams.set('reply_control', 'EVERYONE');
+          }
+
+          const containerResponse = await fetchWithRetry(`${THREADS_API_BASE}/me/threads`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: containerParams.toString(),
+          });
+
+          if (!containerResponse.ok) {
+            const error = await containerResponse.text();
+            logger.error('Threads container creation failed', { errorMessage: error, status: containerResponse.status });
+            throw new Error(`Container creation failed: ${error}`);
+          }
+
+          const containerData = await containerResponse.json();
+          creationId = containerData.id;
         }
 
-        if (input.firstComment) {
-          containerParams.set('reply_control', 'EVERYONE');
+        // Wait for container to be ready; hand off video transcoding via MediaProcessingPendingError.
+        const ready = await this.waitForContainerReady(
+          accessToken,
+          creationId,
+          isVideo ? this.videoPollDelaysMs.length : this.defaultPollDelaysMs.length,
+          resuming,
+          isVideo ? this.videoPollDelaysMs : this.defaultPollDelaysMs,
+          isVideo
+        );
+        if (!ready && isVideo) {
+          throw new MediaProcessingPendingError(
+            `Threads video container ${creationId} still processing`,
+            {
+              mediaId: creationId,
+              platform: 'threads',
+              attempt: (input.pendingMedia?.attempt ?? 0) + 1,
+              createdAt: input.pendingMedia?.createdAt ?? new Date().toISOString(),
+            },
+            15
+          );
         }
-
-        const containerResponse = await fetchWithRetry(`${THREADS_API_BASE}/me/threads`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: containerParams.toString(),
-        });
-
-        if (!containerResponse.ok) {
-          const error = await containerResponse.text();
-          logger.error('Threads container creation failed', { errorMessage: error, status: containerResponse.status });
-          throw new Error(`Container creation failed: ${error}`);
-        }
-
-        const containerData = await containerResponse.json();
-        creationId = containerData.id;
-
-        // Wait for container to be ready (poll)
-        await this.waitForContainerReady(accessToken, creationId);
       }
 
       const publishParams = new URLSearchParams({
@@ -384,11 +429,19 @@ export class ThreadsAdapter implements PlatformAdapter {
     });
   }
 
-  private async waitForContainerReady(accessToken: string, creationId: string, maxAttempts = 8): Promise<void> {
-    const backoffMs = [2000, 3000, 4000, 5000, 6000, 8000, 10000, 10000];
+  private async waitForContainerReady(
+    accessToken: string,
+    creationId: string,
+    maxAttempts = this.defaultPollDelaysMs.length,
+    skipInitialDelay = false,
+    backoffMs: number[] = this.defaultPollDelaysMs,
+    returnFalseOnTimeout = false
+  ): Promise<boolean> {
     const limit = Math.min(maxAttempts, backoffMs.length);
     for (let i = 0; i < limit; i++) {
-      await new Promise((resolve) => setTimeout(resolve, backoffMs[i]));
+      if (!(skipInitialDelay && i === 0) && backoffMs[i] > 0) {
+        await new Promise((resolve) => setTimeout(resolve, backoffMs[i]));
+      }
 
       const response = await fetchWithRetry(
         `${THREADS_API_BASE}/${creationId}?fields=status&access_token=${accessToken}`,
@@ -398,9 +451,12 @@ export class ThreadsAdapter implements PlatformAdapter {
       if (!response.ok) continue;
 
       const data = await response.json();
-      if (data.status === 'FINISHED') return;
-      if (data.status === 'ERROR') throw new Error('Container processing failed');
+      if (data.status === 'FINISHED') return true;
+      if (data.status === 'ERROR' || data.status === 'EXPIRED') {
+        throw new Error('Threads container processing failed');
+      }
     }
+    if (returnFalseOnTimeout) return false;
     throw new Error('Container processing timeout');
   }
 

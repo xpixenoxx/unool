@@ -565,6 +565,106 @@ describe('FacebookAdapter', () => {
     const name = await adapter.getMessengerSenderName('page_tok_1', 'page_100', 'psid_999');
     expect(name).toBeNull();
   });
+
+  it('returns immediately after video upload without polling status when no custom cover thumbnail is set', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      calledUrls.push(url);
+      if (url.includes('/me/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [{ id: 'page_v1', access_token: 'ptok_v1' }] }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/page_v1/videos') && init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'vid_fast_1' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('fields=permalink_url')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ permalink_url: 'https://www.facebook.com/page_v1/videos/vid_fast_1' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new FacebookAdapter();
+    const result = await adapter.publish('user_tok', {
+      content: 'Fast video',
+      mediaUrls: ['https://cdn.unool.co/video.mp4'],
+    });
+
+    expect(result.platformPostId).toBe('vid_fast_1');
+    expect(result.platformUrl).toBe('https://www.facebook.com/page_v1/videos/vid_fast_1');
+    expect(calledUrls.some((u) => u.includes('fields=status'))).toBe(false);
+  });
+
+  it('does not fail or throw timeout when custom cover video never becomes ready within short poll window', async () => {
+    vi.useFakeTimers();
+    try {
+      let statusChecks = 0;
+      globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes('/me/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ data: [{ id: 'page_v2', access_token: 'ptok_v2' }] }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+        if (url.includes('/page_v2/videos') && init?.method === 'POST') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ id: 'vid_cover_1' }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+        if (url.includes('fields=status')) {
+          statusChecks++;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ status: { video_status: 'processing' } }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+        if (url.includes('fields=permalink_url')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ permalink_url: 'https://www.facebook.com/page_v2/videos/vid_cover_1' }),
+            headers: new Headers(),
+          } as unknown as Response;
+        }
+        return { ok: false, status: 404, headers: new Headers() } as unknown as Response;
+      });
+
+      const adapter = new FacebookAdapter();
+      const publishPromise = adapter.publish('user_tok', {
+        content: 'Video with cover',
+        mediaUrls: ['https://cdn.unool.co/video.mp4'],
+        videoCover: { mode: 'custom', coverImageUrl: 'https://cdn.unool.co/cover.jpg' },
+      });
+
+      await vi.runAllTimersAsync();
+      const result = await publishPromise;
+
+      expect(result.platformPostId).toBe('vid_cover_1');
+      expect(statusChecks).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('OAuth State redirectUri persistence', () => {

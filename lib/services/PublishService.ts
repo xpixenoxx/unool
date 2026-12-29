@@ -6,6 +6,8 @@ import { SupabasePlatformRepository } from '@/lib/repositories/supabase/Supabase
 import { SupabasePostRepository } from '@/lib/repositories/supabase/SupabasePostRepository';
 import {
   getPlatformAdapter,
+  MediaProcessingPendingError,
+  type PendingMediaState,
   type PublishInput,
 } from '@/lib/platforms';
 import type { Platform } from '@/lib/repositories/interfaces/IPostRepository';
@@ -60,8 +62,53 @@ export interface PublishJobInput {
   deferFirstCommentToQStash?: boolean;
 }
 
+const MAX_PENDING_MEDIA_CONTINUATION_HOPS = 12;
+const MAX_PENDING_MEDIA_AGE_MS = 8 * 60 * 1000;
+const PENDING_MEDIA_STALE_MS = 15 * 60 * 1000;
+
+export function extractValidPendingMedia(
+  platformMetadata: Record<string, unknown> | null | undefined,
+  platform: Platform
+): PendingMediaState | undefined {
+  const raw = platformMetadata?.pendingMedia;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.platform !== platform) return undefined;
+  if (typeof candidate.mediaId !== 'string' || candidate.mediaId.trim().length === 0) {
+    return undefined;
+  }
+  const createdAt = typeof candidate.createdAt === 'string' ? candidate.createdAt : '';
+  const createdMs = Date.parse(createdAt);
+  if (Number.isFinite(createdMs) && Date.now() - createdMs > PENDING_MEDIA_STALE_MS) {
+    return undefined;
+  }
+  return {
+    mediaId: candidate.mediaId.trim(),
+    platform: candidate.platform as PendingMediaState['platform'],
+    ...(typeof candidate.igAccountId === 'string' && candidate.igAccountId.trim()
+      ? { igAccountId: candidate.igAccountId.trim() }
+      : {}),
+    ...(typeof candidate.boardId === 'string' && candidate.boardId.trim()
+      ? { boardId: candidate.boardId.trim() }
+      : {}),
+    ...(typeof candidate.attempt === 'number' && Number.isFinite(candidate.attempt)
+      ? { attempt: candidate.attempt }
+      : {}),
+    createdAt: createdAt || new Date().toISOString(),
+  };
+}
+
+export function withoutPendingMedia(
+  platformMetadata: Record<string, unknown> | null | undefined
+): Record<string, unknown> {
+  const next = { ...(platformMetadata || {}) };
+  delete next.pendingMedia;
+  return next;
+}
+
 export interface PublishJobResult {
   success: boolean;
+  pending?: boolean;
   platformPostId?: string;
   platformUrl?: string;
   error?: string;
@@ -208,6 +255,11 @@ export class PublishService {
             | undefined)
         : undefined;
 
+    const pendingMedia = extractValidPendingMedia(
+      variant.platformMetadata as Record<string, unknown> | null | undefined,
+      input.platform
+    );
+
     const publishInput: PublishInput = {
       content: variant.adaptedContent,
       mediaUrls,
@@ -224,6 +276,7 @@ export class PublishService {
       ...(videoCover ? { videoCover } : {}),
       ...(youtubeOptions ? { youtubeOptions } : {}),
       ...(redditOptions ? { redditOptions } : {}),
+      ...(pendingMedia ? { pendingMedia } : {}),
     };
 
     logger.info('PublishService: prepared publish input', {
@@ -444,9 +497,19 @@ export class PublishService {
             },
           });
         } else {
+          const hadPendingMedia = Boolean(
+            (variant.platformMetadata as Record<string, unknown> | null)?.pendingMedia
+          );
           await postRepository.updateVariant(input.postVariantId, {
             status: 'published',
             platformPostId: result.platformPostId,
+            ...(hadPendingMedia
+              ? {
+                  platformMetadata: withoutPendingMedia(
+                    variant.platformMetadata as Record<string, unknown> | null | undefined
+                  ),
+                }
+              : {}),
           });
         }
 
@@ -565,6 +628,75 @@ export class PublishService {
           ...(youtubeExecution ? { youtubeExecution } : {}),
         };
       } catch (error) {
+        if (error instanceof MediaProcessingPendingError) {
+          const attempt = error.pendingMedia.attempt ?? 1;
+          const createdMs = Date.parse(error.pendingMedia.createdAt);
+          const withinBudget =
+            attempt <= MAX_PENDING_MEDIA_CONTINUATION_HOPS &&
+            (!Number.isFinite(createdMs) || Date.now() - createdMs < MAX_PENDING_MEDIA_AGE_MS);
+
+          if (withinBudget && variant.postId) {
+            const { queueService } = await import('@/lib/services/QueueService');
+            if (queueService.isAvailable()) {
+              // Persist pendingMedia FIRST so the resumed worker always sees the existing media/container ID.
+              await postRepository.updateVariant(input.postVariantId, {
+                status: 'publishing',
+                error: null,
+                platformMetadata: {
+                  ...(variant.platformMetadata || {}),
+                  pendingMedia: error.pendingMedia,
+                },
+              });
+
+              const msgId = await queueService.enqueuePublishVariantTask(
+                variant.postId,
+                input.workspaceId,
+                input.postVariantId,
+                {
+                  delaySeconds: error.retryAfterSeconds,
+                  continuationAttempt: attempt,
+                }
+              );
+
+              if (msgId) {
+                logger.info('Scheduled async media processing continuation via QStash', {
+                  postId: variant.postId,
+                  postVariantId: input.postVariantId,
+                  platform: input.platform,
+                  mediaId: error.pendingMedia.mediaId,
+                  attempt,
+                  retryAfterSeconds: error.retryAfterSeconds,
+                  messageId: msgId,
+                });
+                return {
+                  success: false,
+                  pending: true,
+                  postVariantId: input.postVariantId,
+                };
+              }
+            }
+          }
+
+          await postRepository.updateVariant(input.postVariantId, {
+            status: 'failed',
+            error: { code: 'MEDIA_PROCESSING_TIMEOUT', message: error.message },
+            platformMetadata: withoutPendingMedia(
+              variant.platformMetadata as Record<string, unknown> | null | undefined
+            ),
+          });
+          logger.error('Async media processing continuation exhausted or unavailable', {
+            error,
+            platform: input.platform,
+            postVariantId: input.postVariantId,
+            mediaId: error.pendingMedia.mediaId,
+            attempt,
+          });
+          return {
+            success: false,
+            error: error.message,
+          };
+        }
+
         const err = error instanceof Error ? error : new Error(String(error));
 
         // Check if this is a token expiry error and we haven't retried yet
@@ -595,10 +727,21 @@ export class PublishService {
             ? `Instagram rejected the image format or aspect ratio (must be JPEG between 4:5 and 1.91:1). Re-upload or republish from Studio to auto-convert it to an Instagram-ready JPEG. Details: ${err.message}`
             : err.message;
 
-        // Update variant with error
+        const hadPendingMedia = Boolean(
+          (variant.platformMetadata as Record<string, unknown> | null)?.pendingMedia
+        );
+
+        // Update variant with error (clear stale pendingMedia so retries start fresh)
         await postRepository.updateVariant(input.postVariantId, {
           status: 'failed',
           error: { code: 'PUBLISH_FAILED', message: friendlyErrorMessage },
+          ...(hadPendingMedia
+            ? {
+                platformMetadata: withoutPendingMedia(
+                  variant.platformMetadata as Record<string, unknown> | null | undefined
+                ),
+              }
+            : {}),
         });
 
         logger.error('Publish failed', { error: err, platform: input.platform });
@@ -735,10 +878,11 @@ export class PublishService {
 
     // Update parent post status based on variant results
     const hasAnySuccess = Object.values(results).some((r: any) => r.success);
+    const hasAnyPending = Object.values(results).some((r: any) => Boolean(r?.pending));
     const hasAnyAttempt = Object.keys(results).length > 0;
-    
+
     if (hasAnyAttempt) {
-      const overallStatus = hasAnySuccess ? 'published' : 'failed';
+      const overallStatus = hasAnyPending ? 'publishing' : hasAnySuccess ? 'published' : 'failed';
       await postRepository.updateStatus(postId, overallStatus);
     }
 

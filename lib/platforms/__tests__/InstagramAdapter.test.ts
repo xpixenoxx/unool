@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { InstagramAdapter } from '../InstagramAdapter';
+import { MediaProcessingPendingError } from '../adapter';
 
 describe('InstagramAdapter OAuth fallbacks and error handling', () => {
   const originalFetch = globalThis.fetch;
@@ -246,5 +247,102 @@ describe('InstagramAdapter OAuth fallbacks and error handling', () => {
       reach: 88,
       hasRealData: true,
     });
+  });
+
+  it('skips /me lookup for IG token with numeric platformUserId and throws MediaProcessingPendingError when video is still IN_PROGRESS', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.endsWith('/17841400000000001/media')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'ig_cont_1' }),
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/ig_cont_1?fields=status_code')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status_code: 'IN_PROGRESS' }),
+          headers: new Headers(),
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers() };
+    }) as any;
+
+    const adapter = new InstagramAdapter({ videoPollDelaysMs: [0, 0] });
+    let caught: unknown;
+    try {
+      await adapter.publish('IGAA_NATIVE_TOKEN', {
+        content: 'Reel test',
+        platformUserId: '17841400000000001',
+        mediaUrls: ['https://cdn.unool.co/reel.mp4'],
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(calledUrls.some((u) => u.includes('/me?fields=id'))).toBe(false);
+    expect(caught).toBeInstanceOf(MediaProcessingPendingError);
+    expect((caught as MediaProcessingPendingError).pendingMedia).toMatchObject({
+      mediaId: 'ig_cont_1',
+      igAccountId: '17841400000000001',
+      platform: 'instagram',
+      attempt: 1,
+    });
+  });
+
+  it('resumes pending Instagram video container without /me lookup or creating a new container', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/ig_cont_resume?fields=status_code')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status_code: 'FINISHED' }),
+          headers: new Headers(),
+        };
+      }
+      if (url.endsWith('/17841400000000001/media_publish')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'ig_post_resumed' }),
+          headers: new Headers(),
+        };
+      }
+      if (url.includes('/ig_post_resumed?fields=permalink')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ permalink: 'https://instagram.com/reel/abc' }),
+          headers: new Headers(),
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers() };
+    }) as any;
+
+    const adapter = new InstagramAdapter({ videoPollDelaysMs: [0, 0] });
+    const res = await adapter.publish('IGAA_NATIVE_TOKEN', {
+      content: 'Reel test',
+      mediaUrls: ['https://cdn.unool.co/reel.mp4'],
+      pendingMedia: {
+        mediaId: 'ig_cont_resume',
+        igAccountId: '17841400000000001',
+        platform: 'instagram',
+        attempt: 1,
+        createdAt: new Date().toISOString(),
+      },
+    });
+
+    expect(res.platformPostId).toBe('ig_post_resumed');
+    expect(res.platformUrl).toBe('https://instagram.com/reel/abc');
+    expect(calledUrls.some((u) => u.includes('/me?fields=id'))).toBe(false);
+    expect(calledUrls.some((u) => u.endsWith('/media'))).toBe(false);
   });
 });

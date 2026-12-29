@@ -471,7 +471,7 @@ export class FacebookAdapter implements PlatformAdapter {
     description: string,
     videoCover?: PublishInput['videoCover']
   ): Promise<{ id: string }> {
-    // Facebook video upload is async - upload then poll for status
+    // Facebook accepts `file_url` and publishes/transcodes asynchronously once `/videos` returns an ID.
     const uploadParams = new URLSearchParams({
       file_url: videoUrl,
       description,
@@ -493,19 +493,28 @@ export class FacebookAdapter implements PlatformAdapter {
     const uploadData = await uploadResponse.json();
     const videoId = uploadData.id;
 
-    // Poll for video processing status
-    await this.waitForVideoReady(pageAccessToken, videoId);
+    // Skip polling completely when no custom cover thumbnail needs to be attached.
+    if (!videoCover?.coverImageUrl) {
+      return { id: videoId };
+    }
+
+    // Wait briefly (non-fatal) before attaching a custom thumbnail so we never fail or duplicate an uploaded video.
+    const ready = await this.waitForVideoReady(pageAccessToken, videoId);
+    if (!ready) {
+      logger.warn('Facebook video still processing after short wait; skipping custom thumbnail so published video succeeds', {
+        videoId,
+      });
+      return { id: videoId };
+    }
 
     // Apply custom thumbnail/cover image if provided (non-fatal: never fail an already-published video)
-    if (videoCover?.coverImageUrl) {
-      try {
-        await this.setVideoCustomThumbnail(pageAccessToken, videoId, videoCover.coverImageUrl);
-      } catch (thumbErr) {
-        logger.warn('Facebook custom video thumbnail failed (video published successfully)', {
-          videoId,
-          error: thumbErr instanceof Error ? thumbErr.message : String(thumbErr),
-        });
-      }
+    try {
+      await this.setVideoCustomThumbnail(pageAccessToken, videoId, videoCover.coverImageUrl);
+    } catch (thumbErr) {
+      logger.warn('Facebook custom video thumbnail failed (video published successfully)', {
+        videoId,
+        error: thumbErr instanceof Error ? thumbErr.message : String(thumbErr),
+      });
     }
 
     return { id: videoId };
@@ -563,10 +572,15 @@ export class FacebookAdapter implements PlatformAdapter {
     return true;
   }
 
-  private async waitForVideoReady(accessToken: string, videoId: string): Promise<void> {
-    const delays = [3000, 4000, 5000, 6000, 8000, 10000, 10000, 10000, 10000, 10000];
-    for (const delayMs of delays) {
-      await new Promise(resolve => setTimeout(resolve, delayMs));
+  private async waitForVideoReady(
+    accessToken: string,
+    videoId: string,
+    delaysMs: number[] = [2000, 3000, 4000, 5000, 6000]
+  ): Promise<boolean> {
+    for (const delayMs of delaysMs) {
+      if (delayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
 
       const response = await fetchWithRetry(
         `${FACEBOOK_API_BASE}/${videoId}?fields=status&access_token=${accessToken}`,
@@ -576,10 +590,13 @@ export class FacebookAdapter implements PlatformAdapter {
       if (!response.ok) continue;
 
       const data = await response.json();
-      if (data.status?.video_status === 'ready') return;
-      if (data.status?.video_status === 'error') throw new Error('Video processing failed');
+      if (data.status?.video_status === 'ready') return true;
+      if (data.status?.video_status === 'error') {
+        logger.warn('Facebook video status reported error during thumbnail readiness check', { videoId });
+        return false;
+      }
     }
-    throw new Error('Video processing timeout');
+    return false;
   }
 
   private async addComment(accessToken: string, postId: string, message: string): Promise<void> {

@@ -207,7 +207,8 @@ class QueueService {
   async enqueuePublishVariantTask(
     postId: string,
     workspaceId: string,
-    variantId: string
+    variantId: string,
+    options?: { delaySeconds?: number; continuationAttempt?: number }
   ): Promise<string | null> {
     if (!this.client) {
       logger.error('Cannot enqueue publish variant task: QStash client is not initialized');
@@ -215,19 +216,42 @@ class QueueService {
     }
 
     try {
+      const delaySec =
+        options?.delaySeconds && options.delaySeconds > 0
+          ? Math.floor(options.delaySeconds)
+          : 0;
+      const isContinuation = delaySec > 0;
+      const notBeforeSeconds = isContinuation
+        ? Math.floor(Date.now() / 1000) + delaySec
+        : undefined;
+
       const res = await this.client.publishJSON({
         url: this.webhookUrl,
-        body: { postId, workspaceId, variantId, isScheduled: false },
+        body: {
+          postId,
+          workspaceId,
+          variantId,
+          isScheduled: false,
+          ...(isContinuation ? { isContinuation: true } : {}),
+        },
         retries: 3,
         headers: {
           'Upstash-Timeout': '300s',
         },
+        ...(notBeforeSeconds
+          ? {
+              notBefore: notBeforeSeconds,
+              deduplicationId: `publish-cont-${variantId}-${options?.continuationAttempt ?? 1}-${notBeforeSeconds}`,
+            }
+          : {}),
       });
 
       logger.info('Enqueued isolated variant publish task', {
         messageId: res.messageId,
         postId,
         variantId,
+        delaySeconds: delaySec,
+        isContinuation,
       });
       return res.messageId;
     } catch (error) {

@@ -12,15 +12,30 @@ import {
   AccountDemographics,
   DailyAccountInsightPoint,
   NativeMediaPost,
+  MediaProcessingPendingError,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
 
 const META_AUTH_URL = 'https://www.instagram.com/oauth/authorize';
 const META_TOKEN_URL = 'https://api.instagram.com/oauth/access_token';
 const FACEBOOK_API_BASE = `https://graph.facebook.com/${API_VERSIONS.facebook}`;
+const DEFAULT_VIDEO_POLL_DELAYS_MS = [1500, 2500, 3500, 5000, 6000, 8000];
+const DEFAULT_IMAGE_POLL_DELAYS_MS = [1000, 2000, 3000, 4000, 5000];
+
+export interface InstagramAdapterOptions {
+  videoPollDelaysMs?: number[];
+  imagePollDelaysMs?: number[];
+}
 
 export class InstagramAdapter implements PlatformAdapter {
   readonly platform = 'instagram' as const;
+  private readonly videoPollDelaysMs: number[];
+  private readonly imagePollDelaysMs: number[];
+
+  constructor(options: InstagramAdapterOptions = {}) {
+    this.videoPollDelaysMs = options.videoPollDelaysMs ?? DEFAULT_VIDEO_POLL_DELAYS_MS;
+    this.imagePollDelaysMs = options.imagePollDelaysMs ?? DEFAULT_IMAGE_POLL_DELAYS_MS;
+  }
 
   get authConfig(): PlatformAuthConfig {
     return {
@@ -238,24 +253,35 @@ export class InstagramAdapter implements PlatformAdapter {
 
   async publish(accessToken: string, input: PublishInput): Promise<PublishResult> {
     return platformFetch('instagram', async () => {
-      // Find the Instagram Business Account ID attached to the native user token
-      const profileResponse = await fetchWithRetry(
-        `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      );
-      if (!profileResponse.ok) {
-        const errorText = await profileResponse.text();
-        // Check for token expiry — Instagram returns 400 with code 190 for expired tokens
-        if (profileResponse.status === 400 && (errorText.includes('190') || errorText.includes('OAuthException') || errorText.includes('Session has expired'))) {
-          throw new TokenExpiredError('Instagram access token expired', 'instagram');
+      // Reuse known Instagram account ID to avoid a redundant /me lookup on publish & resumed continuations.
+      let igAccountId: string | undefined;
+      if (input.pendingMedia?.platform === 'instagram' && input.pendingMedia.igAccountId) {
+        igAccountId = input.pendingMedia.igAccountId;
+      } else if (
+        accessToken.startsWith('IG') &&
+        input.platformUserId &&
+        /^\d+$/.test(input.platformUserId)
+      ) {
+        igAccountId = input.platformUserId;
+      } else {
+        const profileResponse = await fetchWithRetry(
+          `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        if (!profileResponse.ok) {
+          const errorText = await profileResponse.text();
+          // Check for token expiry — Instagram returns 400 with code 190 for expired tokens
+          if (profileResponse.status === 400 && (errorText.includes('190') || errorText.includes('OAuthException') || errorText.includes('Session has expired'))) {
+            throw new TokenExpiredError('Instagram access token expired', 'instagram');
+          }
+          if (profileResponse.status === 401 || profileResponse.status === 403) {
+            throw new TokenExpiredError('Instagram access token expired', 'instagram');
+          }
+          throw new Error(`Could not fetch instagram profile for publishing: ${errorText}`);
         }
-        if (profileResponse.status === 401 || profileResponse.status === 403) {
-          throw new TokenExpiredError('Instagram access token expired', 'instagram');
-        }
-        throw new Error(`Could not fetch instagram profile for publishing: ${errorText}`);
+        const profileData = await profileResponse.json();
+        igAccountId = profileData.id;
       }
-      const profileData = await profileResponse.json();
-      const igAccountId = profileData.id;
 
       if (!igAccountId) {
         throw new Error('No Instagram account ID found.');
@@ -271,43 +297,71 @@ export class InstagramAdapter implements PlatformAdapter {
       if (mediaUrls.length === 1) {
         // Single media
         const mediaUrl = mediaUrls[0];
-        const isVideo = this.isVideoUrl(mediaUrl);
+        const isVideo = input.mediaItems?.[0]?.type === 'video' || this.isVideoUrl(mediaUrl);
+        const resuming =
+          isVideo &&
+          input.pendingMedia?.platform === 'instagram' &&
+          Boolean(input.pendingMedia.mediaId);
 
-        const containerParams = new URLSearchParams({
-          access_token: accessToken,
-          caption: input.content || '',
-        });
-
-        if (isVideo) {
-          containerParams.append('media_type', 'REELS');
-          containerParams.append('video_url', mediaUrl);
-          // Instagram overrides `thumb_offset` when `cover_url` is present, so send only the active mode.
-          if (input.videoCover?.mode === 'frame' && typeof input.videoCover.thumbOffsetMs === 'number') {
-            containerParams.append(
-              'thumb_offset',
-              String(Math.max(0, Math.round(input.videoCover.thumbOffsetMs)))
-            );
-          } else if (input.videoCover?.coverImageUrl) {
-            containerParams.append('cover_url', input.videoCover.coverImageUrl);
-          }
+        if (resuming) {
+          creationId = input.pendingMedia!.mediaId;
         } else {
-          containerParams.append('image_url', mediaUrl);
+          const containerParams = new URLSearchParams({
+            access_token: accessToken,
+            caption: input.content || '',
+          });
+
+          if (isVideo) {
+            containerParams.append('media_type', 'REELS');
+            containerParams.append('video_url', mediaUrl);
+            // Instagram overrides `thumb_offset` when `cover_url` is present, so send only the active mode.
+            if (input.videoCover?.mode === 'frame' && typeof input.videoCover.thumbOffsetMs === 'number') {
+              containerParams.append(
+                'thumb_offset',
+                String(Math.max(0, Math.round(input.videoCover.thumbOffsetMs)))
+              );
+            } else if (input.videoCover?.coverImageUrl) {
+              containerParams.append('cover_url', input.videoCover.coverImageUrl);
+            }
+          } else {
+            containerParams.append('image_url', mediaUrl);
+          }
+
+          const containerRes = await fetchWithRetry(`https://graph.instagram.com/${API_VERSIONS.instagram}/${igAccountId}/media`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: containerParams.toString(),
+          });
+
+          if (!containerRes.ok) {
+            const error = await containerRes.text();
+            throw new Error(`Instagram media container creation failed: ${error}`);
+          }
+          creationId = (await containerRes.json()).id;
         }
 
-        const containerRes = await fetchWithRetry(`https://graph.instagram.com/${API_VERSIONS.instagram}/${igAccountId}/media`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: containerParams.toString(),
-        });
-
-        if (!containerRes.ok) {
-          const error = await containerRes.text();
-          throw new Error(`Instagram media container creation failed: ${error}`);
+        // Wait for container readiness; hand off video processing via MediaProcessingPendingError instead of timing out.
+        const ready = await this.waitForMediaReady(
+          accessToken,
+          creationId,
+          isVideo ? this.videoPollDelaysMs.length : this.imagePollDelaysMs.length,
+          resuming,
+          isVideo ? this.videoPollDelaysMs : this.imagePollDelaysMs,
+          isVideo
+        );
+        if (!ready && isVideo) {
+          throw new MediaProcessingPendingError(
+            `Instagram video container ${creationId} still processing`,
+            {
+              mediaId: creationId,
+              platform: 'instagram',
+              igAccountId,
+              attempt: (input.pendingMedia?.attempt ?? 0) + 1,
+              createdAt: input.pendingMedia?.createdAt ?? new Date().toISOString(),
+            },
+            15
+          );
         }
-        creationId = (await containerRes.json()).id;
-
-        // Always wait for the media container to be ready (Instagram processes both images and videos asynchronously)
-        await this.waitForMediaReady(accessToken, creationId);
       } else {
         // Carousel
         // Process carousel items in batches of 3 to avoid Instagram rate limiting / connection drops
@@ -455,13 +509,14 @@ export class InstagramAdapter implements PlatformAdapter {
   private async waitForMediaReady(
     accessToken: string,
     containerId: string,
-    maxAttempts = 8,
-    skipInitialDelay = false
-  ): Promise<void> {
-    const backoffMs = [2000, 3000, 4000, 5000, 6000, 8000, 10000, 10000];
+    maxAttempts = this.imagePollDelaysMs.length,
+    skipInitialDelay = false,
+    backoffMs: number[] = this.imagePollDelaysMs,
+    returnFalseOnTimeout = false
+  ): Promise<boolean> {
     const limit = Math.min(maxAttempts, backoffMs.length);
     for (let i = 0; i < limit; i++) {
-      if (!(skipInitialDelay && i === 0)) {
+      if (!(skipInitialDelay && i === 0) && backoffMs[i] > 0) {
         await new Promise(resolve => setTimeout(resolve, backoffMs[i]));
       }
       let statusRes;
@@ -479,9 +534,12 @@ export class InstagramAdapter implements PlatformAdapter {
       if (!statusRes.ok) continue;
       const statusData = await statusRes.json();
 
-      if (statusData.status_code === 'FINISHED') return;
-      if (statusData.status_code === 'ERROR') throw new Error('Instagram media processing failed or timed out on Meta servers.');
+      if (statusData.status_code === 'FINISHED') return true;
+      if (statusData.status_code === 'ERROR' || statusData.status_code === 'EXPIRED') {
+        throw new Error('Instagram media processing failed or expired on Meta servers.');
+      }
     }
+    if (returnFalseOnTimeout) return false;
     throw new Error('Instagram media processing timeout.');
   }
 

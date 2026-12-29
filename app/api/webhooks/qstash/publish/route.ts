@@ -356,16 +356,18 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
     }
 
     const succeeded = result.ok && result.value.success;
+    const isPending = result.ok && Boolean(result.value.pending);
 
     // ── Auto first-comment dispatch (only when explicitly enabled) ─────────
     const approvedComment = variant.autoFirstComment || autoFirstComment;
-    if (succeeded && approvedComment && result.value.platformPostId) {
+    if (result.ok && result.value.success && approvedComment && result.value.platformPostId) {
+      const publishedPlatformPostId = result.value.platformPostId;
       const delayMs = variant.platform === 'instagram' ? 15_000 : 90_000;
       const { queueService } = await import('@/lib/services/QueueService');
       const enqueuedMsgId = await queueService.enqueueScheduledPublishTask({
         postId,
         workspaceId,
-        variantId: `first-comment:${variantId}:${result.value.platformPostId}`,
+        variantId: `first-comment:${variantId}:${publishedPlatformPostId}`,
         scheduledAt: new Date(Date.now() + delayMs),
         autoFirstComment: approvedComment,
       });
@@ -387,7 +389,7 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
             : connRow?.[0];
           if (matchedConn?.access_token_encrypted) {
             const accessToken = await decryptToken(matchedConn.access_token_encrypted);
-            await postFirstComment(accessToken, result.value.platformPostId, approvedComment, 'instagram', {
+            await postFirstComment(accessToken, publishedPlatformPostId, approvedComment, 'instagram', {
               platformUserId: matchedConn.platform_user_id ?? null,
               authMethod:
                 ((matchedConn.metadata as Record<string, unknown> | null)?.auth_method as string | undefined) ??
@@ -424,6 +426,10 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
         variantId,
         error: reconcileErr,
       });
+    }
+
+    if (isPending) {
+      return NextResponse.json({ success: true, pending: true });
     }
 
     if (!succeeded) {
@@ -527,6 +533,10 @@ async function handlePublish(body: Record<string, unknown>, _request: NextReques
 
   const resultEntries = Object.values(publishResults || {});
   const anySucceeded = resultEntries.some((r: any) => r?.success);
+  const anyPending = resultEntries.some((r: any) => Boolean(r?.pending));
+  if (anyPending) {
+    return NextResponse.json({ success: true, pending: true, results: publishResults });
+  }
   if (resultEntries.length > 0 && !anySucceeded) {
     const hasTransientFailure = resultEntries.some((r: any) => !isPermanentPublishError(r?.error));
     if (hasTransientFailure) {
