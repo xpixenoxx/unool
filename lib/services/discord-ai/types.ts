@@ -181,21 +181,21 @@ export const DiscordAIConfigUpdateSchema = z.object({
   operating_mode: z.enum(['auto', 'suggestion', 'monitoring']).optional(),
   confidence_threshold: z.number().min(0).max(1).optional(),
   community_name: z.string().max(120).optional(),
-  community_purpose: z.string().max(500).optional(),
+  community_purpose: z.string().max(4000).optional(),
   community_category: z
     .enum(['Gaming', 'Developer', 'Education', 'Business', 'Product', 'General', 'Other'])
     .optional(),
-  community_description: z.string().max(1000).optional(),
-  tone: z.string().max(120).optional(),
+  community_description: z.string().max(4000).optional(),
+  tone: z.string().max(200).optional(),
   communication_style: z.enum(['casual', 'balanced', 'professional']).optional(),
   response_language: z.string().max(60).optional(),
   response_length: z.enum(['short', 'medium', 'detailed']).optional(),
   use_emojis: z.boolean().optional(),
-  allowed_content: z.string().max(1500).optional(),
-  restricted_content: z.string().max(1500).optional(),
-  promotion_policy: z.string().max(1000).optional(),
-  spam_policy: z.string().max(1000).optional(),
-  moderation_instructions: z.string().max(1500).optional(),
+  allowed_content: z.string().max(6000).optional(),
+  restricted_content: z.string().max(6000).optional(),
+  promotion_policy: z.string().max(3000).optional(),
+  spam_policy: z.string().max(3000).optional(),
+  moderation_instructions: z.string().max(6000).optional(),
   auto_reply_enabled: z.boolean().optional(),
   contextual_replies_enabled: z.boolean().optional(),
   faq_automation_enabled: z.boolean().optional(),
@@ -214,7 +214,7 @@ export const DiscordAIConfigUpdateSchema = z.object({
   max_replies_per_hour_server: z.number().int().min(1).max(200).optional(),
   max_replies_per_hour_channel: z.number().int().min(1).max(100).optional(),
   welcome_channel_id: z.string().max(32).nullable().optional(),
-  welcome_message_template: z.string().max(1500).optional(),
+  welcome_message_template: z.string().max(2000).optional(),
   recommended_channels: z
     .array(
       z.object({

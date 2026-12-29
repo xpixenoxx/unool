@@ -126,8 +126,21 @@ export async function PUT(request: NextRequest) {
     if (body.serverConfig && typeof body.serverConfig === 'object') {
       const parsed = DiscordAIConfigUpdateSchema.safeParse(body.serverConfig);
       if (!parsed.success) {
+        const flat = parsed.error.flatten();
+        const firstField = Object.entries(flat.fieldErrors).find(
+          ([, errs]) => Array.isArray(errs) && errs.length > 0
+        );
+        const detailMsg = firstField
+          ? `${firstField[0]}: ${firstField[1]![0]}`
+          : flat.formErrors[0];
         return NextResponse.json(
-          { ok: false, error: 'Invalid server configuration', details: parsed.error.flatten() },
+          {
+            ok: false,
+            error: detailMsg
+              ? `Invalid server configuration (${detailMsg})`
+              : 'Invalid server configuration',
+            details: flat,
+          },
           { status: 400, headers: NO_STORE }
         );
       }

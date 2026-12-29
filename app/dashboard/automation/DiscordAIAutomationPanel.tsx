@@ -146,7 +146,16 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         setServerConfig(data.serverConfig);
         flash('Saved Discord AI settings');
       } else {
-        flash(data.error || 'Failed to save settings', 'err');
+        let errorMsg = data.error || 'Failed to save settings';
+        if (errorMsg === 'Invalid server configuration' && data.details?.fieldErrors) {
+          const firstField = Object.entries(data.details.fieldErrors).find(
+            ([, errs]) => Array.isArray(errs) && errs.length > 0
+          ) as [string, string[]] | undefined;
+          if (firstField) {
+            errorMsg = `Invalid server configuration (${firstField[0]}: ${firstField[1][0]})`;
+          }
+        }
+        flash(errorMsg, 'err');
       }
     } finally {
       setSaving(false);
@@ -502,12 +511,35 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12, marginTop: 12 }}>
           <div>
-            <div className="un-label">Community Purpose</div>
-            <textarea className="un-input" rows={2} value={serverConfig.community_purpose} onChange={(e) => setServerConfig({ ...serverConfig, community_purpose: e.target.value })} />
+            <div className="un-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Community Purpose</span>
+              <span style={{ fontSize: 11, fontWeight: 500, color: '#8B7355' }}>
+                {(serverConfig.community_purpose || '').length} / 4000
+              </span>
+            </div>
+            <textarea
+              className="un-input"
+              rows={4}
+              maxLength={4000}
+              value={serverConfig.community_purpose}
+              onChange={(e) => setServerConfig({ ...serverConfig, community_purpose: e.target.value })}
+            />
           </div>
           <div>
-            <div className="un-label">Allowed / Restricted Content &amp; Moderation Rules</div>
-            <textarea className="un-input" rows={2} value={serverConfig.moderation_instructions} onChange={(e) => setServerConfig({ ...serverConfig, moderation_instructions: e.target.value })} placeholder="e.g. No unsolicited promo links; constructive feedback allowed." />
+            <div className="un-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Allowed / Restricted Content &amp; Moderation Rules</span>
+              <span style={{ fontSize: 11, fontWeight: 500, color: '#8B7355' }}>
+                {(serverConfig.moderation_instructions || '').length} / 6000
+              </span>
+            </div>
+            <textarea
+              className="un-input"
+              rows={4}
+              maxLength={6000}
+              value={serverConfig.moderation_instructions}
+              onChange={(e) => setServerConfig({ ...serverConfig, moderation_instructions: e.target.value })}
+              placeholder="e.g. No unsolicited promo links; constructive feedback allowed."
+            />
           </div>
         </div>
         <div style={{ marginTop: 10, display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>

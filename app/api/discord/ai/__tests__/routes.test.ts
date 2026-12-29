@@ -37,7 +37,9 @@ vi.mock('@/lib/supabase/admin', () => ({
 }));
 
 import { GET as getModeration, POST as postModeration } from '../moderation/route';
+import { PUT as putConfig } from '../config/route';
 import { verifyDiscordInteractionSignature } from '@/app/api/webhooks/discord/route';
+import { DiscordAIConfigUpdateSchema } from '@/lib/services/discord-ai/types';
 
 describe('Discord AI API Routes & Webhook Signature Verification', () => {
   beforeEach(() => {
@@ -104,5 +106,40 @@ describe('Discord AI API Routes & Webhook Signature Verification', () => {
     expect(await verifyDiscordInteractionSignature(body, sigHex, timestamp, pubHex)).toBe(true);
     expect(await verifyDiscordInteractionSignature('{"type":2}', sigHex, timestamp, pubHex)).toBe(false);
     expect(await verifyDiscordInteractionSignature(body, null, timestamp, pubHex)).toBe(false);
+  });
+
+  it('accepts multi-paragraph community_purpose and moderation_instructions in DiscordAIConfigUpdateSchema', () => {
+    const parsed = DiscordAIConfigUpdateSchema.safeParse({
+      community_purpose: 'A'.repeat(1200),
+      moderation_instructions: 'B'.repeat(3000),
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it('returns 400 with specific field name when community_purpose exceeds 4000 characters', async () => {
+    mockVerifyGuildBelongsToWorkspace.mockResolvedValueOnce({
+      allowed: true,
+      connections: [],
+      guildName: "Usha's server",
+      otherGuildNames: [],
+    });
+
+    const req = new NextRequest('http://localhost/api/discord/ai/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        guildId: 'g-1',
+        serverConfig: {
+          community_purpose: 'A'.repeat(4001),
+        },
+      }),
+    });
+    const res = await putConfig(req);
+    const json = await res.json();
+    expect(res.status).toBe(400);
+    expect(json.error).toContain('Invalid server configuration');
+    expect(json.error).toContain('community_purpose');
+    expect(json.details?.fieldErrors?.community_purpose?.length).toBeGreaterThan(0);
   });
 });
