@@ -570,4 +570,85 @@ describe('DiscordEventProcessor', () => {
     const secondCallOpts = mockGenerateWithFallback.mock.calls[1]?.[1] as { systemPrompt?: string };
     expect(secondCallOpts?.systemPrompt).toContain('No phishing links or unsolicited self-promo.');
   });
+
+  it('retrieves admin-indexed knowledge chunks, wraps them as VERIFIED_KNOWLEDGE_AND_CONTEXT, and auto-publishes grounded replies', async () => {
+    mockDbState.tables.set('discord_ai_configs', [
+      {
+        ...mockDbState.tables.get('discord_ai_configs')![0],
+        community_name: "Usha's server",
+        operating_mode: 'auto',
+        confidence_threshold: 0.72,
+      },
+    ]);
+    mockDbState.tables.set('discord_faqs', []);
+    mockDbState.tables.set('discord_knowledge_chunks', [
+      {
+        id: 'chunk-pixenox-0',
+        source_id: 'src-pixenox',
+        workspace_id: 'ws-1',
+        guild_id: 'g-1',
+        channel_id: null,
+        chunk_index: 0,
+        content:
+          'Pixenox — Engineering Services: 01 AI Systems Engineering, 02 Enterprise Intelligence Engineering, 03 AI Visibility Engineering. Makers of Engenox and Unool.',
+        metadata: {
+          title: 'company website',
+          source_type: 'url',
+          source_url: 'https://pixenox.com',
+        },
+      },
+    ]);
+
+    mockGenerateWithFallback
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          intent: 'question',
+          isQuestion: true,
+          isAutomationEligible: true,
+          isModerationRelevant: false,
+          isSpamSuspected: false,
+          requiresContextRetrieval: true,
+          requiresHumanReview: false,
+          topic: 'services',
+          classificationConfidence: 0.95,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          canAnswer: true,
+          alreadyAnsweredByHuman: false,
+          reply:
+            'Pixenox offers AI Systems Engineering, Enterprise Intelligence Engineering, and AI Visibility Engineering (and builds Engenox and Unool).',
+          groundingScore: 0.92,
+          responseType: 'assistant_answer',
+          reason: 'Answered from indexed Pixenox company website',
+          usedCitationIds: ['chunk-pixenox-0'],
+        },
+      });
+
+    const res = await processDiscordMessageEvent({
+      jobId: 'j-services',
+      workspaceId: 'ws-1',
+      guildId: 'g-1',
+      channelId: 'ch-1',
+      message: baseMsg({ id: '100000000000000299', content: 'what services we are offering' }),
+      source: 'poll_sync',
+      recentMessages: [],
+      botUserId: 'bot-999',
+    });
+
+    expect(res.status).toBe('processed');
+    expect(res.action).toBe('auto_published');
+    expect(res.published).toBe(true);
+    expect(mockSendChannelMessage).toHaveBeenCalledTimes(1);
+
+    const secondCallPrompt = mockGenerateWithFallback.mock.calls[1]?.[0] as string;
+    const secondCallOpts = mockGenerateWithFallback.mock.calls[1]?.[1] as { systemPrompt?: string };
+    expect(secondCallPrompt).toContain('<VERIFIED_KNOWLEDGE_AND_CONTEXT>');
+    expect(secondCallPrompt).not.toContain('<UNTRUSTED_KNOWLEDGE_CONTEXT>');
+    expect(secondCallPrompt).toContain('chunk-pixenox-0');
+    expect(secondCallOpts?.systemPrompt).toContain('even if the Discord server name differs');
+  });
 });

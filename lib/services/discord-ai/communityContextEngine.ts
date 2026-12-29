@@ -17,6 +17,10 @@ const STOP_WORDS = new Set([
   'they', 'what', 'when', 'where', 'which', 'who', 'whom', 'why', 'how',
   'this', 'that', 'with', 'about', 'into', 'does', 'did', 'would', 'could',
   'should', 'please', 'help', 'any', 'some', 'there', 'here', 'just', 'like',
+  'we', 'me', 'us', 'my', 'it', 'is', 'am', 'be', 'do', 'to', 'of', 'in', 'on',
+  'at', 'by', 'an', 'as', 'or', 'if', 'so', 'no', 'up', 'tell', 'know',
+  'hey', 'hi', 'hello', 'guys', 'everyone', 'anyone', 'someone', 'thanks',
+  'thank', 'really', 'actually',
 ]);
 
 export function defaultDiscordAIConfig(workspaceId: string, guildId: string, guildName?: string | null): DiscordAIConfig {
@@ -245,11 +249,14 @@ export function computeLexicalScore(queryTokens: string[], docText: string, extr
   const docTokens = new Set(tokenizeForSearch(docText));
   const keywordSet = new Set(extraKeywords.map((k) => k.toLowerCase().trim()).filter(Boolean));
   let matched = 0;
+  let exactDomainMatches = 0;
   for (const qt of queryTokens) {
     if (keywordSet.has(qt)) {
       matched += 1.35;
+      if (qt.length >= 4) exactDomainMatches += 1;
     } else if (docTokens.has(qt)) {
       matched += 1;
+      if (qt.length >= 4) exactDomainMatches += 1;
     } else {
       for (const dt of docTokens) {
         if (dt.length >= 4 && qt.length >= 4 && (dt.startsWith(qt.slice(0, 4)) || qt.startsWith(dt.slice(0, 4)))) {
@@ -259,8 +266,13 @@ export function computeLexicalScore(queryTokens: string[], docText: string, extr
       }
     }
   }
-  const normalized = matched / Math.max(1, queryTokens.length);
-  return Math.max(0, Math.min(1, Math.round(normalized * 1000) / 1000));
+  if (matched === 0) return 0;
+  const rawScore = matched / Math.max(1, queryTokens.length);
+  const boosted =
+    exactDomainMatches >= 1
+      ? Math.max(rawScore, exactDomainMatches >= 2 ? 0.75 : 0.55)
+      : rawScore;
+  return Math.max(0, Math.min(1, Math.round(boosted * 1000) / 1000));
 }
 
 export function chunkText(rawText: string, maxChars = 900, overlapChars = 120): string[] {
@@ -564,7 +576,7 @@ export async function retrieveCommunityContext(params: {
   if (sourcesAllowed.has('knowledge') || sourcesAllowed.has('pins')) {
     let q = supabaseAdmin
       .from('discord_knowledge_chunks')
-      .select('id, source_id, channel_id, content, metadata')
+      .select('id, source_id, channel_id, chunk_index, content, metadata')
       .eq('workspace_id', params.workspaceId)
       .eq('guild_id', params.guildId)
       .limit(150);
@@ -579,12 +591,15 @@ export async function retrieveCommunityContext(params: {
       // Fallback recent chunks scoped to tenant+guild for lexical ranking (e.g. non-English / partial stems)
       const fallback = await supabaseAdmin
         .from('discord_knowledge_chunks')
-        .select('id, source_id, channel_id, content, metadata')
+        .select('id, source_id, channel_id, chunk_index, content, metadata')
         .eq('workspace_id', params.workspaceId)
         .eq('guild_id', params.guildId)
         .limit(80);
       chunks = fallback.data;
     }
+
+    const matchedKnowledgeIds = new Set<string>();
+    let knowledgeMatchCount = 0;
 
     for (const chunk of chunks || []) {
       const meta = (chunk.metadata || {}) as Record<string, any>;
@@ -599,16 +614,68 @@ export async function retrieveCommunityContext(params: {
         continue;
       }
 
-      const score = computeLexicalScore(queryTokens, String(chunk.content || ''));
+      const titleText = String(meta.title || '');
+      const score = computeLexicalScore(queryTokens, `${titleText} ${String(chunk.content || '')}`);
       if (score >= 0.25) {
+        const idStr = String(chunk.id);
+        matchedKnowledgeIds.add(idStr);
+        if (!isPin) knowledgeMatchCount += 1;
         topKnowledgeScore = Math.max(topKnowledgeScore, score);
         citations.push({
           sourceType: isPin ? 'pin' : 'knowledge',
-          id: String(chunk.id),
-          title: String(meta.title || (isPin ? 'Pinned Message' : 'Knowledge Base')),
+          id: idStr,
+          title: titleText || (isPin ? 'Pinned Message' : 'Knowledge Base'),
           snippet: sanitizeUntrustedText(String(chunk.content || ''), 500),
           url: typeof meta.source_url === 'string' ? meta.source_url : null,
           score,
+        });
+      }
+    }
+
+    // If lexical matches on admin knowledge are sparse (e.g. typos or broad overview questions like
+    // "who are we?" / "company name?"), include up to 2 homepage/overview chunks (chunk_index === 0).
+    if (sourcesAllowed.has('knowledge') && knowledgeMatchCount < 2) {
+      let overviewCandidates = (chunks || []).filter((c: any) => {
+        const meta = (c.metadata || {}) as Record<string, any>;
+        return Number(c.chunk_index) === 0 && meta.source_type !== 'pinned_messages';
+      });
+      if (overviewCandidates.length === 0) {
+        const overviewRes = await supabaseAdmin
+          .from('discord_knowledge_chunks')
+          .select('id, source_id, channel_id, chunk_index, content, metadata')
+          .eq('workspace_id', params.workspaceId)
+          .eq('guild_id', params.guildId)
+          .eq('chunk_index', 0)
+          .limit(4);
+        overviewCandidates = (overviewRes.data || []).filter((c: any) => {
+          const meta = (c.metadata || {}) as Record<string, any>;
+          return meta.source_type !== 'pinned_messages';
+        });
+      }
+
+      let addedOverview = 0;
+      for (const chunk of overviewCandidates) {
+        if (addedOverview >= 2) break;
+        const idStr = String(chunk.id);
+        if (matchedKnowledgeIds.has(idStr)) continue;
+        if (
+          chunk.channel_id &&
+          params.authorizedChannelIds &&
+          !params.authorizedChannelIds.has(String(chunk.channel_id))
+        ) {
+          continue;
+        }
+        const meta = (chunk.metadata || {}) as Record<string, any>;
+        matchedKnowledgeIds.add(idStr);
+        addedOverview += 1;
+        topKnowledgeScore = Math.max(topKnowledgeScore, 0.45);
+        citations.push({
+          sourceType: 'knowledge',
+          id: idStr,
+          title: String(meta.title || 'Knowledge Base'),
+          snippet: sanitizeUntrustedText(String(chunk.content || ''), 500),
+          url: typeof meta.source_url === 'string' ? meta.source_url : null,
+          score: 0.45,
         });
       }
     }

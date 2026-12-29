@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  computeLexicalScore,
   fetchPublicKnowledgeUrl,
   resolveEffectiveCommunityName,
+  tokenizeForSearch,
 } from '../communityContextEngine';
 
 describe('resolveEffectiveCommunityName', () => {
@@ -116,5 +118,29 @@ describe('fetchPublicKnowledgeUrl', () => {
       })
     ).rejects.toThrow('Too many redirects while fetching URL');
     expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('knowledge lexical scoring', () => {
+  it('scores natural company/services questions against indexed Pixenox homepage chunk >= 0.55 and unrelated queries at 0', () => {
+    const doc =
+      'company website Pixenox AI Engineering Company Engineering Services 01 AI Systems Engineering 02 Enterprise Intelligence Engineering 03 AI Visibility Engineering makers of Engenox and Unool.';
+
+    const servicesScore = computeLexicalScore(
+      tokenizeForSearch('what services we are offering'),
+      doc
+    );
+    const companyScore = computeLexicalScore(
+      tokenizeForSearch('ccan you tell me the company name?'),
+      doc
+    );
+    const unrelatedScore = computeLexicalScore(
+      tokenizeForSearch('baking sourdough bread'),
+      doc
+    );
+
+    expect(servicesScore).toBeGreaterThanOrEqual(0.55);
+    expect(companyScore).toBeGreaterThanOrEqual(0.55);
+    expect(unrelatedScore).toBe(0);
   });
 });
