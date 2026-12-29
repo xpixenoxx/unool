@@ -534,17 +534,20 @@ export async function processDiscordMessageEvent(
 export async function syncWorkspaceDiscordAI(params: {
   workspaceId: string;
   guildId: string;
+  preferInline?: boolean;
 }): Promise<{
   ok: boolean;
   channelsScanned: number;
   messagesDiscovered: number;
   enqueued: number;
   processedInline: number;
+  suggestionsCreated: number;
+  autoPublished: number;
   missingMessageContentIntent: boolean;
   unansweredResolved: number;
   errors: string[];
 }> {
-  const { workspaceId, guildId } = params;
+  const { workspaceId, guildId, preferInline } = params;
   const serverConfig = await getOrDefaultServerConfig(workspaceId, guildId);
   if (!serverConfig.enabled) {
     return {
@@ -553,6 +556,8 @@ export async function syncWorkspaceDiscordAI(params: {
       messagesDiscovered: 0,
       enqueued: 0,
       processedInline: 0,
+      suggestionsCreated: 0,
+      autoPublished: 0,
       missingMessageContentIntent: false,
       unansweredResolved: 0,
       errors: [],
@@ -567,9 +572,13 @@ export async function syncWorkspaceDiscordAI(params: {
   let messagesDiscovered = 0;
   let enqueued = 0;
   let processedInline = 0;
+  let suggestionsCreated = 0;
+  let autoPublished = 0;
   let unansweredResolved = 0;
   let missingMessageContentIntent = false;
   const errors: string[] = [];
+
+  const useQueue = !preferInline && queueService.isAvailable();
 
   for (const ch of enabledChannels) {
     const fetchRes = await discordAdapter.fetchChannelMessages(ch.channel_id, {
@@ -608,12 +617,13 @@ export async function syncWorkspaceDiscordAI(params: {
     unansweredResolved += rec.resolvedCount;
 
     messagesDiscovered += ordered.length;
-    let highestId = ch.last_processed_message_id;
+    const highestId = ordered.length > 0 ? ordered[ordered.length - 1].id : ch.last_processed_message_id;
 
-    // Limit inline work per sync tick to keep serverless runtime snappy
-    let inlineRemaining = 8;
-    for (const msg of ordered) {
-      highestId = msg.id;
+    // When processing inline (manual sync or no queue), always process the 8 newest messages
+    // so newer questions are never skipped while advancing the cursor past them.
+    const messagesToProcess = useQueue ? ordered : ordered.slice(-8);
+
+    for (const msg of messagesToProcess) {
       const jobPayload: DiscordAIJobParams = {
         jobId: `discord-ai-${workspaceId}-${msg.id}`,
         workspaceId,
@@ -624,7 +634,7 @@ export async function syncWorkspaceDiscordAI(params: {
         source: 'poll_sync',
       };
 
-      if (queueService.isAvailable()) {
+      if (useQueue) {
         const msgId = await queueService.enqueueDiscordAITask(jobPayload);
         if (msgId) {
           enqueued += 1;
@@ -632,15 +642,14 @@ export async function syncWorkspaceDiscordAI(params: {
         }
       }
 
-      if (inlineRemaining > 0) {
-        inlineRemaining -= 1;
-        await processDiscordMessageEvent({
-          ...jobPayload,
-          recentMessages: ordered,
-          botUserId,
-        });
-        processedInline += 1;
-      }
+      const res = await processDiscordMessageEvent({
+        ...jobPayload,
+        recentMessages: ordered,
+        botUserId,
+      });
+      processedInline += 1;
+      if (res.action === 'pending') suggestionsCreated += 1;
+      else if (res.action === 'auto_published') autoPublished += 1;
     }
 
     await supabaseAdmin
@@ -662,6 +671,8 @@ export async function syncWorkspaceDiscordAI(params: {
     messagesDiscovered,
     enqueued,
     processedInline,
+    suggestionsCreated,
+    autoPublished,
     missingMessageContentIntent,
   });
 
@@ -671,6 +682,8 @@ export async function syncWorkspaceDiscordAI(params: {
     messagesDiscovered,
     enqueued,
     processedInline,
+    suggestionsCreated,
+    autoPublished,
     missingMessageContentIntent,
     unansweredResolved,
     errors,

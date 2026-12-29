@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { mockGenerateWithFallback, mockSendChannelMessage, mockDeleteChannelMessage, mockFetchBotUser, mockDbState } =
+const { mockGenerateWithFallback, mockSendChannelMessage, mockDeleteChannelMessage, mockFetchBotUser, mockFetchChannelMessages, mockDbState } =
   vi.hoisted(() => ({
     mockGenerateWithFallback: vi.fn(),
     mockSendChannelMessage: vi.fn(),
     mockDeleteChannelMessage: vi.fn(),
     mockFetchBotUser: vi.fn(),
+    mockFetchChannelMessages: vi.fn(),
     mockDbState: {
       tables: new Map<string, any[]>(),
     },
@@ -99,7 +100,7 @@ vi.mock('@/lib/platforms/DiscordAdapter', () => ({
     sendChannelMessage: mockSendChannelMessage,
     deleteChannelMessage: mockDeleteChannelMessage,
     fetchBotUser: mockFetchBotUser,
-    fetchChannelMessages: vi.fn().mockResolvedValue({ ok: true, messages: [] }),
+    fetchChannelMessages: mockFetchChannelMessages,
   },
 }));
 
@@ -107,13 +108,14 @@ vi.mock('@/lib/services/QueueService', () => ({
   queueService: { isAvailable: () => false, enqueueDiscordAITask: vi.fn() },
 }));
 
-import { processDiscordMessageEvent } from '../eventProcessor';
+import { processDiscordMessageEvent, syncWorkspaceDiscordAI } from '../eventProcessor';
 
 describe('DiscordEventProcessor', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockDbState.tables = new Map();
     mockFetchBotUser.mockResolvedValue({ ok: true, user: { id: 'bot-999' } });
+    mockFetchChannelMessages.mockResolvedValue({ ok: true, messages: [] });
     mockSendChannelMessage.mockResolvedValue({
       ok: true,
       message: { id: 'discord-reply-1' },
@@ -435,5 +437,137 @@ describe('DiscordEventProcessor', () => {
         content: expect.stringContaining('Welcome <@u-1> to Unool Devs!'),
       })
     );
+  });
+
+  it('processes the 8 newest messages inline on manual sync and counts pending suggestions', async () => {
+    mockDbState.tables.set('discord_ai_configs', [
+      {
+        ...mockDbState.tables.get('discord_ai_configs')![0],
+        operating_mode: 'suggestion',
+      },
+    ]);
+    mockDbState.tables.set('discord_faqs', []);
+
+    const makeStreamMsg = (idx: number, content: string) => ({
+      id: String(100000000000000100n + BigInt(idx)),
+      channelId: 'ch-1',
+      guildId: 'g-1',
+      content,
+      timestamp: new Date(Date.now() - (20 - idx) * 1000).toISOString(),
+      type: 0,
+      author: {
+        id: `u-${idx}`,
+        username: `user${idx}`,
+        displayName: `User ${idx}`,
+        isBot: false,
+      },
+      attachments: [],
+      embeds: [],
+      jumpUrl: `https://discord.com/channels/g-1/ch-1/${100000000000000100n + BigInt(idx)}`,
+    });
+
+    // 10 messages total: 9 old greetings + 1 newest question (must NOT be skipped by slice)
+    const messages = [
+      ...Array.from({ length: 9 }, (_, i) => makeStreamMsg(i + 1, 'Hello!')),
+      makeStreamMsg(10, 'What are the community rules here?'),
+    ];
+    mockFetchChannelMessages.mockResolvedValueOnce({ ok: true, messages });
+
+    mockGenerateWithFallback
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          intent: 'question',
+          isQuestion: true,
+          isAutomationEligible: true,
+          isModerationRelevant: false,
+          isSpamSuspected: false,
+          requiresContextRetrieval: false,
+          requiresHumanReview: false,
+          topic: 'rules',
+          classificationConfidence: 0.9,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          canAnswer: true,
+          alreadyAnsweredByHuman: false,
+          reply: 'Be respectful and avoid spam or phishing links.',
+          groundingScore: 0.85,
+          responseType: 'auto_reply',
+          reason: 'Grounded in rules',
+          usedCitationIds: [],
+        },
+      });
+
+    const syncRes = await syncWorkspaceDiscordAI({
+      workspaceId: 'ws-1',
+      guildId: 'g-1',
+      preferInline: true,
+    });
+
+    expect(syncRes.ok).toBe(true);
+    expect(syncRes.messagesDiscovered).toBe(10);
+    expect(syncRes.processedInline).toBe(8);
+    expect(syncRes.suggestionsCreated).toBe(1);
+    expect(syncRes.autoPublished).toBe(0);
+  });
+
+  it('uses community_purpose and moderation_instructions as grounded context when no FAQs exist', async () => {
+    mockDbState.tables.set('discord_ai_configs', [
+      {
+        ...mockDbState.tables.get('discord_ai_configs')![0],
+        operating_mode: 'suggestion',
+        community_purpose: 'A friendly creator community for sharing tips and getting feedback.',
+        moderation_instructions: 'No phishing links or unsolicited self-promo.',
+      },
+    ]);
+    mockDbState.tables.set('discord_faqs', []);
+
+    mockGenerateWithFallback
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          intent: 'question',
+          isQuestion: true,
+          isAutomationEligible: true,
+          isModerationRelevant: false,
+          isSpamSuspected: false,
+          requiresContextRetrieval: false,
+          requiresHumanReview: false,
+          topic: 'rules',
+          classificationConfidence: 0.9,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          canAnswer: true,
+          alreadyAnsweredByHuman: false,
+          reply: 'No phishing links or unsolicited self-promo are allowed.',
+          groundingScore: 0.88,
+          responseType: 'auto_reply',
+          reason: 'Answered from moderation instructions',
+          usedCitationIds: [],
+        },
+      });
+
+    const res = await processDiscordMessageEvent({
+      jobId: 'j-rules',
+      workspaceId: 'ws-1',
+      guildId: 'g-1',
+      channelId: 'ch-1',
+      message: baseMsg({ id: '100000000000000201', content: 'Are promo links allowed here?' }),
+      source: 'poll_sync',
+      recentMessages: [],
+      botUserId: 'bot-999',
+    });
+
+    expect(res.status).toBe('processed');
+    expect(res.action).toBe('pending');
+    expect(mockGenerateWithFallback).toHaveBeenCalledTimes(2);
+    const secondCallOpts = mockGenerateWithFallback.mock.calls[1]?.[1] as { systemPrompt?: string };
+    expect(secondCallOpts?.systemPrompt).toContain('No phishing links or unsolicited self-promo.');
   });
 });

@@ -39,6 +39,7 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
   const [channelConfigs, setChannelConfigs] = useState<any[]>([]);
   const [optOuts, setOptOuts] = useState<any[]>([]);
   const [responses, setResponses] = useState<any[]>([]);
+  const [recentLogs, setRecentLogs] = useState<any[]>([]);
   const [health, setHealth] = useState<any>(null);
   const [syncSummary, setSyncSummary] = useState<any>(null);
   const [simInput, setSimInput] = useState('');
@@ -65,6 +66,7 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
     setChannelConfigs([]);
     setOptOuts([]);
     setResponses([]);
+    setRecentLogs([]);
     setSyncSummary(null);
     setSimResult(null);
     setEditingResponseId(null);
@@ -94,6 +96,7 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         });
         setChannelConfigs(cfgData.channelConfigs || []);
         setOptOuts(cfgData.optOuts || []);
+        setRecentLogs(cfgData.recentLogs || []);
         setHealth(cfgData.health || null);
       } else {
         const msg = cfgData.error || 'Failed to load AI config';
@@ -216,7 +219,18 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
       });
       const data = await res.json();
       setSyncSummary(data);
-      flash(data.ok ? `Synced ${data.channelsScanned} channel(s), discovered ${data.messagesDiscovered} message(s)` : 'Sync reported errors', data.ok ? 'ok' : 'err');
+      if (data.ok) {
+        const parts = [
+          `Synced ${data.channelsScanned} channel(s)`,
+          `${data.messagesDiscovered} scanned`,
+          `${data.suggestionsCreated || 0} pending suggestion(s)`,
+          `${data.autoPublished || 0} auto-sent`,
+        ];
+        if (data.enqueued > 0) parts.push(`${data.enqueued} queued`);
+        flash(parts.join(' · '), 'ok');
+      } else {
+        flash('Sync reported errors', 'err');
+      }
       await loadAll();
     } finally {
       setSyncing(false);
@@ -418,12 +432,21 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         </div>
       </div>
 
-      {/* Pending Suggestions Approval Queue */}
-      {responses.length > 0 && (
-        <div className="un-card" style={{ padding: 18, background: '#FFFDF9', border: '1.5px solid #C7D2FE' }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: '#3730A3', marginBottom: 10 }}>
+      {/* Pending Suggestions Approval Queue (Always visible) */}
+      <div className="un-card" style={{ padding: 18, background: '#FFFDF9', border: responses.length > 0 ? '1.5px solid #C7D2FE' : '1px solid #E8DFD0' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: responses.length > 0 ? '#3730A3' : '#3D2B1F' }}>
             Pending AI Reply Suggestions ({responses.length})
           </div>
+          <button type="button" className="un-btn un-btn-secondary" style={{ fontSize: 12, padding: '5px 10px' }} onClick={() => void loadAll()}>
+            Refresh
+          </button>
+        </div>
+        {responses.length === 0 ? (
+          <div style={{ fontSize: 12.5, color: '#8B7355', padding: '10px 12px', borderRadius: 10, background: '#FAF6EE', border: '1px solid #E8DFD0' }}>
+            No pending AI suggestions right now. Eligible questions in Suggestion Mode (or below confidence threshold in Auto Mode) appear here after clicking Sync Now or on scheduled sync.
+          </div>
+        ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {responses.map((r) => (
               <div key={r.id} style={{ padding: 12, borderRadius: 10, background: '#FAF6EE', border: '1px solid #E8DFD0' }}>
@@ -463,8 +486,8 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Community Context & Rules */}
       <div className="un-card" style={{ padding: 18, background: '#FFFDF9', border: '1px solid #E8DFD0' }}>
@@ -651,6 +674,78 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Recent AI Activity Logs */}
+      <div className="un-card" style={{ padding: 18, background: '#FFFDF9', border: '1px solid #E8DFD0' }}>
+        <div style={{ fontSize: 14.5, fontWeight: 700, color: '#3D2B1F', marginBottom: 8 }}>
+          Recent AI Activity ({recentLogs.length})
+        </div>
+        {recentLogs.length === 0 ? (
+          <div style={{ fontSize: 12.5, color: '#8B7355' }}>
+            No Discord AI activity recorded for this server yet. Send a question in an AI-enabled channel and click Sync Now.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {recentLogs.slice(0, 10).map((log) => {
+              const statusLabel = log.selected_action || log.processing_status || 'processed';
+              const isPending = statusLabel === 'pending';
+              const isAuto = statusLabel === 'auto_published';
+              const isFailed = log.processing_status === 'failed' || statusLabel === 'failed';
+              return (
+                <div
+                  key={log.id || `${log.discord_message_id}-${log.created_at}`}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                    padding: '9px 12px',
+                    borderRadius: 10,
+                    background: '#FAF6EE',
+                    border: '1px solid #E8DFD0',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 700, color: '#3D2B1F' }}>
+                      @{log.author_username || 'member'}
+                      {log.detected_intent ? (
+                        <span style={{ fontWeight: 500, color: '#8B7355', marginLeft: 6 }}>
+                          · {log.detected_intent}
+                        </span>
+                      ) : null}
+                    </div>
+                    {log.message_excerpt && (
+                      <div style={{ color: '#4B3A2C', marginTop: 2, wordBreak: 'break-word' }}>
+                        {log.message_excerpt}
+                      </div>
+                    )}
+                    {log.skip_reason && (
+                      <div style={{ color: '#8B7355', fontSize: 11.5, marginTop: 3 }}>
+                        Reason: {String(log.skip_reason).replace(/_/g, ' ')}
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '3px 8px',
+                      borderRadius: 999,
+                      whiteSpace: 'nowrap',
+                      background: isAuto ? '#ECFDF5' : isPending ? '#EEF2FF' : isFailed ? '#FEF2F2' : '#F3ECE0',
+                      color: isAuto ? '#047857' : isPending ? '#3730A3' : isFailed ? '#B91C1C' : '#6E5A47',
+                    }}
+                  >
+                    {statusLabel}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Onboarding Welcome Template */}

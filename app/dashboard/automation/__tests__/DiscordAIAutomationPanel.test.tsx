@@ -211,4 +211,61 @@ describe('DiscordAIAutomationPanel server switching', () => {
       root.unmount();
     });
   });
+
+  it('always renders Pending AI Reply Suggestions card when empty and displays Recent AI Activity logs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (input.includes('/api/discord/ai/config')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              serverConfig: makeServerConfig('guild-usha', "Usha's server", "Usha's server"),
+              channelConfigs: [],
+              optOuts: [],
+              recentLogs: [
+                {
+                  id: 'log-1',
+                  author_username: 'Chetna',
+                  message_excerpt: 'hey ,whats up?',
+                  processing_status: 'skipped',
+                  skip_reason: 'not_a_question_or_automation_eligible',
+                  created_at: new Date().toISOString(),
+                },
+              ],
+              health: null,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true, responses: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <DiscordAIAutomationPanel
+          workspaceId="ws-1"
+          guildId="guild-usha"
+          guildName="Usha's server"
+          availableChannels={[]}
+        />
+      );
+    });
+
+    expect(container.textContent).toContain('Pending AI Reply Suggestions (0)');
+    expect(container.textContent).toContain('Refresh');
+    expect(container.textContent).toContain('Recent AI Activity (1)');
+    expect(container.textContent).toContain('@Chetna');
+    expect(container.textContent).toContain('hey ,whats up?');
+    expect(container.textContent).toContain('not a question or automation eligible');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, simulation: sim }, { status: 200, headers: NO_STORE });
     }
 
-    const result = await syncWorkspaceDiscordAI({ workspaceId, guildId });
+    const result = await syncWorkspaceDiscordAI({ workspaceId, guildId, preferInline: true });
     return NextResponse.json(result, { status: 200, headers: NO_STORE });
   } catch (err) {
     logger.error('POST /api/discord/ai/sync error', { error: err instanceof Error ? err.message : String(err) });
