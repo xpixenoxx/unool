@@ -1612,7 +1612,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         throw new Error(data.error || 'Publish failed');
       }
 
-      studioToast.success('Published successfully!', {
+      studioToast.success('Draft ready', {
+        title: 'Studio',
         platforms: readyDrafts.map(d => d.platform),
       });
 
@@ -1620,7 +1621,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       if (results) {
         for (const [platform, result] of Object.entries(results)) {
           if (result.success) {
-            studioToast.success(`${platform}: Published`, { description: result.platformUrl, platforms: [platform] });
             const ytRes = result as any;
             if (platform === 'youtube' && ytRes.postVariantId && ytRes.youtubeExecution) {
               setLatestYouTubeStatus({
@@ -1634,9 +1634,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         }
       }
 
+      const targetPostId = (data as any)?.postId || postId;
+
       // Fire the SignalStrip with pending state so it monitors live publishing progress
       emitSignalStrip({
-        postId,
+        postId: targetPostId,
         content: sourceContent,
         platforms: readyDrafts.map(d => ({
           platform: d.platform,
@@ -1656,6 +1658,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setVideoCoverOptions(undefined);
       setAttachedBrandSlug(null);
       setAttachedBrandUrl(null);
+
+      const redirectQuery = targetPostId ? `&postId=${encodeURIComponent(String(targetPostId))}` : '';
+      router.push(`/dashboard/signal?view=content${redirectQuery}`);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Publish failed';
       studioToast.error(errorMsg);
@@ -1884,23 +1889,24 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         throw new Error(data.error || 'Broadcast failed');
       }
 
-      studioToast.success('Broadcast published successfully!', {
+      studioToast.success('Draft ready', {
+        title: 'Studio',
         platforms: platformsToUse,
       });
 
       const results = (data as any)?.results;
       if (results) {
         for (const [platform, result] of Object.entries(results)) {
-          if ((result as any).success) {
-            studioToast.success(`${platform}: Published`, { platforms: [platform] });
-          } else {
+          if (!(result as any).success) {
             studioToast.error(`${platform}: Failed`, { description: (result as any).error, platforms: [platform] });
           }
         }
       }
 
+      const targetPostId = data?.postId || postId;
+
       emitSignalStrip({
-        postId: data.postId,
+        postId: targetPostId,
         content: quickContent,
         platforms: platformsToUse.map(platform => ({
           platform,
@@ -1912,6 +1918,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setInstagramFirstComment('');
       setAttachedBrandSlug(null);
       setAttachedBrandUrl(null);
+
+      const redirectQuery = targetPostId ? `&postId=${encodeURIComponent(String(targetPostId))}` : '';
+      router.push(`/dashboard/signal?view=content${redirectQuery}`);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Broadcast failed';
       studioToast.error(errorMsg);

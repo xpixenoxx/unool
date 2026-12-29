@@ -208,6 +208,11 @@ export function SignalClient() {
   const [debouncedSearch, setDebouncedSearch] = useState<string>(searchText);
 
   const [contentLayout, setContentLayout] = useState<'cards' | 'table'>('cards');
+  const [highlightedPostId, setHighlightedPostId] = useState<string | null>(
+    () => urlParams?.get('postId')?.trim() || null
+  );
+  const highlightedPostIdRef = useRef<string | null>(urlParams?.get('postId')?.trim() || null);
+  const scrolledPostIdRef = useRef<string | null>(null);
   const [analytics, setAnalytics] = useState<SignalAnalyticsPayload | null>(() => memorySignalAnalytics);
   const [loading, setLoading] = useState<boolean>(() => !memorySignalAnalytics);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -300,6 +305,16 @@ export function SignalClient() {
     activeWorkspaceId,
   ]);
 
+  // Sync deep-linked ?postId=... into the Content tab
+  useEffect(() => {
+    const urlPostId = urlParams?.get('postId')?.trim() || null;
+    if (urlPostId && urlPostId !== scrolledPostIdRef.current) {
+      setView('content');
+      setHighlightedPostId(urlPostId);
+      highlightedPostIdRef.current = urlPostId;
+    }
+  }, [urlParams]);
+
   // Keep browser URL synchronized cleanly
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -337,7 +352,7 @@ export function SignalClient() {
         const url = `/api/signal/analytics?${queryString}${extraParams}`;
         const res = await fetch(url, {
           credentials: 'include',
-          ...(sync || autoSync ? { cache: 'no-store' as const } : {}),
+          ...(sync || autoSync || Boolean(highlightedPostIdRef.current) ? { cache: 'no-store' as const } : {}),
         });
 
         if (!res.ok) {
@@ -441,6 +456,35 @@ export function SignalClient() {
   useEffect(() => {
     fetchAnalytics();
   }, [fetchAnalytics]);
+
+  // Auto-scroll to and briefly highlight a deep-linked post/draft in the Content tab
+  useEffect(() => {
+    if (view !== 'content' || !highlightedPostId) return;
+    if (scrolledPostIdRef.current === highlightedPostId) return;
+    const targetExists = analytics?.posts?.some(p => p.id === highlightedPostId);
+    if (!targetExists) return;
+
+    scrolledPostIdRef.current = highlightedPostId;
+    const escapedId = highlightedPostId.replace(/"/g, '\\"');
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-signal-post-id="${escapedId}"]`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      timer = setTimeout(() => {
+        setHighlightedPostId(prev => (prev === highlightedPostId ? null : prev));
+        if (highlightedPostIdRef.current === highlightedPostId) {
+          highlightedPostIdRef.current = null;
+        }
+      }, 4500);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (timer) clearTimeout(timer);
+    };
+  }, [view, highlightedPostId, analytics?.posts, contentLayout]);
 
   const fetchStories = useCallback(
     async (options: { sync?: boolean } = {}) => {
@@ -1744,8 +1788,11 @@ export function SignalClient() {
                     {analytics.posts.map(post => (
                       <tr
                         key={post.id}
+                        data-signal-post-id={post.id}
                         onClick={() => setInspectorPost(post)}
-                        className="hover:bg-[#FAF7F2] cursor-pointer"
+                        className={`hover:bg-[#FAF7F2] cursor-pointer transition-colors ${
+                          highlightedPostId === post.id ? 'bg-[#FFF4EC] ring-1 ring-inset ring-[#C8613D]' : ''
+                        }`}
                       >
                         <td className="py-2.5 pr-3 max-w-xs">
                           <div className="font-medium text-[#1A1612] truncate">{post.content}</div>
@@ -1817,7 +1864,12 @@ export function SignalClient() {
                   return (
                     <article
                       key={post.id}
-                      className="rounded-2xl border border-[#E8E0D4] bg-[#FAF9F6] hover:border-[#C8613D] transition-colors p-4 flex flex-col justify-between gap-3"
+                      data-signal-post-id={post.id}
+                      className={`rounded-2xl border transition-all p-4 flex flex-col justify-between gap-3 ${
+                        highlightedPostId === post.id
+                          ? 'border-[#C8613D] bg-[#FFF8F2] ring-2 ring-[#C8613D]/60 shadow-md'
+                          : 'border-[#E8E0D4] bg-[#FAF9F6] hover:border-[#C8613D]'
+                      }`}
                     >
                       <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
