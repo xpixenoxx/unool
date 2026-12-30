@@ -193,6 +193,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const demandKeywordParam = searchParams?.get('keyword') || null;
   const hasLoadedTargetPost = useRef<string | null>(null);
   const hasAppliedSeed = useRef(false);
+  const hasUserModifiedSelectionRef = useRef(false);
   const igOptimizedUrlCacheRef = useRef<Map<string, string>>(new Map());
   const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
   const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
@@ -229,11 +230,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setMode('ai');
     }
   }, [urlMode]);
-  const [broadcastingType, setBroadcastingType] = useState<'selected' | 'all' | null>(null);
-  const isBroadcasting = broadcastingType !== null;
+  const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [drafts, setDrafts] = useState<PlatformDraft[]>([]);
-  const [generatingType, setGeneratingType] = useState<'selected' | 'all' | null>(null);
-  const isGenerating = generatingType !== null;
+  const [isGenerating, setIsGenerating] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const reviewSectionRef = useRef<HTMLDivElement | null>(null);
   const [postId, setPostId] = useState<string | null>(null);
@@ -247,7 +246,15 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const [connectedPlatforms, setConnectedPlatforms] = useState<PlatformType[]>(() => memoryComposerConnections || []);
   const [connectedAccounts, setConnectedAccounts] = useState<ConnectedAccount[]>(() => memoryComposerAccounts || []);
   const [connectionsLoading, setConnectionsLoading] = useState<boolean>(() => memoryComposerConnections === null);
-  const [selectedConnectionIds, setSelectedConnectionIds] = useState<string[]>([]);
+  const [selectedConnectionIds, setSelectedConnectionIds] = useState<string[]>(() =>
+    memoryComposerAccounts &&
+    memoryComposerAccounts.length === 1 &&
+    !targetPostId &&
+    !repurposePostId &&
+    !followUpPostId
+      ? [memoryComposerAccounts[0].id]
+      : []
+  );
   const selectedAccounts = useMemo(
     () => connectedAccounts.filter(a => selectedConnectionIds.includes(a.id)),
     [connectedAccounts, selectedConnectionIds]
@@ -257,36 +264,20 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     [selectedAccounts]
   );
   const activePinterestAccount = useMemo(
-    () =>
-      selectedAccounts.find(a => a.platform === 'pinterest' && a.status === 'connected') ||
-      (selectedAccounts.length === 0
-        ? connectedAccounts.find(a => a.platform === 'pinterest' && a.status === 'connected')
-        : undefined),
-    [selectedAccounts, connectedAccounts]
+    () => selectedAccounts.find(a => a.platform === 'pinterest' && a.status === 'connected'),
+    [selectedAccounts]
   );
   const activeYouTubeAccount = useMemo(
-    () =>
-      selectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected') ||
-      (selectedAccounts.length === 0
-        ? connectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected')
-        : undefined),
-    [selectedAccounts, connectedAccounts]
+    () => selectedAccounts.find(a => a.platform === 'youtube' && a.status === 'connected'),
+    [selectedAccounts]
   );
   const activeRedditAccount = useMemo(
-    () =>
-      selectedAccounts.find(a => a.platform === 'reddit' && a.status === 'connected') ||
-      (selectedAccounts.length === 0
-        ? connectedAccounts.find(a => a.platform === 'reddit' && a.status === 'connected')
-        : undefined),
-    [selectedAccounts, connectedAccounts]
+    () => selectedAccounts.find(a => a.platform === 'reddit' && a.status === 'connected'),
+    [selectedAccounts]
   );
   const activeInstagramAccount = useMemo(
-    () =>
-      selectedAccounts.find(a => a.platform === 'instagram' && a.status === 'connected') ||
-      (selectedAccounts.length === 0
-        ? connectedAccounts.find(a => a.platform === 'instagram' && a.status === 'connected')
-        : undefined),
-    [selectedAccounts, connectedAccounts]
+    () => selectedAccounts.find(a => a.platform === 'instagram' && a.status === 'connected'),
+    [selectedAccounts]
   );
   const hasPinterestOptions = Boolean(
     pinterestOptions.boardId || pinterestOptions.title.trim() || pinterestOptions.link.trim() || pinterestOptions.altText.trim()
@@ -416,6 +407,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           )
         );
         if (targetConnIds.length > 0) {
+          hasUserModifiedSelectionRef.current = true;
           setSelectedConnectionIds(targetConnIds);
         }
 
@@ -503,7 +495,10 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                 .filter(Boolean)
             )
           );
-          if (connIds.length > 0) setSelectedConnectionIds(connIds);
+          if (connIds.length > 0) {
+            hasUserModifiedSelectionRef.current = true;
+            setSelectedConnectionIds(connIds);
+          }
           studioToast.info('Loaded post copy from Signal — adapt or refine as a fresh draft');
         })
         .catch(() => {});
@@ -548,7 +543,10 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                   .filter(Boolean)
               )
             );
-            if (connIds.length > 0) setSelectedConnectionIds(connIds);
+            if (connIds.length > 0) {
+              hasUserModifiedSelectionRef.current = true;
+              setSelectedConnectionIds(connIds);
+            }
           })
           .catch(() => {});
       }
@@ -832,7 +830,20 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         setConnectedAccounts(accounts);
 
         const validIds = new Set(accounts.map(a => a.id));
-        setSelectedConnectionIds(prev => prev.filter(id => validIds.has(id) || active.includes(id as PlatformType)));
+        setSelectedConnectionIds(prev => {
+          const filtered = prev.filter(id => validIds.has(id) || active.includes(id as PlatformType));
+          if (
+            filtered.length === 0 &&
+            !hasUserModifiedSelectionRef.current &&
+            !targetPostId &&
+            !repurposePostId &&
+            !followUpPostId &&
+            accounts.length === 1
+          ) {
+            return [accounts[0].id];
+          }
+          return filtered;
+        });
 
         if (accounts.length > 0) {
           setPreviewPlatform(prev => (active.includes(prev) ? prev : accounts[0].platform));
@@ -857,6 +868,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
   const toggleAccount = (account: ConnectedAccount) => {
     if (!connectedPlatforms.includes(account.platform)) return;
+    hasUserModifiedSelectionRef.current = true;
     setSelectedConnectionIds(prev => {
       const willSelect = !prev.includes(account.id);
       if (willSelect) {
@@ -1251,30 +1263,19 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     });
   };
 
-  const generateDrafts = async (useSelectedOnly: boolean = false) => {
+  const generateDrafts = async () => {
     if (!sourceContent.trim()) {
       studioToast.error('Please write your idea first.');
       return;
     }
 
-    // "Draft for All" generates for every connected account.
-    // "Draft for Selected" generates for only the user-checked accounts.
-    if (useSelectedOnly && selectedAccounts.length === 0) {
+    if (selectedAccounts.length === 0) {
       studioToast.error('Please select at least one account first.');
       return;
     }
 
-    const targetAccounts = useSelectedOnly ? selectedAccounts : connectedAccounts;
+    const targetAccounts = selectedAccounts;
     const targetPlatforms = Array.from(new Set(targetAccounts.map(a => a.platform)));
-
-    if (targetAccounts.length === 0) {
-      studioToast.error(
-        useSelectedOnly
-          ? 'Please select at least one connected account.'
-          : 'No connected accounts found. Please connect your accounts first.'
-      );
-      return;
-    }
 
     const platformsToUse = getValidPlatformsForMedia(targetPlatforms, false);
     const accountsToUse = targetAccounts.filter(a => platformsToUse.includes(a.platform));
@@ -1287,7 +1288,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     }
 
     setPlanError(null);
-    setGeneratingType(useSelectedOnly ? 'selected' : 'all');
+    setIsGenerating(true);
     // Pre-populate drafts for all requested accounts in 'generating' state
     setDrafts(accountsToUse.map(acct => ({
       platform: acct.platform,
@@ -1421,7 +1422,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       });
       setDrafts(d => d.map(d => ({ ...d, status: 'error', error: errorMsg })));
     } finally {
-      setGeneratingType(null);
+      setIsGenerating(false);
     }
   };
 
@@ -1775,28 +1776,19 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     }
   };
 
-  const handleDirectBroadcast = async (useSelectedOnly: boolean = false) => {
+  const handleDirectBroadcast = async () => {
     if (!quickContent.trim()) {
       studioToast.error('Please write your post content first.');
       return;
     }
 
-    if (useSelectedOnly && selectedAccounts.length === 0) {
+    if (selectedAccounts.length === 0) {
       studioToast.error('Please select at least one account first.');
       return;
     }
 
-    const targetAccounts = useSelectedOnly ? selectedAccounts : connectedAccounts;
+    const targetAccounts = selectedAccounts;
     const targetPlatforms = Array.from(new Set(targetAccounts.map(a => a.platform)));
-
-    if (targetAccounts.length === 0) {
-      studioToast.error(
-        useSelectedOnly
-          ? 'Please select at least one connected account.'
-          : 'No connected accounts found. Please connect your accounts first.'
-      );
-      return;
-    }
     const skippedPlatforms = targetPlatforms.filter(p => getPlatformLimit(p)?.requiresMedia && media.length === 0);
     if (skippedPlatforms.length > 0) {
       studioToast.info(
@@ -1841,7 +1833,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     }
 
     setPlanError(null);
-    setBroadcastingType(useSelectedOnly ? 'selected' : 'all');
+    setIsBroadcasting(true);
 
     if (postId) {
       studioToast.info(`Publishing draft directly to ${accountsToUse.length} account${accountsToUse.length > 1 ? 's' : ''}...`);
@@ -1931,7 +1923,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       const errorMsg = err instanceof Error ? err.message : 'Broadcast failed';
       studioToast.error(errorMsg);
     } finally {
-      setBroadcastingType(null);
+      setIsBroadcasting(false);
     }
   };
 
@@ -2000,6 +1992,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               <button
                 type="button"
                 onClick={() => {
+                  hasUserModifiedSelectionRef.current = true;
                   if (allSelected) {
                     setSelectedConnectionIds([]);
                   } else {
@@ -2608,32 +2601,30 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                     <span>Save as draft &amp; clear</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDirectBroadcast(true)}
-                    disabled={isBroadcasting || !quickContent.trim() || selectedPlatforms.length === 0 || connectedPlatforms.length === 0}
-                    className="h-10 px-4 rounded-xl border border-[#231C16] bg-white text-xs font-semibold text-[#231C16] hover:bg-[#FAF7F2] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {broadcastingType === 'selected' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5 text-[#231C16] fill-[#231C16]" />
-                    )}
-                    <span>Publish to Selected</span>
-                  </button>
+                  {connectedAccounts.length > 0 && selectedAccounts.length === 0 && (
+                    <span className="text-xs text-[#7A6B5D] font-medium">
+                      Select at least one account above
+                    </span>
+                  )}
 
                   <button
                     type="button"
-                    onClick={() => handleDirectBroadcast(false)}
-                    disabled={isBroadcasting || !quickContent.trim() || connectedPlatforms.length === 0}
+                    onClick={() => handleDirectBroadcast()}
+                    disabled={isBroadcasting || !quickContent.trim() || selectedAccounts.length === 0 || connectedAccounts.length === 0}
                     className="h-10 px-4 rounded-xl bg-[#1C1611] hover:bg-black text-white text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {broadcastingType === 'all' ? (
+                    {isBroadcasting ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
                     ) : (
                       <Send className="w-3.5 h-3.5 text-white fill-white" />
                     )}
-                    <span>Publish to All</span>
+                    <span>
+                      {isBroadcasting
+                        ? 'Publishing…'
+                        : selectedAccounts.length > 0
+                        ? `Publish to ${selectedAccounts.length} ${selectedAccounts.length === 1 ? 'Account' : 'Accounts'}`
+                        : 'Publish'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -2928,33 +2919,31 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                     </span>
                   </div>
 
-                  {/* Lower Row: Draft Selected & Draft All (moved down) */}
-                  <div className="flex items-center justify-end gap-2.5 pt-1">
+                  {/* Lower Row: Single primary Draft CTA respecting selected accounts */}
+                  <div className="flex items-center justify-end gap-3 flex-wrap pt-1">
+                    {connectedAccounts.length > 0 && selectedAccounts.length === 0 && (
+                      <span className="text-xs text-[#7A6B5D] font-medium">
+                        Select at least one account above
+                      </span>
+                    )}
                     <button
                       type="button"
-                      onClick={() => generateDrafts(true)}
-                      disabled={isGenerating || !sourceContent.trim() || selectedPlatforms.length === 0 || connectedPlatforms.length === 0}
-                      className="px-4 py-2 rounded-xl text-xs font-bold bg-white text-[#231C16] border border-[#231C16] hover:bg-[#FAF7F2] flex items-center gap-2 cursor-pointer shadow-2xs transition-all disabled:opacity-50"
+                      onClick={() => generateDrafts()}
+                      disabled={isGenerating || !sourceContent.trim() || selectedAccounts.length === 0 || connectedAccounts.length === 0}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1C1611] text-white hover:bg-[#2D2319] flex items-center gap-2 cursor-pointer shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      {generatingType === 'selected' ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <FileText className="w-3.5 h-3.5 text-[#231C16]" />
-                      )}
-                      <span>Draft Selected</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => generateDrafts(false)}
-                      disabled={isGenerating || !sourceContent.trim() || connectedPlatforms.length === 0}
-                      className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1C1611] text-white hover:bg-[#2D2319] flex items-center gap-2 cursor-pointer shadow-sm transition-all disabled:opacity-50"
-                    >
-                      {generatingType === 'all' ? (
+                      {isGenerating ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
                       ) : (
                         <FileText className="w-3.5 h-3.5 text-white" />
                       )}
-                      <span>Draft All</span>
+                      <span>
+                        {isGenerating
+                          ? 'Drafting…'
+                          : selectedAccounts.length > 0
+                          ? `Draft for ${selectedAccounts.length} ${selectedAccounts.length === 1 ? 'Account' : 'Accounts'}`
+                          : 'Draft Posts'}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -3343,11 +3332,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                                   <button
                                     type="button"
                                     onClick={() => generateDrafts()}
-                                    disabled={isGenerating || draft?.status === 'generating'}
+                                    disabled={isGenerating || draft?.status === 'generating' || selectedAccounts.length === 0}
                                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#231C16] hover:text-black transition-colors cursor-pointer py-1"
                                   >
                                     <RefreshCw className="h-3.5 w-3.5" />
-                                    <span>Regenerate all drafts</span>
+                                    <span>{drafts.length > 1 ? 'Regenerate drafts' : 'Regenerate draft'}</span>
                                   </button>
 
                                   {readyCount > 1 && (
