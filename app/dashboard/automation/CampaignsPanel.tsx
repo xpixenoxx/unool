@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useId } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   ALL_CAMPAIGN_TRIGGER_SURFACES,
   getCampaignSurfaces,
@@ -783,18 +784,20 @@ export default function CampaignsPanel({
 
               <div className="un-field">
                 <label className="un-label" htmlFor={`${formUid}-mode`}>Matching Mode</label>
-                <select
+                <UnoolSelect
                   id={`${formUid}-mode`}
                   name="trigger_mode"
-                  className="un-input"
                   value={form.trigger_mode}
-                  onChange={(e) => setForm({ ...form, trigger_mode: e.target.value as CampaignTriggerMode })}
-                >
-                  <option value="fuzzy">Fuzzy (Catches typos like LIKN → LINK)</option>
-                  <option value="contains">Contains Keyword</option>
-                  <option value="exact">Exact Match Only</option>
-                  <option value="any">Any Message / Comment</option>
-                </select>
+                  onValueChange={(next) => setForm({ ...form, trigger_mode: next as CampaignTriggerMode })}
+                  searchable={false}
+                  size="md"
+                  options={[
+                    { value: 'fuzzy', label: 'Fuzzy', description: 'Catches typos like LIKN → LINK' },
+                    { value: 'contains', label: 'Contains Keyword', description: 'Matches anywhere in text' },
+                    { value: 'exact', label: 'Exact Match Only', description: 'Strict keyword match' },
+                    { value: 'any', label: 'Any Message / Comment', description: 'Trigger on every inbound event' },
+                  ]}
+                />
               </div>
 
               {form.trigger_mode !== 'any' && (

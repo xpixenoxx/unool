@@ -6,6 +6,7 @@ import { Clock, Zap } from 'lucide-react';
 import type { TimeSelectorProps } from '@/types/flightplan';
 import { FLIGHTPLAN_CONSTANTS } from '@/types/flightplan';
 import { B, MOTION, SPACING, RADIUS, SHADOW } from '../design-tokens';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface TimeSelectorInternalProps extends TimeSelectorProps {
   minuteOptions?: number[];
@@ -72,59 +73,43 @@ export function TimeSelector({
 
         {/* Dual Hour : Minute selectors */}
         <div className="flex items-center gap-1">
-          <select
-            value={hour}
-            onChange={e => handleHourSelect(parseInt(e.target.value, 10))}
+          <UnoolSelect
+            value={String(hour)}
+            onValueChange={(next) => handleHourSelect(parseInt(next, 10))}
             disabled={disabled}
-            className={cn(
-              "text-xs font-mono font-medium px-2 py-1 rounded-lg border bg-transparent cursor-pointer",
-              disabled && "opacity-50 cursor-not-allowed",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-            )}
-            style={{ borderColor: B.border, color: B.text, focusRingColor: B.accent, focusRingOffsetColor: B.card }}
+            size="xs"
+            searchable={false}
             aria-label="Schedule hour"
-          >
-            {Array.from({ length: 24 }, (_, h) => {
+            className="w-[82px] font-mono"
+            options={Array.from({ length: 24 }, (_, h) => {
               const isPastHour = Boolean(isToday && h < currentHour);
-              return (
-                <option
-                  key={h}
-                  value={h}
-                  disabled={isPastHour}
-                  className="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
-                >
-                  {h.toString().padStart(2, '0')}:00{isPastHour ? ' (passed)' : ''}
-                </option>
-              );
+              return {
+                value: String(h),
+                label: `${h.toString().padStart(2, '0')}:00`,
+                badge: isPastHour ? 'passed' : undefined,
+                disabled: isPastHour,
+              };
             })}
-          </select>
+          />
           <span className="text-xs font-bold font-mono" style={{ color: B.textMuted }}>:</span>
-          <select
-            value={minute}
-            onChange={e => handleMinuteSelect(parseInt(e.target.value, 10))}
+          <UnoolSelect
+            value={String(minute)}
+            onValueChange={(next) => handleMinuteSelect(parseInt(next, 10))}
             disabled={disabled}
-            className={cn(
-              "text-xs font-mono font-medium px-2 py-1 rounded-lg border bg-transparent cursor-pointer",
-              disabled && "opacity-50 cursor-not-allowed",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-            )}
-            style={{ borderColor: B.border, color: B.text, focusRingColor: B.accent, focusRingOffsetColor: B.card }}
+            size="xs"
+            searchable={false}
             aria-label="Schedule minute"
-          >
-            {options.map(m => {
+            className="w-[70px] font-mono"
+            options={options.map((m) => {
               const isPastMinute = Boolean(isToday && hour === currentHour && m <= currentMinute);
-              return (
-                <option
-                  key={m}
-                  value={m}
-                  disabled={isPastMinute}
-                  className="bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
-                >
-                  {m.toString().padStart(2, '0')}{isPastMinute ? ' (passed)' : ''}
-                </option>
-              );
+              return {
+                value: String(m),
+                label: m.toString().padStart(2, '0'),
+                badge: isPastMinute ? 'passed' : undefined,
+                disabled: isPastMinute,
+              };
             })}
-          </select>
+          />
         </div>
 
         {/* Quick Presets */}

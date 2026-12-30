@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   AlertTriangle,
   Clock,
@@ -395,19 +396,18 @@ export function SignalYouTubePanel({
             </button>
           )}
           {data.channels.length > 1 && (
-            <select
+            <UnoolSelect
               aria-label="Select YouTube channel"
               value={selectedConnectionId || selectedChannel.connectionId}
-              onChange={(e) => onSelectConnection(e.target.value)}
-              className="bg-[#FAF7F2] border border-[#E8E0D4] rounded-xl px-3 py-2 text-xs font-medium text-[#1A1612]"
-            >
-              {data.channels.map((ch) => (
-                <option key={ch.connectionId} value={ch.connectionId}>
-                  {ch.title}
-                  {ch.handle ? ` (${ch.handle})` : ''}
-                </option>
-              ))}
-            </select>
+              onValueChange={onSelectConnection}
+              variant="pill"
+              size="sm"
+              options={data.channels.map((ch) => ({
+                value: ch.connectionId,
+                label: ch.title,
+                description: ch.handle || undefined,
+              }))}
+            />
           )}
           <button
             type="button"
@@ -756,21 +756,25 @@ export function SignalYouTubePanel({
                 className="pl-8 pr-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#E8E0D4] text-xs text-[#1A1612] placeholder:text-[#78716C] focus:outline-none focus:ring-2 focus:ring-[#C8613D]"
               />
             </div>
-            <select
+            <UnoolSelect
               aria-label="Sort YouTube videos"
               value={videoSort}
-              onChange={(e) => setVideoSort(e.target.value as VideoSortKey)}
-              className="px-2.5 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#E8E0D4] text-xs text-[#1A1612]"
-            >
-              <option value="views">Sort: Views</option>
-              <option value="watchTimeMinutes">Sort: Watch Time</option>
-              <option value="averageViewDurationSec">Sort: Avg Duration</option>
-              <option value="likes">Sort: Likes</option>
-              <option value="dislikes">Sort: Dislikes</option>
-              <option value="comments">Sort: Comments</option>
-              <option value="shares">Sort: Shares</option>
-              <option value="newest">Sort: Newest</option>
-            </select>
+              onValueChange={(next) => setVideoSort(next as VideoSortKey)}
+              variant="pill"
+              size="sm"
+              align="end"
+              searchable={false}
+              options={[
+                { value: 'views', label: 'Sort: Views' },
+                { value: 'watchTimeMinutes', label: 'Sort: Watch Time' },
+                { value: 'averageViewDurationSec', label: 'Sort: Avg Duration' },
+                { value: 'likes', label: 'Sort: Likes' },
+                { value: 'dislikes', label: 'Sort: Dislikes' },
+                { value: 'comments', label: 'Sort: Comments' },
+                { value: 'shares', label: 'Sort: Shares' },
+                { value: 'newest', label: 'Sort: Newest' },
+              ]}
+            />
           </div>
         </div>
 

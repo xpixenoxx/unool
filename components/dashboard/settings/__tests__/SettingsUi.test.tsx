@@ -177,15 +177,16 @@ describe('Settings UI workflows', () => {
     const buttons = within(nav).getAllByRole('button');
     expect(buttons).toHaveLength(6);
 
-    const mobileSelect = screen.getByLabelText(/Settings Section \(/i) as HTMLSelectElement;
-    const optionValues = Array.from(mobileSelect.options).map((o) => o.value);
-    expect(optionValues).toEqual([
-      'account',
-      'security',
-      'notifications',
-      'channels',
-      'ai-voice',
-      'workspace',
+    const mobileSelect = screen.getByLabelText(/Settings Section \(/i);
+    fireEvent.click(mobileSelect);
+    const optionLabels = screen.getAllByRole('option').map((o) => o.textContent);
+    expect(optionLabels).toEqual([
+      'Account & Prefs',
+      'Security & Access',
+      'Notifications',
+      'Connected Channels',
+      'AI & Brand Voice',
+      'Workspace & Team',
     ]);
   });
 

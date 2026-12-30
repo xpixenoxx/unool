@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   ArrowDown,
   ArrowUp,
@@ -1146,24 +1147,29 @@ export function StoryInspector({
                 </label>
                 <label className="text-[10px] font-semibold text-[#6E5A48]">
                   Transition
-                  <select
-                    value={slide.transition?.type || 'none'}
-                    onChange={(e) => {
-                      const nextType = e.target.value as 'none' | 'fade' | 'slide_left' | 'zoom';
-                      onUpdateSlide({
-                        transition: {
-                          type: nextType,
-                          durationMs: nextType === 'none' ? 300 : 550,
-                        },
-                      });
-                    }}
-                    className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF6F0]/50 px-2.5 py-1.5 text-xs font-semibold text-[#231C16] focus:outline-none focus:border-[#C8613D]"
-                  >
-                    <option value="none">Cut</option>
-                    <option value="fade">Fade</option>
-                    <option value="slide_left">Slide</option>
-                    <option value="zoom">Zoom</option>
-                  </select>
+                  <div className="mt-1">
+                    <UnoolSelect
+                      value={slide.transition?.type || 'none'}
+                      onValueChange={(next) => {
+                        const nextType = next as 'none' | 'fade' | 'slide_left' | 'zoom';
+                        onUpdateSlide({
+                          transition: {
+                            type: nextType,
+                            durationMs: nextType === 'none' ? 300 : 550,
+                          },
+                        });
+                      }}
+                      aria-label="Slide transition"
+                      size="xs"
+                      searchable={false}
+                      options={[
+                        { value: 'none', label: 'Cut' },
+                        { value: 'fade', label: 'Fade' },
+                        { value: 'slide_left', label: 'Slide' },
+                        { value: 'zoom', label: 'Zoom' },
+                      ]}
+                    />
+                  </div>
                 </label>
               </div>
               {slide.transition?.type && slide.transition.type !== 'none' && (
@@ -1290,30 +1296,30 @@ export function StoryInspector({
                 />
 
                 <div className="grid grid-cols-2 gap-2">
-                  <select
+                  <UnoolSelect
                     value={textDraft.fontFamily}
                     aria-label="Font family"
-                    onChange={(e) =>
-                      setTextDraft({ ...textDraft, fontFamily: e.target.value as StoryFontFamily })
+                    onValueChange={(next) =>
+                      setTextDraft({ ...textDraft, fontFamily: next as StoryFontFamily })
                     }
-                    className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
-                  >
-                    {STORY_FONT_FAMILIES.map((f) => (
-                      <option key={f} value={f}>{f}</option>
-                    ))}
-                  </select>
-                  <select
+                    size="xs"
+                    searchPlaceholder="Filter fonts…"
+                    options={STORY_FONT_FAMILIES.map((f) => ({ value: f, label: f }))}
+                  />
+                  <UnoolSelect
                     value={textDraft.textAlign}
                     aria-label="Text alignment"
-                    onChange={(e) =>
-                      setTextDraft({ ...textDraft, textAlign: e.target.value as 'left' | 'center' | 'right' })
+                    onValueChange={(next) =>
+                      setTextDraft({ ...textDraft, textAlign: next as 'left' | 'center' | 'right' })
                     }
-                    className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
-                  >
-                    <option value="left">Left</option>
-                    <option value="center">Center</option>
-                    <option value="right">Right</option>
-                  </select>
+                    size="xs"
+                    searchable={false}
+                    options={[
+                      { value: 'left', label: 'Left' },
+                      { value: 'center', label: 'Center' },
+                      { value: 'right', label: 'Right' },
+                    ]}
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -1406,34 +1412,38 @@ export function StoryInspector({
                 <div className="pt-2 border-t border-[#E8E0D4] space-y-2">
                   <span className="text-[10px] font-bold text-[#3D2B1F]">Animation</span>
                   <div className="grid grid-cols-2 gap-2">
-                    <select
+                    <UnoolSelect
                       value={textDraft.animationType}
-                      onChange={(e) =>
+                      aria-label="Animation type"
+                      onValueChange={(next) =>
                         setTextDraft({
                           ...textDraft,
-                          animationType: e.target.value as StoryLayer['animation']['type'],
+                          animationType: next as StoryLayer['animation']['type'],
                         })
                       }
-                      className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
-                    >
-                      {STORY_ANIMATION_TYPES.map((a) => (
-                        <option key={a} value={a}>{a.replace('_', ' ')}</option>
-                      ))}
-                    </select>
-                    <select
+                      size="xs"
+                      searchable={false}
+                      options={STORY_ANIMATION_TYPES.map((a) => ({
+                        value: a,
+                        label: a.replace('_', ' '),
+                      }))}
+                    />
+                    <UnoolSelect
                       value={textDraft.animationEasing}
-                      onChange={(e) =>
+                      aria-label="Animation easing"
+                      onValueChange={(next) =>
                         setTextDraft({
                           ...textDraft,
-                          animationEasing: e.target.value as StoryLayer['animation']['easing'],
+                          animationEasing: next as StoryLayer['animation']['easing'],
                         })
                       }
-                      className="rounded-lg border border-[#DDD2C0] px-2 py-1 text-[11px]"
-                    >
-                      {STORY_ANIMATION_EASINGS.map((es) => (
-                        <option key={es} value={es}>{es.replace('_', ' ')}</option>
-                      ))}
-                    </select>
+                      size="xs"
+                      searchable={false}
+                      options={STORY_ANIMATION_EASINGS.map((es) => ({
+                        value: es,
+                        label: es.replace('_', ' '),
+                      }))}
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="text-[10px] font-semibold text-[#6E5A48]">

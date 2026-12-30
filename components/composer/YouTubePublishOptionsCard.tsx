@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   AlertTriangle,
   Bell,
@@ -451,17 +452,19 @@ export function YouTubePublishOptionsCard({
                 <label htmlFor={`${uid}-privacy`} className="block text-[11px] font-semibold text-[#3D2B1F] mb-1">
                   Privacy Status
                 </label>
-                <select
+                <UnoolSelect
                   id={`${uid}-privacy`}
                   value={effectivePrivacy}
                   disabled={scheduleMode === 'later'}
-                  onChange={(e) => patch({ privacyStatus: e.target.value as YouTubePrivacyStatus })}
-                  className="w-full rounded-lg border border-[#DDD2C0] bg-white px-2.5 py-1.5 text-xs text-[#231C16] disabled:bg-[#F5F1EB]"
-                >
-                  <option value="public">Public</option>
-                  <option value="unlisted">Unlisted</option>
-                  <option value="private">Private</option>
-                </select>
+                  onValueChange={(next) => patch({ privacyStatus: next as YouTubePrivacyStatus })}
+                  size="sm"
+                  searchable={false}
+                  options={[
+                    { value: 'public', label: 'Public', description: 'Visible to everyone' },
+                    { value: 'unlisted', label: 'Unlisted', description: 'Anyone with the link' },
+                    { value: 'private', label: 'Private', description: 'Only you & invited viewers' },
+                  ]}
+                />
                 {scheduleMode === 'later' && (
                   <p className="mt-0.5 text-[10px] text-[#7A6B60]">
                     YouTube requires Private status when scheduling via <code>publishAt</code>.
@@ -474,21 +477,23 @@ export function YouTubePublishOptionsCard({
                 <label htmlFor={`${uid}-category`} className="block text-[11px] font-semibold text-[#3D2B1F] mb-1">
                   Category
                 </label>
-                <select
+                <UnoolSelect
                   id={`${uid}-category`}
                   value={value.categoryId || ''}
-                  onChange={(e) => patch({ categoryId: e.target.value || undefined })}
-                  className="w-full rounded-lg border border-[#DDD2C0] bg-white px-2.5 py-1.5 text-xs text-[#231C16]"
-                >
-                  <option value="">
-                    {loadingMeta ? 'Loading categories…' : 'Default (Channel choice)'}
-                  </option>
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.title}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(next) => patch({ categoryId: next || undefined })}
+                  size="sm"
+                  searchPlaceholder="Filter categories…"
+                  options={[
+                    {
+                      value: '',
+                      label: loadingMeta ? 'Loading categories…' : 'Default (Channel choice)',
+                    },
+                    ...categories.map((cat) => ({
+                      value: cat.id,
+                      label: cat.title,
+                    })),
+                  ]}
+                />
               </div>
             </div>
           </div>

@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useClubMotion } from '../hooks/useClubMotion';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import { X, Mail, Download, Copy, Check, Loader2, AlertCircle, MessageSquare, Calendar } from 'lucide-react';
 
 interface ClubContactDrawerProps {
@@ -384,38 +385,42 @@ export function ClubContactDrawer({ isOpen, onClose, profile, onSubmit }: ClubCo
                 <div className="club-form-row">
                   <div className="club-form-group">
                     <label htmlFor="projectType" className="club-form-label">Project Type</label>
-                    <select
+                    <UnoolSelect
                       id="projectType"
                       name="projectType"
-                      className="club-form-select"
                       value={formData.projectType}
-                      onChange={handleChange}
+                      onValueChange={(next) => setFormData((prev) => ({ ...prev, projectType: next }))}
                       required
                       disabled={status === 'submitting'}
-                    >
-                      <option value="">Select type</option>
-                      {PROJECT_TYPES.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
+                      variant="dark"
+                      size="md"
+                      placeholder="Select type"
+                      searchable={false}
+                      options={PROJECT_TYPES.map((opt) => ({
+                        value: opt.value,
+                        label: opt.label,
+                      }))}
+                    />
                   </div>
 
                   <div className="club-form-group">
                     <label htmlFor="budget" className="club-form-label">Budget Range</label>
-                    <select
+                    <UnoolSelect
                       id="budget"
                       name="budget"
-                      className="club-form-select"
                       value={formData.budget}
-                      onChange={handleChange}
+                      onValueChange={(next) => setFormData((prev) => ({ ...prev, budget: next }))}
                       required
                       disabled={status === 'submitting'}
-                    >
-                      <option value="">Select range</option>
-                      {BUDGET_RANGES.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
+                      variant="dark"
+                      size="md"
+                      placeholder="Select range"
+                      searchable={false}
+                      options={BUDGET_RANGES.map((opt) => ({
+                        value: opt.value,
+                        label: opt.label,
+                      }))}
+                    />
                   </div>
                 </div>
 

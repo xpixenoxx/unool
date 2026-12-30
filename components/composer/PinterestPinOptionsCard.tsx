@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Loader2, Plus, RefreshCw } from 'lucide-react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 export interface PinterestPinOptionsState {
   boardId: string;
@@ -175,28 +176,30 @@ export function PinterestPinOptionsCard({
             </button>
           </div>
 
-          <select
+          <UnoolSelect
             id={`${uid}-board`}
             value={value.boardId}
-            onChange={(e) => onChange({ ...value, boardId: e.target.value })}
+            onValueChange={(next) => onChange({ ...value, boardId: next })}
             disabled={loadingBoards && boards.length === 0}
-            className="w-full rounded-lg border border-[#DDD2C0] bg-white px-2.5 py-1.5 text-xs text-[#3D2B1F]"
-          >
-            <option value="">
-              {loadingBoards
-                ? 'Loading boards...'
-                : boards.length === 0
-                  ? 'Auto-select or create "Unool" board'
-                  : 'Select a board'}
-            </option>
-            {boards.map((board) => (
-              <option key={board.id} value={board.id}>
-                {board.name}
-                {board.privacy === 'SECRET' ? ' (Secret)' : ''}
-                {typeof board.pinCount === 'number' ? ` · ${board.pinCount} pins` : ''}
-              </option>
-            ))}
-          </select>
+            size="sm"
+            searchPlaceholder="Filter boards…"
+            options={[
+              {
+                value: '',
+                label: loadingBoards
+                  ? 'Loading boards…'
+                  : boards.length === 0
+                    ? 'Auto-select or create "Unool" board'
+                    : 'Select a board',
+              },
+              ...boards.map((board) => ({
+                value: board.id,
+                label: board.name,
+                description: board.privacy === 'SECRET' ? 'Secret board' : 'Public board',
+                badge: typeof board.pinCount === 'number' ? `${board.pinCount} pins` : undefined,
+              })),
+            ]}
+          />
 
           {boardsError && (
             <p className="mt-1 text-[11px] text-[#BD081C]">{boardsError}</p>
@@ -224,15 +227,18 @@ export function PinterestPinOptionsCard({
               className="w-full rounded-lg border border-[#DDD2C0] bg-white px-2.5 py-1.5 text-xs text-[#3D2B1F]"
             />
             <div className="flex items-center justify-between gap-2">
-              <select
+              <UnoolSelect
                 value={newBoardPrivacy}
-                onChange={(e) => setNewBoardPrivacy(e.target.value === 'SECRET' ? 'SECRET' : 'PUBLIC')}
+                onValueChange={(next) => setNewBoardPrivacy(next === 'SECRET' ? 'SECRET' : 'PUBLIC')}
                 aria-label="New Pinterest board privacy"
-                className="rounded-lg border border-[#DDD2C0] bg-white px-2 py-1 text-xs text-[#3D2B1F]"
-              >
-                <option value="PUBLIC">Public</option>
-                <option value="SECRET">Secret</option>
-              </select>
+                size="sm"
+                searchable={false}
+                className="w-32"
+                options={[
+                  { value: 'PUBLIC', label: 'Public' },
+                  { value: 'SECRET', label: 'Secret' },
+                ]}
+              />
               <button
                 type="button"
                 onClick={handleCreateBoard}

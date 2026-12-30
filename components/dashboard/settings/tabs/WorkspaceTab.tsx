@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   Building2,
   Users,
@@ -493,16 +494,19 @@ export function WorkspaceTab({
                 aria-label="Teammate email address"
                 className="flex-1"
               />
-              <select
+              <UnoolSelect
                 value={inviteRole}
-                onChange={(e) => setInviteRole(e.target.value as 'admin' | 'editor' | 'viewer')}
+                onValueChange={(next) => setInviteRole(next as 'admin' | 'editor' | 'viewer')}
                 aria-label="Invite role"
-                className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[#E4D9C8] dark:border-[#382F27] bg-white dark:bg-[#1F1A16] px-3 text-[13px] text-[#3D2B1F] dark:text-[#F5EFE6]"
-              >
-                <option value="editor">Editor</option>
-                <option value="admin">Admin</option>
-                <option value="viewer">Viewer</option>
-              </select>
+                searchable={false}
+                size="md"
+                className="w-full sm:w-32"
+                options={[
+                  { value: 'editor', label: 'Editor' },
+                  { value: 'admin', label: 'Admin' },
+                  { value: 'viewer', label: 'Viewer' },
+                ]}
+              />
               <Button
                 type="submit"
                 disabled={inviting}
@@ -558,19 +562,22 @@ export function WorkspaceTab({
 
                   <div className="flex items-center gap-2 shrink-0">
                     {canChangeRole ? (
-                      <select
+                      <UnoolSelect
                         value={member.role}
                         disabled={roleUpdatingId === member.id}
                         aria-label={`Role for ${member.email}`}
-                        onChange={(e) =>
-                          handleChangeMemberRole(member, e.target.value as 'admin' | 'editor' | 'viewer')
+                        onValueChange={(next) =>
+                          handleChangeMemberRole(member, next as 'admin' | 'editor' | 'viewer')
                         }
-                        className="min-h-[38px] rounded-lg border border-[#E4D9C8] dark:border-[#382F27] bg-[#FAF7F2] dark:bg-[#28211C] px-2.5 text-[12px] text-[#3D2B1F] dark:text-[#F5EFE6]"
-                      >
-                        <option value="admin">Admin</option>
-                        <option value="editor">Editor</option>
-                        <option value="viewer">Viewer</option>
-                      </select>
+                        searchable={false}
+                        size="sm"
+                        className="w-28"
+                        options={[
+                          { value: 'admin', label: 'Admin' },
+                          { value: 'editor', label: 'Editor' },
+                          { value: 'viewer', label: 'Viewer' },
+                        ]}
+                      />
                     ) : (
                       <Badge variant="outline" className="capitalize border-[#E4D9C8] dark:border-[#382F27]">
                         {member.role}
@@ -699,18 +706,17 @@ export function WorkspaceTab({
               <label htmlFor="transfer-member-select" className="block text-[12px] font-medium mb-1">
                 New owner
               </label>
-              <select
+              <UnoolSelect
                 id="transfer-member-select"
                 value={targetOwnerId}
-                onChange={(e) => setTargetOwnerId(e.target.value)}
-                className="w-full min-h-[40px] rounded-lg border border-[#E4D9C8] dark:border-[#382F27] bg-white dark:bg-[#1F1A16] px-3 text-[13px]"
-              >
-                {transferCandidates.map((m) => (
-                  <option key={m.id} value={m.userId || ''}>
-                    {m.fullName ? `${m.fullName} (${m.email})` : m.email}
-                  </option>
-                ))}
-              </select>
+                onValueChange={setTargetOwnerId}
+                size="md"
+                options={transferCandidates.map((m) => ({
+                  value: m.userId || '',
+                  label: m.fullName || m.email,
+                  description: m.fullName ? m.email : undefined,
+                }))}
+              />
             </div>
             <div>
               <label htmlFor="transfer-confirm-input" className="block text-[12px] font-medium mb-1">

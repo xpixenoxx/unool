@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { DiscordStreamMessage } from '@/lib/platforms/DiscordAdapter';
 import DiscordAIAutomationPanel from './DiscordAIAutomationPanel';
 import DiscordModerationPanel from './DiscordModerationPanel';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import DiscordIntelligencePanel from './DiscordIntelligencePanel';
 import DiscordKnowledgeBasePanel from './DiscordKnowledgeBasePanel';
 
@@ -814,16 +815,16 @@ export default function DiscordStreamsClient({
                 </button>
               ))}
               {discordTab !== 'streams' && guildOptions.length > 1 && (
-                <select
-                  className="un-input"
-                  style={{ width: 'auto', marginLeft: 'auto', padding: '5px 10px', fontSize: 12 }}
+                <UnoolSelect
                   value={activeAiGuild?.guildId || ''}
-                  onChange={(e) => setAiSelectedGuildId(e.target.value)}
-                >
-                  {guildOptions.map((g) => (
-                    <option key={g.guildId} value={g.guildId}>{g.guildName}</option>
-                  ))}
-                </select>
+                  onValueChange={setAiSelectedGuildId}
+                  aria-label="Select Discord server"
+                  variant="pill"
+                  size="sm"
+                  align="end"
+                  className="ml-auto"
+                  options={guildOptions.map((g) => ({ value: g.guildId, label: g.guildName }))}
+                />
               )}
             </div>
           )}

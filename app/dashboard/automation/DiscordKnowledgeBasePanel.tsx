@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface Props {
   workspaceId: string;
@@ -360,9 +361,16 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
           </div>
         )}
         {srcType === 'pinned_messages' && (
-          <select className="un-input" value={srcChannelId} onChange={(e) => setSrcChannelId(e.target.value)} style={{ marginBottom: 8 }}>
-            {availableChannels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
-          </select>
+          <UnoolSelect
+            value={srcChannelId}
+            onValueChange={setSrcChannelId}
+            aria-label="Source Discord channel"
+            searchPlaceholder="Filter channels…"
+            placeholder="Select channel…"
+            size="md"
+            className="mb-2"
+            options={availableChannels.map((c) => ({ value: c.id, label: `#${c.name}` }))}
+          />
         )}
         <button type="button" className="un-btn un-btn-primary" disabled={busy} onClick={() => void addSource()}>
           {busy ? 'Indexing…' : selectedFile && srcType === 'document' ? 'Upload & Index Document' : 'Add & Index Source'}

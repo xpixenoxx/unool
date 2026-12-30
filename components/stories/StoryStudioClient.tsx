@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   BarChart3,
   Calendar,
@@ -890,22 +891,22 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
         <div className="flex flex-wrap items-center gap-2">
           {/* Group 1: Draft switcher + New */}
           <div className="flex items-center gap-1.5">
-            <select
+            <UnoolSelect
               value={activeDraft?.id || ''}
-              onChange={(e) => {
-                const found = drafts.find((d) => d.id === e.target.value);
+              onValueChange={(next) => {
+                const found = drafts.find((d) => d.id === next);
                 if (found) loadDraftIntoEditor(found);
               }}
-              className="rounded-xl border border-[#E2D8C8] bg-[#FAF6F0] hover:border-[#C8B7A6] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] max-w-[164px] outline-none focus:border-[#C8613D] transition-colors cursor-pointer"
+              size="sm"
+              className="w-[164px]"
+              searchPlaceholder="Find draft…"
               aria-label="Switch Story draft"
-            >
-              {drafts.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.isTemplate ? '★ ' : ''}
-                  {d.title}
-                </option>
-              ))}
-            </select>
+              options={drafts.map((d) => ({
+                value: d.id,
+                label: d.title,
+                badge: d.isTemplate ? 'Template' : undefined,
+              }))}
+            />
 
             <button
               type="button"

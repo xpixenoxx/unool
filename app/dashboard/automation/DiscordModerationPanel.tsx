@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface Props {
   workspaceId: string;
@@ -174,25 +175,49 @@ export default function DiscordModerationPanel({ workspaceId, guildId, available
 
       {/* Filters */}
       <div className="un-card" style={{ padding: 14, background: '#FFFDF9', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <select className="un-input" style={{ width: 'auto' }} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-          <option value="all">All Channels</option>
-          {availableChannels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
-        </select>
-        <select className="un-input" style={{ width: 'auto' }} value={severity} onChange={(e) => setSeverity(e.target.value)}>
-          <option value="all">All Severities</option>
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
-        <select className="un-input" style={{ width: 'auto' }} value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="all">All Statuses</option>
-          <option value="pending">Pending Review</option>
-          <option value="approved_deleted">Auto-Deleted / Deleted</option>
-          <option value="rejected">Unblocked</option>
-          <option value="dismissed">Dismissed</option>
-          <option value="resolved">Resolved / Replied</option>
-        </select>
+        <UnoolSelect
+          value={channelId}
+          onValueChange={setChannelId}
+          aria-label="Filter by channel"
+          variant="pill"
+          size="sm"
+          searchPlaceholder="Filter channels…"
+          options={[
+            { value: 'all', label: 'All Channels' },
+            ...availableChannels.map((c) => ({ value: c.id, label: `#${c.name}` })),
+          ]}
+        />
+        <UnoolSelect
+          value={severity}
+          onValueChange={setSeverity}
+          aria-label="Filter by severity"
+          variant="pill"
+          size="sm"
+          searchable={false}
+          options={[
+            { value: 'all', label: 'All Severities' },
+            { value: 'critical', label: 'Critical' },
+            { value: 'high', label: 'High' },
+            { value: 'medium', label: 'Medium' },
+            { value: 'low', label: 'Low' },
+          ]}
+        />
+        <UnoolSelect
+          value={status}
+          onValueChange={setStatus}
+          aria-label="Filter by status"
+          variant="pill"
+          size="sm"
+          searchable={false}
+          options={[
+            { value: 'all', label: 'All Statuses' },
+            { value: 'pending', label: 'Pending Review' },
+            { value: 'approved_deleted', label: 'Auto-Deleted / Deleted' },
+            { value: 'rejected', label: 'Unblocked' },
+            { value: 'dismissed', label: 'Dismissed' },
+            { value: 'resolved', label: 'Resolved / Replied' },
+          ]}
+        />
       </div>
 
       {/* Queue */}

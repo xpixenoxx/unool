@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Maximize2, Pause, Play, ShieldAlert, X } from 'lucide-react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   STORY_CANVAS_HEIGHT,
   STORY_CANVAS_WIDTH,
@@ -786,15 +787,18 @@ export function StoryCanvas({
         </button>
 
         {showSafeZones && (
-          <select
+          <UnoolSelect
             value={safeZoneDestination}
-            onChange={(e) => onChangeSafeZoneDest(e.target.value as StoryDestination)}
-            className="rounded-full border border-[#E2D8C8] bg-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold text-[#3D2B1F] outline-none cursor-pointer"
+            onValueChange={(next) => onChangeSafeZoneDest(next as StoryDestination)}
+            variant="pill"
+            size="xs"
+            searchable={false}
             aria-label="Safe zone platform"
-          >
-            <option value="instagram_story">Instagram 9:16</option>
-            <option value="facebook_story">Facebook 9:16</option>
-          </select>
+            options={[
+              { value: 'instagram_story', label: 'Instagram 9:16' },
+              { value: 'facebook_story', label: 'Facebook 9:16' },
+            ]}
+          />
         )}
 
         <span className="h-4 w-px bg-[#E6DDD0] mx-0.5 hidden sm:inline-block" aria-hidden="true" />

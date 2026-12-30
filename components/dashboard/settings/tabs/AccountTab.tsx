@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   User,
   Globe,
@@ -439,18 +440,19 @@ export function AccountTab({
             description="Used when displaying scheduled publish times and reports."
             htmlFor="account-timezone"
           >
-            <select
+            <UnoolSelect
               id="account-timezone"
               value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-              className="w-full sm:w-64 h-11 sm:h-10 rounded-md border border-[#E4D9C8] dark:border-[#382F27] bg-white dark:bg-[#1F1A16] px-3 text-base sm:text-sm text-[#3D2B1F] dark:text-[#F5EFE6]"
-            >
-              {timezoneOptions.map((tz) => (
-                <option key={tz} value={tz}>
-                  {tz}
-                </option>
-              ))}
-            </select>
+              onValueChange={setTimezone}
+              searchPlaceholder="Filter timezones…"
+              size="md"
+              className="w-full sm:w-64"
+              options={timezoneOptions.map((tz) => ({
+                value: tz,
+                label: tz,
+                group: tz.includes('/') ? tz.split('/')[0] : undefined,
+              }))}
+            />
           </SettingRow>
 
           <SettingRow
@@ -485,16 +487,19 @@ export function AccountTab({
             description="Preferred date ordering across schedules and invoices."
             htmlFor="account-date-format"
           >
-            <select
+            <UnoolSelect
               id="account-date-format"
               value={dateFormat}
-              onChange={(e) => setDateFormat(e.target.value as UserPreferencesDto['dateFormat'])}
-              className="w-full sm:w-64 h-11 sm:h-10 rounded-md border border-[#E4D9C8] dark:border-[#382F27] bg-white dark:bg-[#1F1A16] px-3 text-base sm:text-sm text-[#3D2B1F] dark:text-[#F5EFE6]"
-            >
-              <option value="DD/MM/YYYY">DD/MM/YYYY</option>
-              <option value="MM/DD/YYYY">MM/DD/YYYY</option>
-              <option value="YYYY-MM-DD">YYYY-MM-DD</option>
-            </select>
+              onValueChange={(next) => setDateFormat(next as UserPreferencesDto['dateFormat'])}
+              searchable={false}
+              size="md"
+              className="w-full sm:w-64"
+              options={[
+                { value: 'DD/MM/YYYY', label: 'DD/MM/YYYY', description: 'Day first (31/12/2026)' },
+                { value: 'MM/DD/YYYY', label: 'MM/DD/YYYY', description: 'Month first (12/31/2026)' },
+                { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD', description: 'ISO standard (2026-12-31)' },
+              ]}
+            />
           </SettingRow>
 
           <SettingRow

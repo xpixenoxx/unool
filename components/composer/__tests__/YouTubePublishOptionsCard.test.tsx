@@ -74,10 +74,21 @@ describe('YouTubePublishOptionsCard', () => {
     expect(
       container.querySelector('[data-testid="youtube-pin-limitation-note"]')?.textContent
     ).toContain('Open on YouTube to Pin');
-    expect(text).toContain('Science & Technology');
     expect(text).toContain('Product Launches');
     expect(text).toContain('Reconnect your YouTube account in Channels');
     expect(text).toContain('Does this video contain realistic altered or synthetic content?');
+
+    // Open the custom UnoolSelect Category dropdown and verify loaded categories appear
+    const categoryTrigger = container.querySelector('[id$="-category"]') as HTMLButtonElement | null;
+    expect(categoryTrigger).not.toBeNull();
+    act(() => {
+      categoryTrigger?.click();
+    });
+    expect(document.body.textContent || '').toContain('Science & Technology');
+    // Close the dropdown before clicking the next control
+    act(() => {
+      categoryTrigger?.click();
+    });
 
     // Click "YouTube Shorts" mode toggle
     const shortsBtn = Array.from(container.querySelectorAll('button')).find(

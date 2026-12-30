@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   Activity,
   AlertTriangle,
@@ -1263,18 +1264,20 @@ export function SignalClient() {
           <label htmlFor="signal-tz-select" className="sr-only">
             Analytics timezone
           </label>
-          <select
+          <UnoolSelect
             id="signal-tz-select"
             value={timezone}
-            onChange={e => setTimezone(e.target.value)}
-            className="bg-white border border-[#E8E0D4] rounded-xl px-2.5 py-1.5 text-xs text-[#1A1612] focus:outline-none focus:ring-2 focus:ring-[#C8613D]"
-          >
-            {timezoneOptions.map(tz => (
-              <option key={tz} value={tz}>
-                {tz}
-              </option>
-            ))}
-          </select>
+            onValueChange={setTimezone}
+            searchPlaceholder="Filter timezones…"
+            size="sm"
+            align="end"
+            className="w-48"
+            options={timezoneOptions.map((tz) => ({
+              value: tz,
+              label: tz,
+              group: tz.includes('/') ? tz.split('/')[0] : undefined,
+            }))}
+          />
         </div>
       </nav>
 
@@ -1314,68 +1317,74 @@ export function SignalClient() {
           </button>
 
           {/* Platform Select */}
-          <select
+          <UnoolSelect
             aria-label="Filter by platform"
             value={platform}
-            onChange={e => {
-              setPlatform(e.target.value);
+            onValueChange={(next) => {
+              setPlatform(next);
               setAccountId('all');
             }}
-            className="bg-white border border-[#E8E0D4] rounded-xl px-2.5 py-1.5 text-xs text-[#1A1612]"
-          >
-            <option value="all">All Platforms</option>
-            {availablePlatforms.map(p => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+            variant="pill"
+            size="sm"
+            searchable={availablePlatforms.length >= 8}
+            options={[
+              { value: 'all', label: 'All Platforms' },
+              ...availablePlatforms.map((p) => ({ value: p.id, label: p.label })),
+            ]}
+          />
 
           {/* Multi-Account Select */}
           {availableAccounts.length > 0 && (
-            <select
+            <UnoolSelect
               aria-label="Filter by connected account"
               value={accountId}
-              onChange={e => setAccountId(e.target.value)}
-              className="bg-white border border-[#E8E0D4] rounded-xl px-2.5 py-1.5 text-xs text-[#1A1612]"
-            >
-              <option value="all">All Accounts ({availableAccounts.length})</option>
-              {availableAccounts.map(a => (
-                <option key={a.key} value={a.platformAccountId || a.key}>
-                  {a.label}
-                  {a.accountLabel ? ` · ${a.accountLabel}` : ''}
-                </option>
-              ))}
-            </select>
+              onValueChange={setAccountId}
+              variant="pill"
+              size="sm"
+              searchable={availableAccounts.length >= 8}
+              options={[
+                { value: 'all', label: `All Accounts (${availableAccounts.length})` },
+                ...availableAccounts.map((a) => ({
+                  value: a.platformAccountId || a.key,
+                  label: a.label,
+                  description: a.accountLabel || undefined,
+                })),
+              ]}
+            />
           )}
 
           {/* Origin Select */}
-          <select
+          <UnoolSelect
             aria-label="Filter by workflow origin"
             value={originFilter}
-            onChange={e => setOriginFilter(e.target.value as SignalOriginFilter)}
-            className="bg-white border border-[#E8E0D4] rounded-xl px-2.5 py-1.5 text-xs text-[#1A1612]"
-          >
-            <option value="all">All Sources</option>
-            <option value="studio">Studio / Composer</option>
-            <option value="flightplan">Flight Plan Arcs</option>
-            <option value="native">Native Imported Posts</option>
-          </select>
+            onValueChange={(next) => setOriginFilter(next as SignalOriginFilter)}
+            variant="pill"
+            size="sm"
+            searchable={false}
+            options={[
+              { value: 'all', label: 'All Sources' },
+              { value: 'studio', label: 'Studio / Composer' },
+              { value: 'flightplan', label: 'Flight Plan Arcs' },
+              { value: 'native', label: 'Native Imported Posts' },
+            ]}
+          />
 
           {/* Hook Filter */}
-          <select
+          <UnoolSelect
             aria-label="Filter by hook style"
             value={hookFilter}
-            onChange={e => setHookFilter(e.target.value)}
-            className="bg-white border border-[#E8E0D4] rounded-xl px-2.5 py-1.5 text-xs text-[#1A1612]"
-          >
-            <option value="all">All Hook Styles</option>
-            {Object.values(HOOK_TYPE_META).map(h => (
-              <option key={h.id} value={h.id}>
-                {h.label}
-              </option>
-            ))}
-          </select>
+            onValueChange={setHookFilter}
+            variant="pill"
+            size="sm"
+            searchable={Object.values(HOOK_TYPE_META).length >= 8}
+            options={[
+              { value: 'all', label: 'All Hook Styles' },
+              ...Object.values(HOOK_TYPE_META).map((h) => ({
+                value: h.id,
+                label: h.label,
+              })),
+            ]}
+          />
 
           {/* Search */}
           <div className="relative flex-1 min-w-[180px]">
@@ -1969,18 +1978,22 @@ export function SignalClient() {
               </div>
 
               <div className="flex items-center gap-2">
-                <select
+                <UnoolSelect
                   aria-label="Sort posts"
                   value={sortMode}
-                  onChange={e => setSortMode(e.target.value as SignalSort)}
-                  className="bg-[#FAF7F2] border border-[#E8E0D4] rounded-xl px-2.5 py-1.5 text-xs text-[#1A1612]"
-                >
-                  <option value="newest">Newest First</option>
-                  <option value="top_engagement">Highest Engagement</option>
-                  <option value="top_views">Highest Views</option>
-                  <option value="top_eng_rate">Highest Eng. Rate</option>
-                  <option value="most_discussed">Most Comments</option>
-                </select>
+                  onValueChange={(next) => setSortMode(next as SignalSort)}
+                  variant="pill"
+                  size="sm"
+                  align="end"
+                  searchable={false}
+                  options={[
+                    { value: 'newest', label: 'Newest First' },
+                    { value: 'top_engagement', label: 'Highest Engagement' },
+                    { value: 'top_views', label: 'Highest Views' },
+                    { value: 'top_eng_rate', label: 'Highest Eng. Rate' },
+                    { value: 'most_discussed', label: 'Most Comments' },
+                  ]}
+                />
                 <div className="inline-flex rounded-xl bg-[#FAF7F2] p-0.5 border border-[#E8E0D4]">
                   <button
                     type="button"

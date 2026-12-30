@@ -10,6 +10,7 @@ import {
   Building2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import { getSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { clearAllClientCaches } from '@/lib/utils/clientCache';
 import {
@@ -378,27 +379,26 @@ export default function SettingsClient({ initialData }: SettingsClientProps) {
           >
             Settings Section ({currentMeta.group === 'personal' ? 'Personal' : 'Workspace'})
           </label>
-          <select
+          <UnoolSelect
             id="mobile-settings-section"
             value={activeTab}
-            onChange={(e) => navigateToTab(e.target.value as SettingsSectionId)}
-            className="w-full min-h-[44px] rounded-xl border border-[#E4D9C8] dark:border-[#382F27] bg-[#FAF7F2] dark:bg-[#28211C] px-3 text-[14px] font-medium text-[#3D2B1F] dark:text-[#F5EFE6]"
-          >
-            <optgroup label="Personal">
-              {personalSections.map((sec) => (
-                <option key={sec.id} value={sec.id}>
-                  {sec.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Workspace">
-              {workspaceSections.map((sec) => (
-                <option key={sec.id} value={sec.id}>
-                  {sec.label}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+            onValueChange={(next) => navigateToTab(next as SettingsSectionId)}
+            searchable={false}
+            size="md"
+            className="min-h-[44px]"
+            options={[
+              ...personalSections.map((sec) => ({
+                value: sec.id,
+                label: sec.label,
+                group: 'Personal',
+              })),
+              ...workspaceSections.map((sec) => ({
+                value: sec.id,
+                label: sec.label,
+                group: 'Workspace',
+              })),
+            ]}
+          />
         </div>
 
         {/* Two-column layout: Desktop grouped nav + bounded content column */}

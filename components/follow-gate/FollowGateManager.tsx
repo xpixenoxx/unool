@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   Lock, Plus, Trash2, ExternalLink,
   Instagram, Link2, FileDown, Tag, MessageSquare, Video, Eye, Unlock, X,
@@ -740,17 +741,17 @@ function CreateGateModal({
             <div className="fgm-field">
               <label className="fgm-field-label">Target Instagram Account to Follow *</label>
               {igConnections.length > 0 ? (
-                <select
-                  className="fgm-select"
+                <UnoolSelect
                   value={form.igConnectionId}
-                  onChange={(e) => setForm({ ...form, igConnectionId: e.target.value })}
-                >
-                  {igConnections.map((conn) => (
-                    <option key={conn.id} value={conn.id}>
-                      @{conn.username} (Connected)
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={(next) => setForm({ ...form, igConnectionId: next })}
+                  aria-label="Target Instagram Account to Follow"
+                  size="md"
+                  options={igConnections.map((conn) => ({
+                    value: conn.id,
+                    label: `@${conn.username}`,
+                    badge: 'Connected',
+                  }))}
+                />
               ) : (
                 <input
                   type="text"

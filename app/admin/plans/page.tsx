@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   MoreVertical, Edit, Trash2, Plus, Loader2, DollarSign,
   UserPlus, X, Search, IndianRupee, Layers, Sliders, Check, Eye,
@@ -1713,28 +1714,24 @@ export default function AdminPlansPage() {
             {/* Plan selector */}
             <div className="space-y-2">
               <Label htmlFor="ov-plan">Plan to Override *</Label>
-              <select
+              <UnoolSelect
                 id="ov-plan"
                 value={ovPlanId}
-                onChange={(e) => setOvPlanId(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                {plans.filter((p) => p.id !== 'spark' && p.id !== 'free').length > 0 ? (
-                  plans
-                    .filter((p) => p.id !== 'spark' && p.id !== 'free')
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))
-                ) : (
-                  <>
-                    <option value="creator">Creator</option>
-                    <option value="pro">Pro</option>
-                    <option value="studio">Studio</option>
-                  </>
-                )}
-              </select>
+                onValueChange={setOvPlanId}
+                size="md"
+                searchable={false}
+                options={
+                  plans.filter((p) => p.id !== 'spark' && p.id !== 'free').length > 0
+                    ? plans
+                        .filter((p) => p.id !== 'spark' && p.id !== 'free')
+                        .map((p) => ({ value: p.id, label: p.name }))
+                    : [
+                        { value: 'creator', label: 'Creator' },
+                        { value: 'pro', label: 'Pro' },
+                        { value: 'studio', label: 'Studio' },
+                      ]
+                }
+              />
             </div>
 
             {/* INR custom prices */}

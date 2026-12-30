@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   ArrowDown,
   ArrowUp,
@@ -230,18 +231,18 @@ export function LinksProofTab({ profile, onChange }: LinksProofTabProps) {
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
+                      <UnoolSelect
                         aria-label={`Link ${idx + 1} category`}
                         value={link.category || 'other'}
-                        onChange={(e) => handleUpdateLink(idx, { category: e.target.value as BuilderLink['category'] })}
-                        className="px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-zinc-700 dark:text-zinc-300"
-                      >
-                        {LINK_CATEGORIES.map((cat) => (
-                          <option key={cat.value} value={cat.value}>
-                            {cat.label}
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(next) => handleUpdateLink(idx, { category: next as BuilderLink['category'] })}
+                        size="xs"
+                        searchable={false}
+                        className="w-36"
+                        options={LINK_CATEGORIES.map((cat) => ({
+                          value: cat.value,
+                          label: cat.label,
+                        }))}
+                      />
 
                       <input
                         type="text"
@@ -349,18 +350,18 @@ export function LinksProofTab({ profile, onChange }: LinksProofTabProps) {
                 className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 p-3.5 space-y-2.5"
               >
                 <div className="flex flex-col sm:flex-row gap-2.5">
-                  <select
+                  <UnoolSelect
                     aria-label={`Proof point ${idx + 1} category`}
                     value={proof.type || 'metric'}
-                    onChange={(e) => handleUpdateProof(idx, { type: e.target.value })}
-                    className="sm:w-40 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-zinc-800 dark:text-zinc-200"
-                  >
-                    {PROOF_TYPES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={(next) => handleUpdateProof(idx, { type: next })}
+                    size="sm"
+                    searchable={false}
+                    className="sm:w-40"
+                    options={PROOF_TYPES.map((t) => ({
+                      value: t.value,
+                      label: t.label,
+                    }))}
+                  />
                   <input
                     type="text"
                     maxLength={240}

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface Props {
   workspaceId: string;
@@ -67,14 +68,29 @@ export default function DiscordIntelligencePanel({ workspaceId, guildId, availab
       <div className="un-card" style={{ padding: 18, background: '#FFFDF9' }}>
         <div style={{ fontSize: 15, fontWeight: 700, color: '#3D2B1F', marginBottom: 10 }}>Generate Community Intelligence</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select className="un-input" style={{ width: 'auto' }} value={period} onChange={(e) => setPeriod(e.target.value)}>
-            <option value="1h">Last 1 Hour</option>
-            <option value="24h">Last 24 Hours</option>
-            <option value="7d">Last 7 Days</option>
-          </select>
-          <select className="un-input" style={{ width: 'auto' }} value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-            {availableChannels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
-          </select>
+          <UnoolSelect
+            value={period}
+            onValueChange={setPeriod}
+            aria-label="Summary period"
+            variant="pill"
+            size="sm"
+            searchable={false}
+            options={[
+              { value: '1h', label: 'Last 1 Hour' },
+              { value: '24h', label: 'Last 24 Hours' },
+              { value: '7d', label: 'Last 7 Days' },
+            ]}
+          />
+          <UnoolSelect
+            value={channelId}
+            onValueChange={setChannelId}
+            aria-label="Target Discord channel"
+            variant="pill"
+            size="sm"
+            searchPlaceholder="Filter channels…"
+            placeholder="Select channel…"
+            options={availableChannels.map((c) => ({ value: c.id, label: `#${c.name}` }))}
+          />
           <button
             type="button"
             className={activeAction === 'channel_summary' ? 'un-btn un-btn-primary' : 'un-btn un-btn-secondary'}

@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, Fragment } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUserContext } from '@/lib/hooks/use-user-context';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import FacebookAutomationClient from './FacebookAutomationClient';
 import ThreadsAutomationClient from './ThreadsAutomationClient';
 import DiscordStreamsClient from './DiscordStreamsClient';
@@ -231,32 +232,22 @@ export default function AutomationClient({
     setOtherTimezones(getAllOtherIanaTimezones());
   }, []);
 
-  const renderTimezoneOptions = (selectedTz: string) => {
+  const getTimezoneSelectOptions = (selectedTz: string) => {
     const isKnown =
       POPULAR_TIMEZONE_SET.has(selectedTz) || otherTimezones.includes(selectedTz);
-    return (
-      <>
-        {!isKnown && selectedTz && (
-          <option value={selectedTz}>{selectedTz}</option>
-        )}
-        <optgroup label="Popular Timezones">
-          {POPULAR_TIMEZONE_OPTIONS.map((tz) => (
-            <option key={tz.value} value={tz.value}>
-              {tz.label}
-            </option>
-          ))}
-        </optgroup>
-        {otherTimezones.length > 0 && (
-          <optgroup label="All Timezones (IANA)">
-            {otherTimezones.map((tz) => (
-              <option key={tz} value={tz}>
-                {tz}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </>
-    );
+    return [
+      ...(!isKnown && selectedTz ? [{ value: selectedTz, label: selectedTz }] : []),
+      ...POPULAR_TIMEZONE_OPTIONS.map((tz) => ({
+        value: tz.value,
+        label: tz.label,
+        group: 'Popular Timezones',
+      })),
+      ...otherTimezones.map((tz) => ({
+        value: tz,
+        label: tz,
+        group: 'All Timezones (IANA)',
+      })),
+    ];
   };
   const [syncDiagnostics, setSyncDiagnostics] = useState<any[] | null>(null);
   const [metaWithheldInfo, setMetaWithheldInfo] = useState<{
@@ -1247,14 +1238,14 @@ export default function AutomationClient({
                                 >
                                   <div>
                                     <label className="un-label" style={{ marginBottom: 4 }}>Delivery Hour</label>
-                                    <select
-                                      className="un-input"
-                                      value={config.dailyDigestHour ?? 8}
-                                      onChange={e =>
-                                        updateConfig({ dailyDigestHour: Number(e.target.value) }, 'immediate')
+                                    <UnoolSelect
+                                      value={String(config.dailyDigestHour ?? 8)}
+                                      onValueChange={(next) =>
+                                        updateConfig({ dailyDigestHour: Number(next) }, 'immediate')
                                       }
-                                    >
-                                      {Array.from({ length: 24 }, (_, hour) => {
+                                      aria-label="Delivery Hour"
+                                      size="md"
+                                      options={Array.from({ length: 24 }, (_, hour) => {
                                         const label12 =
                                           hour === 0
                                             ? '12:00 AM'
@@ -1263,28 +1254,25 @@ export default function AutomationClient({
                                               : hour === 12
                                                 ? '12:00 PM'
                                                 : `${hour - 12}:00 PM`;
-                                        return (
-                                          <option key={hour} value={hour}>
-                                            {label12}
-                                          </option>
-                                        );
+                                        return { value: String(hour), label: label12 };
                                       })}
-                                    </select>
+                                    />
                                   </div>
                                   <div>
                                     <label className="un-label" style={{ marginBottom: 4 }}>Timezone (IANA)</label>
-                                    <select
-                                      className="un-input"
+                                    <UnoolSelect
                                       value={config.activeHoursTimezone || 'UTC'}
-                                      onChange={e =>
+                                      onValueChange={(next) =>
                                         updateConfig(
-                                          { activeHoursTimezone: e.target.value || 'UTC' },
+                                          { activeHoursTimezone: next || 'UTC' },
                                           'immediate'
                                         )
                                       }
-                                    >
-                                      {renderTimezoneOptions(config.activeHoursTimezone || 'UTC')}
-                                    </select>
+                                      aria-label="Timezone (IANA)"
+                                      searchPlaceholder="Filter timezones…"
+                                      size="md"
+                                      options={getTimezoneSelectOptions(config.activeHoursTimezone || 'UTC')}
+                                    />
                                   </div>
                                   <button
                                     type="button"
@@ -1625,48 +1613,63 @@ export default function AutomationClient({
                             >
                               <div className="un-field" style={{ marginBottom: 0 }}>
                                 <label className="un-label">Response Language</label>
-                                <select
-                                  className="un-input"
+                                <UnoolSelect
                                   value={config.responseLanguage || 'auto'}
-                                  onChange={e => updateConfig({ responseLanguage: e.target.value as AutomationConfig['responseLanguage'] }, 'immediate')}
-                                >
-                                  <option value="auto">Automatic detection</option>
-                                  <option value="en">English</option>
-                                  <option value="te">Telugu (తెలుగు / Tenglish)</option>
-                                  <option value="hi">Hindi (हिंदी / Hinglish)</option>
-                                  <option value="ta">Tamil (தமிழ் / Tanglish)</option>
-                                  <option value="kn">Kannada (ಕನ್ನಡ / Kanglish)</option>
-                                  <option value="ml">Malayalam (മലയാളം / Manglish)</option>
-                                  <option value="bn">Bengali (বাংলা / Banglish)</option>
-                                  <option value="mr">Marathi (मराठी)</option>
-                                </select>
+                                  onValueChange={(next) =>
+                                    updateConfig({ responseLanguage: next as AutomationConfig['responseLanguage'] }, 'immediate')
+                                  }
+                                  aria-label="Response Language"
+                                  searchPlaceholder="Filter languages…"
+                                  size="md"
+                                  options={[
+                                    { value: 'auto', label: 'Automatic detection' },
+                                    { value: 'en', label: 'English' },
+                                    { value: 'te', label: 'Telugu', description: 'తెలుగు / Tenglish' },
+                                    { value: 'hi', label: 'Hindi', description: 'हिंदी / Hinglish' },
+                                    { value: 'ta', label: 'Tamil', description: 'தமிழ் / Tanglish' },
+                                    { value: 'kn', label: 'Kannada', description: 'ಕನ್ನಡ / Kanglish' },
+                                    { value: 'ml', label: 'Malayalam', description: 'മലയാളം / Manglish' },
+                                    { value: 'bn', label: 'Bengali', description: 'বাংলা / Banglish' },
+                                    { value: 'mr', label: 'Marathi', description: 'मराठी' },
+                                  ]}
+                                />
                               </div>
 
                               <div className="un-field" style={{ marginBottom: 0 }}>
                                 <label className="un-label">Response Style</label>
-                                <select
-                                  className="un-input"
+                                <UnoolSelect
                                   value={config.responseStyle || 'natural_code_mixed'}
-                                  onChange={e => updateConfig({ responseStyle: e.target.value as AutomationConfig['responseStyle'] }, 'immediate')}
-                                >
-                                  <option value="natural_code_mixed">Natural mixed language</option>
-                                  <option value="simple_native">Simple native language</option>
-                                  <option value="casual_friendly">Casual &amp; friendly</option>
-                                  <option value="professional">Professional</option>
-                                </select>
+                                  onValueChange={(next) =>
+                                    updateConfig({ responseStyle: next as AutomationConfig['responseStyle'] }, 'immediate')
+                                  }
+                                  aria-label="Response Style"
+                                  searchable={false}
+                                  size="md"
+                                  options={[
+                                    { value: 'natural_code_mixed', label: 'Natural mixed language' },
+                                    { value: 'simple_native', label: 'Simple native language' },
+                                    { value: 'casual_friendly', label: 'Casual & friendly' },
+                                    { value: 'professional', label: 'Professional' },
+                                  ]}
+                                />
                               </div>
 
                               <div className="un-field" style={{ marginBottom: 0 }}>
                                 <label className="un-label">Writing Script</label>
-                                <select
-                                  className="un-input"
+                                <UnoolSelect
                                   value={config.writingScript || 'match_customer'}
-                                  onChange={e => updateConfig({ writingScript: e.target.value as AutomationConfig['writingScript'] }, 'immediate')}
-                                >
-                                  <option value="match_customer">Match customer style</option>
-                                  <option value="romanized">Romanized (English letters)</option>
-                                  <option value="native">Native script</option>
-                                </select>
+                                  onValueChange={(next) =>
+                                    updateConfig({ writingScript: next as AutomationConfig['writingScript'] }, 'immediate')
+                                  }
+                                  aria-label="Writing Script"
+                                  searchable={false}
+                                  size="md"
+                                  options={[
+                                    { value: 'match_customer', label: 'Match customer style' },
+                                    { value: 'romanized', label: 'Romanized (English letters)' },
+                                    { value: 'native', label: 'Native script' },
+                                  ]}
+                                />
                               </div>
                             </div>
                           </div>

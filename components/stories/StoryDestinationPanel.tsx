@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, Globe, Info, Instagram, RefreshCw } from 'lucide-react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import type { SelectedDestination, StoryDestination } from '@/lib/stories/schemas';
 import type { DestinationValidationResult } from '@/lib/stories/capabilities';
 
@@ -162,24 +163,25 @@ export function StoryDestinationPanel({
           </label>
 
           {isSelected('instagram_story') && igAccounts.length > 0 && (
-            <select
-              value={
-                selectedDestinations.find((d) => d.destination === 'instagram_story')
-                  ?.platformConnectionId || ''
-              }
-              onChange={(e) => updateAccount('instagram_story', e.target.value)}
-              className="mt-2.5 w-full rounded-lg border border-[#E2D8C8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#231C16] focus:outline-none focus:border-[#C8613D] cursor-pointer"
-            >
-              {igAccounts.map((a) => {
-                const roleLabel = formatAccountType(a.accountType);
-                return (
-                  <option key={a.id} value={a.id}>
-                    @{a.username || a.displayName || a.id.slice(0, 6)}
-                    {roleLabel ? ` · ${roleLabel}` : ''}
-                  </option>
-                );
-              })}
-            </select>
+            <div className="mt-2.5">
+              <UnoolSelect
+                value={
+                  selectedDestinations.find((d) => d.destination === 'instagram_story')
+                    ?.platformConnectionId || ''
+                }
+                onValueChange={(next) => updateAccount('instagram_story', next)}
+                aria-label="Select Instagram account for Story"
+                size="sm"
+                options={igAccounts.map((a) => {
+                  const roleLabel = formatAccountType(a.accountType);
+                  return {
+                    value: a.id,
+                    label: `@${a.username || a.displayName || a.id.slice(0, 6)}`,
+                    badge: roleLabel || undefined,
+                  };
+                })}
+              />
+            </div>
           )}
         </div>
 
@@ -216,20 +218,21 @@ export function StoryDestinationPanel({
           </label>
 
           {isSelected('facebook_story') && fbAccounts.length > 0 && (
-            <select
-              value={
-                selectedDestinations.find((d) => d.destination === 'facebook_story')
-                  ?.platformConnectionId || ''
-              }
-              onChange={(e) => updateAccount('facebook_story', e.target.value)}
-              className="mt-2.5 w-full rounded-lg border border-[#E2D8C8] bg-white px-2.5 py-1.5 text-xs font-medium text-[#231C16] focus:outline-none focus:border-[#C8613D] cursor-pointer"
-            >
-              {fbAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.pageName || a.displayName || a.username || 'Facebook Page'}
-                </option>
-              ))}
-            </select>
+            <div className="mt-2.5">
+              <UnoolSelect
+                value={
+                  selectedDestinations.find((d) => d.destination === 'facebook_story')
+                    ?.platformConnectionId || ''
+                }
+                onValueChange={(next) => updateAccount('facebook_story', next)}
+                aria-label="Select Facebook Page for Story"
+                size="sm"
+                options={fbAccounts.map((a) => ({
+                  value: a.id,
+                  label: a.pageName || a.displayName || a.username || 'Facebook Page',
+                }))}
+              />
+            </div>
           )}
         </div>
       </div>

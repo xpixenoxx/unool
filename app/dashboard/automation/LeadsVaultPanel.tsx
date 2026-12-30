@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useId } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface LeadsVaultPanelProps {
   workspaceId: string;
@@ -328,16 +329,18 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, alignItems: 'flex-end' }}>
             <div>
               <label className="un-label" htmlFor={`${uid}-cplat`}>Channel</label>
-              <select
+              <UnoolSelect
                 id={`${uid}-cplat`}
-                className="un-input"
                 value={newPlatform}
-                onChange={(e) => setNewPlatform(e.target.value as 'instagram' | 'facebook' | 'threads')}
-              >
-                <option value="instagram">Instagram</option>
-                <option value="facebook">Facebook</option>
-                <option value="threads">Threads</option>
-              </select>
+                onValueChange={(next) => setNewPlatform(next as 'instagram' | 'facebook' | 'threads')}
+                searchable={false}
+                size="md"
+                options={[
+                  { value: 'instagram', label: 'Instagram' },
+                  { value: 'facebook', label: 'Facebook' },
+                  { value: 'threads', label: 'Threads' },
+                ]}
+              />
             </div>
             <div>
               <label className="un-label" htmlFor={`${uid}-cuser`}>Handle</label>
@@ -417,18 +420,20 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <select
+            <UnoolSelect
               aria-label="Filter by platform"
-              className="un-input"
-              style={{ width: 140 }}
               value={platformFilter}
-              onChange={(e) => setPlatformFilter(e.target.value)}
-            >
-              <option value="all">All Channels</option>
-              <option value="instagram">Instagram</option>
-              <option value="facebook">Facebook</option>
-              <option value="threads">Threads</option>
-            </select>
+              onValueChange={setPlatformFilter}
+              variant="pill"
+              size="sm"
+              searchable={false}
+              options={[
+                { value: 'all', label: 'All Channels' },
+                { value: 'instagram', label: 'Instagram' },
+                { value: 'facebook', label: 'Facebook' },
+                { value: 'threads', label: 'Threads' },
+              ]}
+            />
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {[

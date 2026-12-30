@@ -9,6 +9,7 @@ import { trackFunnelEvent } from '@/lib/analytics/posthog';
 import type { PlanPricing, PlanData, CurrentPlan, BillingCycle, ActiveCheckout, PlanOverrideDisplay } from './types';
 import { formatSubscriptionDate } from '@/lib/billing/cardUtils';
 import { POPULAR_BANKS, ALL_OTHER_BANKS } from '@/lib/config/banks';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 if (typeof window !== 'undefined' && !(window as any).__unool_open_hooked) {
   (window as any).__unool_open_hooked = true;
@@ -2724,11 +2725,10 @@ export default function BillingClient() {
                           >
                             Or select other bank (50+ available):
                           </label>
-                          <select
+                          <UnoolSelect
                             id="unool-bank-select"
                             value={selectedBank}
-                            onChange={(e) => {
-                              const code = e.target.value;
+                            onValueChange={(code) => {
                               setSelectedBank(code);
                               const found =
                                 POPULAR_BANKS.find((b) => b.code === code) ||
@@ -2736,34 +2736,22 @@ export default function BillingClient() {
                               setSelectedBankName(found?.name || 'Selected Bank');
                               setNetbankingError(null);
                             }}
-                            style={{
-                              width: '100%',
-                              padding: '9px 12px',
-                              borderRadius: 9,
-                              border: '1.5px solid #CBD5E1',
-                              fontSize: 13,
-                              color: '#0F172A',
-                              background: '#FFFFFF',
-                              outline: 'none',
-                              boxSizing: 'border-box',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <optgroup label="Popular Banks">
-                              {POPULAR_BANKS.map((b) => (
-                                <option key={b.code} value={b.code}>
-                                  {b.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                            <optgroup label="All Other Indian Banks">
-                              {ALL_OTHER_BANKS.map((b) => (
-                                <option key={b.code} value={b.code}>
-                                  {b.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                          </select>
+                            searchable
+                            searchPlaceholder="Search bank name…"
+                            size="md"
+                            options={[
+                              ...POPULAR_BANKS.map((b) => ({
+                                value: b.code,
+                                label: b.name,
+                                group: 'Popular Banks',
+                              })),
+                              ...ALL_OTHER_BANKS.map((b) => ({
+                                value: b.code,
+                                label: b.name,
+                                group: 'All Other Indian Banks',
+                              })),
+                            ]}
+                          />
                         </div>
 
                         {netbankingError && (

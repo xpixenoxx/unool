@@ -8,6 +8,7 @@ import { studioToast } from '@/components/dashboard/StudioToast';
 import { PlatformBrandLogo } from '@/components/dashboard/PlatformLogos';
 import type { StoryIntakeData, PlatformType } from '@/types/flightplan';
 import { PLATFORM_META } from './design-tokens';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface StoryIntakeProps {
   onGenerate: (data: StoryIntakeData) => void;
@@ -316,13 +317,18 @@ export function StoryIntake({
 
         <div className="fp-fld">
           <span>TARGET CHRONO-ZONE</span>
-          <select value={timezone} onChange={e => setTimezone(e.target.value)}>
-            {TIMEZONES.map(tz => (
-              <option key={tz} value={tz}>
-                {tz}
-              </option>
-            ))}
-          </select>
+          <UnoolSelect
+            value={timezone}
+            onValueChange={setTimezone}
+            aria-label="Target chrono-zone"
+            searchPlaceholder="Filter timezones…"
+            size="md"
+            options={TIMEZONES.map((tz) => ({
+              value: tz,
+              label: tz,
+              group: tz.includes('/') ? tz.split('/')[0] : undefined,
+            }))}
+          />
           <em>We pick post times for this timezone.</em>
         </div>
 

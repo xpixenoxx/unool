@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   AlertTriangle,
   ChevronDown,
@@ -328,29 +329,36 @@ export function SignalStoriesPanel({
             />
           </div>
 
-          <select
+          <UnoolSelect
             aria-label="Filter by story destination"
             value={filters.destination}
-            onChange={(e) => onFilterChange({ ...filters, destination: e.target.value })}
-            className="rounded-xl border border-[#E8E0D4] bg-[#FAF7F2] px-2.5 py-1.5 text-xs text-[#1A1612]"
-          >
-            <option value="all">All Destinations</option>
-            <option value="instagram_story">Instagram Story</option>
-            <option value="facebook_story">Facebook Story</option>
-          </select>
+            onValueChange={(next) => onFilterChange({ ...filters, destination: next })}
+            variant="pill"
+            size="sm"
+            searchable={false}
+            options={[
+              { value: 'all', label: 'All Destinations' },
+              { value: 'instagram_story', label: 'Instagram Story' },
+              { value: 'facebook_story', label: 'Facebook Story' },
+            ]}
+          />
 
-          <select
+          <UnoolSelect
             aria-label="Sort stories"
             value={filters.sort}
-            onChange={(e) => onFilterChange({ ...filters, sort: e.target.value })}
-            className="rounded-xl border border-[#E8E0D4] bg-[#FAF7F2] px-2.5 py-1.5 text-xs text-[#1A1612]"
-          >
-            <option value="newest">Newest First</option>
-            <option value="most_replies">Most Replies</option>
-            <option value="most_reactions">Most Reactions</option>
-            <option value="most_likes">Most Likes</option>
-            <option value="most_views">Most Views</option>
-          </select>
+            onValueChange={(next) => onFilterChange({ ...filters, sort: next })}
+            variant="pill"
+            size="sm"
+            align="end"
+            searchable={false}
+            options={[
+              { value: 'newest', label: 'Newest First' },
+              { value: 'most_replies', label: 'Most Replies' },
+              { value: 'most_reactions', label: 'Most Reactions' },
+              { value: 'most_likes', label: 'Most Likes' },
+              { value: 'most_views', label: 'Most Views' },
+            ]}
+          />
         </div>
 
         {/* Meta 24h note */}

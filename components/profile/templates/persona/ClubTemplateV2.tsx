@@ -14,6 +14,7 @@ import { CLUB_BRAND_ICONS, normalizeSocialPlatformKey, type ClubBrandIconKey } f
 import { adaptPublicProfileToClub, type ClubTemplateData } from './adaptClub';
 import { ProfileTemplateShell, useProfileShell } from '@/components/profile/ProfileTemplateShell';
 import { downloadProfileVCard } from '@/lib/profile/templateActions';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import type { ProfileLink, TemplateProps } from './types';
 import './ClubDesignTokens.css';
 import './ClubTemplateV2.css';
@@ -917,18 +918,22 @@ function ClubContactDrawerV2({ isOpen, onClose, profile, onSubmit }: ContactDraw
             </div>
             <div className="club-drawer-field">
               <label htmlFor="contact-subject">Subject</label>
-              <select
+              <UnoolSelect
                 id="contact-subject"
                 value={formData.subject}
-                onChange={e => setFormData({ ...formData, subject: e.target.value })}
+                onValueChange={(next) => setFormData({ ...formData, subject: next })}
                 disabled={status === 'submitting'}
-              >
-                <option value="">Select a topic</option>
-                <option value="collab">Collaboration</option>
-                <option value="booking">Booking Inquiry</option>
-                <option value="press">Press / Media</option>
-                <option value="other">Other</option>
-              </select>
+                variant="dark"
+                size="md"
+                placeholder="Select a topic"
+                searchable={false}
+                options={[
+                  { value: 'collab', label: 'Collaboration' },
+                  { value: 'booking', label: 'Booking Inquiry' },
+                  { value: 'press', label: 'Press / Media' },
+                  { value: 'other', label: 'Other' },
+                ]}
+              />
             </div>
             <div className="club-drawer-field">
               <label htmlFor="contact-message">Message</label>

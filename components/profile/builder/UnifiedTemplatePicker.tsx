@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Eye, Lock, Monitor, Search, Smartphone, X } from 'lucide-react';
 import type { PublicProfile, TemplateMeta } from '@/components/profile/templates/types';
 import { SPARK_FREE_TEMPLATE_IDS, TEMPLATE_REGISTRY } from '@/components/profile/templates/registry';
+import { UnoolSelect } from '@/components/ui/unool-select';
 import { ProfilePreview } from '@/components/profile/ProfilePreview';
 import { normalizeTemplateId } from '@/lib/profile/templateNormalization';
 
@@ -154,16 +155,20 @@ export function UnifiedTemplatePicker({
             />
           </div>
 
-          <select
+          <UnoolSelect
             aria-label="Filter by intensity"
             value={toneFilter}
-            onChange={(e) => setToneFilter(e.target.value as 'all' | 'minimal' | 'bold')}
-            className="px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200"
-          >
-            <option value="all">All Intensities</option>
-            <option value="minimal">Minimal & Light</option>
-            <option value="bold">Bold & Expressive</option>
-          </select>
+            onValueChange={(next) => setToneFilter(next as 'all' | 'minimal' | 'bold')}
+            variant="pill"
+            size="sm"
+            align="end"
+            searchable={false}
+            options={[
+              { value: 'all', label: 'All Intensities' },
+              { value: 'minimal', label: 'Minimal & Light' },
+              { value: 'bold', label: 'Bold & Expressive' },
+            ]}
+          />
         </div>
 
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Template categories">

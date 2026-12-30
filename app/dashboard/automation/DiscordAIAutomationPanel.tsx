@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface ChannelOption {
   id: string;
@@ -384,15 +385,18 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12, marginTop: 14 }}>
           <div>
             <div className="un-label">Operating Mode</div>
-            <select
-              className="un-input"
+            <UnoolSelect
               value={serverConfig.operating_mode}
-              onChange={(e) => setServerConfig({ ...serverConfig, operating_mode: e.target.value })}
-            >
-              <option value="suggestion">Suggestion Mode (Human Approval)</option>
-              <option value="auto">Auto Mode (Publish when confident)</option>
-              <option value="monitoring">Monitoring Mode (Insights &amp; Flags Only)</option>
-            </select>
+              onValueChange={(next) => setServerConfig({ ...serverConfig, operating_mode: next })}
+              aria-label="Operating Mode"
+              searchable={false}
+              size="md"
+              options={[
+                { value: 'suggestion', label: 'Suggestion Mode', description: 'Human approval before posting' },
+                { value: 'auto', label: 'Auto Mode', description: 'Publish automatically when confident' },
+                { value: 'monitoring', label: 'Monitoring Mode', description: 'Insights & flags only' },
+              ]}
+            />
           </div>
           <div>
             <div className="un-label">Confidence Threshold ({Math.round(serverConfig.confidence_threshold * 100)}%)</div>
@@ -408,16 +412,19 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
           </div>
           <div>
             <div className="un-label">Low-Confidence Fallback</div>
-            <select
-              className="un-input"
+            <UnoolSelect
               value={serverConfig.low_confidence_behavior}
-              onChange={(e) => setServerConfig({ ...serverConfig, low_confidence_behavior: e.target.value })}
-            >
-              <option value="clarify">Ask for clarification</option>
-              <option value="suggest_channel">Suggest support channel</option>
-              <option value="escalate">Escalate to moderator</option>
-              <option value="silent">Stay silent</option>
-            </select>
+              onValueChange={(next) => setServerConfig({ ...serverConfig, low_confidence_behavior: next })}
+              aria-label="Low-Confidence Fallback"
+              searchable={false}
+              size="md"
+              options={[
+                { value: 'clarify', label: 'Ask for clarification' },
+                { value: 'suggest_channel', label: 'Suggest support channel' },
+                { value: 'escalate', label: 'Escalate to moderator' },
+                { value: 'silent', label: 'Stay silent' },
+              ]}
+            />
           </div>
           <div>
             <div className="un-label">Human Takeover Cooldown (min)</div>
@@ -502,11 +509,17 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
           </div>
           <div>
             <div className="un-label">Category</div>
-            <select className="un-input" value={serverConfig.community_category} onChange={(e) => setServerConfig({ ...serverConfig, community_category: e.target.value })}>
-              {['Gaming', 'Developer', 'Education', 'Business', 'Product', 'General', 'Other'].map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
+            <UnoolSelect
+              value={serverConfig.community_category}
+              onValueChange={(next) => setServerConfig({ ...serverConfig, community_category: next })}
+              aria-label="Community Category"
+              searchable={false}
+              size="md"
+              options={['Gaming', 'Developer', 'Education', 'Business', 'Product', 'General', 'Other'].map((c) => ({
+                value: c,
+                label: c,
+              }))}
+            />
           </div>
           <div>
             <div className="un-label">Language</div>
@@ -514,19 +527,33 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
           </div>
           <div>
             <div className="un-label">Communication Style</div>
-            <select className="un-input" value={serverConfig.communication_style} onChange={(e) => setServerConfig({ ...serverConfig, communication_style: e.target.value })}>
-              <option value="casual">Casual</option>
-              <option value="balanced">Balanced</option>
-              <option value="professional">Professional</option>
-            </select>
+            <UnoolSelect
+              value={serverConfig.communication_style}
+              onValueChange={(next) => setServerConfig({ ...serverConfig, communication_style: next })}
+              aria-label="Communication Style"
+              searchable={false}
+              size="md"
+              options={[
+                { value: 'casual', label: 'Casual' },
+                { value: 'balanced', label: 'Balanced' },
+                { value: 'professional', label: 'Professional' },
+              ]}
+            />
           </div>
           <div>
             <div className="un-label">Response Length</div>
-            <select className="un-input" value={serverConfig.response_length} onChange={(e) => setServerConfig({ ...serverConfig, response_length: e.target.value })}>
-              <option value="short">Short</option>
-              <option value="medium">Medium</option>
-              <option value="detailed">Detailed</option>
-            </select>
+            <UnoolSelect
+              value={serverConfig.response_length}
+              onValueChange={(next) => setServerConfig({ ...serverConfig, response_length: next })}
+              aria-label="Response Length"
+              searchable={false}
+              size="md"
+              options={[
+                { value: 'short', label: 'Short' },
+                { value: 'medium', label: 'Medium' },
+                { value: 'detailed', label: 'Detailed' },
+              ]}
+            />
           </div>
           <div>
             <div className="un-label">Tone</div>
@@ -621,17 +648,20 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
                       <input type="checkbox" checked={Boolean(cfg?.ai_enabled)} onChange={(e) => void updateChannel(ch, { ai_enabled: e.target.checked })} />
                       AI Enabled
                     </label>
-                    <select
-                      className="un-input"
-                      style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+                    <UnoolSelect
                       value={cfg?.operating_mode || ''}
-                      onChange={(e) => void updateChannel(ch, { operating_mode: e.target.value || null })}
-                    >
-                      <option value="">Inherit ({serverConfig.operating_mode})</option>
-                      <option value="auto">Auto</option>
-                      <option value="suggestion">Suggestion</option>
-                      <option value="monitoring">Monitoring</option>
-                    </select>
+                      onValueChange={(next) => void updateChannel(ch, { operating_mode: next || null })}
+                      aria-label={`Operating mode for #${ch.name}`}
+                      searchable={false}
+                      size="xs"
+                      className="w-36"
+                      options={[
+                        { value: '', label: `Inherit (${serverConfig.operating_mode})` },
+                        { value: 'auto', label: 'Auto' },
+                        { value: 'suggestion', label: 'Suggestion' },
+                        { value: 'monitoring', label: 'Monitoring' },
+                      ]}
+                    />
                     {takeoverActive && (
                       <button type="button" className="un-btn un-btn-secondary" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => void resumeTakeover(ch.id)}>
                         Resume AI
@@ -815,10 +845,17 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
           <div>
             <div className="un-label">Welcome Channel</div>
-            <select className="un-input" value={serverConfig.welcome_channel_id || ''} onChange={(e) => setServerConfig({ ...serverConfig, welcome_channel_id: e.target.value || null })}>
-              <option value="">Same channel as join event</option>
-              {availableChannels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
-            </select>
+            <UnoolSelect
+              value={serverConfig.welcome_channel_id || ''}
+              onValueChange={(next) => setServerConfig({ ...serverConfig, welcome_channel_id: next || null })}
+              aria-label="Welcome Channel"
+              searchPlaceholder="Filter channels…"
+              size="md"
+              options={[
+                { value: '', label: 'Same channel as join event' },
+                ...availableChannels.map((c) => ({ value: c.id, label: `#${c.name}` })),
+              ]}
+            />
           </div>
           <div>
             <div className="un-label">Template (supports {'{mention}'}, {'{username}'}, {'{community}'})</div>
