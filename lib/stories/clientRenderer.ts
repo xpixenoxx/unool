@@ -9,8 +9,11 @@ import type {
   StickerLayer,
   ImageOverlayLayer,
   GifLayer,
+  DrawingLayer,
+  PrivacyLayer,
   StoryAudioConfig,
 } from './schemas';
+import { buildCssMediaFilter, drawCanvasVignetteAndFrame } from './mediaFilters';
 import {
   getRenderRequirements,
   selectBestVideoRecorderMimeType,
@@ -242,10 +245,21 @@ function drawMediaElement(
   drawW *= tf.scale || 1;
   drawH *= tf.scale || 1;
 
-  const dx = (canvasW - drawW) / 2 + (tf.offsetX || 0);
-  const dy = (canvasH - drawH) / 2 + (tf.offsetY || 0);
+  const cssFilter = buildCssMediaFilter(tf);
+  ctx.save();
+  ctx.translate(canvasW / 2 + (tf.offsetX || 0), canvasH / 2 + (tf.offsetY || 0));
+  if (tf.rotation) {
+    ctx.rotate((tf.rotation * Math.PI) / 180);
+  }
+  if (tf.flipX || tf.flipY) {
+    ctx.scale(tf.flipX ? -1 : 1, tf.flipY ? -1 : 1);
+  }
+  ctx.filter = cssFilter !== 'none' ? cssFilter : 'none';
+  ctx.drawImage(media, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.filter = 'none';
+  ctx.restore();
 
-  ctx.drawImage(media, dx, dy, drawW, drawH);
+  drawCanvasVignetteAndFrame(ctx, canvasW, canvasH, tf);
 }
 
 function drawShapeLayer(ctx: CanvasRenderingContext2D, layer: ShapeLayer) {
@@ -447,6 +461,93 @@ async function preloadLayerAssets(layers: StoryLayer[]): Promise<Map<string, HTM
   return map;
 }
 
+function drawDrawingLayer(ctx: CanvasRenderingContext2D, layer: DrawingLayer) {
+  if (!layer.points || layer.points.length < 2) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = layer.strokeColor || '#FFFFFF';
+  ctx.lineWidth = Math.max(2, layer.strokeWidth || 12);
+  if (layer.brushMode === 'highlighter') {
+    ctx.globalAlpha *= 0.42;
+  }
+
+  const pts = layer.points.map((p) => ({
+    x: (p.x - 0.5) * layer.width,
+    y: (p.y - 0.5) * layer.height,
+  }));
+
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const mx = (pts[i].x + pts[i + 1].x) / 2;
+    const my = (pts[i].y + pts[i + 1].y) / 2;
+    ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+  }
+  const last = pts[pts.length - 1];
+  ctx.lineTo(last.x, last.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPrivacyLayer(ctx: CanvasRenderingContext2D, layer: PrivacyLayer) {
+  const w = Math.max(2, Math.round(layer.width));
+  const h = Math.max(2, Math.round(layer.height));
+  const sx = Math.max(0, Math.round(layer.x));
+  const sy = Math.max(0, Math.round(layer.y));
+  const sw = Math.min(ctx.canvas.width - sx, w);
+  const sh = Math.min(ctx.canvas.height - sy, h);
+  if (sw < 2 || sh < 2) return;
+
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = w;
+  offCanvas.height = h;
+  const offCtx = offCanvas.getContext('2d');
+  if (!offCtx) return;
+
+  if (layer.effect === 'pixelate') {
+    const blockSize = Math.max(4, Math.round((layer.intensity || 16) * 1.4));
+    const tinyW = Math.max(2, Math.round(w / blockSize));
+    const tinyH = Math.max(2, Math.round(h / blockSize));
+    const tiny = document.createElement('canvas');
+    tiny.width = tinyW;
+    tiny.height = tinyH;
+    const tinyCtx = tiny.getContext('2d');
+    if (tinyCtx) {
+      tinyCtx.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, tinyW, tinyH);
+      offCtx.imageSmoothingEnabled = false;
+      offCtx.drawImage(tiny, 0, 0, tinyW, tinyH, 0, 0, w, h);
+    }
+  } else {
+    const pad = Math.max(8, Math.round((layer.intensity || 16) * 1.5));
+    const psx = Math.max(0, sx - pad);
+    const psy = Math.max(0, sy - pad);
+    const psw = Math.min(ctx.canvas.width - psx, sw + pad * 2);
+    const psh = Math.min(ctx.canvas.height - psy, sh + pad * 2);
+    offCtx.filter = `blur(${Math.max(2, layer.intensity || 16)}px)`;
+    offCtx.drawImage(
+      ctx.canvas,
+      psx,
+      psy,
+      psw,
+      psh,
+      psx - sx,
+      psy - sy,
+      psw,
+      psh
+    );
+    offCtx.filter = 'none';
+  }
+
+  ctx.save();
+  if (layer.borderRadius > 0) {
+    drawRoundedRectPath(ctx, -layer.width / 2, -layer.height / 2, layer.width, layer.height, layer.borderRadius);
+    ctx.clip();
+  }
+  ctx.drawImage(offCanvas, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+  ctx.restore();
+}
+
 function drawLayersAtTime(
   ctx: CanvasRenderingContext2D,
   layers: StoryLayer[],
@@ -473,6 +574,10 @@ function drawLayersAtTime(
       drawTextLayer(ctx, layer, anim);
     } else if (layer.type === 'emoji') {
       drawEmojiLayer(ctx, layer);
+    } else if (layer.type === 'drawing') {
+      drawDrawingLayer(ctx, layer);
+    } else if (layer.type === 'privacy') {
+      drawPrivacyLayer(ctx, layer);
     } else if (layer.type === 'image' || layer.type === 'sticker' || layer.type === 'gif') {
       const img = assetImages.get(layer.id);
       if (img) {
@@ -575,11 +680,28 @@ export class ClientCanvasStoryRenderer implements IStoryRenderer {
     let sourceImg: HTMLImageElement | null = null;
     let sourceVideo: HTMLVideoElement | null = null;
 
+    const trimStartSec = Math.max(0, slide.mediaTransform?.trimStartSec || 0);
+    const trimEndSec = slide.mediaTransform?.trimEndSec;
+
     if (slide.sourceMediaUrl && slide.sourceMediaType === 'image') {
       sourceImg = await loadImage(slide.sourceMediaUrl);
     } else if (slide.sourceMediaUrl && slide.sourceMediaType === 'video') {
       sourceVideo = await loadVideo(slide.sourceMediaUrl);
-      sourceVideo.currentTime = slide.mediaTransform?.trimStartSec || 0;
+      if (trimStartSec > 0) {
+        await new Promise<void>((resolve) => {
+          const v = sourceVideo!;
+          const timer = setTimeout(resolve, 600);
+          v.addEventListener(
+            'seeked',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+          v.currentTime = trimStartSec;
+        });
+      }
     }
 
     const canvasStream = canvas.captureStream(fps);
@@ -594,13 +716,15 @@ export class ClientCanvasStoryRenderer implements IStoryRenderer {
 
         // Original video audio (optional volume)
         if (sourceVideo) {
-          const origVol = slide.audioConfig?.originalVideoVolume ?? slide.mediaTransform?.originalVideoVolume ?? 1;
+          const origVol = slide.mediaTransform?.originalVideoVolume ?? slide.audioConfig?.originalVideoVolume ?? 1;
           if (origVol > 0) {
             sourceVideo.muted = false;
             const vidNode = audioCtx.createMediaElementSource(sourceVideo);
             const vidGain = audioCtx.createGain();
             vidGain.gain.value = origVol;
             vidNode.connect(vidGain).connect(dest);
+          } else {
+            sourceVideo.muted = true;
           }
         }
 
@@ -735,6 +859,15 @@ export class ClientCanvasStoryRenderer implements IStoryRenderer {
 
         const pct = Math.min(96, Math.round((elapsedMs / durationMs) * 90) + 5);
         options?.onProgress?.(pct, `Rendering video… ${Math.min(durationSeconds, elapsedSec).toFixed(1)}s / ${durationSeconds}s`);
+
+        if (
+          sourceVideo &&
+          typeof trimEndSec === 'number' &&
+          Number.isFinite(trimEndSec) &&
+          sourceVideo.currentTime >= trimEndSec
+        ) {
+          sourceVideo.pause();
+        }
 
         if (elapsedMs >= durationMs) {
           resolve();

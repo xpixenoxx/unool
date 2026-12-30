@@ -8,20 +8,29 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FlipHorizontal2,
+  FlipVertical2,
+  Highlighter,
   Image as ImageIcon,
   Layers,
   Loader2,
   Lock,
   Music,
+  PenTool,
   Plus,
   RotateCcw,
+  RotateCw,
+  Scissors,
   ShieldAlert,
+  SlidersHorizontal,
   Smile,
   Sparkles,
   Trash2,
   Type,
   Unlock,
   Upload,
+  Volume2,
+  VolumeX,
   Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -31,14 +40,23 @@ import {
   STORY_FONT_FAMILIES,
   STORY_SHAPE_TYPES,
   type AiDesignVariation,
+  type PrivacyLayer,
   type StoryAudioConfig,
   type StoryFontFamily,
   type StoryLayer,
+  type StoryMediaAdjustments,
   type StoryMediaAsset,
   type StoryShapeType,
   type StorySlide,
   type TextLayer,
 } from '@/lib/stories/schemas';
+import {
+  DEFAULT_MEDIA_ADJUSTMENTS,
+  STORY_FILTER_META,
+  STORY_FRAME_META,
+  hasActiveMediaLook,
+} from '@/lib/stories/mediaFilters';
+import type { StoryDrawingToolConfig } from './StoryCanvas';
 import {
   BUILTIN_STORY_STICKERS,
   CURATED_STORY_EMOJIS,
@@ -67,6 +85,12 @@ interface StoryInspectorProps {
     file: File,
     kind: 'source' | 'audio' | 'sticker'
   ) => Promise<{ id: string; url: string; filename: string; mimeType: string; durationSeconds?: number | null }>;
+  videoSourceDurationSec?: number | null;
+  videoCurrentTimeSec?: number;
+  onSplitVideoSlide?: (splitAtSec: number) => void;
+  drawingConfig?: StoryDrawingToolConfig;
+  onChangeDrawingConfig?: (next: StoryDrawingToolConfig) => void;
+  onClearDrawings?: () => void;
 }
 
 const QUICK_COLOR_SWATCHES = [
@@ -291,7 +315,14 @@ export function StoryInspector({
   onApplyAiVariation,
   onPreviewLayerChange,
   onUploadFile,
+  videoSourceDurationSec,
+  videoCurrentTimeSec = 0,
+  onSplitVideoSlide,
+  drawingConfig,
+  onChangeDrawingConfig,
+  onClearDrawings,
 }: StoryInspectorProps) {
+  const [showAdjustments, setShowAdjustments] = useState(true);
   const [tab, setTab] = useState<InspectorTab>('media');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadingSticker, setUploadingSticker] = useState(false);
@@ -715,6 +746,387 @@ export function StoryInspector({
                     />
                   </label>
                 </div>
+
+                {/* Rotate & Flip */}
+                <div className="pt-2 border-t border-[#F0E9DC] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-[#6E5A48]">Rotate &amp; Flip</span>
+                    <span className="text-[10px] font-mono tabular-nums text-[#231C16]">
+                      {Math.round(slide.mediaTransform.rotation || 0)}°
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = slide.mediaTransform.rotation || 0;
+                        const next = ((cur - 90 + 180) % 360 + 360) % 360 - 180;
+                        onUpdateSlide({ mediaTransform: { ...slide.mediaTransform, rotation: next } });
+                      }}
+                      title="Rotate 90° left"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FAF6F0] hover:bg-[#F1E8DA] py-1.5 text-[10px] font-semibold text-[#3D2B1F] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      90°
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = slide.mediaTransform.rotation || 0;
+                        const next = ((cur + 90 + 180) % 360 + 360) % 360 - 180;
+                        onUpdateSlide({ mediaTransform: { ...slide.mediaTransform, rotation: next } });
+                      }}
+                      title="Rotate 90° right"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#E2D8C8] bg-[#FAF6F0] hover:bg-[#F1E8DA] py-1.5 text-[10px] font-semibold text-[#3D2B1F] cursor-pointer"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      90°
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSlide({
+                          mediaTransform: {
+                            ...slide.mediaTransform,
+                            flipX: !slide.mediaTransform.flipX,
+                          },
+                        })
+                      }
+                      title="Flip horizontally"
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10px] font-semibold cursor-pointer ${
+                        slide.mediaTransform.flipX
+                          ? 'border-[#C8613D] bg-[#FCEEE8] text-[#B24B29]'
+                          : 'border-[#E2D8C8] bg-[#FAF6F0] hover:bg-[#F1E8DA] text-[#3D2B1F]'
+                      }`}
+                    >
+                      <FlipHorizontal2 className="w-3 h-3" />
+                      Flip H
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSlide({
+                          mediaTransform: {
+                            ...slide.mediaTransform,
+                            flipY: !slide.mediaTransform.flipY,
+                          },
+                        })
+                      }
+                      title="Flip vertically"
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10px] font-semibold cursor-pointer ${
+                        slide.mediaTransform.flipY
+                          ? 'border-[#C8613D] bg-[#FCEEE8] text-[#B24B29]'
+                          : 'border-[#E2D8C8] bg-[#FAF6F0] hover:bg-[#F1E8DA] text-[#3D2B1F]'
+                      }`}
+                    >
+                      <FlipVertical2 className="w-3 h-3" />
+                      Flip V
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    value={slide.mediaTransform.rotation || 0}
+                    onChange={(e) =>
+                      onUpdateSlide({
+                        mediaTransform: { ...slide.mediaTransform, rotation: Number(e.target.value) },
+                      })
+                    }
+                    className="w-full accent-[#C8613D]"
+                    aria-label="Free rotation angle"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Video Clip Trim, Audio Toggle & Split */}
+            {slide.sourceMediaUrl && slide.sourceMediaType === 'video' && (() => {
+              const sourceMax = Math.max(
+                1,
+                Math.min(60, Math.round((videoSourceDurationSec || slide.durationSeconds || 15) * 10) / 10)
+              );
+              const trimStart = Math.max(0, Math.min(sourceMax - 0.5, slide.mediaTransform.trimStartSec ?? 0));
+              const trimEnd = Math.max(
+                trimStart + 0.5,
+                Math.min(sourceMax, slide.mediaTransform.trimEndSec ?? sourceMax)
+              );
+              const vol = slide.mediaTransform.originalVideoVolume ?? 1;
+              const isMuted = vol <= 0.001;
+              const splitPoint =
+                videoCurrentTimeSec > trimStart + 0.4 && videoCurrentTimeSec < trimEnd - 0.4
+                  ? Math.round(videoCurrentTimeSec * 10) / 10
+                  : Math.round(((trimStart + trimEnd) / 2) * 10) / 10;
+              const canSplit = trimEnd - trimStart >= 1.2 && Boolean(onSplitVideoSlide);
+
+              return (
+                <div className="rounded-xl border border-[#E6DDD0] bg-white p-3 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#231C16]">Video Clip &amp; Audio</span>
+                    <span className="text-[10px] font-mono tabular-nums text-[#6E5A48] bg-[#FAF6F0] px-1.5 py-0.5 rounded border border-[#ECE4D8]">
+                      {(trimEnd - trimStart).toFixed(1)}s clip
+                    </span>
+                  </div>
+
+                  {/* Original Video Audio Toggle & Volume */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSlide({
+                          mediaTransform: {
+                            ...slide.mediaTransform,
+                            originalVideoVolume: isMuted ? 1 : 0,
+                          },
+                        })
+                      }
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[10.5px] font-bold shrink-0 cursor-pointer ${
+                        isMuted
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : 'border-[#E2D8C8] bg-[#FAF6F0] text-[#3D2B1F]'
+                      }`}
+                    >
+                      {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-[#C8613D]" />}
+                      <span>{isMuted ? 'Muted' : 'Sound On'}</span>
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={vol}
+                      onChange={(e) =>
+                        onUpdateSlide({
+                          mediaTransform: {
+                            ...slide.mediaTransform,
+                            originalVideoVolume: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="flex-1 accent-[#C8613D]"
+                      aria-label="Original video volume"
+                    />
+                    <span className="text-[10px] font-mono tabular-nums text-[#231C16] w-8 text-right">
+                      {Math.round(vol * 100)}%
+                    </span>
+                  </div>
+
+                  {/* Trim Start / End */}
+                  <div className="grid grid-cols-2 gap-3 pt-1 border-t border-[#F0E9DC]">
+                    <label className="space-y-1">
+                      <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                        <span>Trim Start</span>
+                        <span className="font-mono tabular-nums text-[#231C16]">{trimStart.toFixed(1)}s</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(0, trimEnd - 0.5)}
+                        step={0.1}
+                        value={trimStart}
+                        onChange={(e) => {
+                          const nextStart = Number(e.target.value);
+                          onUpdateSlide({
+                            mediaTransform: {
+                              ...slide.mediaTransform,
+                              trimStartSec: nextStart,
+                              trimEndSec: trimEnd,
+                            },
+                            durationSeconds: Math.max(1, Math.min(60, Math.round((trimEnd - nextStart) * 10) / 10)),
+                          });
+                        }}
+                        className="w-full accent-[#C8613D]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                        <span>Trim End</span>
+                        <span className="font-mono tabular-nums text-[#231C16]">{trimEnd.toFixed(1)}s</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={Math.min(sourceMax, trimStart + 0.5)}
+                        max={sourceMax}
+                        step={0.1}
+                        value={trimEnd}
+                        onChange={(e) => {
+                          const nextEnd = Number(e.target.value);
+                          onUpdateSlide({
+                            mediaTransform: {
+                              ...slide.mediaTransform,
+                              trimStartSec: trimStart,
+                              trimEndSec: nextEnd,
+                            },
+                            durationSeconds: Math.max(1, Math.min(60, Math.round((nextEnd - trimStart) * 10) / 10)),
+                          });
+                        }}
+                        className="w-full accent-[#C8613D]"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Split Clip */}
+                  <button
+                    type="button"
+                    disabled={!canSplit}
+                    onClick={() => onSplitVideoSlide?.(splitPoint)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#C8613D]/50 bg-[#FCEEE8]/70 hover:bg-[#FCEEE8] text-[#B24B29] py-1.5 text-[11px] font-bold disabled:opacity-45 transition-colors cursor-pointer"
+                  >
+                    <Scissors className="w-3.5 h-3.5" />
+                    <span>Split Clip at {splitPoint.toFixed(1)}s into 2 Slides</span>
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Filters, Color Adjustments & Frames */}
+            {slide.sourceMediaUrl && (
+              <div className="rounded-xl border border-[#E6DDD0] bg-white p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[#231C16]">Filters</span>
+                  {hasActiveMediaLook(slide.mediaTransform) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSlide({
+                          mediaTransform: {
+                            ...slide.mediaTransform,
+                            rotation: 0,
+                            flipX: false,
+                            flipY: false,
+                            filterPreset: 'none',
+                            framePreset: 'none',
+                            adjustments: { ...DEFAULT_MEDIA_ADJUSTMENTS },
+                          },
+                        })
+                      }
+                      className="text-[10px] font-semibold text-[#C8613D] hover:underline cursor-pointer"
+                    >
+                      Reset Looks
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {STORY_FILTER_META.map((preset) => {
+                    const active = (slide.mediaTransform.filterPreset || 'none') === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSlide({
+                            mediaTransform: { ...slide.mediaTransform, filterPreset: preset.id },
+                          })
+                        }
+                        className={`rounded-lg border p-1 flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#C8613D] bg-[#FCEEE8]/70 ring-1 ring-[#C8613D]/30'
+                            : 'border-[#E8E0D4] bg-[#FAF6F0]/60 hover:border-[#C8B7A6]'
+                        }`}
+                      >
+                        <span
+                          className="w-full h-5 rounded"
+                          style={{ background: preset.swatchGradient }}
+                        />
+                        <span className="text-[9.5px] font-bold text-[#3D2B1F] truncate w-full text-center">
+                          {preset.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Color Adjustments */}
+                <div className="pt-2 border-t border-[#F0E9DC] space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdjustments((v) => !v)}
+                    className="w-full flex items-center justify-between text-[10.5px] font-bold text-[#3D2B1F] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="w-3 h-3 text-[#C8613D]" />
+                      Color Adjustments
+                    </span>
+                    <span className="text-[10px] text-[#8B7355]">{showAdjustments ? 'Hide' : 'Show'}</span>
+                  </button>
+
+                  {showAdjustments && (
+                    <div className="space-y-2">
+                      {(
+                        [
+                          { key: 'brightness', label: 'Brightness', min: -100, max: 100 },
+                          { key: 'contrast', label: 'Contrast', min: -100, max: 100 },
+                          { key: 'saturation', label: 'Saturation', min: -100, max: 100 },
+                          { key: 'exposure', label: 'Exposure', min: -100, max: 100 },
+                          { key: 'temperature', label: 'Temperature', min: -100, max: 100 },
+                          { key: 'sharpness', label: 'Sharpness', min: 0, max: 100 },
+                          { key: 'vignette', label: 'Vignette', min: 0, max: 100 },
+                        ] as const
+                      ).map((ctrl) => {
+                        const adj = slide.mediaTransform.adjustments || DEFAULT_MEDIA_ADJUSTMENTS;
+                        const val = adj[ctrl.key] ?? 0;
+                        return (
+                          <label key={ctrl.key} className="block space-y-0.5">
+                            <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                              <span>{ctrl.label}</span>
+                              <span className="font-mono tabular-nums text-[#231C16]">
+                                {val > 0 && ctrl.min < 0 ? `+${val}` : val}
+                              </span>
+                            </span>
+                            <input
+                              type="range"
+                              min={ctrl.min}
+                              max={ctrl.max}
+                              step={1}
+                              value={val}
+                              onChange={(e) => {
+                                const nextAdj: StoryMediaAdjustments = {
+                                  ...DEFAULT_MEDIA_ADJUSTMENTS,
+                                  ...(slide.mediaTransform.adjustments || {}),
+                                  [ctrl.key]: Number(e.target.value),
+                                };
+                                onUpdateSlide({
+                                  mediaTransform: { ...slide.mediaTransform, adjustments: nextAdj },
+                                });
+                              }}
+                              className="w-full accent-[#C8613D]"
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Decorative Frames */}
+                <div className="pt-2 border-t border-[#F0E9DC] space-y-1.5">
+                  <span className="text-[10.5px] font-bold text-[#3D2B1F]">Frame</span>
+                  <div className="grid grid-cols-5 gap-1">
+                    {STORY_FRAME_META.map((fr) => {
+                      const active = (slide.mediaTransform.framePreset || 'none') === fr.id;
+                      return (
+                        <button
+                          key={fr.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSlide({
+                              mediaTransform: { ...slide.mediaTransform, framePreset: fr.id },
+                            })
+                          }
+                          className={`py-1.5 px-1 rounded-lg border text-[9.5px] font-bold truncate transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#C8613D] bg-[#FCEEE8] text-[#B24B29]'
+                              : 'border-[#E8E0D4] bg-[#FAF6F0] text-[#6E5A48] hover:text-[#231C16]'
+                          }`}
+                        >
+                          {fr.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1095,6 +1507,217 @@ export function StoryInspector({
         {/* GRAPHICS / STICKERS TAB */}
         {tab === 'graphics' && (
           <div className="space-y-3">
+            {/* Freehand Drawing Brush */}
+            {drawingConfig && onChangeDrawingConfig && (
+              <div className="rounded-xl border border-[#E6DDD0] bg-white p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#231C16]">
+                    <PenTool className="w-3.5 h-3.5 text-[#C8613D]" />
+                    Freehand Draw
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {slide.layers.some((l) => l.type === 'drawing') && onClearDrawings && (
+                      <button
+                        type="button"
+                        onClick={onClearDrawings}
+                        className="text-[10px] font-semibold text-red-600 hover:underline cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeDrawingConfig({ ...drawingConfig, active: !drawingConfig.active })
+                      }
+                      className={`rounded-lg px-2.5 py-1 text-[10.5px] font-bold transition-colors cursor-pointer ${
+                        drawingConfig.active
+                          ? 'bg-[#C8613D] text-white'
+                          : 'bg-[#FAF6F0] border border-[#DDD2C0] text-[#3D2B1F] hover:bg-[#F3EAD9]'
+                      }`}
+                    >
+                      {drawingConfig.active ? 'Done Drawing' : 'Start Drawing'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F4EDE2]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeDrawingConfig({ ...drawingConfig, brushMode: 'pen', active: true })
+                    }
+                    className={`inline-flex items-center justify-center gap-1 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                      drawingConfig.brushMode === 'pen'
+                        ? 'bg-white text-[#C8613D] shadow-xs'
+                        : 'text-[#6E5A48]'
+                    }`}
+                  >
+                    <PenTool className="w-3 h-3" />
+                    Pen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeDrawingConfig({ ...drawingConfig, brushMode: 'highlighter', active: true })
+                    }
+                    className={`inline-flex items-center justify-center gap-1 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                      drawingConfig.brushMode === 'highlighter'
+                        ? 'bg-white text-[#C8613D] shadow-xs'
+                        : 'text-[#6E5A48]'
+                    }`}
+                  >
+                    <Highlighter className="w-3 h-3" />
+                    Highlighter
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {QUICK_COLOR_SWATCHES.map((swatch) => (
+                      <button
+                        key={swatch}
+                        type="button"
+                        onClick={() => onChangeDrawingConfig({ ...drawingConfig, color: swatch })}
+                        className={`w-5 h-5 rounded-full border cursor-pointer ${
+                          drawingConfig.color.toUpperCase() === swatch.toUpperCase()
+                            ? 'ring-2 ring-[#C8613D] ring-offset-1 border-[#231C16]'
+                            : 'border-[#C8B7A6]'
+                        }`}
+                        style={{ backgroundColor: swatch }}
+                        aria-label={`Brush color ${swatch}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <label className="block space-y-0.5">
+                  <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                    <span>Brush Size</span>
+                    <span className="font-mono tabular-nums text-[#231C16]">{drawingConfig.strokeWidth}px</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={4}
+                    max={48}
+                    step={2}
+                    value={drawingConfig.strokeWidth}
+                    onChange={(e) =>
+                      onChangeDrawingConfig({ ...drawingConfig, strokeWidth: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#C8613D]"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* Blur / Pixelate Privacy Region */}
+            <div className="rounded-xl border border-[#E6DDD0] bg-white p-3 space-y-2.5">
+              <span className="block text-[11px] font-bold text-[#231C16]">Blur / Pixelate Region</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['blur', 'pixelate'] as const).map((effect) => (
+                  <button
+                    key={effect}
+                    type="button"
+                    onClick={() => {
+                      const layer: PrivacyLayer = {
+                        id: `prv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                        type: 'privacy',
+                        effect,
+                        intensity: effect === 'pixelate' ? 16 : 18,
+                        borderRadius: 24,
+                        x: 340,
+                        y: 780,
+                        width: 400,
+                        height: 220,
+                        rotation: 0,
+                        zIndex: maxZ + 1,
+                        opacity: 1,
+                        locked: false,
+                        visible: true,
+                        animation: { type: 'none', startTimeSec: 0, durationSec: 0.6, delaySec: 0, easing: 'ease_out' },
+                      };
+                      onAddLayer(layer);
+                      onSelectLayer(layer.id);
+                    }}
+                    className="rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] hover:bg-[#F3EAD9] py-1.5 text-[10.5px] font-bold text-[#3D2B1F] capitalize cursor-pointer"
+                  >
+                    + {effect} Box
+                  </button>
+                ))}
+              </div>
+
+              {selectedLayer && selectedLayer.type === 'privacy' && (
+                <div className="pt-2 border-t border-[#F0E9DC] space-y-2">
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#F4EDE2]">
+                    {(['blur', 'pixelate'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() =>
+                          onUpdateLayer(selectedLayer.id, { effect: mode } as Partial<StoryLayer>, true)
+                        }
+                        className={`py-1 rounded-md text-[10px] font-bold capitalize cursor-pointer ${
+                          selectedLayer.effect === mode
+                            ? 'bg-white text-[#C8613D] shadow-xs'
+                            : 'text-[#6E5A48]'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="block space-y-0.5">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                      <span>Intensity</span>
+                      <span className="font-mono tabular-nums text-[#231C16]">{selectedLayer.intensity}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={4}
+                      max={40}
+                      step={1}
+                      value={selectedLayer.intensity}
+                      onChange={(e) =>
+                        onUpdateLayer(
+                          selectedLayer.id,
+                          { intensity: Number(e.target.value) } as Partial<StoryLayer>
+                        )
+                      }
+                      className="w-full accent-[#C8613D]"
+                    />
+                  </label>
+                  <label className="block space-y-0.5">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                      <span>Corner Radius</span>
+                      <span className="font-mono tabular-nums text-[#231C16]">{selectedLayer.borderRadius}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={200}
+                      step={4}
+                      value={selectedLayer.borderRadius}
+                      onChange={(e) =>
+                        onUpdateLayer(
+                          selectedLayer.id,
+                          { borderRadius: Number(e.target.value) } as Partial<StoryLayer>
+                        )
+                      }
+                      className="w-full accent-[#C8613D]"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteLayer(selectedLayer.id)}
+                    className="w-full rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 py-1 text-[10px] font-bold text-red-700 cursor-pointer"
+                  >
+                    Remove Privacy Box
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="space-y-1.5">
               <span className="text-[11px] font-bold text-[#3D2B1F]">Shapes &amp; Arrows</span>
               <div className="grid grid-cols-4 gap-1.5">
@@ -1278,7 +1901,15 @@ export function StoryInspector({
                             ? `${layer.emoji} Emoji`
                             : layer.type === 'sticker'
                               ? layer.label
-                              : layer.type}
+                              : layer.type === 'drawing'
+                                ? layer.brushMode === 'highlighter'
+                                  ? 'Highlighter Stroke'
+                                  : 'Freehand Drawing'
+                                : layer.type === 'privacy'
+                                  ? layer.effect === 'pixelate'
+                                    ? 'Pixelate Region'
+                                    : 'Blur Region'
+                                  : layer.type}
                       </p>
                       <p className="text-[9px] text-[#7A6B60] capitalize">z:{layer.zIndex} · {layer.type}</p>
                     </div>

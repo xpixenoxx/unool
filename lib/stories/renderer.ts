@@ -71,11 +71,22 @@ export function getRenderRequirements(slide: StorySlide): RenderRequirements {
       ((l.animation && l.animation.type !== 'none') ||
         (l.type === 'sticker' && l.animatedPreset !== 'none'))
   );
+  const trimStart = slide.mediaTransform?.trimStartSec ?? 0;
+  const trimEnd = slide.mediaTransform?.trimEndSec;
+  const hasTrim =
+    slide.sourceMediaType === 'video' &&
+    typeof trimEnd === 'number' &&
+    Number.isFinite(trimEnd) &&
+    trimEnd > trimStart;
+  const durationSeconds = hasTrim
+    ? Math.min(Math.max(Math.round((trimEnd - trimStart) * 10) / 10, 1), 60)
+    : Math.min(Math.max(slide.durationSeconds || 5, 3), 60);
+
   return {
     outputFormat: isVideo ? 'video' : 'image',
     width: slide.canvasWidth || 1080,
     height: slide.canvasHeight || 1920,
-    durationSeconds: Math.min(Math.max(slide.durationSeconds || 5, 3), 60),
+    durationSeconds,
     fps: isVideo ? 30 : 1,
     hasAnimations,
     hasAudioMix,

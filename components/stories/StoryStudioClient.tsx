@@ -35,10 +35,11 @@ import {
   type TextLayer,
 } from '@/lib/stories/schemas';
 import { getRenderRequirements } from '@/lib/stories/renderer';
+import { splitVideoSlide } from '@/lib/stories/mediaFilters';
 import { clientStoryRenderer } from '@/lib/stories/clientRenderer';
 import type { DestinationValidationResult } from '@/lib/stories/capabilities';
 import type { StoryDraftRecord } from '@/lib/stories/storyService';
-import { StoryCanvas } from './StoryCanvas';
+import { StoryCanvas, type StoryDrawingToolConfig } from './StoryCanvas';
 import { StorySlideStrip } from './StorySlideStrip';
 import { StoryDestinationPanel, type StoryMetaAccount } from './StoryDestinationPanel';
 import { StoryReactionPanel } from './StoryReactionPanel';
@@ -94,6 +95,14 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [scheduleInput, setScheduleInput] = useState('');
   const [showManualKit, setShowManualKit] = useState(false);
+  const [drawingConfig, setDrawingConfig] = useState<StoryDrawingToolConfig>({
+    active: false,
+    color: '#FFFFFF',
+    strokeWidth: 12,
+    brushMode: 'pen',
+  });
+  const [videoSourceDurationSec, setVideoSourceDurationSec] = useState<number | null>(null);
+  const [videoCurrentTimeSec, setVideoCurrentTimeSec] = useState(0);
 
   // Undo / Redo history stack for slides
   const [historyPast, setHistoryPast] = useState<StorySlide[][]>([]);
@@ -106,9 +115,12 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
     [slides, activeSlideId]
   );
 
-  // Drop any unapplied inspector preview when switching slides
+  // Drop any unapplied inspector preview and exit draw mode when switching slides
   useEffect(() => {
     setPreviewLayerPatch(null);
+    setDrawingConfig((prev) => (prev.active ? { ...prev, active: false } : prev));
+    setVideoSourceDurationSec(null);
+    setVideoCurrentTimeSec(0);
   }, [activeSlideId]);
 
   const canvasSlide = useMemo(() => {
@@ -744,6 +756,41 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
     toast.success(applyToAll ? `Applied "${variation.name}" to all slides` : `Applied "${variation.name}" — edit any layer freely!`);
   };
 
+  const handleSplitVideoSlide = (splitAtSec: number) => {
+    if (!activeSlide) return;
+    const result = splitVideoSlide(
+      slides,
+      activeSlide.id,
+      splitAtSec,
+      videoSourceDurationSec ?? undefined
+    );
+    if (!result) {
+      toast.error('Move trim/split point away from the clip edges before splitting.');
+      return;
+    }
+    commitSlides(() => result.slides);
+    setActiveSlideId(result.secondSlideId);
+    setSelectedLayerId(null);
+    toast.success('Split clip into 2 slides!');
+  };
+
+  const handleClearDrawings = () => {
+    if (!activeSlide) return;
+    commitSlides((prev) =>
+      prev.map((s) =>
+        s.id === activeSlide.id
+          ? {
+              ...s,
+              layers: s.layers.filter((l) => l.type !== 'drawing'),
+              renderedUrl: null,
+              renderStatus: 'idle',
+            }
+          : s
+      )
+    );
+    toast.success('Cleared freehand drawings on this slide.');
+  };
+
   const jobStatusesBySlideId = useMemo(() => {
     const map: Record<string, StoryJobStatus[]> = {};
     for (const j of activeDraft?.publishJobs || []) {
@@ -1079,6 +1126,20 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
 
         {/* Center: 9:16 Interactive Canvas + Slide Strip */}
         <div className="lg:col-span-5 flex flex-col items-center gap-4 order-1 lg:order-2">
+          {drawingConfig.active && (
+            <div className="w-full flex items-center justify-between gap-2 rounded-xl border border-[#C8613D]/40 bg-[#FCEEE8] px-3.5 py-2 text-xs text-[#8C391E]">
+              <span className="font-semibold">
+                Drawing mode active ({drawingConfig.brushMode}) — drag on screen to sketch
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawingConfig((prev) => ({ ...prev, active: false }))}
+                className="rounded-lg bg-[#C8613D] text-white px-2.5 py-1 text-[11px] font-bold hover:bg-[#B24B29] cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          )}
           {activeSlide && (
             <StoryCanvas
               slide={canvasSlide}
@@ -1090,6 +1151,10 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
               safeZoneDestination={safeZoneDest}
               onToggleSafeZones={() => setShowSafeZones((v) => !v)}
               onChangeSafeZoneDest={setSafeZoneDest}
+              drawingConfig={drawingConfig}
+              onCommitDrawingLayer={(layer) => addLayerToActive(layer)}
+              onVideoDurationLoaded={setVideoSourceDurationSec}
+              onVideoTimeUpdate={setVideoCurrentTimeSec}
             />
           )}
           <div className="w-full">
@@ -1166,6 +1231,12 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
               onApplyAiVariation={applyAiVariation}
               onPreviewLayerChange={setPreviewLayerPatch}
               onUploadFile={handleUploadFile}
+              videoSourceDurationSec={videoSourceDurationSec}
+              videoCurrentTimeSec={videoCurrentTimeSec}
+              onSplitVideoSlide={handleSplitVideoSlide}
+              drawingConfig={drawingConfig}
+              onChangeDrawingConfig={setDrawingConfig}
+              onClearDrawings={handleClearDrawings}
             />
           )}
         </div>
@@ -1173,7 +1244,7 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
 
       {/* Schedule Modal */}
       {showScheduleModal && (
-        <div className="fixed inset-0 z-50 bg-[#1A1612]/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[1100] bg-[#1A1612]/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border border-[#E6DDD0] p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
@@ -1210,7 +1281,7 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
 
       {/* Manual Publishing Kit Modal */}
       {showManualKit && (
-        <div className="fixed inset-0 z-50 bg-[#1A1612]/55 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[1100] bg-[#1A1612]/55 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E6DDD0] p-5 space-y-3.5 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
