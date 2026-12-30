@@ -260,3 +260,49 @@ describe('Slide entrance transitions', () => {
     expect(computeSlideTransitionState({ type: 'zoom', durationMs: 500 }, 0.5).scale).toBe(1);
   });
 });
+
+describe('Emoji resizing schema bounds', () => {
+  it('accepts emoji fontSize from 24px up to 520px and rejects out-of-range values', () => {
+    const validLarge = validateLayerDocument([
+      {
+        id: 'emj-lg',
+        type: 'emoji',
+        emoji: '🔥',
+        fontSize: 460,
+        x: 100,
+        y: 300,
+        width: 622,
+        height: 622,
+      },
+    ]);
+    expect(validLarge.valid).toBe(true);
+
+    const validSmall = validateLayerDocument([
+      {
+        id: 'emj-sm',
+        type: 'emoji',
+        emoji: '✨',
+        fontSize: 24,
+        x: 100,
+        y: 300,
+        width: 48,
+        height: 48,
+      },
+    ]);
+    expect(validSmall.valid).toBe(true);
+
+    const tooBig = validateLayerDocument([
+      {
+        id: 'emj-xl',
+        type: 'emoji',
+        emoji: '🚀',
+        fontSize: 600,
+        x: 100,
+        y: 300,
+        width: 700,
+        height: 700,
+      },
+    ]);
+    expect(tooBig.valid).toBe(false);
+  });
+});

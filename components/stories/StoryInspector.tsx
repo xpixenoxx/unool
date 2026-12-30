@@ -1773,6 +1773,87 @@ export function StoryInspector({
               </div>
             </div>
 
+            {selectedLayer && selectedLayer.type === 'emoji' && (
+              <div className="rounded-xl border border-[#E6DDD0] bg-white p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#231C16]">
+                    <span className="text-base leading-none">{selectedLayer.emoji}</span>
+                    <span>Selected Emoji</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteLayer(selectedLayer.id)}
+                    className="text-[10px] font-semibold text-red-600 hover:underline cursor-pointer"
+                  >
+                    Remove Emoji
+                  </button>
+                </div>
+
+                <label className="block space-y-0.5">
+                  <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                    <span>Size</span>
+                    <span className="font-mono tabular-nums text-[#231C16]">{Math.round(selectedLayer.fontSize)}px</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={24}
+                    max={460}
+                    step={4}
+                    value={Math.min(460, Math.max(24, Math.round(selectedLayer.fontSize)))}
+                    onChange={(e) => {
+                      const fontSize = Number(e.target.value);
+                      const boxSize = Math.max(48, Math.round(fontSize / 0.74));
+                      onUpdateLayer(
+                        selectedLayer.id,
+                        { fontSize, width: boxSize, height: boxSize } as Partial<StoryLayer>
+                      );
+                    }}
+                    className="w-full accent-[#C8613D]"
+                    aria-label="Emoji size"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="space-y-0.5">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                      <span>Rotation</span>
+                      <span className="font-mono tabular-nums text-[#231C16]">{Math.round(selectedLayer.rotation || 0)}°</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={-180}
+                      max={180}
+                      step={1}
+                      value={selectedLayer.rotation || 0}
+                      onChange={(e) =>
+                        onUpdateLayer(selectedLayer.id, { rotation: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#C8613D]"
+                      aria-label="Emoji rotation"
+                    />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                      <span>Opacity</span>
+                      <span className="font-mono tabular-nums text-[#231C16]">{Math.round((selectedLayer.opacity ?? 1) * 100)}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={Math.round((selectedLayer.opacity ?? 1) * 100)}
+                      onChange={(e) =>
+                        onUpdateLayer(selectedLayer.id, { opacity: Number(e.target.value) / 100 })
+                      }
+                      className="w-full accent-[#C8613D]"
+                      aria-label="Emoji opacity"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-[#3D2B1F]">Unool Visual Stickers</span>

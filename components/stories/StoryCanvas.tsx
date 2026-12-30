@@ -276,6 +276,7 @@ export function StoryCanvas({
   const liveStrokeRef = useRef<Array<{ x: number; y: number }>>([]);
   const [dragging, setDragging] = useState<{
     id: string;
+    layerType: StoryLayer['type'];
     mode: 'move' | 'resize';
     startX: number;
     startY: number;
@@ -413,6 +414,14 @@ export function StoryCanvas({
           x: Math.round(dragging.origX + dx),
           y: Math.round(dragging.origY + dy),
         });
+      } else if (dragging.layerType === 'emoji') {
+        const boxSize = Math.max(48, Math.min(640, Math.round(Math.max(dragging.origW + dx, dragging.origH + dy))));
+        const fontSize = Math.max(24, Math.min(520, Math.round(boxSize * 0.74)));
+        onUpdateLayer(dragging.id, {
+          width: boxSize,
+          height: boxSize,
+          fontSize,
+        } as Partial<StoryLayer>);
       } else {
         onUpdateLayer(dragging.id, {
           width: Math.max(48, Math.round(dragging.origW + dx)),
@@ -881,6 +890,7 @@ export function StoryCanvas({
                         if (layer.locked || isPlaying) return;
                         setDragging({
                           id: layer.id,
+                          layerType: layer.type,
                           mode: 'move',
                           startX: e.clientX,
                           startY: e.clientY,
@@ -919,6 +929,7 @@ export function StoryCanvas({
                             e.stopPropagation();
                             setDragging({
                               id: layer.id,
+                              layerType: layer.type,
                               mode: 'resize',
                               startX: e.clientX,
                               startY: e.clientY,

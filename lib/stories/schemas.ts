@@ -231,7 +231,7 @@ export const ShapeLayerSchema = BaseLayerSchema.extend({
 export const EmojiLayerSchema = BaseLayerSchema.extend({
   type: z.literal('emoji'),
   emoji: z.string().min(1).max(16),
-  fontSize: z.number().finite().min(24).max(320).default(120),
+  fontSize: z.number().finite().min(24).max(520).default(120),
 });
 
 export const ImageOverlayLayerSchema = BaseLayerSchema.extend({
