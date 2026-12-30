@@ -117,9 +117,7 @@ export default function PostBrandMaterialsCard({
   }, [workspaceId]);
 
   useEffect(() => {
-    if (attachedSlug) {
-      setActiveSlug(attachedSlug);
-    }
+    setActiveSlug(attachedSlug ?? null);
   }, [attachedSlug]);
 
   if (!featureFlags.automationEnabled) {

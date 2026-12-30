@@ -6,7 +6,6 @@ import { format } from 'date-fns';
 import {
   AlertTriangle,
   ArrowUpRight,
-  Calendar,
   Check,
   Clock,
   Copy,
@@ -25,7 +24,6 @@ import type { EnrichedSignalPost } from '@/lib/analytics/signalEngine';
 import { extractLeadHook } from '@/lib/analytics/postTelemetry';
 import { PlatformBrandLogo, getPlatformConfig } from '@/components/dashboard/PlatformLogos';
 import { supportsRemotePostDeletion } from '@/lib/platforms/deletionSupport';
-import { getDraftRedirect } from '@/app/dashboard/signal/types';
 
 interface SnapshotRow {
   id: string;
@@ -188,22 +186,6 @@ export function PostInspectorDrawer({
       setDeletingVariantId(null);
     }
   };
-
-  const draftNav = getDraftRedirect({
-    id: activePost.id,
-    content: activePost.content,
-    status: activePost.status,
-    hookType: activePost.hookType,
-    wordCount: activePost.wordCount,
-    hasMedia: activePost.hasMedia,
-    createdAt: activePost.createdAt,
-    updatedAt: activePost.createdAt,
-    publishedAt: activePost.publishedAt,
-    adaptationPromptVersion: activePost.aiOrigin === 'flightplan' ? 'schedule-engine-v1' : null,
-    origin: activePost.originKind === 'flightplan' ? 'flightplan' : 'ai-composer',
-    arcId: activePost.arcId,
-    variants: [],
-  });
 
   const tsDisplay = activePost.publishedAt || activePost.scheduledAt || activePost.createdAt;
   const formattedTs = tsDisplay ? format(new Date(tsDisplay), 'MMM d, yyyy · h:mm a') : '';
@@ -657,23 +639,6 @@ export function PostInspectorDrawer({
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </Link>
               )}
-            <Link
-              href={`/dashboard/composer?repurposePostId=${activePost.id}`}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-medium hover:bg-[#332C25]"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Repurpose in Studio</span>
-            </Link>
-            {activePost.effectiveStatus === 'draft' || activePost.effectiveStatus === 'scheduled' ? (
-              <Link
-                href={draftNav.href}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E8E0D4] text-[#1A1612] text-xs font-medium hover:border-[#C8613D]"
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>{draftNav.label}</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
-            ) : null}
             {profileSubdomain && activePost.effectiveStatus === 'published' && (
               <button
                 type="button"

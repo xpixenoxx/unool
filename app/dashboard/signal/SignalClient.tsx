@@ -251,6 +251,14 @@ export function SignalClient() {
   const [selectedYouTubeConnId, setSelectedYouTubeConnId] = useState<string | null>(null);
   const [profileSubdomain, setProfileSubdomain] = useState<string | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const [dismissedOpsSig, setDismissedOpsSig] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem('unool_signal_dismissed_ops_sig');
+    } catch {
+      return null;
+    }
+  });
 
   const hasLoadedOnce = useRef(Boolean(memorySignalAnalytics));
 
@@ -1037,10 +1045,11 @@ export function SignalClient() {
               }
             }}
             disabled={isSyncing}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-[#E8E0D4] text-xs font-semibold text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
+            aria-label={isSyncing ? 'Syncing live metrics' : 'Sync Live Metrics'}
+            title={isSyncing ? 'Syncing live metrics…' : 'Sync Live Metrics'}
+            className="inline-flex items-center justify-center p-2 rounded-xl bg-white border border-[#E8E0D4] text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#C8613D] ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'Syncing Live…' : 'Sync Live Metrics'}</span>
+            <RefreshCw className={`w-4 h-4 text-[#C8613D] ${isSyncing ? 'animate-spin' : ''}`} />
           </button>
 
           <button
@@ -1082,9 +1091,20 @@ export function SignalClient() {
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>Refresh failed ({loadError}) — displaying last loaded snapshot.</span>
           </span>
-          <button type="button" onClick={() => fetchAnalytics()} className="font-semibold underline">
-            Retry
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button type="button" onClick={() => fetchAnalytics()} className="font-semibold underline">
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoadError(null)}
+              aria-label="Dismiss error notice"
+              title="Dismiss"
+              className="p-1 rounded-lg hover:bg-rose-100 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1094,9 +1114,20 @@ export function SignalClient() {
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{syncNotice}</span>
           </span>
-          <Link href="/onboarding/connect" className="font-semibold underline shrink-0">
-            Check Connections
-          </Link>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link href="/onboarding/connect" className="font-semibold underline shrink-0">
+              Check Connections
+            </Link>
+            <button
+              type="button"
+              onClick={() => setSyncNotice(null)}
+              aria-label="Dismiss sync notice"
+              title="Dismiss"
+              className="p-1 rounded-lg hover:bg-amber-100 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1424,6 +1455,17 @@ export function SignalClient() {
           const firstFailedPlatform = firstFailedVariant
             ? getPlatformConfig(firstFailedVariant.canonicalPlatform)?.name || firstFailedVariant.capability.label
             : null;
+          const opsSig = [
+            analytics.operational.publishingPosts,
+            analytics.operational.failedPosts,
+            analytics.operational.partialFailurePosts,
+            analytics.operational.overdueScheduledPosts,
+            firstFailedVariant?.error || '',
+          ].join('|');
+
+          if (dismissedOpsSig === opsSig) {
+            return null;
+          }
 
           return (
             <div className="bg-white border border-[#E8E0D4] rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -1454,30 +1496,49 @@ export function SignalClient() {
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setView('content');
-                  if (hasFailures) {
-                    setStatusFilter('failed');
-                  } else if (analytics.operational.overdueScheduledPosts > 0) {
-                    setStatusFilter('scheduled');
-                  } else if (analytics.operational.publishingPosts > 0) {
-                    setStatusFilter('publishing');
-                  }
-                  if (issuePost) {
-                    setInspectorPost(issuePost);
-                  }
-                  requestAnimationFrame(() => {
-                    document
-                      .getElementById('signal-post-feed')
-                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  });
-                }}
-                className="text-xs font-semibold text-[#C8613D] hover:underline"
-              >
-                Inspect Queue →
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setView('content');
+                    if (hasFailures) {
+                      setStatusFilter('failed');
+                    } else if (analytics.operational.overdueScheduledPosts > 0) {
+                      setStatusFilter('scheduled');
+                    } else if (analytics.operational.publishingPosts > 0) {
+                      setStatusFilter('publishing');
+                    }
+                    if (issuePost) {
+                      setInspectorPost(issuePost);
+                    }
+                    requestAnimationFrame(() => {
+                      document
+                        .getElementById('signal-post-feed')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    });
+                  }}
+                  className="text-xs font-semibold text-[#C8613D] hover:underline"
+                >
+                  Inspect Queue →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDismissedOpsSig(opsSig);
+                    try {
+                      window.localStorage.setItem('unool_signal_dismissed_ops_sig', opsSig);
+                    } catch {
+                      // ignore storage quota errors
+                    }
+                  }}
+                  aria-label="Dismiss alert"
+                  title="Dismiss"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#78716C] hover:text-[#1A1612] hover:bg-[#FAF7F2] transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Dismiss</span>
+                </button>
+              </div>
             </div>
           );
         })()}

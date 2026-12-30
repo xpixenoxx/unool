@@ -14,7 +14,12 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
+import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
+import {
+  ensureBrandLinksInText,
+  sanitizeStudioDraftSnapshot,
+} from '@/lib/composer/studioDraftState';
 
 
 const postRepository = new SupabasePostRepository();
@@ -36,11 +41,13 @@ export async function POST(request: NextRequest) {
       const { userId, workspaceId } = auth;
 
       const body = await request.json();
-      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, postId: existingPostId, pinterestOptions, videoCover, youtubeOptions, instagramFirstComment } = body;
+      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, postId: existingPostId, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment, studioState, requiredBrandLinkUrl } = body;
       const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
       const sanitizedYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
+      const sanitizedRedditOptions = sanitizeRedditOptions(redditOptions);
       const sanitizedIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
+      const sanitizedStudioState = sanitizeStudioDraftSnapshot(studioState);
 
       if (!content || typeof content !== 'string' || !content.trim()) {
         return NextResponse.json({ error: 'Content is required' }, { status: 400 });
@@ -192,9 +199,18 @@ export async function POST(request: NextRequest) {
           failedPlatforms.push(platform);
           continue;
         }
-        variants[platform] = result.value;
+        const preservedContent = ensureBrandLinksInText(
+          result.value.content,
+          safeContent,
+          typeof requiredBrandLinkUrl === 'string' ? requiredBrandLinkUrl : undefined
+        );
+        variants[platform] = {
+          ...result.value,
+          content: preservedContent,
+          characterCount: preservedContent.length,
+        };
         totalTokensIn += content.length + JSON.stringify(profileContext).length;
-        totalTokensOut += result.value.content.length;
+        totalTokensOut += preservedContent.length;
       }
 
       // Only fail if ALL platforms failed
@@ -269,6 +285,14 @@ export async function POST(request: NextRequest) {
 
         const finalMedia = await optimizeMediaForPlatform(normalizedMedia, target.platform);
 
+        const variantMeta: Record<string, unknown> = {
+          ...(target.platform === 'pinterest' && sanitizedPinterestOptions ? { pinterest: sanitizedPinterestOptions } : {}),
+          ...((target.platform === 'instagram' || target.platform === 'facebook') && sanitizedVideoCover ? { videoCover: sanitizedVideoCover } : {}),
+          ...(target.platform === 'youtube' && sanitizedYouTubeOptions ? { youtube: sanitizedYouTubeOptions } : {}),
+          ...(target.platform === 'reddit' && sanitizedRedditOptions ? { reddit: sanitizedRedditOptions } : {}),
+          ...(sanitizedStudioState ? { studioState: sanitizedStudioState } : {}),
+        };
+
         const created = await postRepository.createVariant({
           postId: activePostId,
           platform: target.platform,
@@ -281,13 +305,7 @@ export async function POST(request: NextRequest) {
           autoFirstComment: target.platform === 'instagram' ? sanitizedIgFirstComment ?? null : null,
           status,
           error: errorObj,
-          ...(target.platform === 'pinterest' && sanitizedPinterestOptions
-            ? { platformMetadata: { pinterest: sanitizedPinterestOptions } }
-            : (target.platform === 'instagram' || target.platform === 'facebook') && sanitizedVideoCover
-              ? { platformMetadata: { videoCover: sanitizedVideoCover } }
-              : target.platform === 'youtube' && sanitizedYouTubeOptions
-                ? { platformMetadata: { youtube: sanitizedYouTubeOptions } }
-                : {}),
+          ...(Object.keys(variantMeta).length > 0 ? { platformMetadata: variantMeta } : {}),
         });
 
         createdTargetVariants.push({

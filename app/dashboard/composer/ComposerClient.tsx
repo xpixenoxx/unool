@@ -138,6 +138,13 @@ import {
 } from '@/lib/platforms/reddit/options';
 import { InstagramFirstCommentCard } from '@/components/composer/InstagramFirstCommentCard';
 import { validateInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
+import {
+  appendLinkIfMissing,
+  extractStudioDraftSnapshotFromVariants,
+  loadLocalStudioDraftSnapshot,
+  saveLocalStudioDraftSnapshot,
+  type StudioDraftSnapshot,
+} from '@/lib/composer/studioDraftState';
 import { optimizeImageForInstagramInBrowser } from '@/lib/media/clientImageOptimizer';
 import {
   validateYouTubeOptions,
@@ -363,6 +370,57 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const [attachedBrandUrl, setAttachedBrandUrl] = useState<string | null>(null);
   const springConfig: Transition = reducedMotion ? { type: 'tween', duration: 0.01 } : spring.snappy;
 
+  const buildCurrentStudioSnapshot = useCallback((): StudioDraftSnapshot => ({
+    version: 1,
+    mode,
+    sourceContent,
+    quickContent,
+    selectedConnectionIds,
+    activeTab,
+    previewPlatform,
+    personalizeWithProfile,
+    instagramFirstComment,
+    ...(hasPinterestOptions ? { pinterestOptions } : {}),
+    ...(activeYouTubeAccount ? { youtubeOptions } : {}),
+    ...(activeRedditAccount ? { redditOptions } : {}),
+    ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
+    studioAutoDmRule,
+    attachedBrandSlug,
+    attachedBrandUrl,
+    scheduleDate,
+    scheduleStrategy,
+  }), [
+    mode,
+    sourceContent,
+    quickContent,
+    selectedConnectionIds,
+    activeTab,
+    previewPlatform,
+    personalizeWithProfile,
+    instagramFirstComment,
+    hasPinterestOptions,
+    pinterestOptions,
+    activeYouTubeAccount,
+    youtubeOptions,
+    activeRedditAccount,
+    redditOptions,
+    videoCoverOptions,
+    studioAutoDmRule,
+    attachedBrandSlug,
+    attachedBrandUrl,
+    scheduleDate,
+    scheduleStrategy,
+  ]);
+
+  // Persist in-progress Studio selections locally whenever editing a draft postId
+  useEffect(() => {
+    if (!postId) return;
+    const t = setTimeout(() => {
+      saveLocalStudioDraftSnapshot(postId, buildCurrentStudioSnapshot());
+    }, 400);
+    return () => clearTimeout(t);
+  }, [postId, buildCurrentStudioSnapshot]);
+
   // ── Auto-load draft if targetPostId is passed in URL ─────────────────────────
   useEffect(() => {
     if (!targetPostId || hasLoadedTargetPost.current === targetPostId) return;
@@ -384,8 +442,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         const targetPost = data.post;
         const variants = data.variants || [];
 
+        const dbSnapshot = extractStudioDraftSnapshotFromVariants(variants);
+        const localSnapshot = loadLocalStudioDraftSnapshot(targetPost.id);
+        const snap = dbSnapshot || localSnapshot;
+
         // Check whether post originated from direct-broadcast (Quick Broadcast) or AI Composer
-        const isQuick = urlMode === 'quick' || targetPost.origin === 'quick-broadcast' || targetPost.adaptationPromptVersion === 'direct-broadcast';
+        const isQuick =
+          urlMode === 'quick' ||
+          targetPost.origin === 'quick-broadcast' ||
+          targetPost.adaptationPromptVersion === 'direct-broadcast' ||
+          (!urlMode && snap?.mode === 'quick');
 
         setPostId(targetPost.id);
 
@@ -407,30 +473,107 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           setMedia(collectedMedia);
         }
 
-        // Set selected account connections from variants (deduplicated by connectionId or platform)
-        const targetConnIds: string[] = Array.from(
+        // Set selected account connections (prefer snapshot selection, fallback to variant IDs)
+        const variantConnIds: string[] = Array.from(
           new Set<string>(
             variants
               .map((v: any) => (v.platformConnectionId || v.platform) as string)
               .filter(Boolean)
           )
         );
-        if (targetConnIds.length > 0) {
-          setSelectedConnectionIds(targetConnIds);
+        const desiredConnIds =
+          dbSnapshot?.selectedConnectionIds && dbSnapshot.selectedConnectionIds.length > 0
+            ? dbSnapshot.selectedConnectionIds
+            : localSnapshot?.selectedConnectionIds && localSnapshot.selectedConnectionIds.length > 0
+              ? localSnapshot.selectedConnectionIds
+              : variantConnIds;
+        if (desiredConnIds.length > 0) {
+          setSelectedConnectionIds(desiredConnIds);
         }
 
         const igVariantWithFirstComment = variants.find(
           (v: any) => v.platform === 'instagram' && typeof v.autoFirstComment === 'string' && v.autoFirstComment.trim()
         );
-        setInstagramFirstComment(igVariantWithFirstComment?.autoFirstComment || '');
+        setInstagramFirstComment(
+          dbSnapshot?.instagramFirstComment ??
+            igVariantWithFirstComment?.autoFirstComment ??
+            localSnapshot?.instagramFirstComment ??
+            ''
+        );
+
+        // Restore all platform options, automation rules, brand & materials, schedule prefs
+        const mergedPinterest = dbSnapshot?.pinterestOptions || localSnapshot?.pinterestOptions;
+        setPinterestOptions(
+          mergedPinterest
+            ? { ...DEFAULT_PINTEREST_PIN_OPTIONS, ...mergedPinterest }
+            : DEFAULT_PINTEREST_PIN_OPTIONS
+        );
+
+        const mergedYoutube = dbSnapshot?.youtubeOptions || localSnapshot?.youtubeOptions;
+        setYoutubeOptions(
+          mergedYoutube
+            ? { ...DEFAULT_YOUTUBE_PUBLISH_OPTIONS, ...mergedYoutube }
+            : DEFAULT_YOUTUBE_PUBLISH_OPTIONS
+        );
+
+        const mergedReddit = dbSnapshot?.redditOptions || localSnapshot?.redditOptions;
+        setRedditOptions(
+          mergedReddit
+            ? { ...DEFAULT_REDDIT_PUBLISH_OPTIONS, ...mergedReddit }
+            : DEFAULT_REDDIT_PUBLISH_OPTIONS
+        );
+
+        const mergedVideoCover = dbSnapshot?.videoCover || localSnapshot?.videoCover;
+        setVideoCoverOptions(mergedVideoCover ?? undefined);
+
+        const mergedAutoDm = dbSnapshot?.studioAutoDmRule || localSnapshot?.studioAutoDmRule;
+        setStudioAutoDmRule(
+          mergedAutoDm
+            ? { ...DEFAULT_STUDIO_AUTO_DM_RULE, ...mergedAutoDm }
+            : DEFAULT_STUDIO_AUTO_DM_RULE
+        );
+
+        const restoredBrandSlug =
+          dbSnapshot?.attachedBrandSlug !== undefined
+            ? dbSnapshot.attachedBrandSlug
+            : localSnapshot?.attachedBrandSlug ?? null;
+        const restoredBrandUrl =
+          dbSnapshot?.attachedBrandUrl !== undefined
+            ? dbSnapshot.attachedBrandUrl
+            : localSnapshot?.attachedBrandUrl ?? null;
+        setAttachedBrandSlug(restoredBrandSlug ?? null);
+        setAttachedBrandUrl(restoredBrandUrl ?? null);
+
+        if (typeof (dbSnapshot?.personalizeWithProfile ?? localSnapshot?.personalizeWithProfile) === 'boolean') {
+          setPersonalizeWithProfile(Boolean(dbSnapshot?.personalizeWithProfile ?? localSnapshot?.personalizeWithProfile));
+        }
+
+        const restoredScheduleDate = dbSnapshot?.scheduleDate || localSnapshot?.scheduleDate;
+        if (restoredScheduleDate) setScheduleDate(restoredScheduleDate);
+        const restoredScheduleStrategy = dbSnapshot?.scheduleStrategy || localSnapshot?.scheduleStrategy;
+        if (restoredScheduleStrategy) setScheduleStrategy(restoredScheduleStrategy);
 
         if (isQuick) {
           setMode('quick');
-          setQuickContent(targetPost.content || '');
+          setQuickContent(
+            dbSnapshot?.quickContent !== undefined
+              ? dbSnapshot.quickContent
+              : targetPost.content || localSnapshot?.quickContent || ''
+          );
+          if (dbSnapshot?.sourceContent ?? localSnapshot?.sourceContent) {
+            setSourceContent(dbSnapshot?.sourceContent ?? localSnapshot?.sourceContent ?? '');
+          }
           studioToast.info('Loaded draft into Quick Broadcast');
         } else {
           setMode('ai');
-          setSourceContent(targetPost.content || '');
+          setSourceContent(
+            dbSnapshot?.sourceContent !== undefined
+              ? dbSnapshot.sourceContent
+              : targetPost.content || localSnapshot?.sourceContent || ''
+          );
+          if (dbSnapshot?.quickContent ?? localSnapshot?.quickContent) {
+            setQuickContent(dbSnapshot?.quickContent ?? localSnapshot?.quickContent ?? '');
+          }
 
           // Deduplicate variants by platformConnectionId (or platform when connectionId absent)
           const seenKeys = new Set<string>();
@@ -456,13 +599,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
           setDrafts(loadedDrafts);
           if (loadedDrafts.length > 0) {
-            setActiveTab(getDraftKey(loadedDrafts[0]));
-            setPreviewPlatform(loadedDrafts[0].platform);
+            const preferredTab = dbSnapshot?.activeTab || localSnapshot?.activeTab;
+            const matchedTab = preferredTab && loadedDrafts.find(d => getDraftKey(d) === preferredTab);
+            const activeDraftItem = matchedTab || loadedDrafts[0];
+            setActiveTab(getDraftKey(activeDraftItem));
+            setPreviewPlatform((dbSnapshot?.previewPlatform || localSnapshot?.previewPlatform || activeDraftItem.platform) as PlatformType);
             setTimeout(() => {
               reviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }, 250);
           }
-          studioToast.info('Loaded draft into AI Composer');
+          studioToast.info('Resumed full draft in AI Composer');
         }
       } catch (err) {
         console.error('Failed to load target draft into composer:', err);
@@ -584,7 +730,15 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setQuickContent('');
       setDrafts([]);
       setMedia([]);
+      setSelectedConnectionIds([]);
       setInstagramFirstComment('');
+      setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
+      setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+      setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
+      setVideoCoverOptions(undefined);
+      setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
       hasLoadedTargetPost.current = null;
       if (typeof window !== 'undefined') {
         window.history.replaceState({}, '', '/dashboard/studio');
@@ -603,6 +757,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
     setIsSavingDraft(true);
     try {
+      const snapshot = buildCurrentStudioSnapshot();
       const effectiveMedia = activeInstagramAccount
         ? await ensureInstagramMediaReady(media)
         : media;
@@ -623,19 +778,30 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             ...(d.platform === 'instagram'
               ? { autoFirstComment: instagramFirstComment.trim() || null }
               : {}),
+            ...(d.platform === 'pinterest' && hasPinterestOptions ? { pinterestOptions } : {}),
+            ...(d.platform === 'reddit' && activeRedditAccount ? { redditOptions } : {}),
           })),
           mediaItems: effectiveMedia,
           selectedPlatforms,
           selectedTargets: selectedAccounts.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(activeYouTubeAccount ? { youtubeOptions } : {}),
+          ...(hasPinterestOptions ? { pinterestOptions } : {}),
+          ...(activeRedditAccount ? { redditOptions } : {}),
           ...(activeInstagramAccount ? { instagramFirstComment: instagramFirstComment.trim() } : {}),
+          studioState: snapshot,
         }),
       });
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || 'Failed to save draft');
+      }
+
+      const saveData = await res.json().catch(() => ({}));
+      const savedPostId = saveData?.postId || postId;
+      if (savedPostId) {
+        saveLocalStudioDraftSnapshot(savedPostId, snapshot);
       }
 
       studioToast.success('Saved as draft in Signal! Composer ready for your next post.');
@@ -650,7 +816,15 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setQuickContent('');
       setDrafts([]);
       setMedia([]);
+      setSelectedConnectionIds([]);
       setInstagramFirstComment('');
+      setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
+      setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
+      setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
+      setVideoCoverOptions(undefined);
+      setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
       hasLoadedTargetPost.current = null;
       if (typeof window !== 'undefined') {
         window.history.replaceState({}, '', '/dashboard/studio');
@@ -826,7 +1000,20 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         setConnectedAccounts(accounts);
 
         const validIds = new Set(accounts.map(a => a.id));
-        setSelectedConnectionIds(prev => prev.filter(id => validIds.has(id) || active.includes(id as PlatformType)));
+        setSelectedConnectionIds(prev => {
+          const resolved: string[] = [];
+          for (const id of prev) {
+            if (validIds.has(id)) {
+              if (!resolved.includes(id)) resolved.push(id);
+            } else {
+              const matched = accounts.find(a => a.platform === (id as PlatformType));
+              if (matched && !resolved.includes(matched.id)) {
+                resolved.push(matched.id);
+              }
+            }
+          }
+          return resolved;
+        });
 
         if (accounts.length > 0) {
           setPreviewPlatform(prev => (active.includes(prev) ? prev : accounts[0].platform));
@@ -1314,9 +1501,15 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           studioProfile: profile?.studioProfile || null,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(activeYouTubeAccount ? { youtubeOptions } : {}),
+          ...(hasPinterestOptions ? { pinterestOptions } : {}),
+          ...(activeRedditAccount ? { redditOptions } : {}),
           ...(activeInstagramAccount && instagramFirstComment.trim()
             ? { instagramFirstComment: instagramFirstComment.trim() }
             : {}),
+          ...(attachedBrandUrl && sourceContent.toLowerCase().includes(attachedBrandUrl.toLowerCase())
+            ? { requiredBrandLinkUrl: attachedBrandUrl }
+            : {}),
+          studioState: buildCurrentStudioSnapshot(),
         }),
       });
 
@@ -1370,13 +1563,21 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             error: 'AI adaptation failed for this platform',
           };
         }
+        const shouldKeepBrandUrl =
+          attachedBrandUrl && sourceContent.toLowerCase().includes(attachedBrandUrl.toLowerCase())
+            ? attachedBrandUrl
+            : null;
+        const rawContent = result?.content ?? '';
+        const finalDraftContent = shouldKeepBrandUrl
+          ? appendLinkIfMissing(rawContent, shouldKeepBrandUrl)
+          : rawContent;
         return {
           platform: acct.platform,
           platformConnectionId: matchedTarget?.platformConnectionId ?? acct.id,
           accountUsername: acct.username || null,
           accountDisplayName: acct.displayName || null,
-          content: result?.content ?? '',
-          characterCount: result?.characterCount ?? 0,
+          content: finalDraftContent,
+          characterCount: finalDraftContent.length,
           hashtags: result?.hashtags ?? [],
           firstCommentHint: result?.firstCommentHint,
           status: 'ready' as const,
@@ -1441,6 +1642,17 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             : undefined,
           postId,
           onboardingAnswers: profile?.onboardingAnswers || undefined,
+          ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
+          ...(activeYouTubeAccount ? { youtubeOptions } : {}),
+          ...(hasPinterestOptions ? { pinterestOptions } : {}),
+          ...(activeRedditAccount ? { redditOptions } : {}),
+          ...(activeInstagramAccount && instagramFirstComment.trim()
+            ? { instagramFirstComment: instagramFirstComment.trim() }
+            : {}),
+          ...(attachedBrandUrl && sourceContent.toLowerCase().includes(attachedBrandUrl.toLowerCase())
+            ? { requiredBrandLinkUrl: attachedBrandUrl }
+            : {}),
+          studioState: buildCurrentStudioSnapshot(),
         }),
       });
       const data = await res.json();
@@ -1451,10 +1663,17 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         setPostId(data.postId);
       }
       const v = data.variants[platform];
+      const shouldKeepBrandUrl =
+        attachedBrandUrl && sourceContent.toLowerCase().includes(attachedBrandUrl.toLowerCase())
+          ? attachedBrandUrl
+          : null;
+      const finalRetryContent = shouldKeepBrandUrl
+        ? appendLinkIfMissing(v.content ?? '', shouldKeepBrandUrl)
+        : (v.content ?? '');
       setDrafts(prev => prev.map(d => getDraftKey(d) === draftKey ? {
         ...d,
-        content: v.content ?? '',
-        characterCount: v.characterCount ?? 0,
+        content: finalRetryContent,
+        characterCount: finalRetryContent.length,
         hashtags: v.hashtags ?? [],
         firstCommentHint: v.firstCommentHint,
         status: 'ready' as const,
@@ -1670,13 +1889,67 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   };
 
   const handleScheduleSubmit = async () => {
-    const readyDrafts = drafts.filter(d => d.status === 'ready' && connectedPlatforms.includes(d.platform));
-    if (readyDrafts.length === 0) {
-      studioToast.error('No drafts ready to schedule for your connected platforms');
-      return;
+    let targetsToSchedule: Array<{
+      platform: PlatformType;
+      platformConnectionId?: string | null;
+      content: string;
+      hashtags: string[];
+      firstCommentHint?: string;
+    }> = [];
+
+    if (mode === 'quick') {
+      const trimmedQuick = quickContent.trim();
+      if (!trimmedQuick) {
+        studioToast.error('Please write your post content first.');
+        return;
+      }
+
+      const candidateAccounts = selectedAccounts.length > 0 ? selectedAccounts : connectedAccounts;
+      if (candidateAccounts.length === 0) {
+        studioToast.error('No connected accounts found. Please connect your accounts first.');
+        return;
+      }
+
+      const candidatePlatforms = Array.from(new Set(candidateAccounts.map(a => a.platform)));
+      const skippedPlatforms = candidatePlatforms.filter(p => getPlatformLimit(p)?.requiresMedia && media.length === 0);
+      if (skippedPlatforms.length > 0) {
+        studioToast.info(
+          `${skippedPlatforms.map(p => PLATFORM_CONFIG[p]?.name || p).join(', ')} require(s) an image/video to schedule. Attach media to include them.`
+        );
+      }
+
+      const validPlatforms = getValidPlatformsForMedia(candidatePlatforms);
+      const validAccounts = candidateAccounts.filter(a => validPlatforms.includes(a.platform));
+      if (validAccounts.length === 0) {
+        studioToast.generationFailed('No accounts selected or all selected platforms reject this media.', {
+          platforms: candidatePlatforms,
+          knowMoreUrl: '/terms',
+        });
+        return;
+      }
+
+      targetsToSchedule = validAccounts.map(a => ({
+        platform: a.platform,
+        platformConnectionId: a.id,
+        content: trimmedQuick,
+        hashtags: [],
+      }));
+    } else {
+      const readyDrafts = drafts.filter(d => d.status === 'ready' && connectedPlatforms.includes(d.platform));
+      if (readyDrafts.length === 0) {
+        studioToast.error('No drafts ready to schedule for your connected platforms');
+        return;
+      }
+      targetsToSchedule = readyDrafts.map(d => ({
+        platform: d.platform,
+        platformConnectionId: d.platformConnectionId ?? undefined,
+        content: d.content,
+        hashtags: d.hashtags,
+        firstCommentHint: d.firstCommentHint,
+      }));
     }
 
-    const ytScheduleDraft = readyDrafts.find(d => d.platform === 'youtube');
+    const ytScheduleDraft = targetsToSchedule.find(d => d.platform === 'youtube');
     if (ytScheduleDraft) {
       const ytCheck = validateYouTubeOptions(youtubeOptions, {
         requireExplicitAudience: true,
@@ -1688,7 +1961,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       }
     }
 
-    const igScheduleDraft = readyDrafts.find(d => d.platform === 'instagram');
+    const igScheduleDraft = targetsToSchedule.find(d => d.platform === 'instagram');
     if (igScheduleDraft) {
       const igCommentError = validateInstagramFirstComment(instagramFirstComment);
       if (igCommentError) {
@@ -1721,7 +1994,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             scheduledAt: scheduledDateObj.toISOString(),
             strategy: scheduleStrategy,
             ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
-            platforms: readyDrafts.map(d => ({
+            platforms: targetsToSchedule.map(d => ({
               platform: d.platform,
               platformConnectionId: d.platformConnectionId ?? undefined,
               content: d.content,
@@ -1748,12 +2021,19 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       }
 
       studioToast.success(`Post scheduled for ${scheduledDateObj.toLocaleDateString()} at ${scheduledDateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, {
-        platforms: readyDrafts.map(d => d.platform),
+        platforms: Array.from(new Set(targetsToSchedule.map(d => d.platform))),
       });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('signal-posts-updated'));
+      }
       setScheduleDialogOpen(false);
       setDrafts([]);
       setSourceContent('');
+      setQuickContent('');
+      setMedia([]);
       setPostId(null);
+      setSelectedConnectionIds([]);
+      setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
@@ -2604,6 +2884,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
                   <button
                     type="button"
+                    onClick={() => setScheduleDialogOpen(true)}
+                    disabled={isBroadcasting || isSchedulingPost || !quickContent.trim() || connectedPlatforms.length === 0}
+                    className="h-10 px-4 rounded-xl border border-[#D8CEBE] bg-white text-xs font-semibold text-[#231C16] hover:bg-[#FAF7F2] transition-colors cursor-pointer flex items-center gap-2 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-[#231C16]" />
+                    <span>Schedule</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleDirectBroadcast(true)}
                     disabled={isBroadcasting || !quickContent.trim() || selectedPlatforms.length === 0 || connectedPlatforms.length === 0}
                     className="h-10 px-4 rounded-xl border border-[#231C16] bg-white text-xs font-semibold text-[#231C16] hover:bg-[#FAF7F2] transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
@@ -2726,8 +3016,9 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                       setAttachedBrandUrl(url);
                     }}
                     onInsertLinkIntoDraft={(url) => {
-                      setQuickContent(prev => prev ? `${prev}\n\n${url}` : url);
-                      toast.success('Brand page link added to post draft!');
+                      setQuickContent(prev => appendLinkIfMissing(prev, url));
+                      if (!attachedBrandUrl) setAttachedBrandUrl(url);
+                      toast.success('Brand page link added to post!');
                     }}
                   />
                   <StudioAutoDmCard value={studioAutoDmRule} onChange={setStudioAutoDmRule} />
@@ -3049,8 +3340,21 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                     setAttachedBrandUrl(url);
                   }}
                   onInsertLinkIntoDraft={(url) => {
-                    setSourceContent(prev => prev ? `${prev}\n\n${url}` : url);
-                    toast.success('Brand page link added to post draft!');
+                    const hasReadyDrafts = drafts.some(d => d.status === 'ready' || Boolean(d.content.trim()));
+                    setSourceContent(prev => appendLinkIfMissing(prev, url));
+                    setDrafts(prev =>
+                      prev.map(d => {
+                        if (d.status !== 'ready' && !d.content.trim()) return d;
+                        const nextContent = appendLinkIfMissing(d.content, url);
+                        return { ...d, content: nextContent, characterCount: nextContent.length };
+                      })
+                    );
+                    if (!attachedBrandUrl) setAttachedBrandUrl(url);
+                    toast.success(
+                      hasReadyDrafts
+                        ? 'Brand page link added to your idea and all AI drafts!'
+                        : 'Brand page link added to post draft!'
+                    );
                   }}
                 />
                 <StudioAutoDmCard value={studioAutoDmRule} onChange={setStudioAutoDmRule} />
@@ -3474,6 +3778,13 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           </DialogHeader>
 
           <div className="space-y-4 py-3">
+            {mode === 'quick' && (
+              <p className="text-xs font-medium text-[#5C4938] bg-[#FAF7F2] border border-[#EADBBD] px-3 py-2 rounded-xl">
+                {selectedAccounts.length > 0
+                  ? `Will schedule this broadcast to ${selectedAccounts.length} selected account${selectedAccounts.length === 1 ? '' : 's'}.`
+                  : `No specific accounts selected — will schedule to all ${connectedAccounts.length} connected account${connectedAccounts.length === 1 ? '' : 's'}.`}
+              </p>
+            )}
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B5744] mb-1.5">
                 Target Date & Time (Your Local Time)

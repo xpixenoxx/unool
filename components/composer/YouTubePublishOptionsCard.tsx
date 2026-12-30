@@ -351,11 +351,6 @@ export function YouTubePublishOptionsCard({
                   </button>
                 ))}
               </div>
-              {value.videoType === 'shorts' && (
-                <span className="text-[10px] text-[#7A6B60]">
-                  Same upload API — YouTube classifies Shorts automatically (vertical/square video, ≤3 min).
-                </span>
-              )}
             </div>
 
             <div>
