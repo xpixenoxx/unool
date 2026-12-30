@@ -494,11 +494,16 @@ describe('SignalClient UI, Drill-Down, Multi-Account & Edge States', () => {
       expect(screen.getByText(/Instagram \(@founder_ig\)/i)).toBeTruthy();
     });
 
+    // Icon-only refresh button has accessible name without visible "Sync Live Metrics" label text
+    const refreshBtn = screen.getByRole('button', { name: 'Sync Live Metrics' });
+    expect(refreshBtn.textContent?.trim() || '').toBe('');
+
     // Open Post Detail Inspector Drawer
     fireEvent.click(screen.getByRole('button', { name: 'Inspect' }));
     await waitFor(() => {
       expect(screen.getByRole('dialog', { name: 'Post Detail Inspector' })).toBeTruthy();
-      expect(screen.getByText('Repurpose in Studio')).toBeTruthy();
+      expect(screen.queryByText('Repurpose in Studio')).toBeNull();
+      expect(screen.queryByText('AI Composer Draft')).toBeNull();
     });
 
     // Close Drawer

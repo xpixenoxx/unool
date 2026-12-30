@@ -139,6 +139,7 @@ export async function GET(
           firstCommentHint: v.firstCommentHint,
           scheduledAt: v.scheduledAt?.toISOString() ?? null,
           autoFirstComment: v.autoFirstComment,
+          platformMetadata: v.platformMetadata ?? null,
           status: v.status,
           error: v.error,
           platformUrl: variantPlatformUrls[v.id] || null,

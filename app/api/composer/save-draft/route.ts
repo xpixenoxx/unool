@@ -9,6 +9,10 @@ import { logger } from '@/lib/logger';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
+import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
+import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
+import { sanitizeStudioDraftSnapshot } from '@/lib/composer/studioDraftState';
+import { supabaseAdmin } from '@/lib/supabase/admin';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -34,12 +38,46 @@ export async function POST(request: NextRequest) {
       selectedTargets = [],
       videoCover,
       youtubeOptions,
+      pinterestOptions,
+      redditOptions,
       instagramFirstComment,
+      studioState,
     } = body;
     const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
     const sanitizedYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
+    const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
+    const sanitizedRedditOptions = sanitizeRedditOptions(redditOptions);
+    const sanitizedStudioState = sanitizeStudioDraftSnapshot(studioState);
     const hasIgFirstCommentField = instagramFirstComment !== undefined;
     const sanitizedIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
+
+    const buildVariantMeta = (
+      platform: string,
+      existingMeta?: Record<string, unknown> | null,
+      draftOverrides?: Record<string, any>
+    ): Record<string, unknown> | undefined => {
+      const next: Record<string, unknown> = { ...(existingMeta || {}) };
+      if (platform === 'instagram' || platform === 'facebook') {
+        const vc = sanitizeVideoCoverOptions(draftOverrides?.videoCover) ?? sanitizedVideoCover;
+        if (vc) next.videoCover = vc;
+      }
+      if (platform === 'youtube') {
+        const yt = sanitizeYouTubeOptions(draftOverrides?.youtubeOptions) ?? sanitizedYouTubeOptions;
+        if (yt) next.youtube = yt;
+      }
+      if (platform === 'pinterest') {
+        const pin = sanitizePinterestOptions(draftOverrides?.pinterestOptions) ?? sanitizedPinterestOptions;
+        if (pin) next.pinterest = pin;
+      }
+      if (platform === 'reddit') {
+        const rd = sanitizeRedditOptions(draftOverrides?.redditOptions) ?? sanitizedRedditOptions;
+        if (rd) next.reddit = rd;
+      }
+      if (sanitizedStudioState) {
+        next.studioState = sanitizedStudioState;
+      }
+      return Object.keys(next).length > 0 ? next : undefined;
+    };
 
     const trimmedContent = typeof content === 'string' ? content.trim() : '';
 
@@ -84,22 +122,7 @@ export async function POST(request: NextRequest) {
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, d.platform as PlatformType);
 
           if (targetVariant) {
-            const draftVideoCover =
-              d.platform === 'instagram' || d.platform === 'facebook'
-                ? sanitizeVideoCoverOptions(d.videoCover) ?? sanitizedVideoCover
-                : undefined;
-            const draftYouTubeOptions =
-              d.platform === 'youtube'
-                ? sanitizeYouTubeOptions(d.youtubeOptions) ?? sanitizedYouTubeOptions
-                : undefined;
-            const mergedMetadata =
-              draftVideoCover || draftYouTubeOptions
-                ? {
-                    ...(targetVariant.platformMetadata || {}),
-                    ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
-                    ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
-                  }
-                : undefined;
+            const mergedMetadata = buildVariantMeta(d.platform, targetVariant.platformMetadata, d);
             const draftAutoFirstComment =
               d.platform === 'instagram'
                 ? d.autoFirstComment !== undefined
@@ -120,18 +143,7 @@ export async function POST(request: NextRequest) {
               ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
             });
           } else {
-            const draftVideoCover =
-              d.platform === 'instagram' || d.platform === 'facebook'
-                ? sanitizeVideoCoverOptions(d.videoCover) ?? sanitizedVideoCover
-                : undefined;
-            const draftYouTubeOptions =
-              d.platform === 'youtube'
-                ? sanitizeYouTubeOptions(d.youtubeOptions) ?? sanitizedYouTubeOptions
-                : undefined;
-            const createdMeta = {
-              ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
-              ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
-            };
+            const createdMeta = buildVariantMeta(d.platform, undefined, d);
             const draftAutoFirstComment =
               d.platform === 'instagram'
                 ? d.autoFirstComment !== undefined
@@ -151,20 +163,31 @@ export async function POST(request: NextRequest) {
               autoFirstComment: draftAutoFirstComment,
               mediaUrls: platformMedia,
               status: 'draft',
-              ...(Object.keys(createdMeta).length > 0 ? { platformMetadata: createdMeta } : {}),
+              ...(createdMeta ? { platformMetadata: createdMeta } : {}),
             });
           }
         }
+        // Remove stale draft variants that were deselected by the user
+        const staleDraftIds = existingVariants
+          .filter((v) => v.status === 'draft' && !matchedVariantIds.has(v.id))
+          .map((v) => v.id);
+        if (staleDraftIds.length > 0) {
+          await supabaseAdmin.from('post_variants').delete().in('id', staleDraftIds);
+        }
       } else if (Array.isArray(selectedTargets) && selectedTargets.length > 0) {
+        const matchedVariantIds = new Set<string>();
         for (const t of selectedTargets) {
           if (!t?.platform) continue;
-          const targetVariant = existingVariants.find(v =>
-            t.platformConnectionId
+          const targetVariant = existingVariants.find(v => {
+            if (matchedVariantIds.has(v.id)) return false;
+            return t.platformConnectionId
               ? v.platformConnectionId === t.platformConnectionId
-              : v.platform === t.platform
-          );
+              : v.platform === t.platform;
+          });
+          if (targetVariant) matchedVariantIds.add(targetVariant.id);
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, t.platform as PlatformType);
           if (targetVariant) {
+            const mergedMeta = buildVariantMeta(t.platform, targetVariant.platformMetadata);
             await postRepository.updateVariant(targetVariant.id, {
               status: 'draft',
               platformConnectionId: t.platformConnectionId ?? targetVariant.platformConnectionId ?? null,
@@ -174,8 +197,10 @@ export async function POST(request: NextRequest) {
                 ? { autoFirstComment: sanitizedIgFirstComment ?? null }
                 : {}),
               mediaUrls: platformMedia.length > 0 ? platformMedia : targetVariant.mediaUrls,
+              ...(mergedMeta ? { platformMetadata: mergedMeta } : {}),
             });
           } else {
+            const createdMeta = buildVariantMeta(t.platform);
             await postRepository.createVariant({
               postId: activePostId,
               platform: t.platform,
@@ -186,8 +211,15 @@ export async function POST(request: NextRequest) {
               autoFirstComment: t.platform === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
               mediaUrls: platformMedia,
               status: 'draft',
+              ...(createdMeta ? { platformMetadata: createdMeta } : {}),
             });
           }
+        }
+        const staleDraftIds = existingVariants
+          .filter((v) => v.status === 'draft' && !matchedVariantIds.has(v.id))
+          .map((v) => v.id);
+        if (staleDraftIds.length > 0) {
+          await supabaseAdmin.from('post_variants').delete().in('id', staleDraftIds);
         }
       } else if (Array.isArray(selectedPlatforms) && selectedPlatforms.length > 0) {
         for (const p of selectedPlatforms) {
@@ -195,6 +227,7 @@ export async function POST(request: NextRequest) {
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, p as PlatformType);
 
           if (targetVariant) {
+            const mergedMeta = buildVariantMeta(p, targetVariant.platformMetadata);
             await postRepository.updateVariant(targetVariant.id, {
               status: 'draft',
               adaptedContent: trimmedContent || targetVariant.adaptedContent,
@@ -203,8 +236,10 @@ export async function POST(request: NextRequest) {
                 ? { autoFirstComment: sanitizedIgFirstComment ?? null }
                 : {}),
               mediaUrls: platformMedia.length > 0 ? platformMedia : targetVariant.mediaUrls,
+              ...(mergedMeta ? { platformMetadata: mergedMeta } : {}),
             });
           } else {
+            const createdMeta = buildVariantMeta(p);
             await postRepository.createVariant({
               postId: activePostId,
               platform: p,
@@ -214,6 +249,7 @@ export async function POST(request: NextRequest) {
               autoFirstComment: p === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
               mediaUrls: platformMedia,
               status: 'draft',
+              ...(createdMeta ? { platformMetadata: createdMeta } : {}),
             });
           }
         }
@@ -235,18 +271,7 @@ export async function POST(request: NextRequest) {
         for (const d of drafts) {
           if (!d.platform) continue;
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, d.platform as PlatformType);
-          const draftVideoCover =
-            d.platform === 'instagram' || d.platform === 'facebook'
-              ? sanitizeVideoCoverOptions(d.videoCover) ?? sanitizedVideoCover
-              : undefined;
-          const draftYouTubeOptions =
-            d.platform === 'youtube'
-              ? sanitizeYouTubeOptions(d.youtubeOptions) ?? sanitizedYouTubeOptions
-              : undefined;
-          const newMeta = {
-            ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
-            ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
-          };
+          const newMeta = buildVariantMeta(d.platform, undefined, d);
           await postRepository.createVariant({
             postId: activePostId,
             platform: d.platform,
@@ -263,17 +288,14 @@ export async function POST(request: NextRequest) {
                 : null,
             mediaUrls: platformMedia,
             status: 'draft',
-            ...(Object.keys(newMeta).length > 0 ? { platformMetadata: newMeta } : {}),
+            ...(newMeta ? { platformMetadata: newMeta } : {}),
           });
         }
       } else if (Array.isArray(selectedTargets) && selectedTargets.length > 0) {
         for (const t of selectedTargets) {
           if (!t?.platform) continue;
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, t.platform as PlatformType);
-          const targetVideoCover =
-            t.platform === 'instagram' || t.platform === 'facebook'
-              ? sanitizedVideoCover
-              : undefined;
+          const newMeta = buildVariantMeta(t.platform);
           await postRepository.createVariant({
             postId: activePostId,
             platform: t.platform,
@@ -284,17 +306,13 @@ export async function POST(request: NextRequest) {
             autoFirstComment: t.platform === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
             mediaUrls: platformMedia,
             status: 'draft',
-            ...(targetVideoCover ? { platformMetadata: { videoCover: targetVideoCover } } : {}),
-            ...(t.platform === 'youtube' && sanitizedYouTubeOptions
-              ? { platformMetadata: { youtube: sanitizedYouTubeOptions } }
-              : {}),
+            ...(newMeta ? { platformMetadata: newMeta } : {}),
           });
         }
       } else if (Array.isArray(selectedPlatforms) && selectedPlatforms.length > 0) {
         for (const p of selectedPlatforms) {
           const platformMedia = await optimizeMediaForPlatform(normalizedMedia, p as PlatformType);
-          const platVideoCover =
-            p === 'instagram' || p === 'facebook' ? sanitizedVideoCover : undefined;
+          const newMeta = buildVariantMeta(p);
           await postRepository.createVariant({
             postId: activePostId,
             platform: p,
@@ -304,10 +322,7 @@ export async function POST(request: NextRequest) {
             autoFirstComment: p === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
             mediaUrls: platformMedia,
             status: 'draft',
-            ...(platVideoCover ? { platformMetadata: { videoCover: platVideoCover } } : {}),
-            ...(p === 'youtube' && sanitizedYouTubeOptions
-              ? { platformMetadata: { youtube: sanitizedYouTubeOptions } }
-              : {}),
+            ...(newMeta ? { platformMetadata: newMeta } : {}),
           });
         }
       }
