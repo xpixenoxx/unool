@@ -25,6 +25,11 @@ import {
   CreditCard,
   Settings as SettingsIcon,
   ListOrdered,
+  Search,
+  Instagram,
+  Sparkles,
+  FileText,
+  Megaphone,
 } from 'lucide-react';
 import {
   Box,
@@ -89,6 +94,42 @@ interface TimeSpentStats {
   sections: SectionTimeStat[];
 }
 
+interface AutomationInstagramAccount {
+  platformUserId: string;
+  username: string | null;
+  displayName: string | null;
+  status: string;
+}
+
+interface ActiveAutomationUserItem {
+  userId: string;
+  email: string;
+  instagramAccounts: AutomationInstagramAccount[];
+  commentsAutoEnabled: boolean;
+  dmAutoEnabled: boolean;
+  usingPostContext: boolean;
+  activePostContextsCount: number;
+  totalPostContextsCount: number;
+  usingCampaigns: boolean;
+  activeCampaignsCount: number;
+  totalCampaignsCount: number;
+  usingIcebreakers: boolean;
+  icebreakersCount: number;
+  lastUpdatedAt: string | null;
+}
+
+interface AutomationAdoptionStats {
+  activeAutomationUsersCount: number;
+  totalRegisteredUsers: number;
+  usingPostContextCount: number;
+  totalActivePostContexts: number;
+  usingCampaignsCount: number;
+  totalActiveCampaigns: number;
+  usingIcebreakersCount: number;
+  totalIcebreakersConfigured: number;
+  activeUsers: ActiveAutomationUserItem[];
+}
+
 interface Insights {
   userBreakdown: UserBreakdown;
   postsByPlatform: Record<string, number>;
@@ -101,6 +142,7 @@ interface Insights {
     exclusivePlatformUsers: PlatformStat[];
   };
   timeSpentStats?: TimeSpentStats;
+  automationStats?: AutomationAdoptionStats;
   generatedAt: string;
 }
 
@@ -922,7 +964,28 @@ function UserInsightsDashboard({
   lastSync: string;
   onRefresh: () => void;
 }) {
-  const { userBreakdown, postsByPlatform, platformStats, timeSpentStats } = data;
+  const { userBreakdown, postsByPlatform, platformStats, timeSpentStats, automationStats } = data;
+
+  const [automationFilter, setAutomationFilter] = React.useState<'all' | 'post_context' | 'campaigns' | 'icebreakers'>('all');
+  const [automationSearch, setAutomationSearch] = React.useState('');
+
+  const filteredAutomationUsers = React.useMemo(() => {
+    const list = automationStats?.activeUsers || [];
+    const q = automationSearch.trim().toLowerCase();
+    return list.filter((u) => {
+      if (automationFilter === 'post_context' && !u.usingPostContext) return false;
+      if (automationFilter === 'campaigns' && !u.usingCampaigns) return false;
+      if (automationFilter === 'icebreakers' && !u.usingIcebreakers) return false;
+      if (!q) return true;
+      if (u.email.toLowerCase().includes(q)) return true;
+      return u.instagramAccounts.some(
+        (ig) =>
+          ig.platformUserId.toLowerCase().includes(q) ||
+          (ig.username && ig.username.toLowerCase().includes(q)) ||
+          (ig.displayName && ig.displayName.toLowerCase().includes(q))
+      );
+    });
+  }, [automationStats?.activeUsers, automationFilter, automationSearch]);
 
   // Consolidate 'free' and 'spark' into 'spark' (Spark (Free))
   const mergedPlanDetails = React.useMemo(() => {
@@ -1183,6 +1246,262 @@ function UserInsightsDashboard({
               <Clock className="h-10 w-10 text-muted-foreground/40" />
               <Text color="muted">Tracking initialized — live active user time will appear here automatically.</Text>
             </Flex>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Row 2b: Active Automation Users (Live Post Context / Campaigns / Icebreakers Adoption) */}
+      <Card variant="analytics" padding="lg" className="border-border/60 shadow-sm">
+        <CardHeader className="pb-4">
+          <Flex between className="items-start gap-4 flex-wrap">
+            <div>
+              <Flex align="center" gap={2} className="mb-1">
+                <Zap className="h-5 w-5 text-emerald-500" />
+                <CardTitle className="text-xl font-bold">Active Automation Users</CardTitle>
+              </Flex>
+              <CardDescription>
+                Live view of users actively using Instagram automation, Post Context, Campaigns, and Icebreakers — with user emails and Instagram IDs.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Badge variant="outline" className="text-xs bg-emerald-500/10 text-emerald-600 border-emerald-500/30 font-medium gap-1.5 py-1 px-2.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                Live · 10s auto-refresh
+              </Badge>
+              <Badge variant="outline" className="text-xs font-medium">
+                {automationStats?.activeAutomationUsersCount ?? 0} active user{(automationStats?.activeAutomationUsersCount ?? 0) === 1 ? '' : 's'}
+              </Badge>
+            </div>
+          </Flex>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          {/* Summary Tiles */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => setAutomationFilter('all')}
+              className={`text-left p-4 rounded-xl border transition-colors ${
+                automationFilter === 'all'
+                  ? 'border-emerald-500/50 bg-emerald-500/5'
+                  : 'border-border/60 bg-muted/20 hover:bg-muted/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
+                <span className="font-medium">Active Automation</span>
+                <Users className="h-4 w-4 text-emerald-500" />
+              </div>
+              <div className="text-2xl font-bold text-foreground">
+                {automationStats?.activeAutomationUsersCount ?? 0}
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {userBreakdown.total > 0
+                  ? `${(((automationStats?.activeAutomationUsersCount ?? 0) / userBreakdown.total) * 100).toFixed(1)}% of ${userBreakdown.total} users`
+                  : 'No registered users'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutomationFilter(automationFilter === 'post_context' ? 'all' : 'post_context')}
+              className={`text-left p-4 rounded-xl border transition-colors ${
+                automationFilter === 'post_context'
+                  ? 'border-indigo-500/50 bg-indigo-500/5'
+                  : 'border-border/60 bg-muted/20 hover:bg-muted/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
+                <span className="font-medium">Using Post Context</span>
+                <FileText className="h-4 w-4 text-indigo-500" />
+              </div>
+              <div className="text-2xl font-bold text-indigo-600 dark:text-indigo-400">
+                {automationStats?.usingPostContextCount ?? 0}
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {automationStats?.totalActivePostContexts ?? 0} active post context{(automationStats?.totalActivePostContexts ?? 0) === 1 ? '' : 's'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutomationFilter(automationFilter === 'campaigns' ? 'all' : 'campaigns')}
+              className={`text-left p-4 rounded-xl border transition-colors ${
+                automationFilter === 'campaigns'
+                  ? 'border-amber-500/50 bg-amber-500/5'
+                  : 'border-border/60 bg-muted/20 hover:bg-muted/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
+                <span className="font-medium">Using Campaigns</span>
+                <Megaphone className="h-4 w-4 text-amber-500" />
+              </div>
+              <div className="text-2xl font-bold text-amber-600 dark:text-amber-400">
+                {automationStats?.usingCampaignsCount ?? 0}
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {automationStats?.totalActiveCampaigns ?? 0} active campaign{(automationStats?.totalActiveCampaigns ?? 0) === 1 ? '' : 's'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutomationFilter(automationFilter === 'icebreakers' ? 'all' : 'icebreakers')}
+              className={`text-left p-4 rounded-xl border transition-colors ${
+                automationFilter === 'icebreakers'
+                  ? 'border-pink-500/50 bg-pink-500/5'
+                  : 'border-border/60 bg-muted/20 hover:bg-muted/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
+                <span className="font-medium">Using Icebreakers</span>
+                <Sparkles className="h-4 w-4 text-pink-500" />
+              </div>
+              <div className="text-2xl font-bold text-pink-600 dark:text-pink-400">
+                {automationStats?.usingIcebreakersCount ?? 0}
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-0.5">
+                {automationStats?.totalIcebreakersConfigured ?? 0} icebreaker{(automationStats?.totalIcebreakersConfigured ?? 0) === 1 ? '' : 's'} configured
+              </div>
+            </button>
+          </div>
+
+          {/* Filter Pills + Search */}
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { id: 'all' as const, label: `All Active (${automationStats?.activeAutomationUsersCount ?? 0})` },
+                { id: 'post_context' as const, label: `Post Context (${automationStats?.usingPostContextCount ?? 0})` },
+                { id: 'campaigns' as const, label: `Campaigns (${automationStats?.usingCampaignsCount ?? 0})` },
+                { id: 'icebreakers' as const, label: `Icebreakers (${automationStats?.usingIcebreakersCount ?? 0})` },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setAutomationFilter(pill.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    automationFilter === pill.id
+                      ? 'bg-foreground text-background border-foreground'
+                      : 'bg-background text-muted-foreground border-border/60 hover:text-foreground'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-72">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={automationSearch}
+                onChange={(e) => setAutomationSearch(e.target.value)}
+                placeholder="Search email or Instagram ID / @handle..."
+                className="w-full h-9 pl-8 pr-3 rounded-lg border border-border/60 bg-background text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+              />
+            </div>
+          </div>
+
+          {/* Users Table */}
+          {filteredAutomationUsers.length > 0 ? (
+            <div className="overflow-x-auto rounded-xl border border-border/60">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40">
+                  <tr className="border-b border-border/60 text-xs text-muted-foreground text-left">
+                    <th className="py-2.5 px-3 font-medium">User Email</th>
+                    <th className="py-2.5 px-3 font-medium">Instagram Account(s) &amp; ID</th>
+                    <th className="py-2.5 px-3 font-medium">Automation</th>
+                    <th className="py-2.5 px-3 font-medium">Post Context</th>
+                    <th className="py-2.5 px-3 font-medium">Campaigns</th>
+                    <th className="py-2.5 px-3 font-medium">Icebreakers</th>
+                    <th className="py-2.5 px-3 font-medium">Last Updated</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/40">
+                  {filteredAutomationUsers.map((u) => (
+                    <tr key={u.userId} className="hover:bg-muted/20 transition-colors align-top">
+                      <td className="py-2.5 px-3 font-medium text-xs text-foreground whitespace-nowrap">
+                        {u.email}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {u.instagramAccounts.length > 0 ? (
+                          <div className="space-y-1">
+                            {u.instagramAccounts.map((ig) => (
+                              <div key={ig.platformUserId} className="flex items-center gap-1.5 flex-wrap text-xs">
+                                <Instagram className="h-3.5 w-3.5 text-pink-500 shrink-0" />
+                                <span className="font-medium text-foreground">
+                                  {ig.username ? `@${ig.username.replace(/^@/, '')}` : ig.displayName || 'Instagram'}
+                                </span>
+                                <span className="font-mono text-[11px] text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded">
+                                  ID: {ig.platformUserId}
+                                </span>
+                                {ig.status !== 'connected' && (
+                                  <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/30">
+                                    {ig.status}
+                                  </Badge>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground italic">No IG connected</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="flex flex-wrap gap-1">
+                          {u.commentsAutoEnabled && (
+                            <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
+                              Comments ON
+                            </Badge>
+                          )}
+                          {u.dmAutoEnabled && (
+                            <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
+                              DM AI ON
+                            </Badge>
+                          )}
+                          {!u.commentsAutoEnabled && !u.dmAutoEnabled && (
+                            <span className="text-[11px] text-muted-foreground">Off</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {u.usingPostContext ? (
+                          <Badge variant="outline" className="text-[10px] bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/30">
+                            Active ({u.activePostContextsCount})
+                          </Badge>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {u.usingCampaigns ? (
+                          <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30">
+                            Active ({u.activeCampaignsCount})
+                          </Badge>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        {u.usingIcebreakers ? (
+                          <Badge variant="outline" className="text-[10px] bg-pink-500/10 text-pink-700 dark:text-pink-400 border-pink-500/30">
+                            Active ({u.icebreakersCount})
+                          </Badge>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-xs text-muted-foreground whitespace-nowrap">
+                        {u.lastUpdatedAt ? new Date(u.lastUpdatedAt).toLocaleString() : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="py-8 text-center rounded-xl border border-dashed border-border/60 bg-muted/10 text-xs text-muted-foreground">
+              {(automationStats?.activeAutomationUsersCount ?? 0) === 0
+                ? 'No users currently have active Instagram automation, Post Context, Campaigns, or Icebreakers.'
+                : 'No active automation users match the selected filter or search query.'}
+            </div>
           )}
         </CardContent>
       </Card>
