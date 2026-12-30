@@ -1,0 +1,88 @@
+name: Security
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trufflehog-secrets:
+    name: TruffleHog Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: TruffleHog Verified Secrets
+        uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified
+
+  trivy-vuln-scan:
+    name: Trivy Dependency & Config Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run Trivy filesystem scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln,misconfig'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          skip-dirs: 'node_modules,.next,.vinext,dist,coverage'
+          exit-code: '1'
+
+  semgrep-sast:
+    name: Semgrep SAST (Next.js / TypeScript / Auth)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    if: (github.actor != 'dependabot[bot]')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run Semgrep rulesets
+        run: >-
+          semgrep ci --oss-only
+          --config p/nextjs
+          --config p/typescript
+          --config p/react
+          --config p/owasp-top-ten
+          --exclude node_modules
+          --exclude .next
+          --exclude .vinext
+          --exclude dist
+          --exclude coverage
+
+  skillspector-agents:
+    name: NVIDIA SkillSpector AI Skill Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.12'
+      - name: Install & Run NVIDIA SkillSpector
+        run: |
+          uv tool install git+https://github.com/NVIDIA/SkillSpector.git
+          for skill_dir in .agents/skills/*/; do
+            echo "=== Scanning $skill_dir ==="
+            skillspector scan "$skill_dir" --no-llm
+          done

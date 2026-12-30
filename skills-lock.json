@@ -13,6 +13,26 @@
       "sourceType": "github",
       "skillPath": ".agents/skills/migrate-to-vinext/SKILL.md",
       "computedHash": "a989206e5d67f43fc45d4b0c845c802a331d70417bacb3b8c1eed0c14e61a09f"
+    },
+    "security-audit": {
+      "source": "cloudflare/security-audit-skill",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/security-audit/SKILL.md"
+    },
+    "skill-inspector": {
+      "source": "NVIDIA/SkillSpector",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/skill-inspector/SKILL.md"
+    },
+    "security-diff-review": {
+      "source": "anthropics/claude-code-security-review",
+      "sourceType": "github-adapted",
+      "skillPath": ".agents/skills/security-diff-review/SKILL.md"
+    },
+    "security-scanners": {
+      "source": "unool/local-security-suite",
+      "sourceType": "local",
+      "skillPath": ".agents/skills/security-scanners/SKILL.md"
     }
   }
 }
