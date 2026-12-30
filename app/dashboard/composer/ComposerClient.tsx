@@ -114,11 +114,6 @@ import { HashtagEditor } from '@/components/dashboard/HashtagEditor';
 import { StudioIdeaGenerator } from '@/components/dashboard/StudioIdeaGenerator';
 import PostBrandMaterialsCard from '@/components/dashboard/PostBrandMaterialsCard';
 import {
-  StudioAutoDmCard,
-  DEFAULT_STUDIO_AUTO_DM_RULE,
-  type StudioAutoDmRuleState,
-} from '@/components/composer/StudioAutoDmCard';
-import {
   PinterestPinOptionsCard,
   DEFAULT_PINTEREST_PIN_OPTIONS,
   type PinterestPinOptionsState,
@@ -205,12 +200,10 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   const winningHookParam = searchParams?.get('winningHook') || null;
   const followUpPostId = searchParams?.get('followUpPostId') || null;
   const demandPromptParam = searchParams?.get('prompt') || null;
-  const demandKeywordParam = searchParams?.get('keyword') || null;
   const hasLoadedTargetPost = useRef<string | null>(null);
   const hasAppliedSeed = useRef(false);
   const hasUserModifiedSelectionRef = useRef(false);
   const igOptimizedUrlCacheRef = useRef<Map<string, string>>(new Map());
-  const [studioAutoDmRule, setStudioAutoDmRule] = useState<StudioAutoDmRuleState>(DEFAULT_STUDIO_AUTO_DM_RULE);
   const [pinterestOptions, setPinterestOptions] = useState<PinterestPinOptionsState>(DEFAULT_PINTEREST_PIN_OPTIONS);
   const [youtubeOptions, setYoutubeOptions] = useState<YouTubePublishOptions>(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
   const [redditOptions, setRedditOptions] = useState<RedditPublishOptions>(DEFAULT_REDDIT_PUBLISH_OPTIONS);
@@ -391,7 +384,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     ...(activeYouTubeAccount ? { youtubeOptions } : {}),
     ...(activeRedditAccount ? { redditOptions } : {}),
     ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
-    studioAutoDmRule,
     attachedBrandSlug,
     attachedBrandUrl,
     scheduleDate,
@@ -412,7 +404,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     activeRedditAccount,
     redditOptions,
     videoCoverOptions,
-    studioAutoDmRule,
     attachedBrandSlug,
     attachedBrandUrl,
     scheduleDate,
@@ -533,13 +524,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
         const mergedVideoCover = dbSnapshot?.videoCover || localSnapshot?.videoCover;
         setVideoCoverOptions(mergedVideoCover ?? undefined);
-
-        const mergedAutoDm = dbSnapshot?.studioAutoDmRule || localSnapshot?.studioAutoDmRule;
-        setStudioAutoDmRule(
-          mergedAutoDm
-            ? { ...DEFAULT_STUDIO_AUTO_DM_RULE, ...mergedAutoDm }
-            : DEFAULT_STUDIO_AUTO_DM_RULE
-        );
 
         const restoredBrandSlug =
           dbSnapshot?.attachedBrandSlug !== undefined
@@ -721,22 +705,13 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       return;
     }
 
-    if (demandPromptParam || demandKeywordParam) {
+    if (demandPromptParam) {
       hasAppliedSeed.current = true;
       setMode('ai');
-      if (demandPromptParam) {
-        setSourceContent(demandPromptParam);
-      }
-      if (demandKeywordParam) {
-        setStudioAutoDmRule((prev) => ({
-          ...prev,
-          enabled: true,
-          keywords: demandKeywordParam.toUpperCase(),
-        }));
-      }
-      studioToast.info('Pre-loaded Demand Radar hook and attached Auto-DM keyword');
+      setSourceContent(demandPromptParam);
+      studioToast.info('Pre-loaded Demand Radar hook');
     }
-  }, [targetPostId, repurposePostId, suggestedHook, hookStyleParam, winningHookParam, followUpPostId, demandPromptParam, demandKeywordParam]);
+  }, [targetPostId, repurposePostId, suggestedHook, hookStyleParam, winningHookParam, followUpPostId, demandPromptParam]);
   
 
   // ── Save post as draft in Signal and clear composer to start fresh ─────────
@@ -756,7 +731,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setVideoCoverOptions(undefined);
-      setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setAttachedBrandSlug(null);
       setAttachedBrandUrl(null);
       hasLoadedTargetPost.current = null;
@@ -842,7 +816,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setVideoCoverOptions(undefined);
-      setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setAttachedBrandSlug(null);
       setAttachedBrandUrl(null);
       hasLoadedTargetPost.current = null;
@@ -1806,7 +1779,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           postId,
           workspaceId,
           mediaItems: effectiveMedia,
-          automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
           ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
@@ -1889,7 +1861,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setDrafts([]);
       setSourceContent('');
       setPostId(null);
-      setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
@@ -2060,7 +2031,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setMedia([]);
       setPostId(null);
       setSelectedConnectionIds([]);
-      setStudioAutoDmRule(DEFAULT_STUDIO_AUTO_DM_RULE);
       setPinterestOptions(DEFAULT_PINTEREST_PIN_OPTIONS);
       setYoutubeOptions(DEFAULT_YOUTUBE_PUBLISH_OPTIONS);
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
@@ -2155,7 +2125,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           selectedTargets: accountsToUse.map(a => ({ platform: a.platform, platformConnectionId: a.id })),
           studioProfile: profile?.studioProfile || null,
           postId: postId || undefined,
-          automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
           ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
@@ -3034,7 +3003,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                       toast.success('Brand page link added to post!');
                     }}
                   />
-                  <StudioAutoDmCard value={studioAutoDmRule} onChange={setStudioAutoDmRule} />
                 </div>
               )}
             </div>
@@ -3368,7 +3336,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                     );
                   }}
                 />
-                <StudioAutoDmCard value={studioAutoDmRule} onChange={setStudioAutoDmRule} />
               </div>
             )}
 
