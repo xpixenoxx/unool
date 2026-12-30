@@ -18,6 +18,8 @@ import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { upsertWorkspaceContact } from '@/lib/services/automation/leadCapture';
 
+const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
+
 async function loadFacebookConfig(workspaceId: string): Promise<Record<string, any> | null> {
   const { data: tableCfg, error: tableErr } = await supabaseAdmin
     .from('facebook_automation_config')
@@ -482,12 +484,14 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         return NextResponse.json({ success: true, deferred: true, delaySeconds });
       }
 
-      // Load multi-turn conversation history for this Messenger sender
+      // Load multi-turn conversation history for this Messenger sender within a rolling 48-hour window
+      const dmLogWindowCutoff = new Date(Date.now() - DM_LOG_WINDOW_MS).toISOString();
       const { data: previousLogs } = await supabaseAdmin
         .from('facebook_dm_logs')
         .select('message_text, ai_reply, escalated, sender_name, created_at')
         .eq('workspace_id', workspaceId)
         .eq('sender_id', senderId)
+        .gte('created_at', dmLogWindowCutoff)
         .order('created_at', { ascending: true })
         .limit(30);
 

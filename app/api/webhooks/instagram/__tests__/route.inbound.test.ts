@@ -273,10 +273,16 @@ vi.mock('@supabase/supabase-js', () => ({
 
       if (table === 'instagram_dm_logs') {
         let requestedLimit = 1;
+        let gteCutoff: string | null = null;
         const chain: any = {
           select: () => chain,
           eq: () => chain,
-          gte: () => chain,
+          gte: (col: string, val: unknown) => {
+            if (col === 'created_at' && typeof val === 'string') {
+              gteCutoff = val;
+            }
+            return chain;
+          },
           order: () => chain,
           update: (data: unknown) => {
             supabaseCalls.push({ table, op: 'update', data });
@@ -296,8 +302,19 @@ vi.mock('@supabase/supabase-js', () => ({
           },
           single: () => Promise.resolve({ data: null, error: null }),
           then: (resolve: (val: any) => any, reject?: (reason: any) => any) => {
-            const data = requestedLimit >= 10 ? controlState.dmHistoryLogs : controlState.existingDmLogs;
-            return Promise.resolve({ data, error: null }).then(resolve as any, reject as any);
+            if (requestedLimit >= 10) {
+              const cutoffMs = gteCutoff ? Date.parse(gteCutoff) : NaN;
+              const filtered = Number.isFinite(cutoffMs)
+                ? (controlState.dmHistoryLogs as any[]).filter((row: any) => {
+                    if (!row?.created_at) return true;
+                    const rowMs = Date.parse(row.created_at);
+                    return !Number.isFinite(rowMs) || rowMs >= cutoffMs;
+                  })
+                : controlState.dmHistoryLogs;
+              supabaseCalls.push({ table, op: 'select_history', data: { gteCutoff } });
+              return Promise.resolve({ data: filtered, error: null }).then(resolve as any, reject as any);
+            }
+            return Promise.resolve({ data: controlState.existingDmLogs, error: null }).then(resolve as any, reject as any);
           },
         };
         return chain;
@@ -1159,6 +1176,38 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
       void origIsAvailable;
       void origEnqueue;
     }
+  });
+
+  it('ignores DM history older than 48 hours on the sync DM turn-limit check', async () => {
+    const now = Date.now();
+    const hourMs = 60 * 60 * 1000;
+    controlState.dmHistoryLogs = Array.from({ length: 16 }, (_, i) => ({
+      message_text: `old dm ${i}`,
+      ai_reply: `old reply ${i}`,
+      escalated: i === 15,
+      created_at: new Date(now - (49 + i) * hourMs).toISOString(),
+    }));
+
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.92,
+      suggestedReply: 'Hey! Good to hear from you again!',
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldEscalate: false,
+      reasoning: 'Fresh greeting outside 48h window',
+    });
+    mockSendPrivateMessage.mockResolvedValueOnce({ messageId: 'msg_after_48h_ok' });
+
+    const res = await POST(makeSignedRequest(makeDmPayload('msg_sync_after_48h', 'Hi')));
+    expect(res.status).toBe(200);
+    expect(mockClassifyAndReplyDM).toHaveBeenCalledTimes(1);
+    const historySelect = supabaseCalls.find(c => c.table === 'instagram_dm_logs' && c.op === 'select_history');
+    const cutoffIso = (historySelect?.data as { gteCutoff?: string | null })?.gteCutoff;
+    expect(cutoffIso).toBeTruthy();
+    const ageHours = (now - Date.parse(cutoffIso!)) / hourMs;
+    expect(ageHours).toBeGreaterThan(47.9);
+    expect(ageHours).toBeLessThan(48.1);
   });
 });
 

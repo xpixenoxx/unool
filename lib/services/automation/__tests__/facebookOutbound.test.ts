@@ -131,6 +131,10 @@ vi.mock('@/lib/supabase/admin', () => ({
           filters.push({ col, val });
           return chain;
         },
+        gte: (col: string, val: unknown) => {
+          filters.push({ col, val });
+          return chain;
+        },
         not: () => chain,
         limit: () => chain,
         order: (_col: string, opts?: { ascending?: boolean }) => {
@@ -172,7 +176,17 @@ vi.mock('@/lib/supabase/admin', () => ({
           supabaseCalls.push({ table, op: 'select', filters: [...filters] });
           if (table === 'platform_connections') return resolve({ data: dbState.connections, error: null });
           if (table === 'facebook_dm_logs') {
-            return resolve({ data: isOrderAsc ? dbState.dmHistory : [], error: null });
+            if (!isOrderAsc) return resolve({ data: [], error: null });
+            const createdFilter = filters.find((f) => f.col === 'created_at');
+            const cutoffMs = typeof createdFilter?.val === 'string' ? Date.parse(createdFilter.val) : NaN;
+            const filtered = Number.isFinite(cutoffMs)
+              ? dbState.dmHistory.filter((row: any) => {
+                  if (!row?.created_at) return true;
+                  const rowMs = Date.parse(row.created_at);
+                  return !Number.isFinite(rowMs) || rowMs >= cutoffMs;
+                })
+              : dbState.dmHistory;
+            return resolve({ data: filtered, error: null });
           }
           if (table === 'facebook_comment_logs') {
             return resolve({ data: dbState.recentReplies, error: null });
@@ -560,5 +574,46 @@ describe('Facebook automation fixes', () => {
     const json = await res.json();
     expect(json.action).toBe('automation_disabled_by_admin');
     expect(mockPostCommentReply).not.toHaveBeenCalled();
+  });
+
+  it('scopes facebook_dm_logs turn-limit history to a rolling 48-hour window', async () => {
+    const now = Date.now();
+    const hourMs = 60 * 60 * 1000;
+    dbState.dmHistory = Array.from({ length: 16 }, (_, i) => ({
+      message_text: `old fb dm ${i}`,
+      ai_reply: `old fb reply ${i}`,
+      escalated: i === 15,
+      created_at: new Date(now - (49 + i) * hourMs).toISOString(),
+    }));
+
+    const res = await processFacebookOutboundJob({
+      jobId: 'job_fb_dm_window',
+      jobType: 'messenger_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      messageId: 'mid_after_48h',
+      senderId: 'psid_window_1',
+      dmText: 'Hi',
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.action).not.toBe('turn_limit_reached');
+    expect(mockClassifyAndReplyDM).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'mid_after_48h' }),
+      expect.anything(),
+      [],
+      1,
+      expect.any(String),
+      true
+    );
+
+    const dmSelect = supabaseCalls.find((c) => c.table === 'facebook_dm_logs' && c.op === 'select');
+    const createdFilter = dmSelect?.filters?.find((f: any) => f.col === 'created_at');
+    expect(typeof createdFilter?.val).toBe('string');
+    const ageHours = (now - Date.parse(createdFilter.val)) / hourMs;
+    expect(ageHours).toBeGreaterThan(47.9);
+    expect(ageHours).toBeLessThan(48.1);
   });
 });

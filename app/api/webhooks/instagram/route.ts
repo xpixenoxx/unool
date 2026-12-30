@@ -8,6 +8,7 @@ import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
+const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 import {
   InstagramCommentAutomation,
@@ -1701,11 +1702,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         automationConfig.dmMaxRepliesPerHour || 20
       );
 
+      const dmLogWindowCutoff = new Date(Date.now() - DM_LOG_WINDOW_MS).toISOString();
       const { data: followGateLogs } = await supabaseAdmin
         .from('instagram_dm_logs')
         .select('message_text, ai_reply, escalated, follow_verified, follow_status, reasoning, created_at')
         .eq('workspace_id', connection.workspace_id)
         .eq('sender_id', dmEvent.senderId)
+        .gte('created_at', dmLogWindowCutoff)
         .order('created_at', { ascending: true })
         .limit(30);
 
@@ -2633,13 +2636,15 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     return;
   }
 
-  // ── Multi-Turn Conversation Memory Engine (10 to 15 turns) ──────────
+  // ── Multi-Turn Conversation Memory Engine (10 to 15 turns, rolling 48-hour window) ──────────
   // Fetch chronological conversation history for this sender in this workspace
+  const dmLogWindowCutoff = new Date(Date.now() - DM_LOG_WINDOW_MS).toISOString();
   const { data: previousLogs } = await supabaseAdmin
     .from('instagram_dm_logs')
     .select('message_text, ai_reply, escalated, follow_verified, follow_status, reasoning, created_at')
     .eq('workspace_id', connection.workspace_id)
     .eq('sender_id', dmEvent.senderId)
+    .gte('created_at', dmLogWindowCutoff)
     .order('created_at', { ascending: true })
     .limit(30);
 

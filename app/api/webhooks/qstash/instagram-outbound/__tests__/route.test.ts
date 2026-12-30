@@ -284,9 +284,16 @@ vi.mock('@supabase/supabase-js', () => ({
 
       if (table === 'instagram_dm_logs') {
         let requestedLimit = 1;
+        let gteCutoff: string | null = null;
         const chain: any = {
           select: () => chain,
           eq: () => chain,
+          gte: (col: string, val: unknown) => {
+            if (col === 'created_at' && typeof val === 'string') {
+              gteCutoff = val;
+            }
+            return chain;
+          },
           order: () => chain,
           limit: (n?: number) => {
             if (typeof n === 'number') requestedLimit = n;
@@ -307,9 +314,19 @@ vi.mock('@supabase/supabase-js', () => ({
           single: () => Promise.resolve({ data: [{ auto_replied: jobControlState.dmLogsAutoReplied }], error: null }),
           maybeSingle: () => Promise.resolve({ data: [{ auto_replied: jobControlState.dmLogsAutoReplied }], error: null }),
           then: (res: (val: any) => any, rej?: (reason: any) => any) => {
-            const payload = requestedLimit >= 10
-              ? { data: jobControlState.dmHistoryLogs, error: null }
-              : { data: [{ auto_replied: jobControlState.dmLogsAutoReplied }], error: null };
+            if (requestedLimit >= 10) {
+              const cutoffMs = gteCutoff ? Date.parse(gteCutoff) : NaN;
+              const filtered = Number.isFinite(cutoffMs)
+                ? jobControlState.dmHistoryLogs.filter((row: any) => {
+                    if (!row?.created_at) return true;
+                    const rowMs = Date.parse(row.created_at);
+                    return !Number.isFinite(rowMs) || rowMs >= cutoffMs;
+                  })
+                : jobControlState.dmHistoryLogs;
+              supabaseCalls.push({ table, op: 'select_history', data: { gteCutoff } });
+              return Promise.resolve({ data: filtered, error: null }).then(res, rej);
+            }
+            const payload = { data: [{ auto_replied: jobControlState.dmLogsAutoReplied }], error: null };
             return Promise.resolve(payload).then(res, rej);
           },
         };
@@ -1323,6 +1340,82 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
         incrementComments: true,
       })
     );
+  });
+
+  it('scopes DM turn-limit history to a rolling 48-hour window', async () => {
+    const now = Date.now();
+    const hourMs = 60 * 60 * 1000;
+
+    // 1) 15+ replies older than 48 hours must NOT trigger turn_limit_reached
+    jobControlState.dmHistoryLogs = Array.from({ length: 16 }, (_, i) => ({
+      message_text: `old dm ${i}`,
+      ai_reply: `old reply ${i}`,
+      escalated: i === 15,
+      reasoning: 'Regular DM reply',
+      created_at: new Date(now - (49 + i) * hourMs).toISOString(),
+    }));
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.9,
+      suggestedReply: 'Hey! Welcome back!',
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldEscalate: false,
+      reasoning: 'Fresh greeting after 48h window',
+    });
+
+    const freshRes = await POST(makeRequest({
+      jobId: 'job_dm_window_expired',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_dm_after_48h',
+      senderId: 'sender_window_1',
+      dmText: 'Hi',
+    }));
+
+    expect(freshRes.status).toBe(200);
+    const freshJson = await freshRes.json();
+    expect(freshJson.reason).not.toBe('turn_limit_reached');
+    expect(mockClassifyAndReplyDM).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      [],
+      1,
+      expect.any(String),
+      expect.anything()
+    );
+    const historySelect = supabaseCalls.find(c => c.table === 'instagram_dm_logs' && c.op === 'select_history');
+    const cutoffIso = (historySelect?.data as { gteCutoff?: string | null })?.gteCutoff;
+    expect(cutoffIso).toBeTruthy();
+    const ageHours = (now - Date.parse(cutoffIso!)) / hourMs;
+    expect(ageHours).toBeGreaterThan(47.9);
+    expect(ageHours).toBeLessThan(48.1);
+
+    // 2) 15 replies within the last 48 hours MUST still trigger turn_limit_reached
+    mockClassifyAndReplyDM.mockClear();
+    jobControlState.dmHistoryLogs = Array.from({ length: 15 }, (_, i) => ({
+      message_text: `recent dm ${i}`,
+      ai_reply: `recent reply ${i}`,
+      escalated: false,
+      reasoning: 'Regular DM reply',
+      created_at: new Date(now - (1 + i) * hourMs).toISOString(),
+    }));
+
+    const cappedRes = await POST(makeRequest({
+      jobId: 'job_dm_window_capped',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_dm_within_48h',
+      senderId: 'sender_window_1',
+      dmText: 'Hi again',
+    }));
+
+    expect(cappedRes.status).toBe(200);
+    const cappedJson = await cappedRes.json();
+    expect(cappedJson.reason).toBe('turn_limit_reached');
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
   });
 });
 

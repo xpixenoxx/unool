@@ -44,6 +44,7 @@ import { computeContactIntentScore } from '@/lib/services/automation/intentScore
 import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 
 export const maxDuration = 60;
+const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 function getReceiver(): Receiver | null {
   if (!config.QSTASH_CURRENT_SIGNING_KEY || !config.QSTASH_NEXT_SIGNING_KEY) {
@@ -910,12 +911,14 @@ async function handleJob(params: InstagramOutboundJobParams) {
         );
       }
 
-      // Multi-turn conversation history (includes both user messages and prior AI replies)
+      // Multi-turn conversation history within a rolling 48-hour window (includes user messages and prior AI replies)
+      const dmLogWindowCutoff = new Date(Date.now() - DM_LOG_WINDOW_MS).toISOString();
       const { data: previousLogs } = await supabaseAdmin
         .from('instagram_dm_logs')
         .select('message_text, ai_reply, escalated, follow_verified, follow_status, reasoning, created_at')
         .eq('workspace_id', workspaceId)
         .eq('sender_id', senderId)
+        .gte('created_at', dmLogWindowCutoff)
         .order('created_at', { ascending: true })
         .limit(30);
 
