@@ -31,6 +31,7 @@ import {
   parseIsoDurationToSeconds,
   parseYouTubeReportRows,
   resolveYouTubeDateWindow,
+  resolveYouTubeWatchTimeMinutes,
 } from '../analytics';
 
 function createChainableQuery(result: { data: unknown; error: unknown }) {
@@ -926,6 +927,81 @@ describe('YouTube Analytics API v2 helpers & loader', () => {
         watchTimeMinutes: null,
       });
       expect(payload.notices[0]).toContain('showing lifetime Analytics metrics');
+    });
+
+    it('computes sub-minute watch time from views * averageViewDurationSec when estimatedMinutesWatched is 0', async () => {
+      expect(resolveYouTubeWatchTimeMinutes(0, 6, 9)).toBe(0.9);
+      expect(resolveYouTubeWatchTimeMinutes(12, 6, 9)).toBe(12);
+      expect(resolveYouTubeWatchTimeMinutes(0, 0, 0)).toBe(0);
+
+      const connRow = {
+        id: 'conn-yt-submin',
+        display_name: 'Short Channel',
+        username: '@shortch',
+        avatar_url: null,
+        platform_user_id: 'UC_SUBMIN',
+        scopes: ['https://www.googleapis.com/auth/youtube.readonly', YOUTUBE_ANALYTICS_SCOPE],
+        access_token_encrypted: 'enc_tok',
+        updated_at: '2026-12-20T00:00:00Z',
+      };
+
+      mockFrom.mockImplementation(() => {
+        const q = createChainableQuery({ data: [connRow], error: null });
+        q.maybeSingle = vi.fn().mockResolvedValue({ data: connRow, error: null });
+        return q;
+      });
+
+      globalThis.fetch = vi.fn().mockImplementation(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes('/youtube/v3/channels')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: 'UC_SUBMIN',
+                  snippet: { title: 'Short Channel', customUrl: '@shortch', publishedAt: '2025-01-01T00:00:00Z' },
+                  statistics: { subscriberCount: '18', viewCount: '6', videoCount: '1' },
+                  contentDetails: { relatedPlaylists: { uploads: 'UU_SUBMIN' } },
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (s.includes('youtubeanalytics.googleapis.com/v2/reports')) {
+          const parsed = new URL(s);
+          const dims = parsed.searchParams.get('dimensions');
+          if (dims === 'day') {
+            return new Response(
+              JSON.stringify({
+                columnHeaders: [
+                  { name: 'day' },
+                  { name: 'views' },
+                  { name: 'estimatedMinutesWatched' },
+                  { name: 'averageViewDuration' },
+                  { name: 'averageViewPercentage' },
+                  { name: 'likes' },
+                  { name: 'dislikes' },
+                  { name: 'comments' },
+                  { name: 'shares' },
+                  { name: 'subscribersGained' },
+                  { name: 'subscribersLost' },
+                ],
+                rows: [['2026-12-28', 6, 0, 9, 54.7, 0, 1, 1, 2, 0, 0]],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(JSON.stringify({ columnHeaders: [], rows: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }) as any;
+
+      const payload = await loadWorkspaceYouTubeAnalytics('ws-1', { range: '30d' });
+      expect(payload.overview.views).toBe(6);
+      expect(payload.overview.averageViewDurationSec).toBe(9);
+      expect(payload.overview.watchTimeMinutes).toBe(0.9);
+      expect(payload.dailySeries[0]?.watchTimeMinutes).toBe(0.9);
     });
   });
 });

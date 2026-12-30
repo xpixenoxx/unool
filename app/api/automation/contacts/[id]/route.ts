@@ -76,6 +76,14 @@ export async function DELETE(
       workspaceId === auth.workspaceId || (await verifyWorkspaceAccess(auth.userId, workspaceId));
     if (!hasAccess) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
+    // 1. Fetch contact details before deleting so we can erase PII across all log tables
+    const { data: contact } = await supabaseAdmin
+      .from('workspace_contacts')
+      .select('id, platform, platform_user_id, username')
+      .eq('id', id)
+      .eq('workspace_id', workspaceId)
+      .maybeSingle();
+
     const { error } = await supabaseAdmin
       .from('workspace_contacts')
       .delete()
@@ -83,6 +91,55 @@ export async function DELETE(
       .eq('workspace_id', workspaceId);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    // 2. Best-effort full GDPR / DPDP erasure across associated automation tables
+    if (contact) {
+      const cleanupTasks: PromiseLike<unknown>[] = [
+        supabaseAdmin
+          .from('campaign_enrollments')
+          .delete()
+          .eq('workspace_id', workspaceId)
+          .eq('contact_id', id),
+      ];
+
+      if (contact.platform_user_id) {
+        cleanupTasks.push(
+          supabaseAdmin
+            .from('campaign_enrollments')
+            .delete()
+            .eq('workspace_id', workspaceId)
+            .eq('platform_user_id', contact.platform_user_id),
+          supabaseAdmin
+            .from('instagram_dm_logs')
+            .delete()
+            .eq('workspace_id', workspaceId)
+            .eq('sender_id', contact.platform_user_id),
+          supabaseAdmin
+            .from('instagram_flagged_dms')
+            .delete()
+            .eq('workspace_id', workspaceId)
+            .eq('sender_id', contact.platform_user_id)
+        );
+      }
+
+      if (contact.username) {
+        cleanupTasks.push(
+          supabaseAdmin
+            .from('instagram_comment_logs')
+            .delete()
+            .eq('workspace_id', workspaceId)
+            .eq('commenter_username', contact.username),
+          supabaseAdmin
+            .from('instagram_flagged_comments')
+            .delete()
+            .eq('workspace_id', workspaceId)
+            .eq('commenter_username', contact.username)
+        );
+      }
+
+      await Promise.allSettled(cleanupTasks);
+    }
+
     return NextResponse.json({ success: true, erased: true });
   } catch (error) {
     logger.error('DELETE /api/automation/contacts/[id] error', {

@@ -65,11 +65,13 @@ export async function GET(request: NextRequest) {
     const data = configResult.data;
 
     // ── Phase 12.3: Bio-link / Brand Materials Subdomain+Slug default ────────
-    // When linkUrl is not explicitly set, resolve from creator's UNOOL subdomain
-    // and published brand materials page slug (e.g. https://subdomain.unool.co/slug).
-    const defaultLinkUrl: string | null = data?.link_url
-      ? null
-      : (await resolveCreatorDeliveryLink(workspaceId, { userId: auth.userId })) || null;
+    // Resolve canonical linkUrl from creator's active UNOOL subdomain (rewriting any
+    // stale *.unool.co subdomain stored in link_url) or falling back to subdomain/slug.
+    const defaultLinkUrl: string | null =
+      (await resolveCreatorDeliveryLink(workspaceId, {
+        configuredLinkUrl: data?.link_url,
+        userId: auth.userId,
+      })) || null;
 
     // Return defaults if not configured yet
     if (!data) {
@@ -144,17 +146,17 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
-      enabled: data.enabled,
-      autoReplyPositive: data.auto_reply_positive,
-      autoReplyQuestions: data.auto_reply_questions,
-      autoReplyLinkRequests: data.auto_reply_link_requests,
+      enabled: data.enabled ?? false,
+      autoReplyPositive: data.auto_reply_positive ?? true,
+      autoReplyQuestions: data.auto_reply_questions ?? true,
+      autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
       autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
-      // Use stored linkUrl or fall back to creator subdomain/slug URL if not set
-      linkUrl: data.link_url || defaultLinkUrl,
+      // Always reflect canonical subdomain-rewritten linkUrl or fallback default
+      linkUrl: defaultLinkUrl,
       customInstructions: data.custom_instructions,
       brandPersona: data.brand_persona,
-      flagNegative: data.flag_negative,
-      flagSpam: data.flag_spam,
+      flagNegative: data.flag_negative ?? true,
+      flagSpam: data.flag_spam ?? true,
       maxRepliesPerHour: data.max_replies_per_hour ?? 30,
       jitterMinSeconds: data.jitter_min_seconds ?? 25,
       jitterMaxSeconds: data.jitter_max_seconds ?? 120,
@@ -295,14 +297,19 @@ export async function PUT(request: NextRequest) {
       auto_reply_questions: rest.autoReplyQuestions ?? true,
       auto_reply_link_requests: rest.autoReplyLinkRequests ?? true,
       auto_reply_purchase_intent: rest.autoReplyPurchaseIntent ?? true,
-      link_url: rest.linkUrl || null,
-      custom_instructions: rest.customInstructions || null,
-      brand_persona: rest.brandPersona || null,
+      link_url: typeof rest.linkUrl === 'string' ? rest.linkUrl.trim() || null : null,
+      custom_instructions:
+        typeof rest.customInstructions === 'string' ? rest.customInstructions.trim() || null : null,
+      brand_persona:
+        typeof rest.brandPersona === 'string' ? rest.brandPersona.trim() || null : null,
       flag_negative: rest.flagNegative ?? true,
       flag_spam: rest.flagSpam ?? true,
       max_replies_per_hour: rest.maxRepliesPerHour ?? 30,
-      jitter_min_seconds: rest.jitterMinSeconds ?? 25,
-      jitter_max_seconds: rest.jitterMaxSeconds ?? 120,
+      jitter_min_seconds: Math.max(0, Math.min(300, Number(rest.jitterMinSeconds ?? 25) || 0)),
+      jitter_max_seconds: Math.max(
+        Math.max(0, Math.min(300, Number(rest.jitterMinSeconds ?? 25) || 0)),
+        Math.min(300, Number(rest.jitterMaxSeconds ?? 120) || 0)
+      ),
       thread_chaining_enabled: rest.threadChainingEnabled ?? true,
       dm_template: rest.dmTemplate || null,
       auto_hide_spam: rest.autoHideSpam ?? false,
@@ -316,7 +323,13 @@ export async function PUT(request: NextRequest) {
         typeof rest.followAskMessage === 'string' ? rest.followAskMessage.trim() || null : null,
       follow_verified_message:
         typeof rest.followVerifiedMessage === 'string' ? rest.followVerifiedMessage.trim() || null : null,
-      ...(rest.aiConfidenceThreshold !== undefined ? { ai_confidence_threshold: Math.max(0, Math.min(95, Number(rest.aiConfidenceThreshold) || 0)) } : {}),
+      ...(rest.aiConfidenceThreshold !== undefined
+        ? (() => {
+            const rawConf = Number(rest.aiConfidenceThreshold) || 0;
+            const pct = rawConf > 0 && rawConf <= 1 ? Math.round(rawConf * 100) : Math.round(rawConf);
+            return { ai_confidence_threshold: Math.max(0, Math.min(95, pct)) };
+          })()
+        : {}),
       ...(rest.adaptiveVoiceEnabled !== undefined ? { adaptive_voice_enabled: Boolean(rest.adaptiveVoiceEnabled) } : {}),
       ...(rest.autoStopOnLowQuality !== undefined ? { auto_stop_on_low_quality: Boolean(rest.autoStopOnLowQuality) } : {}),
       ...(rest.activeHoursEnabled !== undefined ? { active_hours_enabled: Boolean(rest.activeHoursEnabled) } : {}),
@@ -330,20 +343,29 @@ export async function PUT(request: NextRequest) {
       ...(rest.vipFollowerThreshold !== undefined ? { vip_follower_threshold: Math.max(100, Number(rest.vipFollowerThreshold) || 10000) } : {}),
       ...(rest.responseLanguage !== undefined || rest.responseStyle !== undefined || rest.writingScript !== undefined
         ? (() => {
-            const prefs = normalizeMultilingualPreferences({
-              responseLanguage: rest.responseLanguage,
-              responseStyle: rest.responseStyle,
-              writingScript: rest.writingScript,
-            });
+          const prefs = normalizeMultilingualPreferences({
+            responseLanguage: rest.responseLanguage,
+            responseStyle: rest.responseStyle,
+            writingScript: rest.writingScript,
+          });
+          return {
+            ...(rest.responseLanguage !== undefined ? { response_language: prefs.responseLanguage } : {}),
+            ...(rest.responseStyle !== undefined ? { response_style: prefs.responseStyle } : {}),
+            ...(rest.writingScript !== undefined ? { writing_script: prefs.writingScript } : {}),
+          };
+        })()
+        : {}),
+      ...(rest.dailyDigestEnabled !== undefined ? { daily_digest_enabled: Boolean(rest.dailyDigestEnabled) } : {}),
+      ...(rest.dailyDigestHour !== undefined
+        ? (() => {
+            const parsedHour = Number(rest.dailyDigestHour);
             return {
-              ...(rest.responseLanguage !== undefined ? { response_language: prefs.responseLanguage } : {}),
-              ...(rest.responseStyle !== undefined ? { response_style: prefs.responseStyle } : {}),
-              ...(rest.writingScript !== undefined ? { writing_script: prefs.writingScript } : {}),
+              daily_digest_hour: Number.isFinite(parsedHour)
+                ? Math.max(0, Math.min(23, Math.floor(parsedHour)))
+                : 8,
             };
           })()
         : {}),
-      ...(rest.dailyDigestEnabled !== undefined ? { daily_digest_enabled: Boolean(rest.dailyDigestEnabled) } : {}),
-      ...(rest.dailyDigestHour !== undefined ? { daily_digest_hour: Math.max(0, Math.min(23, Number(rest.dailyDigestHour) || 8)) } : {}),
       ...(typeof rest.quietHoursStart === 'string' ? { quiet_hours_start: rest.quietHoursStart } : {}),
       ...(typeof rest.quietHoursEnd === 'string' ? { quiet_hours_end: rest.quietHoursEnd } : {}),
       updated_at: new Date().toISOString(),

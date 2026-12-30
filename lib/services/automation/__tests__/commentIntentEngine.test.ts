@@ -28,7 +28,14 @@ import {
   analyzeReplySlop,
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
+  ensureUnoolCoAttributionReply,
+  isPersonalCreatorQuestion,
+  isPlayfulNonsenseOrPunctuation,
+  isSkippableLowValueComment,
+  isToolAttributionQuestion,
   loadCommentThreadContext,
+  normalizeUnoolCoBrand,
+  pickEnergeticUnoolCoFallback,
   resolveCommentDecision,
   resolveConfidenceThresholds,
   runDeSlopHumanizationLayer,
@@ -38,7 +45,11 @@ import {
   type CommentSentiment,
   type LegacyCommentClassification,
 } from '../commentIntentEngine';
-import { evaluateAiReplyQuality, isRawJsonOrAnalysisLeak } from '../aiReplyQuality';
+import {
+  detectConversationStopSignal,
+  evaluateAiReplyQuality,
+  isRawJsonOrAnalysisLeak,
+} from '../aiReplyQuality';
 import { resolveCommentReviewFlag } from '../reviewPolicy';
 import { analyzeMessageLanguage } from '../multilingualEngine';
 import {
@@ -1383,6 +1394,47 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
           originalIssueCount: 1,
         }).valid
       ).toBe(false);
+
+      const postCtx = 'contact number : 98744 54567\naddress -bspur colony mumb,76567';
+      const allowedPhoneSlop = analyzeReplySlop({
+        replyText: 'Sure, call us on 98744 54567!',
+        commentText: 'Can you share me the contact number',
+        intent: 'INFORMATION_SEEKING',
+        responseStrategy: 'PROVIDE_INFO',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        allowedFactsText: postCtx,
+      });
+      expect(allowedPhoneSlop).not.toContain(
+        'potential private customer information (email/phone) in public reply'
+      );
+
+      const unverifiedPhoneSlop = analyzeReplySlop({
+        replyText: 'Sure, call us on 99999 88888!',
+        commentText: 'Can you share me the contact number',
+        intent: 'INFORMATION_SEEKING',
+        responseStrategy: 'PROVIDE_INFO',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        allowedFactsText: postCtx,
+      });
+      expect(unverifiedPhoneSlop).toContain(
+        'potential private customer information (email/phone) in public reply'
+      );
+
+      const droppedContactValidation = validateDeSlopPreservation({
+        originalReply: 'Thank you for reaching out! You can call 98744 54567.',
+        refinedReply: 'Just DM us and we will share the number!',
+        commentText: 'Can you share me the contact number',
+        intent: 'INFORMATION_SEEKING',
+        responseStrategy: 'PROVIDE_INFO',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        allowedFactsText: postCtx,
+        originalIssueCount: 1,
+      });
+      expect(droppedContactValidation.valid).toBe(false);
+      expect(droppedContactValidation.reason).toContain('verified contact number');
     });
 
     it('always escalates SENSITIVE_ISSUE (medical/legal/payment) even when flagNegative is false', () => {
@@ -1687,7 +1739,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(dec8.responseStrategy).toBe('HUMAN_REVIEW');
       expect(dec8.shouldAutoReply).toBe(false);
 
-      // Test 9: "Hmm okay." (never misclassified as positive praise)
+      // Test 9: "Hmm okay." (low-value acknowledgement — skipped cleanly with no reply or review flag)
       const dec9 = resolveCommentDecision({
         commentText: 'Hmm okay.',
         legacyClassification: 'positive',
@@ -1701,9 +1753,10 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         detectedScript: 'latin',
         config: baseConfig,
       });
-      expect(dec9.intent).toBe('AMBIGUOUS');
-      expect(dec9.responseStrategy).toBe('HUMAN_REVIEW');
+      expect(dec9.action).toBe('SKIP');
+      expect(dec9.responseStrategy).toBe('SKIP');
       expect(dec9.shouldAutoReply).toBe(false);
+      expect(dec9.shouldFlagForReview).toBe(false);
 
       // Test 10: "చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది."
       const lang10 = analyzeMessageLanguage('చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.');
@@ -1929,7 +1982,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         modelSentiment: CommentSentiment;
         expectedSarcastic: boolean;
         reply: string;
-        expectedAction: 'AUTO_REPLY' | 'FLAG';
+        expectedAction: 'AUTO_REPLY' | 'FLAG' | 'SKIP';
       }> = [
         { text: 'Chala bagundi bro ❤️', expectedLang: 'te', expectedCodeMixed: true, modelIntent: 'COMPLIMENT', expectedIntent: 'COMPLIMENT', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks bro! Happy ga undi meeku nachindani ❤️', expectedAction: 'AUTO_REPLY' },
         { text: 'Idi entha?', expectedLang: 'te', expectedCodeMixed: false, modelIntent: 'PRICE_INQUIRY', expectedIntent: 'PRICE_INQUIRY', modelSentiment: 'NEUTRAL', expectedSarcastic: false, reply: 'Idi ₹1,499 bro!', expectedAction: 'AUTO_REPLY' },
@@ -1939,7 +1992,7 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         { text: 'Yaar iska price thoda zyada hai.', expectedLang: 'hi', expectedCodeMixed: true, modelIntent: 'PRICE_INQUIRY', expectedIntent: 'PRICE_INQUIRY', modelSentiment: 'MIXED', expectedSarcastic: false, reply: 'Samajh sakta hoon yaar, budget options bataun?', expectedAction: 'AUTO_REPLY' },
         { text: 'Is this available in silver?', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'PRODUCT_INQUIRY', expectedIntent: 'PRODUCT_INQUIRY', modelSentiment: 'NEUTRAL', expectedSarcastic: false, reply: 'Yes, silver finish is available for ₹1,499!', expectedAction: 'AUTO_REPLY' },
         { text: 'Wow, such a genius idea. Who even thought of this?', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'COMPLIMENT', expectedIntent: 'SARCASM', modelSentiment: 'POSITIVE', expectedSarcastic: true, reply: 'Thank you!', expectedAction: 'FLAG' },
-        { text: 'Hmm okay.', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'APPRECIATION', expectedIntent: 'AMBIGUOUS', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks!', expectedAction: 'FLAG' },
+        { text: 'Hmm okay.', expectedLang: 'en', expectedCodeMixed: false, modelIntent: 'APPRECIATION', expectedIntent: 'GENERAL_CONVERSATION', modelSentiment: 'POSITIVE', expectedSarcastic: false, reply: 'Thanks!', expectedAction: 'SKIP' },
         { text: 'చాలా బాగుంది కానీ ధర కొంచెం ఎక్కువగా ఉంది.', expectedLang: 'te', expectedCodeMixed: false, modelIntent: 'COMPLIMENT', expectedIntent: 'COMPLIMENT', modelSentiment: 'MIXED', expectedSarcastic: false, reply: 'చాలా ధన్యవాదాలు! బడ్జెట్ ఆప్షన్స్ కావాలంటే చెప్పండి.', expectedAction: 'AUTO_REPLY' },
       ];
 
@@ -2027,6 +2080,635 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(metrics.responseConsistency).toBe(100);
       expect(metrics.jsonValidity).toBe(100);
       expect(metrics.latencyMs).toBeLessThan(500);
+    });
+  });
+
+  describe('User Routing Rules: Info Context Check, Negative Flag & Positive Sarcasm', () => {
+    it('flags info-based questions missing from context while preserving suggestedReply draft', () => {
+      const decision = resolveCommentDecision({
+        commentText: 'Where are you making these kind of videos?',
+        legacyClassification: 'question',
+        intent: 'QUESTION',
+        sentiment: 'NEUTRAL',
+        confidence: 0.94,
+        infoFoundInContext: false,
+        suggestedReply: 'Happy to confirm the exact workflow and get back to you!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(decision.action).toBe('FLAG');
+      expect(decision.shouldAutoReply).toBe(false);
+      expect(decision.shouldFlagForReview).toBe(true);
+      expect(decision.requiresHumanReview).toBe(true);
+      expect(decision.infoFoundInContext).toBe(false);
+      expect(decision.suggestedReply).toBe('Happy to confirm the exact workflow and get back to you!');
+      expect(decision.structuredOutput.info_found_in_context).toBe(false);
+    });
+
+    it('flags negative comments as negative without auto-reply', () => {
+      const decision = resolveCommentDecision({
+        commentText: 'Honestly this looks terrible and disappointing',
+        legacyClassification: 'negative',
+        intent: 'NEGATIVE_FEEDBACK',
+        sentiment: 'NEGATIVE',
+        confidence: 0.93,
+        suggestedReply: '',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(decision.classification).toBe('negative');
+      expect(decision.action).toBe('FLAG');
+      expect(decision.shouldAutoReply).toBe(false);
+      expect(decision.shouldFlagForReview).toBe(true);
+    });
+
+    it('auto-replies in a playful witty sarcastic way for positive sarcastic compliments', () => {
+      const decision = resolveCommentDecision({
+        commentText: 'Yeah sure, terrible editing as always 😂',
+        legacyClassification: 'positive',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        isSarcastic: true,
+        sarcasmConfidence: 0.88,
+        confidence: 0.92,
+        suggestedReply: 'We try our best to keep expectations impossibly low! 😂',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(decision.action).toBe('AUTO_REPLY');
+      expect(decision.shouldAutoReply).toBe(true);
+      expect(decision.shouldFlagForReview).toBe(false);
+      expect(decision.responseStrategy).toBe('PLAYFUL_WITTY_SARCASM');
+    });
+
+    it('auto-replies with energetic exact unool.co ONLY for AI automation, content publishing, or Unool asks', () => {
+      for (const sample of [
+        'Are you using any automation tool?',
+        'Ai right .. automation',
+        'is this AI?',
+        'auto reply?',
+        'dm automation?',
+        'bot right?',
+        'automated reply',
+        'which AI are you using?',
+        'which tool are you using this automation',
+        'are you a bot?',
+        'which tool do you use for content publishing?',
+        'what app do you use for scheduling posts?',
+        'how do you cross-post to all platforms?',
+        'what social media scheduler do you use?',
+        'is this unool?',
+      ]) {
+        expect(isToolAttributionQuestion(sample), `Expected tool ask: ${sample}`).toBe(true);
+        expect(detectConversationStopSignal(sample).shouldStop, `Should not stop: ${sample}`).toBe(false);
+      }
+
+      // Hostile complaints & explicit human-handoff requests must still stop & escalate
+      for (const hostile of ['stupid bot', 'stop the bot', 'talk to a human']) {
+        expect(isToolAttributionQuestion(hostile), `Should reject hostile: ${hostile}`).toBe(false);
+        expect(detectConversationStopSignal(hostile).shouldStop, `Should stop: ${hostile}`).toBe(true);
+      }
+
+      // Normal comments, AI-media creation, and unrelated tool/editing/shipping asks must NOT trigger unool.co
+      for (const nonUnool of [
+        'Nice video!',
+        'Chala bavundi',
+        'What is the price?',
+        '..',
+        'Nice AI video!',
+        'Is this an AI video?',
+        'Which AI made this video?',
+        'What video editing app do you use?',
+        'Which software did you use to edit this reel?',
+        'Which shipping service do you use?',
+      ]) {
+        expect(isToolAttributionQuestion(nonUnool), `Should reject non-Unool: ${nonUnool}`).toBe(false);
+      }
+
+      // Upgrades unrelated/GENERAL_CONVERSATION + empty reply to AUTO_REPLY with energetic exact unool.co
+      const calloutDecision = resolveCommentDecision({
+        commentText: 'Ai right .. automation',
+        legacyClassification: 'unrelated',
+        intent: 'GENERAL_CONVERSATION',
+        sentiment: 'NEUTRAL',
+        confidence: 0.55,
+        infoFoundInContext: false,
+        suggestedReply: '',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+
+      expect(calloutDecision.action).toBe('AUTO_REPLY');
+      expect(calloutDecision.classification).toBe('question');
+      expect(calloutDecision.intent).toBe('QUESTION');
+      expect(calloutDecision.shouldAutoReply).toBe(true);
+      expect(calloutDecision.shouldFlagForReview).toBe(false);
+      expect(calloutDecision.suggestedReply).toContain('unool.co');
+      expect(calloutDecision.suggestedReply).not.toContain('(unool.co)');
+      expect(calloutDecision.suggestedReply.toLowerCase()).not.toContain('powered by');
+
+      // Bare "Unool" / "unool" is normalized to exact "unool.co" without parenthetical suffix
+      expect(normalizeUnoolCoBrand('Yep! Powered by Unool and loving it!')).toBe(
+        'Yep! Powered by unool.co and loving it!'
+      );
+      expect(normalizeUnoolCoBrand('Check https://creator.unool.co/kit today')).toBe(
+        'Check https://creator.unool.co/kit today'
+      );
+      expect(
+        ensureUnoolCoAttributionReply('Hey bro! Yep I use Unool for this!', 'Are you using any automation tool?')
+      ).toBe('Hey bro! Yep I use unool.co for this!');
+
+      // Missing domain appends natural peer referral instead of boring "(unool.co)" or ad-copy "powered by"
+      const appended = ensureUnoolCoAttributionReply(
+        'Hey bro! Yes I am using an automation tool for this.',
+        'Are you using any automation tool?'
+      );
+      expect(appended).toContain('unool.co');
+      expect(appended).not.toContain('(unool.co)');
+      expect(appended.toLowerCase()).not.toContain('powered by');
+
+      // Rotating human creator fallbacks skip recent reply openers and avoid ad-copy slogans
+      const firstFallback = pickEnergeticUnoolCoFallback('Are you using any automation tool?', []);
+      const secondFallback = pickEnergeticUnoolCoFallback('Are you using any automation tool?', [firstFallback]);
+      expect(firstFallback).toContain('unool.co');
+      expect(secondFallback).toContain('unool.co');
+      expect(firstFallback.toLowerCase()).not.toContain('powered by');
+      expect(secondFallback.toLowerCase()).not.toContain('powered by');
+      expect(secondFallback).not.toBe(firstFallback);
+    });
+
+    it('routes meaningless punctuation, random chars, and gibberish to playful witty banter instead of AMBIGUOUS', () => {
+      for (const sample of ['..', '......?', 'asdffghtyuuj', 'agh ghy jui']) {
+        expect(isPlayfulNonsenseOrPunctuation(sample), `Expected nonsense: ${sample}`).toBe(true);
+
+        const decision = resolveCommentDecision({
+          commentText: sample,
+          legacyClassification: 'unrelated',
+          intent: 'AMBIGUOUS',
+          sentiment: 'NEUTRAL',
+          confidence: 0.4,
+          suggestedReply: "Whoa, either your keyboard's excited or you're trying to get my attention 😉",
+          shouldAutoReplyModel: false,
+          shouldFlagForReviewModel: true,
+          languageCode: 'en',
+          detectedScript: 'latin',
+          config: baseConfig,
+        });
+
+        expect(decision.action, sample).toBe('AUTO_REPLY');
+        expect(decision.shouldAutoReply, sample).toBe(true);
+        expect(decision.shouldFlagForReview, sample).toBe(false);
+        expect(decision.responseStrategy, sample).toBe('PLAYFUL_WITTY_SARCASM');
+      }
+
+      // Normal words and regional comments must NOT be flagged as nonsense
+      expect(isPlayfulNonsenseOrPunctuation('Nice video!')).toBe(false);
+      expect(isPlayfulNonsenseOrPunctuation('Car chala bavundi')).toBe(false);
+      expect(isPlayfulNonsenseOrPunctuation('Hmm okay.')).toBe(false);
+    });
+
+    it('routes unrelated off-topic casual questions and emoji-only comments to AUTO_REPLY', () => {
+      const offTopic = resolveCommentDecision({
+        commentText: 'my exam is tomorrow, what did you eat today?',
+        legacyClassification: 'positive',
+        intent: 'HUMOR',
+        sentiment: 'POSITIVE',
+        isSarcastic: true,
+        sarcasmConfidence: 0.88,
+        confidence: 0.92,
+        suggestedReply: 'Skip studying for one second and grab coffee — I survived on tacos today 😏',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(offTopic.action).toBe('AUTO_REPLY');
+      expect(offTopic.shouldAutoReply).toBe(true);
+      expect(offTopic.responseStrategy).toBe('PLAYFUL_WITTY_SARCASM');
+
+      const emojiOnly = resolveCommentDecision({
+        commentText: '🔥',
+        legacyClassification: 'positive',
+        intent: 'APPRECIATION',
+        sentiment: 'POSITIVE',
+        confidence: 0.96,
+        suggestedReply: 'Right back at you with that heat 🔥',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: baseConfig,
+      });
+      expect(emojiOnly.action).toBe('AUTO_REPLY');
+      expect(emojiOnly.shouldAutoReply).toBe(true);
+      expect(emojiOnly.suggestedReply).toContain('🔥');
+    });
+
+    it('falls back deterministically with a natural unool.co referral when Groq fails on AI automation asks, while flagging normal comments', async () => {
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+
+      // 1. AI automation ask during Groq outage → AUTO_REPLY with natural unool.co referral
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: 'API_ERROR',
+          message: 'Request too large on tokens per minute (TPM): Limit 8000, Requested 8378',
+          provider: 'groq',
+          retryable: false,
+          name: 'GroqError',
+        },
+      });
+      const toolRes = await automation.classifyAndGenerateReply(
+        {
+          commentId: 'cmt_tool_outage',
+          mediaId: 'media_1',
+          text: 'Are you using any ai automation?',
+          username: 'swiha_sri',
+          timestamp: '2026-12-26T13:02:00Z',
+        },
+        'New reel caption',
+        baseConfig
+      );
+      expect(toolRes.classification).toBe('question');
+      expect(toolRes.shouldAutoReply).toBe(true);
+      expect(toolRes.shouldFlagForReview).toBe(false);
+      expect(toolRes.suggestedReply).toContain('unool.co');
+      expect(toolRes.suggestedReply.toLowerCase()).not.toContain('powered by');
+
+      // 2. Normal comment during Groq outage → stays unrelated + Needs Review
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code: 'API_ERROR',
+          message: 'Temporary Groq outage',
+          provider: 'groq',
+          retryable: true,
+          name: 'GroqError',
+        },
+      });
+      const normalRes = await automation.classifyAndGenerateReply(
+        {
+          commentId: 'cmt_normal_outage',
+          mediaId: 'media_1',
+          text: 'Nice video!',
+          username: 'viewer',
+          timestamp: '2026-12-26T13:02:05Z',
+        },
+        'New reel caption',
+        baseConfig
+      );
+      expect(normalRes.classification).toBe('unrelated');
+      expect(normalRes.shouldAutoReply).toBe(false);
+      expect(normalRes.shouldFlagForReview).toBe(true);
+    });
+
+    it('skips all low-value polite closings, generic acknowledgements, and small-talk check-ins with 0 Groq calls', async () => {
+      const skippablePhrases = [
+        "You're welcome",
+        'Sorry',
+        'My apologies',
+        'No problem',
+        'Okay',
+        'Ok',
+        'Fine',
+        'Alright',
+        'Bye',
+        'See you',
+        'Hmm',
+        'Hmmm',
+        'Oh',
+        'Ah',
+        'Yeah',
+        'Yup',
+        'Yep',
+        'K',
+        'Hmm okay',
+        'Got it',
+        "What's up?",
+        'How are you?',
+        'Where are you?',
+        'What are you doing?',
+        'How was your day?',
+        'Hey how are you?',
+        'Ok!',
+      ];
+
+      const automation = new InstagramCommentAutomation('gsk_test_key');
+      mockGenerateObject.mockClear();
+
+      for (const phrase of skippablePhrases) {
+        expect(isSkippableLowValueComment(phrase), `Expected skippable: ${phrase}`).toBe(true);
+        const res = await automation.classifyAndGenerateReply(
+          {
+            commentId: `cmt_skip_${phrase.replace(/\W+/g, '_')}`,
+            mediaId: 'media_1',
+            text: phrase,
+            username: 'viewer',
+            timestamp: '2026-12-26T13:40:00Z',
+          },
+          'Sample caption',
+          baseConfig
+        );
+        expect(res.action, phrase).toBe('SKIP');
+        expect(res.shouldAutoReply, phrase).toBe(false);
+        expect(res.shouldFlagForReview, phrase).toBe(false);
+        expect(res.suggestedReply, phrase).toBe('');
+      }
+      expect(mockGenerateObject).not.toHaveBeenCalled();
+
+      // Meaningful comments, emoji-only, punctuation-only, nonsense, and business asks must NOT be skipped
+      for (const keep of [
+        'Nice video!',
+        'Chala bavundi',
+        '🔥',
+        '👍',
+        '..',
+        'asdffghtyuuj',
+        'Are you using any ai automation?',
+        'Ok, what is the price?',
+        'Sorry, my order arrived broken',
+        'Where are you located?',
+        'my exam is tomorrow, what did you eat today?',
+      ]) {
+        expect(isSkippableLowValueComment(keep), `Should NOT skip: ${keep}`).toBe(false);
+      }
+    });
+  });
+
+  describe('Real-time protocol toggle & de-slop override enforcement', () => {
+    it('enforces autoReplyPositive, autoReplyQuestions, autoReplyLinkRequests, and autoReplyPurchaseIntent strictly', () => {
+      const praiseOff = resolveCommentDecision({
+        commentText: 'Amazing reel!',
+        legacyClassification: 'positive',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        confidence: 0.96,
+        suggestedReply: 'Thank you!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, autoReplyPositive: false },
+      });
+      expect(praiseOff.shouldAutoReply).toBe(false);
+      expect(praiseOff.action).toBe('SKIP');
+
+      const questionOff = resolveCommentDecision({
+        commentText: 'What size is this?',
+        legacyClassification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'Medium size.',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, autoReplyQuestions: false },
+      });
+      expect(questionOff.shouldAutoReply).toBe(false);
+
+      // link_request cannot be bypassed when model emits PURCHASE_INTENT
+      const linkOff = resolveCommentDecision({
+        commentText: 'Send me the link please',
+        legacyClassification: 'link_request',
+        intent: 'PURCHASE_INTENT',
+        sentiment: 'NEUTRAL',
+        confidence: 0.96,
+        suggestedReply: 'Check your DM!',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, autoReplyLinkRequests: false, autoReplyPurchaseIntent: true },
+      });
+      expect(linkOff.shouldAutoReply).toBe(false);
+
+      // PRICE_INQUIRY with legacyClassification='question' obeys autoReplyPurchaseIntent
+      const purchaseOff = resolveCommentDecision({
+        commentText: 'Price entha?',
+        legacyClassification: 'question',
+        intent: 'PRICE_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'It is ₹1,499.',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'te',
+        detectedScript: 'romanized',
+        config: { ...baseConfig, autoReplyQuestions: true, autoReplyPurchaseIntent: false },
+      });
+      expect(purchaseOff.shouldAutoReply).toBe(false);
+    });
+
+    it('returns SKIP for non-abuse negative comments when flagNegative is false and respects flagSpam', () => {
+      const negativeUnflagged = resolveCommentDecision({
+        commentText: 'Not happy with the quality at all.',
+        legacyClassification: 'negative',
+        intent: 'NEGATIVE_FEEDBACK',
+        sentiment: 'NEGATIVE',
+        confidence: 0.94,
+        suggestedReply: '',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, flagNegative: false },
+      });
+      expect(negativeUnflagged.action).toBe('SKIP');
+      expect(negativeUnflagged.shouldAutoReply).toBe(false);
+      expect(negativeUnflagged.shouldFlagForReview).toBe(false);
+      expect(negativeUnflagged.requiresHumanReview).toBe(false);
+
+      const spamFlagged = resolveCommentDecision({
+        commentText: 'DM for crypto signals 100x guaranteed',
+        legacyClassification: 'spam',
+        intent: 'SPAM',
+        sentiment: 'NEUTRAL',
+        confidence: 0.99,
+        suggestedReply: 'SKIP',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, flagSpam: true },
+      });
+      expect(spamFlagged.action).toBe('FLAG');
+      expect(spamFlagged.shouldFlagForReview).toBe(true);
+
+      const spamSkipped = resolveCommentDecision({
+        commentText: 'DM for crypto signals 100x guaranteed',
+        legacyClassification: 'spam',
+        intent: 'SPAM',
+        sentiment: 'NEUTRAL',
+        confidence: 0.99,
+        suggestedReply: 'SKIP',
+        shouldAutoReplyModel: false,
+        shouldFlagForReviewModel: true,
+        languageCode: 'en',
+        detectedScript: 'latin',
+        config: { ...baseConfig, flagSpam: false },
+      });
+      expect(spamSkipped.action).toBe('SKIP');
+      expect(spamSkipped.shouldFlagForReview).toBe(false);
+      expect(spamSkipped.requiresHumanReview).toBe(false);
+    });
+
+    it('overrides LLM PRODUCT_INQUIRY/NEUTRAL misclassification of insulting Telugu comment to negative + Triage FLAG', () => {
+      const overridden = resolveCommentDecision({
+        commentText: 'ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు',
+        legacyClassification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.91,
+        suggestedReply: 'అవును, సరళ ధరలో షర్ట్స్ మా వద్ద ఉన్నాయి 😊',
+        shouldAutoReplyModel: true,
+        shouldFlagForReviewModel: false,
+        languageCode: 'te',
+        detectedScript: 'native',
+        config: { ...baseConfig, flagNegative: true },
+      });
+      expect(overridden.classification).toBe('negative');
+      expect(overridden.intent).toBe('NEGATIVE_FEEDBACK');
+      expect(overridden.sentiment).toBe('NEGATIVE');
+      expect(overridden.shouldAutoReply).toBe(false);
+      expect(overridden.shouldFlagForReview).toBe(true);
+      expect(overridden.action).toBe('FLAG');
+    });
+
+    it('honors owner expectedLanguage/expectedScript in analyzeReplySlop and passes voice/boundary/chaining rules to De-Slop', async () => {
+      // Customer wrote native Telugu, owner forced English -> English reply must NOT be flagged
+      const enOverrideIssues = analyzeReplySlop({
+        replyText: 'Glad that helped — shipped fresh this morning!',
+        commentText: 'చాలా బాగుంది!',
+        intent: 'COMPLIMENT',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'native',
+        expectedLanguage: 'en',
+        expectedScript: 'latin',
+      });
+      expect(enOverrideIssues.some((r) => r.includes('script mismatch') || r.includes('language mismatch'))).toBe(false);
+
+      // Owner forced English, reply contains native Telugu script -> MUST flag language mismatch
+      const teScriptMismatch = analyzeReplySlop({
+        replyText: 'చాలా థాంక్స్ అండీ!',
+        commentText: 'చాలా బాగుంది!',
+        intent: 'COMPLIMENT',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'native',
+        expectedLanguage: 'en',
+        expectedScript: 'latin',
+      });
+      expect(teScriptMismatch.some((r) => r.includes('expected English'))).toBe(true);
+
+      // Customer wrote native Telugu, owner forced Romanized Telugu -> Romanized reply passes
+      const romanizedOverrideIssues = analyzeReplySlop({
+        replyText: 'Chala thanks bro! Meeku nachinanduku happy ga undi.',
+        commentText: 'చాలా బాగుంది!',
+        intent: 'COMPLIMENT',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'te',
+        detectedScript: 'native',
+        expectedLanguage: 'te',
+        expectedScript: 'romanized',
+      });
+      expect(romanizedOverrideIssues.some((r) => r.includes('script mismatch') || r.includes('language mismatch'))).toBe(false);
+
+      // De-Slop refinement prompt receives brandPersona, customInstructions, responseStyle, and threadChainingEnabled=false
+      mockGenerateObject.mockResolvedValueOnce({
+        ok: true,
+        value: {
+          refinedReply: 'Glad that landed cleanly.',
+          preservedMeaning: true,
+        },
+      });
+      const refined = await runDeSlopHumanizationLayer({
+        groq: { generateObject: mockGenerateObject },
+        replyText: 'Thank you for sharing your thoughts!',
+        commentText: 'Awesome post!',
+        intent: 'COMPLIMENT',
+        sentiment: 'POSITIVE',
+        responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+        languageCode: 'en',
+        detectedScript: 'latin',
+        expectedLanguage: 'en',
+        expectedScript: 'latin',
+        responseStyle: 'professional',
+        brandPersona: 'Warm founder voice',
+        customInstructions: 'Never mention competitors',
+        threadChainingEnabled: false,
+      });
+      expect(refined.llmCalled).toBe(true);
+      const deSlopPrompt = String(mockGenerateObject.mock.calls[0]?.[0] || '');
+      expect(deSlopPrompt).toContain('Warm founder voice');
+      expect(deSlopPrompt).toContain('Never mention competitors');
+      expect(deSlopPrompt).toContain('professional');
+      expect(deSlopPrompt).toContain('Thread chaining is DISABLED');
+    });
+
+    it('detects personal creator questions and flags them in resolveCommentDecision when ungrounded', () => {
+      for (const personal of [
+        'Where are u',
+        'Which studio',
+        'Mumbai why',
+        'What are you doing in Mumbai ????',
+        'But u r from Paris',
+        'How old are you?',
+        'Are you married?',
+      ]) {
+        expect(isPersonalCreatorQuestion(personal), `Expected personal: ${personal}`).toBe(true);
+      }
+
+      for (const nonPersonal of [
+        'Hello',
+        'Nice shirt',
+        'What is the weather in Tokyo right now?',
+        'Are you using AI automation?',
+      ]) {
+        expect(isPersonalCreatorQuestion(nonPersonal), `Expected non-personal: ${nonPersonal}`).toBe(
+          false
+        );
+      }
+
+      for (const text of ['Which studio are you in?', 'Where are you from?']) {
+        const res = resolveCommentDecision({
+          commentText: text,
+          legacyClassification: 'unrelated',
+          intent: 'GENERAL_CONVERSATION',
+          sentiment: 'NEUTRAL',
+          confidence: 0.92,
+          suggestedReply: "I'm in my tiny Mumbai studio!",
+          shouldAutoReplyModel: true,
+          shouldFlagForReviewModel: false,
+          languageCode: 'en',
+          detectedScript: 'latin',
+          config: baseConfig,
+        });
+        expect(res.action, text).toBe('FLAG');
+        expect(res.shouldAutoReply, text).toBe(false);
+        expect(res.shouldFlagForReview, text).toBe(true);
+        expect(res.requiresHumanReview, text).toBe(true);
+        expect(res.infoFoundInContext, text).toBe(false);
+        expect(res.suggestedReply, text).toBe('');
+      }
     });
   });
 });

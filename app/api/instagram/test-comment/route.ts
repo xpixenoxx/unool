@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { decryptToken } from '@/lib/crypto/encryption';
 import { InstagramCommentAutomation, type CommentEvent } from '@/lib/services/InstagramCommentAutomation';
 import { logger } from '@/lib/logger';
+import { resolveWorkspaceSubdomainUrl } from '@/lib/services/automation/linkResolver';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { supabaseAdmin } from '@/lib/supabase/admin';
@@ -202,12 +203,24 @@ export async function POST(request: NextRequest) {
       .eq('workspace_id', workspaceId)
       .single();
 
-    const automationConfig = cfg || {
-      enabled: true,
-      auto_reply_positive: true,
-      auto_reply_questions: true,
-      auto_reply_link_requests: true,
-      auto_reply_purchase_intent: true,
+    const promotionalSubdomainUrl = await resolveWorkspaceSubdomainUrl(workspaceId);
+    const automationConfig = {
+      ...(cfg || {
+        enabled: true,
+        auto_reply_positive: true,
+        auto_reply_questions: true,
+        auto_reply_link_requests: true,
+        auto_reply_purchase_intent: true,
+      }),
+      enabled: cfg?.enabled ?? true,
+      autoReplyPositive: cfg?.auto_reply_positive ?? true,
+      autoReplyQuestions: cfg?.auto_reply_questions ?? true,
+      autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
+      autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
+      flagNegative: cfg?.flag_negative ?? true,
+      flagSpam: cfg?.flag_spam ?? true,
+      promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+      brandName: conn.username || null,
     };
 
     const commentEvent: CommentEvent = {

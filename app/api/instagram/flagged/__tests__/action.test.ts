@@ -4,6 +4,8 @@ import { NextRequest } from 'next/server';
 const {
   mockPostPublicReply,
   mockSendPrivateMessage,
+  mockSendDmForComment,
+  mockResolveLink,
   mockDecryptToken,
   mockVerifyWorkspaceAccess,
   mockGetUser,
@@ -12,6 +14,8 @@ const {
 } = vi.hoisted(() => {
   const mockPostPublicReply = vi.fn();
   const mockSendPrivateMessage = vi.fn();
+  const mockSendDmForComment = vi.fn();
+  const mockResolveLink = vi.fn();
   const mockDecryptToken = vi.fn();
   const mockVerifyWorkspaceAccess = vi.fn();
   const mockGetUser = vi.fn();
@@ -22,11 +26,14 @@ const {
     itemStatus: 'pending',
     commentId: 'cmt_flagged_1',
     messageId: 'msg_flagged_1',
+    classification: 'question' as string,
   };
 
   return {
     mockPostPublicReply,
     mockSendPrivateMessage,
+    mockSendDmForComment,
+    mockResolveLink,
     mockDecryptToken,
     mockVerifyWorkspaceAccess,
     mockGetUser,
@@ -59,7 +66,12 @@ vi.mock('@/lib/services/InstagramCommentAutomation', () => ({
   InstagramCommentAutomation: class {
     async postPublicReply(...args: unknown[]) { return mockPostPublicReply(...args); }
     async sendPrivateMessage(...args: unknown[]) { return mockSendPrivateMessage(...args); }
+    async sendDmForComment(...args: unknown[]) { return mockSendDmForComment(...args); }
   },
+}));
+
+vi.mock('@/lib/services/automation/linkResolver', () => ({
+  resolveCreatorDeliveryLink: (...args: unknown[]) => mockResolveLink(...args),
 }));
 
 vi.mock('@supabase/supabase-js', () => ({
@@ -75,6 +87,7 @@ vi.mock('@supabase/supabase-js', () => ({
             return chain;
           },
           single: () => Promise.resolve(result),
+          maybeSingle: () => Promise.resolve(result),
           then: (res: (val: any) => any, rej?: (reason: any) => any) => Promise.resolve(result).then(res, rej),
         };
         return chain;
@@ -92,6 +105,7 @@ vi.mock('@supabase/supabase-js', () => ({
             media_id: 'media_123',
             comment_text: 'Need pricing info',
             commenter_username: 'prospect_1',
+            classification: itemControlState.classification,
             suggested_reply: 'Our pricing starts at $49/mo',
             reasoning: 'Flagged for review',
             status: itemControlState.itemStatus,
@@ -158,7 +172,9 @@ describe('POST /api/instagram/flagged/[id]/action', () => {
     supabaseCalls.length = 0;
     itemControlState.isDm = false;
     itemControlState.itemStatus = 'pending';
-
+    itemControlState.classification = 'question';
+    mockSendDmForComment.mockReset();
+    mockResolveLink.mockReset();
     mockGetUser.mockResolvedValue({ data: { user: { id: 'user_123' } }, error: null });
     mockVerifyWorkspaceAccess.mockResolvedValue(true);
     mockDecryptToken.mockResolvedValue('IGqx_VALID_TOKEN');
@@ -264,5 +280,57 @@ describe('POST /api/instagram/flagged/[id]/action', () => {
 
     const flaggedUpdates = supabaseCalls.filter(c => c.table === 'instagram_flagged_comments' && c.op === 'update');
     expect(flaggedUpdates.some(u => (u.data as any)?.status === 'rejected')).toBe(true);
+  });
+
+  it('approves a flagged link_request comment: posts public reply AND sends post-specific resource DM', async () => {
+    itemControlState.isDm = false;
+    itemControlState.classification = 'link_request';
+    mockResolveLink.mockResolvedValue('https://usha.unool.co/post-a-materials');
+    mockSendDmForComment.mockResolvedValue({ messageId: 'dm_priv_1' });
+
+    const res = await POST(
+      makeRequest('flagged_cmt_row_1', { action: 'approve', workspaceId: 'ws_test_1' }),
+      { params: Promise.resolve({ id: 'flagged_cmt_row_1' }) }
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.dmSent).toBe(true);
+    expect(mockResolveLink).toHaveBeenCalledWith(
+      'ws_test_1',
+      expect.objectContaining({ mediaId: 'media_123' })
+    );
+    expect(mockSendDmForComment).toHaveBeenCalledTimes(1);
+    expect(mockSendDmForComment.mock.calls[0][4]).toContain('https://usha.unool.co/post-a-materials');
+
+    const dmLogUpdates = supabaseCalls.filter(
+      c => c.table === 'instagram_comment_logs' && c.op === 'update' && (c.data as any)?.dm_sent === true
+    );
+    expect(dmLogUpdates.length).toBe(1);
+  });
+
+  it('does not send a link DM for a normal question or a follow-ask reply', async () => {
+    itemControlState.isDm = false;
+    itemControlState.classification = 'question';
+
+    const qRes = await POST(
+      makeRequest('flagged_cmt_row_1', { action: 'approve', workspaceId: 'ws_test_1' }),
+      { params: Promise.resolve({ id: 'flagged_cmt_row_1' }) }
+    );
+    expect(qRes.status).toBe(200);
+    expect(mockSendDmForComment).not.toHaveBeenCalled();
+
+    itemControlState.classification = 'link_request';
+    const followRes = await POST(
+      makeRequest('flagged_cmt_row_1', {
+        action: 'reply',
+        ownerReply: 'Follow @dino_saur2926 and DM us link!',
+        workspaceId: 'ws_test_1',
+      }),
+      { params: Promise.resolve({ id: 'flagged_cmt_row_1' }) }
+    );
+    expect(followRes.status).toBe(200);
+    expect(mockSendDmForComment).not.toHaveBeenCalled();
   });
 });

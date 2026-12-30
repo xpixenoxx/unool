@@ -12,15 +12,30 @@ import {
   AccountDemographics,
   DailyAccountInsightPoint,
   NativeMediaPost,
+  MediaProcessingPendingError,
 } from './adapter';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
 
 const META_AUTH_URL = 'https://www.instagram.com/oauth/authorize';
 const META_TOKEN_URL = 'https://api.instagram.com/oauth/access_token';
 const FACEBOOK_API_BASE = `https://graph.facebook.com/${API_VERSIONS.facebook}`;
+const DEFAULT_VIDEO_POLL_DELAYS_MS = [1500, 2500, 3500, 5000, 6000, 8000];
+const DEFAULT_IMAGE_POLL_DELAYS_MS = [1000, 2000, 3000, 4000, 5000];
+
+export interface InstagramAdapterOptions {
+  videoPollDelaysMs?: number[];
+  imagePollDelaysMs?: number[];
+}
 
 export class InstagramAdapter implements PlatformAdapter {
   readonly platform = 'instagram' as const;
+  private readonly videoPollDelaysMs: number[];
+  private readonly imagePollDelaysMs: number[];
+
+  constructor(options: InstagramAdapterOptions = {}) {
+    this.videoPollDelaysMs = options.videoPollDelaysMs ?? DEFAULT_VIDEO_POLL_DELAYS_MS;
+    this.imagePollDelaysMs = options.imagePollDelaysMs ?? DEFAULT_IMAGE_POLL_DELAYS_MS;
+  }
 
   get authConfig(): PlatformAuthConfig {
     return {
@@ -238,24 +253,35 @@ export class InstagramAdapter implements PlatformAdapter {
 
   async publish(accessToken: string, input: PublishInput): Promise<PublishResult> {
     return platformFetch('instagram', async () => {
-      // Find the Instagram Business Account ID attached to the native user token
-      const profileResponse = await fetchWithRetry(
-        `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      );
-      if (!profileResponse.ok) {
-        const errorText = await profileResponse.text();
-        // Check for token expiry — Instagram returns 400 with code 190 for expired tokens
-        if (profileResponse.status === 400 && (errorText.includes('190') || errorText.includes('OAuthException') || errorText.includes('Session has expired'))) {
-          throw new TokenExpiredError('Instagram access token expired', 'instagram');
+      // Reuse known Instagram account ID to avoid a redundant /me lookup on publish & resumed continuations.
+      let igAccountId: string | undefined;
+      if (input.pendingMedia?.platform === 'instagram' && input.pendingMedia.igAccountId) {
+        igAccountId = input.pendingMedia.igAccountId;
+      } else if (
+        accessToken.startsWith('IG') &&
+        input.platformUserId &&
+        /^\d+$/.test(input.platformUserId)
+      ) {
+        igAccountId = input.platformUserId;
+      } else {
+        const profileResponse = await fetchWithRetry(
+          `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        if (!profileResponse.ok) {
+          const errorText = await profileResponse.text();
+          // Check for token expiry — Instagram returns 400 with code 190 for expired tokens
+          if (profileResponse.status === 400 && (errorText.includes('190') || errorText.includes('OAuthException') || errorText.includes('Session has expired'))) {
+            throw new TokenExpiredError('Instagram access token expired', 'instagram');
+          }
+          if (profileResponse.status === 401 || profileResponse.status === 403) {
+            throw new TokenExpiredError('Instagram access token expired', 'instagram');
+          }
+          throw new Error(`Could not fetch instagram profile for publishing: ${errorText}`);
         }
-        if (profileResponse.status === 401 || profileResponse.status === 403) {
-          throw new TokenExpiredError('Instagram access token expired', 'instagram');
-        }
-        throw new Error(`Could not fetch instagram profile for publishing: ${errorText}`);
+        const profileData = await profileResponse.json();
+        igAccountId = profileData.id;
       }
-      const profileData = await profileResponse.json();
-      const igAccountId = profileData.id;
 
       if (!igAccountId) {
         throw new Error('No Instagram account ID found.');
@@ -271,43 +297,71 @@ export class InstagramAdapter implements PlatformAdapter {
       if (mediaUrls.length === 1) {
         // Single media
         const mediaUrl = mediaUrls[0];
-        const isVideo = this.isVideoUrl(mediaUrl);
+        const isVideo = input.mediaItems?.[0]?.type === 'video' || this.isVideoUrl(mediaUrl);
+        const resuming =
+          isVideo &&
+          input.pendingMedia?.platform === 'instagram' &&
+          Boolean(input.pendingMedia.mediaId);
 
-        const containerParams = new URLSearchParams({
-          access_token: accessToken,
-          caption: input.content || '',
-        });
-
-        if (isVideo) {
-          containerParams.append('media_type', 'REELS');
-          containerParams.append('video_url', mediaUrl);
-          // Instagram overrides `thumb_offset` when `cover_url` is present, so send only the active mode.
-          if (input.videoCover?.mode === 'frame' && typeof input.videoCover.thumbOffsetMs === 'number') {
-            containerParams.append(
-              'thumb_offset',
-              String(Math.max(0, Math.round(input.videoCover.thumbOffsetMs)))
-            );
-          } else if (input.videoCover?.coverImageUrl) {
-            containerParams.append('cover_url', input.videoCover.coverImageUrl);
-          }
+        if (resuming) {
+          creationId = input.pendingMedia!.mediaId;
         } else {
-          containerParams.append('image_url', mediaUrl);
+          const containerParams = new URLSearchParams({
+            access_token: accessToken,
+            caption: input.content || '',
+          });
+
+          if (isVideo) {
+            containerParams.append('media_type', 'REELS');
+            containerParams.append('video_url', mediaUrl);
+            // Instagram overrides `thumb_offset` when `cover_url` is present, so send only the active mode.
+            if (input.videoCover?.mode === 'frame' && typeof input.videoCover.thumbOffsetMs === 'number') {
+              containerParams.append(
+                'thumb_offset',
+                String(Math.max(0, Math.round(input.videoCover.thumbOffsetMs)))
+              );
+            } else if (input.videoCover?.coverImageUrl) {
+              containerParams.append('cover_url', input.videoCover.coverImageUrl);
+            }
+          } else {
+            containerParams.append('image_url', mediaUrl);
+          }
+
+          const containerRes = await fetchWithRetry(`https://graph.instagram.com/${API_VERSIONS.instagram}/${igAccountId}/media`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: containerParams.toString(),
+          });
+
+          if (!containerRes.ok) {
+            const error = await containerRes.text();
+            throw new Error(`Instagram media container creation failed: ${error}`);
+          }
+          creationId = (await containerRes.json()).id;
         }
 
-        const containerRes = await fetchWithRetry(`https://graph.instagram.com/${API_VERSIONS.instagram}/${igAccountId}/media`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: containerParams.toString(),
-        });
-
-        if (!containerRes.ok) {
-          const error = await containerRes.text();
-          throw new Error(`Instagram media container creation failed: ${error}`);
+        // Wait for container readiness; hand off video processing via MediaProcessingPendingError instead of timing out.
+        const ready = await this.waitForMediaReady(
+          accessToken,
+          creationId,
+          isVideo ? this.videoPollDelaysMs.length : this.imagePollDelaysMs.length,
+          resuming,
+          isVideo ? this.videoPollDelaysMs : this.imagePollDelaysMs,
+          isVideo
+        );
+        if (!ready && isVideo) {
+          throw new MediaProcessingPendingError(
+            `Instagram video container ${creationId} still processing`,
+            {
+              mediaId: creationId,
+              platform: 'instagram',
+              igAccountId,
+              attempt: (input.pendingMedia?.attempt ?? 0) + 1,
+              createdAt: input.pendingMedia?.createdAt ?? new Date().toISOString(),
+            },
+            15
+          );
         }
-        creationId = (await containerRes.json()).id;
-
-        // Always wait for the media container to be ready (Instagram processes both images and videos asynchronously)
-        await this.waitForMediaReady(accessToken, creationId);
       } else {
         // Carousel
         // Process carousel items in batches of 3 to avoid Instagram rate limiting / connection drops
@@ -455,13 +509,14 @@ export class InstagramAdapter implements PlatformAdapter {
   private async waitForMediaReady(
     accessToken: string,
     containerId: string,
-    maxAttempts = 8,
-    skipInitialDelay = false
-  ): Promise<void> {
-    const backoffMs = [2000, 3000, 4000, 5000, 6000, 8000, 10000, 10000];
+    maxAttempts = this.imagePollDelaysMs.length,
+    skipInitialDelay = false,
+    backoffMs: number[] = this.imagePollDelaysMs,
+    returnFalseOnTimeout = false
+  ): Promise<boolean> {
     const limit = Math.min(maxAttempts, backoffMs.length);
     for (let i = 0; i < limit; i++) {
-      if (!(skipInitialDelay && i === 0)) {
+      if (!(skipInitialDelay && i === 0) && backoffMs[i] > 0) {
         await new Promise(resolve => setTimeout(resolve, backoffMs[i]));
       }
       let statusRes;
@@ -479,9 +534,12 @@ export class InstagramAdapter implements PlatformAdapter {
       if (!statusRes.ok) continue;
       const statusData = await statusRes.json();
 
-      if (statusData.status_code === 'FINISHED') return;
-      if (statusData.status_code === 'ERROR') throw new Error('Instagram media processing failed or timed out on Meta servers.');
+      if (statusData.status_code === 'FINISHED') return true;
+      if (statusData.status_code === 'ERROR' || statusData.status_code === 'EXPIRED') {
+        throw new Error('Instagram media processing failed or expired on Meta servers.');
+      }
     }
+    if (returnFalseOnTimeout) return false;
     throw new Error('Instagram media processing timeout.');
   }
 
@@ -612,25 +670,53 @@ export class InstagramAdapter implements PlatformAdapter {
       const untilUnix = Math.floor(untilDate.getTime() / 1000);
 
       // Step A: Lifetime follower/following/media counts
-      const profileRes = await fetchWithRetry(
-        `${apiHost}/${API_VERSIONS.instagram}/${cleanId}?fields=followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
-        { headers: authHeaders },
-        { maxRetries: 1 }
-      );
-      if (profileRes.status === 401) {
+      let effectiveId = cleanId;
+      let profileRes: Response | null = null;
+      try {
+        profileRes = await fetchWithRetry(
+          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}?fields=followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
+          { headers: authHeaders },
+          { maxRetries: 1 }
+        );
+      } catch (profileErr) {
+        if (profileErr instanceof TokenExpiredError) {
+          throw profileErr;
+        }
+        if (!accessToken.startsWith('IG')) {
+          throw profileErr;
+        }
+      }
+      if (profileRes?.status === 401) {
         throw new TokenExpiredError('Instagram token expired or invalid', 'instagram');
       }
-      if (!profileRes.ok) {
-        const errText = await profileRes.text().catch(() => '');
+      // Native IG tokens can resolve reliably via /me if the stored ID differs or is stale.
+      if ((!profileRes || !profileRes.ok) && accessToken.startsWith('IG')) {
+        const meRes = await fetchWithRetry(
+          `${apiHost}/${API_VERSIONS.instagram}/me?fields=id,followers_count,follows_count,media_count&access_token=${encodeURIComponent(accessToken)}`,
+          { headers: authHeaders },
+          { maxRetries: 1 }
+        ).catch(() => null);
+        if (meRes?.status === 401) {
+          throw new TokenExpiredError('Instagram token expired or invalid', 'instagram');
+        }
+        if (meRes && meRes.ok) {
+          profileRes = meRes;
+        }
+      }
+      if (!profileRes || !profileRes.ok) {
+        const errText = profileRes ? await profileRes.text().catch(() => '') : '';
         logger.warn('Instagram account profile metrics fetch failed', {
           platformUserId,
-          status: profileRes.status,
+          status: profileRes?.status ?? 0,
           body: errText.slice(0, 200),
         });
         return null;
       }
 
       const profileJson = (await profileRes.json().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof profileJson.id === 'string' && profileJson.id.trim()) {
+        effectiveId = encodeURIComponent(profileJson.id.trim());
+      }
       const followersCount = Math.max(0, Number(profileJson.followers_count ?? 0) || 0);
       const followsCount =
         profileJson.follows_count !== undefined ? Math.max(0, Number(profileJson.follows_count) || 0) : undefined;
@@ -669,27 +755,83 @@ export class InstagramAdapter implements PlatformAdapter {
         return created;
       };
 
-      const fetchTotalInsight = async (metricName: string): Promise<number> => {
-        const res = await fetchWithRetry(
-          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=${metricName}&metric_type=total_value&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
-          { headers: authHeaders },
-          { maxRetries: 0 }
-        );
-        if (!res.ok) return 0;
-        const json = (await res.json().catch(() => ({}))) as {
-          data?: Array<{ total_value?: { value?: unknown }; values?: Array<{ value?: unknown; end_time?: string }> }>;
-        };
-        const entry = json.data?.[0];
-        if (!entry) return 0;
-        if (entry.total_value?.value !== undefined) {
-          return this.parseInsightValue(entry.total_value.value);
+      const applyTotalInsightEntries = (
+        entries: Array<{
+          name?: string;
+          total_value?: { value?: unknown };
+          values?: Array<{ value?: unknown; end_time?: string }>;
+        }>
+      ) => {
+        for (const entry of entries) {
+          if (!entry?.name) continue;
+          const value =
+            entry.total_value?.value !== undefined
+              ? this.parseInsightValue(entry.total_value.value)
+              : (entry.values || []).reduce((sum, v) => sum + this.parseInsightValue(v.value), 0);
+          switch (entry.name) {
+            case 'reach':
+              reach = value;
+              break;
+            case 'views':
+              views = value;
+              break;
+            case 'profile_views':
+              profileViews = value;
+              break;
+            case 'accounts_engaged':
+              accountsEngaged = value;
+              break;
+            case 'profile_links_taps':
+              websiteClicks = value;
+              break;
+            case 'total_interactions':
+              totalInteractions = value;
+              break;
+          }
         }
-        return (entry.values || []).reduce((sum, v) => sum + this.parseInsightValue(v.value), 0);
+      };
+
+      const fetchBatchedTotalInsights = async (): Promise<void> => {
+        const metricSets = [
+          'reach,views,profile_views,accounts_engaged,profile_links_taps,total_interactions',
+          'reach,profile_views,accounts_engaged,total_interactions',
+        ];
+        for (let i = 0; i < metricSets.length; i++) {
+          try {
+            const res = await fetchWithRetry(
+              `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=${metricSets[i]}&metric_type=total_value&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+              { headers: authHeaders },
+              { maxRetries: 0 }
+            );
+            if (res.ok) {
+              const json = (await res.json().catch(() => ({}))) as {
+                data?: Array<{
+                  name?: string;
+                  total_value?: { value?: unknown };
+                  values?: Array<{ value?: unknown; end_time?: string }>;
+                }>;
+              };
+              applyTotalInsightEntries(json.data || []);
+              return;
+            }
+            if (res.status !== 400 || i === metricSets.length - 1) {
+              return;
+            }
+          } catch (batchErr) {
+            const statusCode =
+              batchErr && typeof batchErr === 'object' && 'statusCode' in batchErr
+                ? Number((batchErr as { statusCode?: unknown }).statusCode)
+                : 0;
+            if (statusCode !== 400 || i === metricSets.length - 1) {
+              return;
+            }
+          }
+        }
       };
 
       const fetchFollowsAndUnfollows = async (): Promise<void> => {
         const res = await fetchWithRetry(
-          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follows_and_unfollows&metric_type=total_value&breakdown=follow_type&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=follows_and_unfollows&metric_type=total_value&breakdown=follow_type&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
           { headers: authHeaders },
           { maxRetries: 0 }
         );
@@ -723,7 +865,7 @@ export class InstagramAdapter implements PlatformAdapter {
 
       const fetchDailyFollowerCount = async (): Promise<void> => {
         const res = await fetchWithRetry(
-          `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follower_count&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
+          `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=follower_count&period=day&since=${sinceUnix}&until=${untilUnix}&access_token=${encodeURIComponent(accessToken)}`,
           { headers: authHeaders },
           { maxRetries: 0 }
         );
@@ -743,24 +885,11 @@ export class InstagramAdapter implements PlatformAdapter {
         }
       };
 
-      const [reachRes, viewsRes, profViewsRes, engagedRes, linkTapsRes, interRes] =
-        await Promise.allSettled([
-          fetchTotalInsight('reach'),
-          fetchTotalInsight('views'),
-          fetchTotalInsight('profile_views'),
-          fetchTotalInsight('accounts_engaged'),
-          fetchTotalInsight('profile_links_taps'),
-          fetchTotalInsight('total_interactions'),
-          fetchFollowsAndUnfollows(),
-          fetchDailyFollowerCount(),
-        ]);
-
-      if (reachRes.status === 'fulfilled') reach = reachRes.value;
-      if (viewsRes.status === 'fulfilled') views = viewsRes.value;
-      if (profViewsRes.status === 'fulfilled') profileViews = profViewsRes.value;
-      if (engagedRes.status === 'fulfilled') accountsEngaged = engagedRes.value;
-      if (linkTapsRes.status === 'fulfilled') websiteClicks = linkTapsRes.value;
-      if (interRes.status === 'fulfilled') totalInteractions = interRes.value;
+      await Promise.allSettled([
+        fetchBatchedTotalInsights(),
+        fetchFollowsAndUnfollows(),
+        fetchDailyFollowerCount(),
+      ]);
 
       // Step C: Demographics (strictly >= 100 followers on Meta Graph API)
       let demographics: AccountDemographics | undefined;
@@ -776,7 +905,7 @@ export class InstagramAdapter implements PlatformAdapter {
           breakdown: 'age' | 'gender' | 'country' | 'city'
         ): Promise<Record<string, number>> => {
           const res = await fetchWithRetry(
-            `${apiHost}/${API_VERSIONS.instagram}/${cleanId}/insights?metric=follower_demographics&timeframe=last_30_days&metric_type=total_value&breakdown=${breakdown}&access_token=${encodeURIComponent(accessToken)}`,
+            `${apiHost}/${API_VERSIONS.instagram}/${effectiveId}/insights?metric=follower_demographics&timeframe=last_30_days&metric_type=total_value&breakdown=${breakdown}&access_token=${encodeURIComponent(accessToken)}`,
             { headers: authHeaders },
             { maxRetries: 0 }
           );

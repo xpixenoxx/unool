@@ -11,6 +11,7 @@ const mockConfig = vi.hoisted(() => ({
 vi.mock('@/lib/config/schema', () => ({ config: mockConfig }));
 
 import { PinterestAdapter } from '../PinterestAdapter';
+import { MediaProcessingPendingError } from '../adapter';
 import { TokenExpiredError } from '@/lib/utils/retry';
 
 describe('PinterestAdapter', () => {
@@ -392,5 +393,126 @@ describe('PinterestAdapter', () => {
     } as unknown as Response);
 
     await expect(adapter.listBoards('expired_tok')).rejects.toBeInstanceOf(TokenExpiredError);
+  });
+
+  it('throws MediaProcessingPendingError when video is still processing after inline polls', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          media_id: 'med_pending_1',
+          upload_url: 'https://pinterest-media-upload.s3.amazonaws.com/',
+          upload_parameters: { key: 'uploads/med_pending_1' },
+        }),
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'video/mp4' }),
+        arrayBuffer: async () => new Uint8Array([1, 2]).buffer,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 204,
+        text: async () => '',
+        headers: new Headers(),
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ media_id: 'med_pending_1', status: 'processing' }),
+        headers: new Headers(),
+      });
+    globalThis.fetch = fetchMock;
+
+    const adapter = new PinterestAdapter({ videoPollIntervalMs: 0, videoMaxPollAttempts: 2 });
+    let caught: unknown;
+    try {
+      await adapter.publish('tok', {
+        content: 'Slow video pin',
+        mediaItems: [{ url: 'https://cdn.unool.co/slow.mp4', type: 'video' }],
+        pinterestOptions: { boardId: 'board_slow' },
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(MediaProcessingPendingError);
+    expect((caught as MediaProcessingPendingError).pendingMedia).toMatchObject({
+      mediaId: 'med_pending_1',
+      platform: 'pinterest',
+      boardId: 'board_slow',
+      attempt: 1,
+    });
+  });
+
+  it('resumes pending video media without re-registering or re-uploading binary to S3', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ media_id: 'med_resume_1', status: 'succeeded' }),
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({ id: 'pin_resumed' }),
+        headers: new Headers(),
+      });
+    globalThis.fetch = fetchMock;
+
+    const adapter = new PinterestAdapter({ videoPollIntervalMs: 0, videoMaxPollAttempts: 2 });
+    const res = await adapter.publish('tok', {
+      content: 'Resumed video pin',
+      mediaItems: [{ url: 'https://cdn.unool.co/slow.mp4', type: 'video' }],
+      pendingMedia: {
+        mediaId: 'med_resume_1',
+        platform: 'pinterest',
+        boardId: 'board_resumed',
+        attempt: 1,
+        createdAt: new Date().toISOString(),
+      },
+    });
+
+    expect(res.platformPostId).toBe('pin_resumed');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.pinterest.com/v5/media/med_resume_1');
+    expect(fetchMock.mock.calls[1][0]).toBe('https://api.pinterest.com/v5/pins');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).board_id).toBe('board_resumed');
+  });
+
+  it('throws a regular Error (not MediaProcessingPendingError) when Pinterest reports status failed', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ media_id: 'med_fail_1', status: 'failed' }),
+      headers: new Headers(),
+    });
+    globalThis.fetch = fetchMock;
+
+    const adapter = new PinterestAdapter({ videoPollIntervalMs: 0, videoMaxPollAttempts: 2 });
+    let caught: unknown;
+    try {
+      await adapter.publish('tok', {
+        content: 'Failed video pin',
+        mediaItems: [{ url: 'https://cdn.unool.co/bad.mp4', type: 'video' }],
+        pendingMedia: {
+          mediaId: 'med_fail_1',
+          platform: 'pinterest',
+          boardId: 'board_fail',
+          attempt: 1,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).not.toBeInstanceOf(MediaProcessingPendingError);
+    expect((caught as Error).message).toContain('Pinterest video processing failed for media med_fail_1');
   });
 });

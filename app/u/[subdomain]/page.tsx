@@ -7,6 +7,7 @@ import {
   resolveAuthorizedPublicProfile,
 } from '@/lib/profile/publicProfilePayload';
 import { buildPublicProfileMetadata } from '@/lib/profile/publicProfileMetadata';
+import { getTemplateVisibilityConfig, isTemplateEnabled } from '@/lib/profile/templateVisibility';
 import { PublicProfileClient } from '@/components/profile/PublicProfileClient';
 
 export const revalidate = 60;
@@ -63,6 +64,18 @@ export default async function PublicProfilePage({
 
   if (!profilePayload) {
     notFound();
+  }
+
+  // Always enforce live admin template visibility & fallback even on warm cached SSR payloads
+  const templateVisibility = await getTemplateVisibilityConfig();
+  if (!isTemplateEnabled(profilePayload.theme?.template, templateVisibility)) {
+    profilePayload = {
+      ...profilePayload,
+      theme: {
+        ...profilePayload.theme,
+        template: templateVisibility.fallbackTemplateId,
+      },
+    };
   }
 
   return (

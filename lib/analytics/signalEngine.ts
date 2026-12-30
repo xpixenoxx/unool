@@ -507,6 +507,14 @@ export interface SignalAnalyticsPayload {
     prevEngagements: number;
   }>;
   channelBreakdown: ChannelRollup[];
+  availableAccounts?: Array<{
+    key: string;
+    platform: string;
+    label: string;
+    platformAccountId: string | null;
+    accountLabel: string | null;
+    connectionStatus: string;
+  }>;
   hookBreakdown: HookPerformanceRow[];
   wordCountBrackets: WordBracketRow[];
   mediaComparison: {
@@ -1287,6 +1295,52 @@ export function computeSignalAnalytics(input: {
     return { date, ...b };
   });
 
+  // Unfiltered directory of connected/observed accounts so filter dropdowns never collapse when scoped
+  const availableAccountsMap = new Map<
+    string,
+    {
+      key: string;
+      platform: string;
+      label: string;
+      platformAccountId: string | null;
+      accountLabel: string | null;
+      connectionStatus: string;
+    }
+  >();
+  for (const acct of input.connectedAccounts) {
+    const canon = canonicalPlatformId(acct.platform);
+    const platAcctId = acct.platformAccountId ?? acct.id ?? null;
+    const key = `${canon}::${platAcctId || 'default'}`;
+    if (!availableAccountsMap.has(key)) {
+      availableAccountsMap.set(key, {
+        key,
+        platform: canon,
+        label: getPlatformCapability(canon).label,
+        platformAccountId: platAcctId,
+        accountLabel: acct.accountLabel || acct.username || null,
+        connectionStatus: acct.status || 'connected',
+      });
+    }
+  }
+  for (const post of enrichedAll) {
+    for (const v of post.variants) {
+      const key = `${v.canonicalPlatform}::${v.platformAccountId || 'default'}`;
+      if (!availableAccountsMap.has(key)) {
+        availableAccountsMap.set(key, {
+          key,
+          platform: v.canonicalPlatform,
+          label: v.capability.label,
+          platformAccountId: v.platformAccountId ?? null,
+          accountLabel: v.accountLabel || null,
+          connectionStatus: 'connected',
+        });
+      }
+    }
+  }
+  const availableAccounts = Array.from(availableAccountsMap.values()).sort(
+    (a, b) => a.label.localeCompare(b.label) || (a.accountLabel || '').localeCompare(b.accountLabel || '')
+  );
+
   // Channel & Account breakdown (strictly variant-level attribution)
   const channelMap = new Map<string, {
     key: string;
@@ -1802,6 +1856,7 @@ export function computeSignalAnalytics(input: {
     },
     dailySeries,
     channelBreakdown,
+    availableAccounts,
     hookBreakdown,
     wordCountBrackets,
     mediaComparison: {
@@ -1830,6 +1885,8 @@ export function computeSignalAnalytics(input: {
       currentPublishedPosts,
       {
         filterPlatform,
+        filterAccount,
+        connectedAccounts: input.connectedAccounts,
         windowStartMs,
         prevWindowStartMs,
         seriesDays,
@@ -1855,6 +1912,8 @@ function computeAudienceGrowth(
   publishedPosts: EnrichedSignalPost[],
   ctx: {
     filterPlatform: string | null;
+    filterAccount: string | null;
+    connectedAccounts: SignalConnectedAccountInput[];
     windowStartMs: number;
     prevWindowStartMs: number;
     seriesDays: number;
@@ -1862,9 +1921,36 @@ function computeAudienceGrowth(
     timezone: string;
   }
 ): SignalAudienceGrowthPayload {
-  const scoped = rawSnapshots.filter((s) =>
-    ctx.filterPlatform ? canonicalPlatformId(s.platform) === ctx.filterPlatform : true
-  );
+  let matchedAccountIds: Set<string> | null = null;
+  if (ctx.filterAccount) {
+    matchedAccountIds = new Set<string>([ctx.filterAccount]);
+    const sepIdx = ctx.filterAccount.indexOf('::');
+    if (sepIdx !== -1 && sepIdx + 2 < ctx.filterAccount.length) {
+      matchedAccountIds.add(ctx.filterAccount.slice(sepIdx + 2));
+    }
+    for (const acct of ctx.connectedAccounts) {
+      const canon = canonicalPlatformId(acct.platform);
+      const compositeKey = `${canon}::${acct.platformAccountId || 'default'}`;
+      if (
+        acct.id === ctx.filterAccount ||
+        acct.platformAccountId === ctx.filterAccount ||
+        compositeKey === ctx.filterAccount
+      ) {
+        matchedAccountIds.add(acct.id);
+        if (acct.platformAccountId) matchedAccountIds.add(acct.platformAccountId);
+      }
+    }
+  }
+
+  const scoped = rawSnapshots.filter((s) => {
+    if (ctx.filterPlatform && canonicalPlatformId(s.platform) !== ctx.filterPlatform) {
+      return false;
+    }
+    if (matchedAccountIds && !matchedAccountIds.has(s.platformConnectionId)) {
+      return false;
+    }
+    return true;
+  });
   const byConn = new Map<string, SignalAccountSnapshotInput[]>();
   for (const row of scoped) {
     const list = byConn.get(row.platformConnectionId) || [];

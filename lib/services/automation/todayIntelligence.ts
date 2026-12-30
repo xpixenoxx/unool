@@ -3,6 +3,7 @@ import { logger } from '@/lib/logger';
 import { diagnoseCampaigns, type CampaignDiagnostic, type CampaignFunnelMetrics } from './campaignDoctor';
 import { buildDemandRadarClusters, type DemandCluster } from './demandRadar';
 import type { InstagramCampaign } from './campaignMatcher';
+import { isLinkPreviewBotUserAgent, summarizeCampaignClicks } from './trackedLinks';
 
 export interface NextBestAction {
   id: string;
@@ -135,7 +136,7 @@ export async function loadTodayIntelligence(workspaceId: string): Promise<TodayI
     safeQuery(
       supabaseAdmin
         .from('tracked_link_clicks')
-        .select('id, campaign_id, ab_variant, clicked_at')
+        .select('id, campaign_id, tracked_link_id, contact_id, ab_variant, user_agent, clicked_at')
         .eq('workspace_id', workspaceId)
         .gte('clicked_at', sevenDaysAgoIso)
         .limit(1000)
@@ -224,7 +225,9 @@ export async function loadTodayIntelligence(workspaceId: string): Promise<TodayI
   const leadsCapturedToday = contacts.filter(
     (c) => (c.email || c.phone) && c.consent_at && Date.parse(c.consent_at) >= todayMs
   ).length;
-  const clicksToday = clicks.filter((cl) => Date.parse(cl.clicked_at) >= todayMs).length;
+  const clicksToday = clicks.filter(
+    (cl) => Date.parse(cl.clicked_at) >= todayMs && !isLinkPreviewBotUserAgent(cl.user_agent)
+  ).length;
   const followUnlocksToday = dms.filter((d) => d.follow_verified && Date.parse(d.created_at) >= todayMs).length;
   const aiQualityStopsToday = feedbackRows.filter(
     (f) => f.action === 'quality_stopped' && Date.parse(f.created_at) >= todayMs
@@ -271,6 +274,7 @@ export async function loadTodayIntelligence(workspaceId: string): Promise<TodayI
     const campEnrolls = enrollments.filter((e) => e.campaign_id === camp.id);
     const campClicks = clicks.filter((cl) => cl.campaign_id === camp.id);
     const campCoupons = coupons.filter((cp) => cp.campaign_id === camp.id);
+    const clickStats = summarizeCampaignClicks(campClicks);
     metricsByCampaign[camp.id] = {
       campaignId: camp.id,
       campaignName: camp.name,
@@ -278,11 +282,12 @@ export async function loadTodayIntelligence(workspaceId: string): Promise<TodayI
       dmSent: campEnrolls.filter((e) => e.dm_sent_at).length || camp.total_sends || 0,
       followVerified: campEnrolls.filter((e) => e.follow_verified).length,
       leadsCaptured: campEnrolls.filter((e) => e.lead_captured).length,
-      linkClicks: campClicks.length,
+      linkClicks: clickStats.uniqueClicks,
+      totalLinkClicks: clickStats.totalClicks,
       variantASends: campEnrolls.filter((e) => e.ab_variant === 'A').length,
-      variantAClicks: campClicks.filter((cl) => cl.ab_variant === 'A').length,
+      variantAClicks: clickStats.variantAUniqueClicks,
       variantBSends: campEnrolls.filter((e) => e.ab_variant === 'B').length,
-      variantBClicks: campClicks.filter((cl) => cl.ab_variant === 'B').length,
+      variantBClicks: clickStats.variantBUniqueClicks,
       availableCoupons: campCoupons.filter((cp) => !cp.claimed_at).length,
       totalCoupons: campCoupons.length,
     };

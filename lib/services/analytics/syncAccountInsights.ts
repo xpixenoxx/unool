@@ -31,6 +31,8 @@ export interface AccountSyncSummary {
   accountsFailed: number;
   nativeMediaSynced: number;
   platformStatuses: PlatformAccountSyncStatus[];
+  remainingEligible?: number;
+  processedConnectionIds?: string[];
 }
 
 export interface SyncAccountOptions {
@@ -39,9 +41,15 @@ export interface SyncAccountOptions {
   includeRecentMedia?: boolean;
   lookbackDays?: number;
   staleMs?: number;
+  excludeConnectionIds?: string[];
 }
 
 const inflightAccountSyncs = new Map<string, Promise<AccountSyncSummary>>();
+
+function isSubrequestLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /too many subrequests/i.test(msg);
+}
 
 function isMissingTableError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -71,12 +79,17 @@ export async function syncWorkspaceAccountInsights(
     includeRecentMedia = false,
     lookbackDays = 28,
     staleMs = 5 * 60 * 1000,
+    excludeConnectionIds,
   } = options;
 
+  const excludeSet = new Set((excludeConnectionIds || []).filter(Boolean));
+  const useInflightDedupe = excludeSet.size === 0;
   const inflightKey = `${workspaceId}:${forceRefresh ? 'force' : 'auto'}:${includeRecentMedia ? 'media' : 'acct'}`;
-  const existing = inflightAccountSyncs.get(inflightKey);
-  if (existing) {
-    return existing;
+  if (useInflightDedupe) {
+    const existing = inflightAccountSyncs.get(inflightKey);
+    if (existing) {
+      return existing;
+    }
   }
 
   const run = (async (): Promise<AccountSyncSummary> => {
@@ -86,6 +99,8 @@ export async function syncWorkspaceAccountInsights(
       accountsFailed: 0,
       nativeMediaSynced: 0,
       platformStatuses: [],
+      remainingEligible: 0,
+      processedConnectionIds: [],
     };
 
     try {
@@ -102,10 +117,14 @@ export async function syncWorkspaceAccountInsights(
       const todayStr = new Date().toISOString().slice(0, 10);
       const staleCutoffMs = Date.now() - Math.max(0, staleMs);
 
-      // Load latest snapshot per connection to check staleness and calculate deltas
+      // Load latest snapshot per connection (and previous-day snapshot for deltas) in one DB query
       const latestSnapshotByConn = new Map<
         string,
         { snapshot_date: string; followers_count: number; synced_at: string }
+      >();
+      const prevSnapshotByConn = new Map<
+        string,
+        { snapshot_date: string; followers_count: number }
       >();
 
       try {
@@ -132,24 +151,42 @@ export async function syncWorkspaceAccountInsights(
           if (!latestSnapshotByConn.has(row.platform_connection_id)) {
             latestSnapshotByConn.set(row.platform_connection_id, row);
           }
+          if (row.snapshot_date < todayStr && !prevSnapshotByConn.has(row.platform_connection_id)) {
+            prevSnapshotByConn.set(row.platform_connection_id, {
+              snapshot_date: row.snapshot_date,
+              followers_count: row.followers_count,
+            });
+          }
         }
       } catch {
         // Table not yet available
         return summary;
       }
 
-      const eligible = connections.slice(0, Math.max(1, maxAccounts));
       const untilDate = new Date();
       const sinceDate = new Date(untilDate.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
 
-      for (const conn of eligible as Array<{
+      type ConnectionRow = {
         id: string;
         platform: string;
         platform_user_id: string;
         username?: string | null;
         display_name?: string | null;
         access_token_encrypted: string;
-      }>) {
+      };
+
+      // Filter unsupported and fresh accounts BEFORE slicing by maxAccounts so edge
+      // sync slots are never wasted on platforms without getAccountInsights (Discord,
+      // Telegram, LinkedIn, Mastodon, Bluesky) or already-fresh snapshots.
+      const needingSync: Array<{
+        conn: ConnectionRow;
+        platform: string;
+        accountLabel: string | null;
+        adapter: NonNullable<ReturnType<typeof getPlatformAdapter>>;
+        latestSnap?: { snapshot_date: string; followers_count: number; synced_at: string };
+      }> = [];
+
+      for (const conn of connections as ConnectionRow[]) {
         const platform = canonicalPlatformId(conn.platform);
         const accountLabel = conn.display_name || conn.username || null;
         const adapter = getPlatformAdapter(platform);
@@ -161,6 +198,18 @@ export async function syncWorkspaceAccountInsights(
             accountLabel,
             status: 'unsupported',
             note: 'Account-level insights API not available for this channel.',
+          });
+          continue;
+        }
+
+        if (excludeSet.has(conn.id)) {
+          summary.accountsSkipped++;
+          summary.platformStatuses.push({
+            platform,
+            accountLabel,
+            status: 'skipped',
+            followersCount: latestSnapshotByConn.get(conn.id)?.followers_count,
+            note: 'Already processed in previous batch.',
           });
           continue;
         }
@@ -181,11 +230,28 @@ export async function syncWorkspaceAccountInsights(
           }
         }
 
+        needingSync.push({ conn, platform, accountLabel, adapter, latestSnap });
+      }
+
+      // Fair round-robin: prioritize never-synced accounts first, then oldest synced_at.
+      needingSync.sort((a, b) => {
+        const aMs = a.latestSnap?.synced_at ? Date.parse(a.latestSnap.synced_at) : 0;
+        const bMs = b.latestSnap?.synced_at ? Date.parse(b.latestSnap.synced_at) : 0;
+        return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
+      });
+
+      const eligible = needingSync.slice(0, Math.max(1, maxAccounts));
+      summary.remainingEligible = Math.max(0, needingSync.length - eligible.length);
+      summary.processedConnectionIds = [];
+
+      for (let i = 0; i < eligible.length; i++) {
+        const { conn, platform, accountLabel, adapter } = eligible[i];
         let accessToken = '';
         try {
           accessToken = await decryptToken(conn.access_token_encrypted);
         } catch {
           summary.accountsFailed++;
+          summary.processedConnectionIds.push(conn.id);
           summary.platformStatuses.push({
             platform,
             accountLabel,
@@ -196,13 +262,33 @@ export async function syncWorkspaceAccountInsights(
         }
 
         try {
-          const insights = await adapter.getAccountInsights(accessToken, conn.platform_user_id, {
-            since: sinceDate,
-            until: untilDate,
-          });
+          let insights;
+          try {
+            insights = await adapter.getAccountInsights!(accessToken, conn.platform_user_id, {
+              since: sinceDate,
+              until: untilDate,
+            });
+          } catch (firstErr) {
+            if (firstErr instanceof TokenExpiredError) {
+              const { publishService } = await import('@/lib/services/PublishService');
+              const refreshed = await publishService.refreshPlatformToken(conn.id);
+              if (refreshed.ok) {
+                accessToken = await decryptToken(refreshed.value);
+                insights = await adapter.getAccountInsights!(accessToken, conn.platform_user_id, {
+                  since: sinceDate,
+                  until: untilDate,
+                });
+              } else {
+                throw firstErr;
+              }
+            } else {
+              throw firstErr;
+            }
+          }
 
           if (!insights) {
             summary.accountsFailed++;
+            summary.processedConnectionIds.push(conn.id);
             summary.platformStatuses.push({
               platform,
               accountLabel,
@@ -218,16 +304,7 @@ export async function syncWorkspaceAccountInsights(
           let netFollowers = insights.netFollowers;
           let deltaSource = insights.gainLossSource;
 
-          const { data: prevRows } = await supabaseAdmin
-            .from('account_metrics_snapshots')
-            .select('snapshot_date, followers_count')
-            .eq('workspace_id', workspaceId)
-            .eq('platform_connection_id', conn.id)
-            .lt('snapshot_date', todayStr)
-            .order('snapshot_date', { ascending: false })
-            .limit(1);
-
-          const prevSnap = (prevRows?.[0] as { snapshot_date: string; followers_count: number } | undefined) || undefined;
+          const prevSnap = prevSnapshotByConn.get(conn.id);
 
           if (
             (deltaSource === 'snapshot_delta' || (followersGained === 0 && followersLost === 0)) &&
@@ -304,11 +381,29 @@ export async function syncWorkspaceAccountInsights(
             .upsert(snapshotRows, { onConflict: 'platform_connection_id,snapshot_date' });
 
           if (upsertErr) {
+            if (isSubrequestLimitError(upsertErr)) {
+              logger.warn('Account insights sync hit subrequest limit during upsert; stopping batch early', {
+                workspaceId,
+                platform,
+                processed: summary.processedConnectionIds.length,
+              });
+              summary.remainingEligible = Math.max(0, needingSync.length - i);
+              break;
+            }
             logger.warn('Failed to upsert account metrics snapshot', {
               workspaceId,
               platform,
               error: upsertErr.message,
             });
+            summary.accountsFailed++;
+            summary.processedConnectionIds.push(conn.id);
+            summary.platformStatuses.push({
+              platform,
+              accountLabel,
+              status: 'failed',
+              note: sanitizeErrorMessage(upsertErr.message),
+            });
+            continue;
           }
 
           let mediaCountSynced = 0;
@@ -367,6 +462,7 @@ export async function syncWorkspaceAccountInsights(
           }
 
           summary.accountsSynced++;
+          summary.processedConnectionIds.push(conn.id);
           summary.platformStatuses.push({
             platform,
             accountLabel,
@@ -376,8 +472,19 @@ export async function syncWorkspaceAccountInsights(
             note: insights.limitationNote,
           });
         } catch (err) {
+          if (isSubrequestLimitError(err)) {
+            logger.warn('Account insights sync hit subrequest limit; stopping batch early', {
+              workspaceId,
+              connectionId: conn.id,
+              platform,
+              processed: summary.processedConnectionIds.length,
+            });
+            summary.remainingEligible = Math.max(0, needingSync.length - i);
+            break;
+          }
           const isAuthErr = err instanceof TokenExpiredError || err instanceof AuthenticationError;
           summary.accountsFailed++;
+          summary.processedConnectionIds.push(conn.id);
           summary.platformStatuses.push({
             platform,
             accountLabel,
@@ -402,10 +509,14 @@ export async function syncWorkspaceAccountInsights(
     return summary;
   })();
 
-  inflightAccountSyncs.set(inflightKey, run);
+  if (useInflightDedupe) {
+    inflightAccountSyncs.set(inflightKey, run);
+  }
   try {
     return await run;
   } finally {
-    inflightAccountSyncs.delete(inflightKey);
+    if (useInflightDedupe) {
+      inflightAccountSyncs.delete(inflightKey);
+    }
   }
 }

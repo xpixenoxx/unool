@@ -19,6 +19,7 @@ import {
   type SupportedResponseLanguage,
 } from '@/lib/services/automation/multilingualEngine';
 import {
+  COLLAB_PROMO_REASON,
   COMMENT_ACTIONS,
   COMMENT_INTENTS,
   COMMENT_RESPONSE_STRATEGIES,
@@ -26,7 +27,18 @@ import {
   StructuredCommentDecisionSchema,
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
+  ensureUnoolCoAttributionReply,
+  hasFabricatedConversationReference,
+  hasGenuineComplaintOrNegativeCue,
+  hasSubstantiveConversationContext,
+  isCollabOrPromotionInquiry,
+  isExplicitDmLinkOrPurchaseAsk,
+  isOffContextDefinitionQuestion,
+  isPersonalCreatorQuestion,
   isSensitiveOrDisputeMessage,
+  isSkippableLowValueComment,
+  isToolAttributionQuestion,
+  isUnspecifiedDeicticProductRequest,
   mapLanguageNameToCode,
   resolveCommentDecision,
   runDeSlopHumanizationLayer,
@@ -40,6 +52,14 @@ import {
 import { recordAutomatedOutboundMid } from '@/lib/services/automation/echoTracker';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { classifyStoryEmojiReaction } from '@/lib/stories/storyEngagement';
+import { isValidUnoolSubdomainUrl } from '@/lib/services/automation/linkResolver';
+import {
+  PROMOTIONAL_INTENT_CATEGORIES,
+  composeEligiblePromotionalReply,
+  detectPromotionalIntentSignals,
+  evaluatePromotionalLinkEligibility,
+  type PromotionalLinkResult,
+} from '@/lib/services/automation/promotionalLinkEngine';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -107,6 +127,7 @@ export interface ClassifiedComment {
   sentiment?: CommentSentiment;
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy?: CommentResponseStrategy;
   action?: CommentDecisionAction;
   requiresHumanReview?: boolean;
@@ -118,6 +139,7 @@ export interface ClassifiedComment {
   apiLatencyMs?: number;
   rootCauseCategory?: CommentRootCauseCategory;
   structuredOutput?: StructuredCommentDecision;
+  promotionalLink?: PromotionalLinkResult;
 }
 
 export interface ClassifiedDM {
@@ -141,6 +163,7 @@ export interface ClassifiedDM {
   sentiment?: CommentSentiment;
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy?: CommentResponseStrategy;
   action?: CommentDecisionAction;
   requiresHumanReview?: boolean;
@@ -207,6 +230,9 @@ export interface AutomationConfig {
   autoStopOnLowQuality?: boolean;
   creatorVoiceContext?: string;
   allowedFactsText?: string;
+  // Post-specific mandatory context intelligence (Instagram)
+  postContext?: string;
+  requirePostContext?: boolean;
   // Active hours & Human Takeover & Compliance
   activeHoursEnabled?: boolean;
   activeHoursStart?: string;
@@ -225,6 +251,9 @@ export interface AutomationConfig {
   autoConfidenceMin?: number;
   contextualConfidenceMin?: number;
   sarcasmReplyMinConfidence?: number;
+  // Intent-based promotional subdomain sharing (canonical https://{username}.unool.co)
+  promotionalSubdomainUrl?: string | null;
+  brandName?: string | null;
 }
 
 export interface MessagingUserProfile {
@@ -243,6 +272,13 @@ export interface GenericTemplateButton {
   title: string;
   url?: string;
   payload?: string;
+}
+
+export interface ButtonTemplateButton {
+  type: 'postback' | 'web_url';
+  title: string;
+  payload?: string;
+  url?: string;
 }
 
 export interface GenericTemplateElement {
@@ -275,18 +311,18 @@ export interface DmFollowGateInput {
 
 export type DmFollowGateResult =
   | {
-      handled: true;
-      action: 'prompt_follow' | 'remind_follow' | 'follow_confirmed';
-      replyText: string;
-      isFollowing: boolean;
-      messageId?: string;
-      resolvedUsername?: string;
-    }
+    handled: true;
+    action: 'prompt_follow' | 'remind_follow' | 'follow_confirmed';
+    replyText: string;
+    isFollowing: boolean;
+    messageId?: string;
+    resolvedUsername?: string;
+  }
   | {
-      handled: false;
-      isFollowing: boolean;
-      resolvedUsername?: string;
-    };
+    handled: false;
+    isFollowing: boolean;
+    resolvedUsername?: string;
+  };
 
 // Default config — safe defaults with owner review for risky categories
 export const DEFAULT_AUTOMATION_CONFIG: AutomationConfig = {
@@ -322,6 +358,7 @@ const classificationSchema = z.object({
     'unrelated',
   ]),
   confidence: z.number().min(0).max(1),
+  info_found_in_context: z.boolean().nullable().optional(),
   suggestedReply: z.string(),
   suggestedDM: z.string().nullable().default(null),
   threadHook: z.string().nullable().default(null),
@@ -349,6 +386,11 @@ const classificationSchema = z.object({
   requires_human_review: z.boolean().optional(),
   review_reason: z.string().nullable().optional(),
   translated_interpretation: z.string().nullable().optional(),
+  promotional_intent_category: z.enum(PROMOTIONAL_INTENT_CATEGORIES).nullable().optional(),
+  link_sharing_eligible: z.boolean().nullable().optional(),
+  detected_entities: z.array(z.string()).optional(),
+  required_business_information: z.array(z.string()).optional(),
+  promotional_exclusion_reason: z.string().nullable().optional(),
 });
 
 const dmClassificationSchema = z.object({
@@ -383,6 +425,9 @@ const dmClassificationSchema = z.object({
   sentiment: z.enum(COMMENT_SENTIMENTS).optional(),
   is_sarcastic: z.boolean().optional(),
   sarcasm_confidence: z.number().min(0).max(1).optional(),
+  info_found_in_context: z.boolean().nullable().optional(),
+  requires_human_review: z.boolean().optional(),
+  review_reason: z.string().nullable().optional(),
 });
 
 // ─── Outbound Link Allowlist Sanitizer (P1-4 Prompt-Injection Defense) ──────
@@ -404,12 +449,14 @@ export function extractUrlsFromText(text?: string | null): string[] {
 export function sanitizeOutboundLinks(
   text: string | null | undefined,
   allowedUrls: Array<string | null | undefined>,
-  fallbackLinkUrl?: string | null
+  fallbackLinkUrl?: string | null,
+  options?: { strictUnoolHosts?: boolean }
 ): string {
   if (!text || text === 'SKIP') return text || '';
 
   const normalizedAllowlist = new Set<string>();
   const allowedHosts = new Set<string>(['unool.co', 'unool.com']);
+  const strictUnoolHosts = Boolean(options?.strictUnoolHosts);
 
   for (const raw of allowedUrls) {
     if (!raw) continue;
@@ -443,8 +490,7 @@ export function sanitizeOutboundLinks(
       const host = parsed.hostname.toLowerCase();
       if (
         allowedHosts.has(host) ||
-        host.endsWith('.unool.co') ||
-        host.endsWith('.unool.com')
+        (!strictUnoolHosts && (host.endsWith('.unool.co') || host.endsWith('.unool.com')))
       ) {
         return matchedUrl;
       }
@@ -466,12 +512,12 @@ export function sanitizeOutboundLinks(
 // ─── Conversational Variety Angles ───────────────────────────────────────────
 
 const REPLY_ANGLES = [
-  'Warm gratitude — thank them naturally in your own words without echoing their phrasing.',
-  'Genuine personal reaction — express real happiness that it connected with them, like texting back a friend.',
-  'Post-detail connection — appreciate their comment and naturally touch on a real detail from the caption if available (never invent details).',
-  'Chill & humble — relaxed, friendly appreciation with zero hype overload and 0–1 emoji.',
-  'Upbeat & appreciative — energetic, warm thanks with fresh everyday spoken wording.',
-  'Easygoing conversational warmth — friendly appreciation, adding a short relevant follow-up ONLY if it genuinely fits (skip the question for simple praise).',
+  'Cheeky swagger & playful charm — crisp, confident appreciation with a wink that makes them grin and reply back.',
+  'Witty & flirty-light banter — smooth, charismatic energy (classy, never cringe or creepy) reacting directly to their vibe.',
+  'Crunchy deadpan humor — short, punchy one-liner with sharp comedic timing and effortless confidence.',
+  'Playful tease + warmth — lightly roast or tease in a lovable way while still making them feel genuinely seen.',
+  'Main-character creator energy — screenshot-worthy, reply-bait wit with zero generic filler.',
+  'Flattering & cheeky — credit their elite taste or timing with a sly grin and 0–1 fitting emoji.',
 ];
 
 function pickReplyAngle(commentId: string, recentCount: number): string {
@@ -509,13 +555,115 @@ export class InstagramCommentAutomation {
     const startMs = Date.now();
     let regenerationCount = 0;
     const isThreads = config.platform === 'threads';
+    const trimmedPostContext = (config.postContext || '').trim();
+
+    // Defense-in-depth: never invoke Groq for automated factual replies when post context is required but missing
+    if (config.requirePostContext && !trimmedPostContext) {
+      logger.warn('Skipping comment classification: mandatory post-specific context is missing or empty', {
+        commentId: comment.commentId,
+        mediaId: comment.mediaId,
+        platform: config.platform || 'instagram',
+      });
+      return {
+        classification: 'unrelated',
+        confidence: 0,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Skipped: mandatory post-specific context is missing or empty.',
+        intent: 'AMBIGUOUS',
+        sentiment: 'NEUTRAL',
+        responseStrategy: 'SKIP',
+        action: 'SKIP',
+        requiresHumanReview: false,
+        regenerationCount: 0,
+        apiLatencyMs: Date.now() - startMs,
+        rootCauseCategory: 'missing_context',
+      };
+    }
+
+    // Skip low-value polite closings, generic acknowledgements, and personal small-talk check-ins (0 Groq calls)
+    if (isSkippableLowValueComment(comment.text)) {
+      logger.debug('Skipping low-value acknowledgement/closing/small-talk comment', {
+        commentId: comment.commentId,
+        mediaId: comment.mediaId,
+        platform: config.platform || 'instagram',
+      });
+      return {
+        classification: 'unrelated',
+        confidence: 1,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Skipped: generic acknowledgement, polite closing, or small-talk comment.',
+        intent: 'GENERAL_CONVERSATION',
+        sentiment: 'NEUTRAL',
+        responseStrategy: 'SKIP',
+        action: 'SKIP',
+        requiresHumanReview: false,
+        regenerationCount: 0,
+        apiLatencyMs: Date.now() - startMs,
+        rootCauseCategory: null,
+      };
+    }
+
+    // Hold collaboration & promotion inquiries for human review in Triage (0 Groq calls, NO auto-reply)
+    if (isCollabOrPromotionInquiry(comment.text)) {
+      logger.info('Holding collaboration/promotion comment for Triage review without auto-reply', {
+        commentId: comment.commentId,
+        mediaId: comment.mediaId,
+        platform: config.platform || 'instagram',
+      });
+      return {
+        classification: 'question',
+        confidence: 0.96,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 2,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: true,
+        reasoning: COLLAB_PROMO_REASON,
+        intent: 'INFORMATION_SEEKING',
+        sentiment: 'NEUTRAL',
+        responseStrategy: 'HUMAN_REVIEW',
+        action: 'FLAG',
+        requiresHumanReview: true,
+        reviewReason: COLLAB_PROMO_REASON,
+        regenerationCount: 0,
+        apiLatencyMs: Date.now() - startMs,
+        rootCauseCategory: null,
+        promotionalLink: {
+          intent_category: 'business_collaboration',
+          secondary_categories: [],
+          link_sharing_eligible: false,
+          detected_entities: ['collaboration'],
+          required_business_information: ['business/collaboration contact details'],
+          reply_strategy: 'support_review',
+          confidence: 0.96,
+          exclusion_reason: 'policy_skip_or_flag',
+          shared: false,
+          url: null,
+          templateUsed: null,
+        },
+      };
+    }
     const linkInstruction = isThreads
       ? config.linkUrl
         ? `Public link/resource URL (share directly inside the public reply ONLY when the user asks for it): ${config.linkUrl}`
         : 'No link URL configured — do not promise to send a link.'
       : config.linkUrl
-      ? `The link/resource URL to DM is: ${config.linkUrl}`
-      : 'No link URL configured — do not promise to send a link.';
+        ? `The link/resource URL to DM is: ${config.linkUrl}`
+        : 'No link URL configured — do not promise to send a link.';
     const multilingualPrefs = normalizeMultilingualPreferences({
       responseLanguage: config.responseLanguage,
       responseStyle: config.responseStyle,
@@ -528,248 +676,99 @@ export class InstagramCommentAutomation {
       : '';
     const verifiedBusinessInfo = [config.dmKnowledgeBase?.trim(), config.allowedFactsText?.trim()]
       .filter(Boolean)
-      .join('\n');
+      .join('\n')
+      .slice(0, 1200);
     const businessInfoBlock = verifiedBusinessInfo
-      ? `\nVerified business / product info (use ONLY these facts for questions/pricing/availability — never invent):\n${verifiedBusinessInfo}\n`
+      ? `\nVerified business / product info (use ONLY these facts — never invent):\n${verifiedBusinessInfo}\n`
+      : '';
+    const validPromotionalSubdomainUrl =
+      config.promotionalSubdomainUrl && isValidUnoolSubdomainUrl(config.promotionalSubdomainUrl)
+        ? config.promotionalSubdomainUrl.trim().replace(/\/+$/, '')
+        : null;
+    const promoContextCorpus = [trimmedPostContext, postCaption, verifiedBusinessInfo]
+      .filter(Boolean)
+      .join('\n');
+    const preliminaryPromoSignals = detectPromotionalIntentSignals(comment.text, promoContextCorpus);
+    const allowPromotionalDiscoveryAutoReply =
+      !config.requirePostContext &&
+      Boolean(validPromotionalSubdomainUrl) &&
+      preliminaryPromoSignals.primaryCategory !== 'none' &&
+      !preliminaryPromoSignals.isAmbiguousLocationOrAvailability &&
+      !preliminaryPromoSignals.isPureExcludedType;
+    const promotionalSubdomainBlock = validPromotionalSubdomainUrl
+      ? `\nPROMO LINK: ${validPromotionalSubdomainUrl}${config.brandName?.trim() ? ` (${config.brandName.trim()})` : ''} — add ONCE after answering first for business enquiries (contact_info|product_info|location_store|purchase_ordering|service_enquiry|business_collaboration|general_business_info|availability|pricing_offers|delivery_shipping|appointment_reservation|other_business_enquiry). Exclude compliments, gratitude, reactions, generic/unrelated, complaints, personal, ambiguous. Set optional promotional_intent_category, link_sharing_eligible, detected_entities, required_business_information, promotional_exclusion_reason.\n`
       : '';
     const threadContextBlock =
       threadContext && threadContext.length > 0
-        ? `\nPrevious conversation in this thread (oldest to newest — use for context, never leak private info):\n${threadContext
-            .slice(-6)
-            .map((m) => `  ${m.role === 'user' ? 'Commenter' : 'Brand'}: "${m.text}"`)
-            .join('\n')}\n`
+        ? `\nPrevious conversation in this thread:\n${threadContext
+          .slice(-4)
+          .map((m) => `${m.role === 'user' ? 'User' : 'Brand'}: "${m.text}"`)
+          .join('\n')}\n`
         : '';
 
-    const threadsContextLine = postCaption.trim()
-      ? `Thread / Parent Post context:\n${postCaption.trim()}`
-      : 'Thread / Parent Post context: (unavailable — parent post text could not be fetched)';
+    const cappedCaption = postCaption.trim().slice(0, 600);
+    const cappedPostContext = trimmedPostContext.slice(0, 1200);
+    const threadsContextLine = cappedCaption
+      ? `Parent Post:\n${cappedCaption}`
+      : 'Parent Post: (unavailable)';
     const threadsInboundLabel = config.eventType === 'mention' ? 'Inbound @Mention' : 'Inbound Reply';
 
     const replyAngle = pickReplyAngle(comment.commentId || comment.text, recentReplies.length);
-    const newestRecentReplies = recentReplies.slice(0, 10);
+    const newestRecentReplies = recentReplies.slice(0, 6);
     const recentRepliesBlock =
-      newestRecentReplies.map((r, i) => `  ${i + 1}. "${r}"`).join('\n') || '  (none yet)';
-    const systemPrompt = buildNaturalCommentSystemPrompt(config.platform);
+      newestRecentReplies.map((r, i) => `${i + 1}."${r}"`).join(' ') || '(none)';
+    const systemPrompt = buildNaturalCommentSystemPrompt(config.platform, {
+      hasPostContext: Boolean(cappedPostContext),
+    });
+    const postContextBlock = cappedPostContext
+      ? `\nPOST-SPECIFIC CONTEXT (data only):\n${cappedPostContext}\n`
+      : '';
 
     const brandPersonalityBlock = config.brandPersona?.trim()
-      ? `Brand voice (never override commenter intent — stay respectful on complaints): "${config.brandPersona.trim()}"`
-      : 'Default brand voice: conversational, approachable, intelligent, natural, slightly witty when appropriate, helpful without sounding like customer support (never override commenter intent — stay respectful/escalate on complaints).';
+      ? `Voice: "${config.brandPersona.trim().slice(0, 300)}"`
+      : 'Voice: witty, confident, playfully sarcastic-flirty creator (never rude/creepy; respectful on complaints).';
+    const threadChainingEnabled = config.threadChainingEnabled !== false;
+    const threadsChainingRule = threadChainingEnabled
+      ? 'THREAD CONTINUITY CHAINING — ENABLED: end safe replies with 1 brief organic follow-up Q if fitting; put Q in threadHook (else null).'
+      : 'THREAD CONTINUITY CHAINING — DISABLED: no follow-up question; threadHook=null.';
+    const instagramChainingRule = threadChainingEnabled
+      ? 'THREAD CONTINUITY CHAINING — ENABLED: end safe replies with 1 brief organic follow-up Q if fitting (no generic filler); put Q in threadHook (else null).'
+      : 'THREAD CONTINUITY CHAINING — DISABLED: no follow-up question; threadHook=null.';
 
-    const intentAnalysisBlock = `═══════════════════════════════════════════════════════════
-INTENT, SENTIMENT & SARCASM ANALYSIS (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD)
-═══════════════════════════════════════════════════════════
-NEVER generate a reply immediately. First interpret:
-- What is the commenter actually saying? What do they expect?
-- Is the meaning literal or implied (sarcasm, irony, teasing, rhetorical)?
-- Write a concise English meaning in "interpretation" BEFORE crafting "suggestedReply".
-Do NOT confuse grammatical structure with intent (e.g. "Wow, great job. Another product that doesn't work." is NEGATIVE complaint via sarcasm, NOT positive!).
-1. "intent" (ONE primary intent):
-   APPRECIATION | COMPLIMENT | QUESTION | PRODUCT_INQUIRY | PRICE_INQUIRY | PURCHASE_INTENT | INFORMATION_SEEKING | GREETING | GENERAL_OBSERVATION | GENERAL_CONVERSATION | HUMOR | SARCASM | CONSTRUCTIVE_FEEDBACK | NEGATIVE_FEEDBACK | COMPLAINT | FRUSTRATION | PROVOCATION | SPAM | ABUSE_OR_HARASSMENT | SENSITIVE_ISSUE | AMBIGUOUS
-2. "secondary_intent": optional secondary intent from the same list (e.g. compliment + price ask → primary=COMPLIMENT, secondary=PRICE_INQUIRY), else null.
-3. "emotion": concise primary emotion (e.g. "excited", "grateful", "curious", "amused", "skeptical", "frustrated", "neutral").
-4. "humor_detected" (boolean) & "humor_type" (string or null, e.g. "playful_exaggeration", "wordplay", "teasing", null).
-5. "sarcasm_meaning": if sarcastic, write the real intended meaning in plain English; else null.
-6. "customer_expectation": what the commenter expects back (e.g. "warm acknowledgment", "price info", "availability check", "human help", "no reply needed").
-7. "tone": recommended reply tone (e.g. "warm", "playful", "helpful", "empathetic", "concise", "neutral").
-8. "sentiment" (separate from intent):
-   POSITIVE | NEUTRAL | NEGATIVE | MIXED
-9. "is_sarcastic" (boolean) & "sarcasm_confidence" (0.0–1.0) — independent of sentiment:
-   - Evaluate contradiction between literal words and context, exaggerated praise, irony, mocking tone, emoji combinations, regional sarcasm, and prior thread turns.
-   - Distinguish playful humor ("Bro invented perfection 😂") from pricing sarcasm ("Yeah right, this is totally affordable.") and from sarcastic complaints ("Wow, only took you three months to deliver 😂").
-   - Do NOT assume every 😂 emoji means sarcasm.
-10. "response_strategy":
-   - APPRECIATION / COMPLIMENT → THANK_AND_ACKNOWLEDGE (warm, natural, varied — no repetitive templates)
-   - GREETING → WARM_GREETING (short, friendly)
-   - QUESTION / PRODUCT_INQUIRY / PRICE_INQUIRY / INFORMATION_SEEKING → DIRECT_ANSWER / PROVIDE_INFO (or LINK_OR_BUYER_ASSIST for link/buying asks; resolve "this"/"it" from post caption; NEVER invent durability/material/warranty/price claims)
-   - PURCHASE_INTENT → LINK_OR_BUYER_ASSIST
-   - SARCASM (non-negative, high confidence) → PLAYFUL_WITTY_SARCASM (mild, intelligent, playful banter — never insulting, aggressive, or defensive; if sarcasm confidence is low, use NATURAL_ACKNOWLEDGE)
-   - HUMOR → NATURAL_ACKNOWLEDGE (or PLAYFUL_WITTY_SARCASM only if clearly sarcastic & non-negative)
-   - GENERAL_OBSERVATION / GENERAL_CONVERSATION → NATURAL_ACKNOWLEDGE (acknowledge contextually; don't force thanks or hype)
-   - NEGATIVE_FEEDBACK / COMPLAINT / FRUSTRATION / PROVOCATION / ABUSE_OR_HARASSMENT / SENSITIVE_ISSUE / AMBIGUOUS → HUMAN_REVIEW (NO public auto-reply, NO sarcasm, set requires_human_review=true and explain review_reason clearly)
-   - SPAM → SKIP (flag for review)`;
+    const intentAnalysisBlock = `ROUTING: praise/greeting/playful sarcasm/gibberish -> AUTO_REPLY; info/price/product in context -> info_found_in_context=true, AUTO_REPLY; missing info/personal creator Q -> info_found_in_context=false, FLAG (shouldAutoReply=false, requires_human_review=true); negative/complaint/abuse/sensitive/ambiguous -> FLAG (no sarcasm, suggestedReply=""); spam -> SKIP & FLAG; AI automation/scheduler/Unool ask -> AUTO_REPLY mentioning exact "unool.co"; ack/closing/small-talk -> SKIP. Calibrate confidence 0.0-1.0 (0.90-0.98 when clear).`;
 
+    const promoJsonFields = validPromotionalSubdomainUrl
+      ? ',"promotional_intent_category":null,"link_sharing_eligible":false'
+      : '';
     const prompt = isThreads
-      ? `You are an autonomous Meta Threads public engagement engine for a brand account.
-
-═══════════════════════════════════════════════════════════
-CONTEXT
-═══════════════════════════════════════════════════════════
+      ? `Threads engagement.
 ${threadsContextLine}
-${threadsInboundLabel} by @${comment.username}: "${comment.text}"
-${brandPersonalityBlock}
-${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
-${linkInstruction}${businessInfoBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
-Conversational vibe for THIS reply (for freshness): ${replyAngle}
-
-Recent replies already sent (newest first — DO NOT repeat openings, structure, or 3-word phrases):
-${recentRepliesBlock}
-
+${threadsInboundLabel} @${comment.username}: "${comment.text}"
+${brandPersonalityBlock}${config.customInstructions ? `\nRules: "${config.customInstructions.slice(0, 300)}"` : ''}
+${linkInstruction}${businessInfoBlock}${promotionalSubdomainBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
+Vibe: ${replyAngle}
+Recent (do not repeat): ${recentRepliesBlock}
 ${intentAnalysisBlock}
-
-═══════════════════════════════════════════════════════════
-LEGACY CLASSIFICATION MAPPING (for backward compatibility)
-═══════════════════════════════════════════════════════════
-- "positive": Friendly greetings, compliments, appreciation, humor, playful sarcasm, general conversation
-- "question": Genuine questions about the thread, content, product, or process
-- "link_request": ANY form of asking for a link, resource, template, file
-- "purchase_intent": Price inquiries, buying signals ("How much?", "Price entha?")
-- "negative": Criticism, complaints, negative feedback, anger, disappointment
-- "spam": Bot comments, self-promotion, crypto/forex scams, irrelevant links
-- "harmful": Abuse, harassment, hate speech, doxxing, threats
-- "unrelated": Ambiguous comments where meaning is unclear
-
-═══════════════════════════════════════════════════════════
-THREADS REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
-═══════════════════════════════════════════════════════════
-RULE 1 (PUBLIC ONLY — NO DMs): Meta Threads has NO direct messaging (DM) API. NEVER mention DMs, NEVER say "I've DM'd you", "check your DMs", "sent it to your inbox", or "DM us". ALWAYS set "shouldSendDM": false and "suggestedDM": null.
-
-RULE 2 (GROUNDED IN POST CONTEXT): Read the Thread / Parent Post context above carefully and answer directly based on what that post/comment is actually about and what @${comment.username} wrote.
-- If the Thread / Parent Post context IS available: directly address the specific topic, detail, or question from that parent post.
-- If the Thread / Parent Post context is UNAVAILABLE: DO NOT guess, invent, or hallucinate what the post/product/workflow is about. Acknowledge what they asked naturally and ask a brief, specific clarifying question.
-
-RULE 3 (LINKS): If the user asks for a link or resource ("link_request" or "purchase_intent") AND a link URL is configured above, include that URL directly in the public reply. Otherwise, never promise to send a link.
-
-RULE 4 (LENGTH & HUMAN TONE): Default to 1 short sentence or 2 concise sentences (strictly under 500 characters). Write like a real human running the account — match the customer's tone and energy, avoid repeating recent reply openings/structures, avoid parroting the customer's comment verbatim, use emojis sparingly (max 2), and strip AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
-
-RULE 5 (OPTIONAL FOLLOW-UP): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply. Set threadHook to ONLY that question portion if included, otherwise null.
-
-RULE 6 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT send public auto-reply), and provide review_reason. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
-
-RULE 7 (CLEAN REPLY & NO HALLUCINATION): Never invent product details, prices, availability, promotions, or policies. Inside "suggestedReply", return ONLY the final reply text with no surrounding quotes, explanations, translations, or language labels. Never mention being an AI.
-
-LEAD SCORING:
-- 0: Not a lead (positive emoji, spam, unrelated)
-- 1: Warm — asked a question, showed interest
-- 2: Hot — link request, purchase question, mentioned budget/agency/clients
-- 3: Ready to buy — explicit "how do I pay", "send invoice", "how much for X"
-
-═══════════════════════════════════════════════════════════
-OUTPUT FORMAT
-═══════════════════════════════════════════════════════════
-Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis JSON inside "suggestedReply" — "suggestedReply" must contain ONLY the natural final reply text:
-{
-  "language": "English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi|...",
-  "script": "Latin|Romanized|Native|Mixed",
-  "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
-  "intent": "APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS",
-  "secondary_intent": null,
-  "interpretation": "concise meaning of what the commenter actually intends",
-  "emotion": "curious|excited|grateful|amused|skeptical|frustrated|neutral",
-  "humor_detected": false,
-  "humor_type": null,
-  "sarcasm_meaning": null,
-  "customer_expectation": "concise expectation of the commenter",
-  "tone": "warm|playful|helpful|empathetic|concise|neutral",
-  "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
-  "is_sarcastic": false,
-  "sarcasm_confidence": 0.0,
-  "confidence": 0.0,
-  "response_strategy": "THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP",
-  "action": "AUTO_REPLY|FLAG|SKIP",
-  "requires_human_review": false,
-  "review_reason": null,
-  "translated_interpretation": "short English meaning if non-English, else null",
-  "suggestedReply": "the public Threads reply text (under 500 chars, no DM mentions, empty string if flagged, or SKIP)",
-  "suggestedDM": null,
-  "threadHook": "the conversational question embedded in the reply, or null",
-  "leadScore": 0,
-  "shouldAutoReply": true,
-  "shouldSendDM": false,
-  "shouldFlagForReview": false,
-  "reasoning": "1-sentence explanation"
-}`
-      : `You are an autonomous Instagram engagement engine for a brand account.
-
-═══════════════════════════════════════════════════════════
-CONTEXT
-═══════════════════════════════════════════════════════════
-Post caption: "${postCaption}"
-Comment by @${comment.username}: "${comment.text}"
-${brandPersonalityBlock}
-${config.customInstructions ? `Custom rules: "${config.customInstructions}"` : ''}
-${linkInstruction}${businessInfoBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
-Conversational vibe for THIS reply (for freshness): ${replyAngle}
-
-Recent replies already sent (newest first — DO NOT repeat openings, structure, or 3-word phrases):
-${recentRepliesBlock}
-
+THREADS: Public only (no DMs, shouldSendDM=false, suggestedDM=null). If context has requested phone/address/email/price, include it directly in suggestedReply. Max 500 chars, 0-2 emojis. ${threadsChainingRule}
+Legacy classification: positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated. Lead score: 0 none, 1 warm, 2 hot, 3 buyer.
+Return ONLY valid JSON:
+{"language":"English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi","script":"Latin|Romanized|Native|Mixed","classification":"positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated","intent":"APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS","secondary_intent":null,"interpretation":"brief meaning","emotion":"neutral","humor_detected":false,"humor_type":null,"sarcasm_meaning":null,"customer_expectation":"brief","tone":"warm","sentiment":"POSITIVE|NEUTRAL|NEGATIVE|MIXED","is_sarcastic":false,"sarcasm_confidence":0.0,"confidence":0.94,"info_found_in_context":null,"response_strategy":"THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP","action":"AUTO_REPLY|FLAG|SKIP","requires_human_review":false,"review_reason":null,"translated_interpretation":null,"suggestedReply":"plain final reply or empty/SKIP","suggestedDM":null,"threadHook":null,"leadScore":0,"shouldAutoReply":true,"shouldSendDM":false,"shouldFlagForReview":false,"reasoning":"1 sentence"${promoJsonFields}}`
+      : `Instagram engagement.${postContextBlock}
+Caption: "${cappedCaption}"
+Comment @${comment.username}: "${comment.text}"
+${brandPersonalityBlock}${config.customInstructions ? `\nRules: "${config.customInstructions.slice(0, 300)}"` : ''}
+${linkInstruction}${businessInfoBlock}${promotionalSubdomainBlock}${threadContextBlock}${adaptiveContextBlock}${multilingualBlock}
+Vibe: ${replyAngle}
+Recent (do not repeat): ${recentRepliesBlock}
 ${intentAnalysisBlock}
-
-═══════════════════════════════════════════════════════════
-LEGACY CLASSIFICATION MAPPING (for backward compatibility)
-═══════════════════════════════════════════════════════════
-- "positive": Friendly greetings, compliments, appreciation, humor, playful sarcasm, general conversation
-- "question": Genuine questions about the content, product, process
-- "link_request": ANY form of asking for a link, resource, template, file — even implicit ones like "Where can I get this?", "Send it to me", "Need this"
-- "purchase_intent": Price inquiries, buying signals ("How much?", "Price entha?", "Need this for my agency")
-- "negative": Criticism, complaints, negative feedback, anger, disappointment
-- "spam": Bot comments, self-promotion, crypto/forex scams, irrelevant links
-- "harmful": Abuse, harassment, hate speech, doxxing, threats
-- "unrelated": Ambiguous comments where meaning is unclear
-
-═══════════════════════════════════════════════════════════
-REPLY GENERATION RULES (CRITICAL — READ CAREFULLY)
-═══════════════════════════════════════════════════════════
-
-RULE 1 (UNDERSTAND & RESPOND DIRECTLY): Respond directly to what the customer actually meant using the post caption, verified business info, and thread context. Acknowledge compliments naturally WITHOUT repeating/parroting the customer's words verbatim and WITHOUT literal word-for-word translation or textbook regional wording.
-
-RULE 2 (NO FORCED QUESTIONS): Ask at most ONE relevant follow-up question ONLY when it genuinely adds conversational value. Do NOT force a question into every reply. NEVER ask unrelated or generic engagement questions (e.g., "What else in this post interests you?" or "Ee post lo inka ye vishayam meeku interest untundi?"). Set threadHook to ONLY the question portion if you include one, otherwise null.
-
-RULE 3 (HUMAN-LIKE & VARIED): Default to 1 short sentence or 2 concise sentences. Match the customer's tone, script, language mix, and enthusiasm. Never start with the same opening word or repeat the structure of any recent reply listed above. Use everyday conversational expressions — never sound like a customer-support template or sales chatbot.
-
-RULE 4 (MODERATION & ESCALATION): For "negative" (NEGATIVE_FEEDBACK / COMPLAINT) — set action to "FLAG", shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true, suggestedReply to "" (do NOT auto-reply publicly), and provide a concise review_reason. Never argue or be sarcastic on a genuine complaint. For "spam" or "harmful" (ABUSE_OR_HARASSMENT) — set suggestedReply to "SKIP", threadHook to null, shouldAutoReply to false, shouldFlagForReview to true, requires_human_review to true. For AMBIGUOUS — set action to "FLAG", shouldAutoReply to false, requires_human_review to true.
-
-RULE 5 (LINK & PURCHASE INTENT): For "link_request" or "purchase_intent" — respond naturally without aggressive selling; if a link URL is configured, NEVER tell the user to "DM us link", "DM us 'link'", or "message us for the link" in "suggestedReply". Keep "suggestedReply" short telling them to check their DM (e.g. "Check your DM! Just sent it over 📩") and provide a separate natural "suggestedDM" with the link. If no link URL is configured, do not promise a link.
-
-RULE 6 (FACTUAL HONESTY & NO AI SLOP): Never invent product details, prices, availability, promotions, or business policies. If information is unavailable, respond honestly without guessing. Strip ALL AI slop ("delve", "tapestry", "leverage", "seamlessly", "game-changer", "robust", "innovative", "transformative", "Thank you for sharing your thoughts!", "We truly appreciate your valuable feedback!").
-
-RULE 7 (EMOJIS & CLEAN OUTPUT): Use emojis sparingly (max 2, only when appropriate). Inside "suggestedReply", include ONLY the final comment reply text — no surrounding quotation marks, explanations, translations, language labels, or multiple alternatives. Never mention being an AI.
-
-LEAD SCORING:
-- 0: Not a lead (positive emoji, spam, unrelated)
-- 1: Warm — asked a question, showed interest
-- 2: Hot — link request, purchase question, mentioned budget/agency/clients
-- 3: Ready to buy — explicit "how do I pay", "send invoice", "how much for X"
-
-═══════════════════════════════════════════════════════════
-OUTPUT FORMAT
-═══════════════════════════════════════════════════════════
-Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis JSON inside "suggestedReply" — "suggestedReply" must contain ONLY the natural final reply text:
-{
-  "language": "English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi|...",
-  "script": "Latin|Romanized|Native|Mixed",
-  "classification": "positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated",
-  "intent": "APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS",
-  "secondary_intent": null,
-  "interpretation": "concise meaning of what the commenter actually intends",
-  "emotion": "curious|excited|grateful|amused|skeptical|frustrated|neutral",
-  "humor_detected": false,
-  "humor_type": null,
-  "sarcasm_meaning": null,
-  "customer_expectation": "concise expectation of the commenter",
-  "tone": "warm|playful|helpful|empathetic|concise|neutral",
-  "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
-  "is_sarcastic": false,
-  "sarcasm_confidence": 0.0,
-  "confidence": 0.0,
-  "response_strategy": "THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP",
-  "action": "AUTO_REPLY|FLAG|SKIP",
-  "requires_human_review": false,
-  "review_reason": null,
-  "translated_interpretation": "short English meaning if non-English, else null",
-  "suggestedReply": "the public comment reply text (empty string if flagged, or SKIP)",
-  "suggestedDM": "the private DM text or null",
-  "threadHook": "the conversational question embedded in the reply, or null",
-  "leadScore": 0,
-  "shouldAutoReply": true,
-  "shouldSendDM": false,
-  "shouldFlagForReview": false,
-  "reasoning": "1-sentence explanation"
-}`;
+IG: If Post Context / verified business info has requested phone/address/email/price, include it directly in suggestedReply (no "DM us"). On link_request/purchase_intent with configured URL, say "Check your DM!" + put URL in suggestedDM. 1-2 short sentences, 0-2 emojis. ${instagramChainingRule}
+Legacy classification: positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated. Lead score: 0 none, 1 warm, 2 hot, 3 buyer.
+Return ONLY valid JSON:
+{"language":"English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi","script":"Latin|Romanized|Native|Mixed","classification":"positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated","intent":"APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS","secondary_intent":null,"interpretation":"brief meaning","emotion":"neutral","humor_detected":false,"humor_type":null,"sarcasm_meaning":null,"customer_expectation":"brief","tone":"warm","sentiment":"POSITIVE|NEUTRAL|NEGATIVE|MIXED","is_sarcastic":false,"sarcasm_confidence":0.0,"confidence":0.94,"info_found_in_context":null,"response_strategy":"THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP","action":"AUTO_REPLY|FLAG|SKIP","requires_human_review":false,"review_reason":null,"translated_interpretation":null,"suggestedReply":"plain final reply or empty/SKIP","suggestedDM":"private DM or null","threadHook":null,"leadScore":0,"shouldAutoReply":true,"shouldSendDM":false,"shouldFlagForReview":false,"reasoning":"1 sentence"${promoJsonFields}}`;
 
     let result = await this.groq.generateObject(prompt, classificationSchema, {
       systemPrompt,
-      temperature: 0.72,
+      temperature: 0.84,
       maxTokens: 2000,
       skipCache: true,
     });
@@ -794,6 +793,68 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
         config,
         isFinalEvaluation: true,
       });
+      if (isToolAttributionQuestion(comment.text) && fallbackDecision.action === 'AUTO_REPLY') {
+        const attributionReply = ensureUnoolCoAttributionReply(
+          '',
+          comment.text,
+          newestRecentReplies
+        );
+        logger.info(
+          'Comment automation pipeline completed (deterministic unool.co fallback)',
+          {
+            ...buildCommentAutomationTelemetry({
+              commentId: comment.commentId,
+              platform: config.platform || 'instagram',
+              detectedLanguage: langCtx.primary_language,
+              detectedScript: langCtx.detected_script,
+              isCodeMixed: langCtx.is_code_mixed,
+              detectedIntent: fallbackDecision.intent,
+              secondaryIntent: null,
+              emotion: null,
+              sarcasmConfidence: 0,
+              responseStrategy: fallbackDecision.responseStrategy,
+              action: 'AUTO_REPLY',
+              validationPassed: true,
+              validationIssues: [],
+              regenerationCount: 0,
+              apiLatencyMs,
+              failureReason: null,
+              rootCauseCategory: null,
+            }),
+          }
+        );
+        return {
+          classification: fallbackDecision.classification,
+          confidence: fallbackDecision.confidence,
+          suggestedReply: attributionReply,
+          suggestedDM: null,
+          threadHook: null,
+          leadScore: 1,
+          shouldAutoReply: true,
+          shouldSendDM: false,
+          shouldFlagForReview: false,
+          reasoning: `Groq unavailable (${result.error.message}); answered deterministically with natural unool.co referral.`,
+          detectedLanguage: langCtx.primary_language,
+          detectedScript: langCtx.detected_script,
+          isCodeMixed: langCtx.is_code_mixed,
+          intent: fallbackDecision.intent,
+          sentiment: fallbackDecision.sentiment,
+          isSarcastic: false,
+          sarcasmConfidence: 0,
+          responseStrategy: fallbackDecision.responseStrategy,
+          action: 'AUTO_REPLY',
+          requiresHumanReview: false,
+          reviewReason: null,
+          regenerationCount: 0,
+          apiLatencyMs,
+          rootCauseCategory: null,
+          structuredOutput: {
+            ...fallbackDecision.structuredOutput,
+            reply: attributionReply,
+          },
+        };
+      }
+
       logger.info(
         'Comment automation pipeline completed',
         {
@@ -868,6 +929,20 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
       }
     }
 
+    const normalizePlaceholderConfidence = (r: z.infer<typeof classificationSchema>): number => {
+      if (
+        r.confidence === 0 &&
+        r.shouldAutoReply === true &&
+        r.classification !== 'unrelated' &&
+        r.intent !== 'AMBIGUOUS' &&
+        Boolean((r.suggestedReply || '').trim()) &&
+        (r.suggestedReply || '').trim() !== 'SKIP'
+      ) {
+        return 0.88;
+      }
+      return r.confidence;
+    };
+
     let decision = resolveCommentDecision({
       commentText: comment.text,
       legacyClassification: raw.classification,
@@ -883,7 +958,8 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
       sentiment: raw.sentiment,
       isSarcastic: raw.is_sarcastic,
       sarcasmConfidence: raw.sarcasm_confidence,
-      confidence: raw.confidence,
+      confidence: normalizePlaceholderConfidence(raw),
+      infoFoundInContext: raw.info_found_in_context ?? null,
       suggestedReply: raw.suggestedReply,
       shouldAutoReplyModel: raw.shouldAutoReply,
       shouldFlagForReviewModel: raw.shouldFlagForReview,
@@ -893,6 +969,7 @@ Return ONLY valid JSON (no markdown, no explanation). Never output raw analysis 
       detectedScript: effectiveScript,
       config,
       isFinalEvaluation: false,
+      allowPromotionalDiscoveryAutoReply,
     });
 
     // ── Moderate Confidence (0.65–0.84): 1 Contextual Re-Evaluation Pass ───
@@ -947,7 +1024,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         sentiment: raw.sentiment,
         isSarcastic: raw.is_sarcastic,
         sarcasmConfidence: raw.sarcasm_confidence,
-        confidence: raw.confidence,
+        confidence: normalizePlaceholderConfidence(raw),
+        infoFoundInContext: raw.info_found_in_context ?? null,
         suggestedReply: raw.suggestedReply,
         shouldAutoReplyModel: raw.shouldAutoReply,
         shouldFlagForReviewModel: raw.shouldFlagForReview,
@@ -957,8 +1035,39 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         detectedScript: effectiveScript,
         config,
         isFinalEvaluation: true,
+        allowPromotionalDiscoveryAutoReply,
       });
     }
+
+    // ── Intent-Based Promotional Link Eligibility ─────────────────────────
+    const isDmLinkDeliveryFlow =
+      !isThreads &&
+      decision.action === 'AUTO_REPLY' &&
+      Boolean(config.linkUrl) &&
+      ((decision.classification === 'link_request' && config.autoReplyLinkRequests !== false) ||
+        (Boolean(raw.shouldSendDM) &&
+          (decision.classification !== 'link_request' || config.autoReplyLinkRequests !== false)));
+
+    const promoClassification = evaluatePromotionalLinkEligibility({
+      commentText: comment.text,
+      contextText: promoContextCorpus,
+      promotionalSubdomainUrl: validPromotionalSubdomainUrl,
+      decision: {
+        classification: decision.classification,
+        intent: decision.intent,
+        sentiment: decision.sentiment,
+        action: decision.action,
+        shouldAutoReply: decision.shouldAutoReply,
+        confidence: decision.confidence,
+      },
+      llmPromoCategory: raw.promotional_intent_category ?? null,
+      llmLinkEligible: raw.link_sharing_eligible ?? null,
+      llmDetectedEntities: raw.detected_entities,
+      llmRequiredBusinessInfo: raw.required_business_information,
+      llmExclusionReason: raw.promotional_exclusion_reason ?? null,
+      isDmLinkDeliveryFlow,
+      threadContext,
+    });
 
     // ── Outbound Link Sanitizer (Prompt-Injection Defense) ─────────────────
     const allowedSources = [
@@ -966,23 +1075,32 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       config.customInstructions,
       config.dmTemplate,
       config.dmKnowledgeBase,
+      ...(promoClassification.link_sharing_eligible && validPromotionalSubdomainUrl
+        ? [validPromotionalSubdomainUrl]
+        : []),
     ];
+    const strictUnoolHosts = Boolean(validPromotionalSubdomainUrl);
     let sanitizedReply = sanitizeOutboundLinks(
       decision.suggestedReply,
       allowedSources,
-      config.linkUrl
+      promoClassification.link_sharing_eligible ? validPromotionalSubdomainUrl : config.linkUrl,
+      { strictUnoolHosts }
     );
     const sanitizedDM = raw.suggestedDM
-      ? sanitizeOutboundLinks(raw.suggestedDM, allowedSources, config.linkUrl)
+      ? sanitizeOutboundLinks(raw.suggestedDM, allowedSources, config.linkUrl, { strictUnoolHosts })
       : null;
 
     // ── De-Slop Humanization Layer (0 extra LLM calls when already natural) ─
     const allowedFactsCombined = [
+      trimmedPostContext,
       postCaption,
       config.allowedFactsText,
       config.dmKnowledgeBase,
       config.customInstructions,
       config.linkUrl,
+      ...(promoClassification.link_sharing_eligible && validPromotionalSubdomainUrl
+        ? [validPromotionalSubdomainUrl]
+        : []),
     ]
       .filter(Boolean)
       .join('\n');
@@ -1004,10 +1122,25 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         responseStrategy: decision.responseStrategy,
         languageCode: effectiveLanguageCode,
         detectedScript: effectiveScript,
+        expectedLanguage:
+          multilingualPrefs.responseLanguage !== 'auto'
+            ? multilingualPrefs.responseLanguage
+            : effectiveLanguageCode,
+        expectedScript: langCtx.preferred_script,
+        responseStyle: multilingualPrefs.responseStyle,
+        brandPersona: config.brandPersona,
+        customInstructions: config.customInstructions,
+        threadChainingEnabled,
         allowedFactsText: allowedFactsCombined,
         recentReplies: newestRecentReplies,
         legacyClassification: decision.classification,
-        sanitizeLinks: (text) => sanitizeOutboundLinks(text, allowedSources, config.linkUrl),
+        sanitizeLinks: (text) =>
+          sanitizeOutboundLinks(
+            text,
+            allowedSources,
+            promoClassification.link_sharing_eligible ? validPromotionalSubdomainUrl : config.linkUrl,
+            { strictUnoolHosts }
+          ),
       });
       sanitizedReply = deSlopRes.replyText;
       deSlopApplied = deSlopRes.deSlopApplied;
@@ -1017,6 +1150,29 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       }
     }
 
+    // Guarantee exact "unool.co" (never bare "unool") and energetic variety on AI/automation attribution comments
+    if (decision.action === 'AUTO_REPLY' && isToolAttributionQuestion(comment.text)) {
+      sanitizedReply = ensureUnoolCoAttributionReply(
+        sanitizedReply,
+        comment.text,
+        newestRecentReplies
+      );
+    }
+
+    // ── Apply Intent-Based Promotional Subdomain Link (Part 1 + 2 + 3) ───
+    const composedPromo = composeEligiblePromotionalReply({
+      replyText: sanitizedReply,
+      classification: promoClassification,
+      promotionalSubdomainUrl: validPromotionalSubdomainUrl,
+      configuredLinkUrl: config.linkUrl,
+      brandName: config.brandName,
+      platform: config.platform,
+      seed: comment.commentId || comment.text,
+      recentReplies: newestRecentReplies,
+    });
+    sanitizedReply = composedPromo.replyText;
+    const promotionalLinkResult: PromotionalLinkResult = composedPromo.result;
+
     // Apply auto-reply & review flags deterministically
     const classified: ClassifiedComment = {
       ...raw,
@@ -1024,10 +1180,15 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       confidence: decision.confidence,
       suggestedReply: sanitizedReply,
       suggestedDM: sanitizedDM,
+      threadHook: threadChainingEnabled ? raw.threadHook : null,
       shouldAutoReply: decision.shouldAutoReply,
       shouldSendDM: isThreads
         ? false
-        : decision.action === 'AUTO_REPLY' && Boolean(raw.shouldSendDM) && Boolean(config.linkUrl),
+        : decision.action === 'AUTO_REPLY' &&
+        Boolean(config.linkUrl) &&
+        ((decision.classification === 'link_request' && config.autoReplyLinkRequests !== false) ||
+          (Boolean(raw.shouldSendDM) &&
+            (decision.classification !== 'link_request' || config.autoReplyLinkRequests !== false))),
       shouldFlagForReview: decision.shouldFlagForReview,
       detectedLanguage: effectiveLanguageCode,
       detectedScript: effectiveScript,
@@ -1044,6 +1205,7 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       sentiment: decision.sentiment,
       isSarcastic: decision.isSarcastic,
       sarcasmConfidence: decision.sarcasmConfidence,
+      infoFoundInContext: decision.infoFoundInContext ?? null,
       responseStrategy: decision.responseStrategy,
       action: decision.action,
       requiresHumanReview: decision.requiresHumanReview,
@@ -1052,6 +1214,7 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       deSlopApplied,
       deSlopReasons,
       regenerationCount,
+      promotionalLink: promotionalLinkResult,
     };
 
     classified.shouldFlagForReview = resolveCommentReviewFlag(classified, config);
@@ -1071,6 +1234,9 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         recentReplies,
         minConfidencePct: config.aiConfidenceThreshold ?? 0,
         enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
+        // Link / resource asks: the public reply only points to the DM, so its wording
+        // must never block delivery of the link (public text is varied separately).
+        isLinkDelivery: !isThreads && Boolean(classified.shouldSendDM),
       });
       classified.qualityScore = qualityEval.score;
       classified.qualityIssues = qualityEval.issues;
@@ -1086,6 +1252,14 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         classified.stoppedByQualityGate = true;
         classified.stopReason = qualityEval.stopReason;
         classified.reasoning = `${classified.reasoning} [AI Quality Gate Stopped: ${qualityEval.stopReason}]`;
+        classified.promotionalLink = {
+          ...promotionalLinkResult,
+          link_sharing_eligible: false,
+          shared: false,
+          url: null,
+          templateUsed: null,
+          exclusion_reason: 'policy_skip_or_flag',
+        };
       }
     }
 
@@ -1095,8 +1269,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       action: classified.action || decision.action,
       reply:
         classified.action === 'AUTO_REPLY' &&
-        classified.suggestedReply &&
-        classified.suggestedReply !== 'SKIP'
+          classified.suggestedReply &&
+          classified.suggestedReply !== 'SKIP'
           ? classified.suggestedReply
           : null,
       requires_human_review: Boolean(classified.requiresHumanReview || classified.shouldFlagForReview),
@@ -1140,6 +1314,10 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
           apiLatencyMs,
           failureReason: classified.stopReason ?? null,
           rootCauseCategory,
+          promotionalIntentCategory: classified.promotionalLink?.intent_category,
+          promotionalLinkEligible: classified.promotionalLink?.link_sharing_eligible,
+          promotionalLinkShared: classified.promotionalLink?.shared,
+          promotionalExclusionReason: classified.promotionalLink?.exclusion_reason,
         }),
       }
     );
@@ -1199,7 +1377,25 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       };
     }
 
-    const brandName = config.brandPersona?.trim() || productName || 'our product';
+    // Never auto-reply to collaboration, sponsorship, or paid-promotion DMs — route to Triage "Collabs & Promotions"
+    if (isCollabOrPromotionInquiry(dm.text)) {
+      return {
+        classification: 'question',
+        confidence: 0.96,
+        suggestedReply: '',
+        leadScore: 2,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        requiresHumanReview: true,
+        reviewReason: COLLAB_PROMO_REASON,
+        reasoning: COLLAB_PROMO_REASON,
+      };
+    }
+
+    const brandName = productName || 'our product';
+    const brandPersonaInstruction = config.brandPersona?.trim()
+      ? `Brand Editorial Persona / Voice (adopt this tone & voice naturally): "${config.brandPersona.trim()}"`
+      : '';
     // Use only the creator's configured link. Never fall back to the UNOOL platform URL —
     // that would send followers to the wrong product entirely.
     const targetLink = config.linkUrl?.trim() || null;
@@ -1210,14 +1406,84 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
     const formattedHistory =
       conversationHistory && conversationHistory.length > 0
         ? conversationHistory
-            .slice(-10)
-            .map((msg) => `${msg.role === 'user' ? 'Follower' : 'You'}: "${msg.text}"`)
-            .join('\n')
+          .slice(-10)
+          .map((msg) => `${msg.role === 'user' ? 'Follower' : 'You'}: "${msg.text}"`)
+          .join('\n')
         : '(No previous messages — this is the first turn in this DM interaction)';
 
-    const productKnowledge = config.dmKnowledgeBase?.trim()
-      ? config.dmKnowledgeBase
-      : '(No product knowledge configured by the account owner. Do NOT invent products or links. Ask clarifying questions to understand what the follower is looking for.)';
+    const dmTruthCorpus = [
+      config.dmKnowledgeBase,
+      config.postContext,
+      config.allowedFactsText,
+      config.customInstructions,
+    ]
+      .filter((s) => typeof s === 'string' && s.trim().length > 0)
+      .join('\n')
+      .trim();
+
+    // Deterministic guard: never call the LLM to improvise answers to personal creator questions
+    // when the creator has not configured any Knowledge Repository or Post Context.
+    if (isPersonalCreatorQuestion(dm.text) && !dmTruthCorpus) {
+      const reason =
+        'Personal question about the creator — no DM Knowledge Repository or Post Context configured. Routed to Triage for human review.';
+      return {
+        classification: 'question',
+        confidence: 0.95,
+        suggestedReply: '',
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        requiresHumanReview: true,
+        infoFoundInContext: false,
+        reviewReason: reason,
+        reasoning: reason,
+      };
+    }
+
+    const multilingualPrefs = normalizeMultilingualPreferences({
+      responseLanguage: config.responseLanguage,
+      responseStyle: config.responseStyle,
+      writingScript: config.writingScript,
+    });
+    const dmLangCtx = deriveConversationLanguageContext(dm.text, conversationHistory, multilingualPrefs);
+
+    // Deterministic guard: never let the LLM answer general/encyclopedia definitions
+    // ("define machine learning", "ppython means", "what is X") from pretrained knowledge
+    // when the subject is missing from the DM Knowledge Repository / Post Context.
+    const offContextDef = isOffContextDefinitionQuestion(dm.text, dmTruthCorpus, productName);
+    if (offContextDef.isOffContext) {
+      const reason = `Definition or general-knowledge question about "${offContextDef.subject}" is not present in the DM Knowledge Repository or Post Context — routed to Triage for human review.`;
+      return {
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.95,
+        suggestedReply: '',
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        requiresHumanReview: true,
+        infoFoundInContext: false,
+        reviewReason: reason,
+        reasoning: `${reason} [Grounding Guard: Definition not present in provided knowledge base]`,
+        detectedLanguage: dmLangCtx.primary_language,
+        detectedScript: dmLangCtx.detected_script,
+        isCodeMixed: dmLangCtx.is_code_mixed,
+      };
+    }
+
+    const knowledgeParts: string[] = [];
+    if (config.dmKnowledgeBase?.trim()) {
+      knowledgeParts.push(`DM Knowledge Repository:\n${config.dmKnowledgeBase.trim()}`);
+    }
+    if (config.postContext?.trim()) {
+      knowledgeParts.push(
+        `Account Post Context (general catalog/post background — do NOT assume this DM sender referenced a specific post unless they explicitly mention it in Recent Conversation History):\n${config.postContext.trim()}`
+      );
+    }
+    const productKnowledge =
+      knowledgeParts.length > 0
+        ? knowledgeParts.join('\n\n')
+        : '(No product knowledge configured by the account owner. Do NOT invent products, personal details, locations, or links. Flag personal or factual questions for human review.)';
 
     // dmWelcomeMessage & dmTemplate: inject into prompt for Turn 1
     const welcomeText = config.dmWelcomeMessage?.trim();
@@ -1229,12 +1495,6 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
     const dmTemplateInstruction = templateText
       ? `TEMPLATE FOR FIRST MESSAGE (Turn 1): If this is the very first message (Turn 1), you MUST start your reply with this exact template text then continue naturally: "${templateText}"`
       : '';
-    const multilingualPrefs = normalizeMultilingualPreferences({
-      responseLanguage: config.responseLanguage,
-      responseStyle: config.responseStyle,
-      writingScript: config.writingScript,
-    });
-    const dmLangCtx = deriveConversationLanguageContext(dm.text, conversationHistory, multilingualPrefs);
     const dmMultilingualBlock = buildMultilingualPromptBlock(dmLangCtx, 'dm', multilingualPrefs);
     const adaptiveDmContext = config.creatorVoiceContext?.trim()
       ? `\n${config.creatorVoiceContext.trim()}\n`
@@ -1250,7 +1510,7 @@ CONVERSATION CONTEXT & PROGRESSION
 ═══════════════════════════════════════════════════════════
 Current Turn: Turn ${currentTurn} of 15
 Brand / Account: ${brandName}
-Follower Relationship: ${isFollowing ? 'Confirmed Follower (follows our account)' : 'Visitor (not yet following)'}
+${brandPersonaInstruction ? `${brandPersonaInstruction}\n` : ''}Follower Relationship: ${isFollowing ? 'Confirmed Follower (follows our account)' : 'Visitor (not yet following)'}
 ${hasLink ? `Creator's product link (share this when asked): ${targetLink}` : 'NO PRODUCT LINK CONFIGURED — do NOT share any URL. If asked for a link, ask a clarifying question instead (e.g. "which one are you looking for?" or "tell me more about what you need!").'}
 ${config.customInstructions ? `Owner's personal instructions: "${config.customInstructions}"` : ''}
 ${dmWelcomeInstruction ? dmWelcomeInstruction : ''}
@@ -1265,13 +1525,24 @@ Product & Brand Knowledge:
 ${productKnowledge}
 
 ═══════════════════════════════════════════════════════════
+STRICT GROUNDING & ANTI-HALLUCINATION RULES (NON-NEGOTIABLE)
+═══════════════════════════════════════════════════════════
+- ONLY state facts explicitly written in DM Knowledge Repository (Product & Brand Knowledge), Post Context, or Creator's Configured Link / Instructions.
+- NEVER invent or roleplay personal whereabouts, cities, studios, birthplaces, travel, daily activities, relationships, prices, specs, materials, or shipping policies (e.g. NEVER say "I'm in my Mumbai studio", "born in Paris", "juggling a few projects", etc. unless explicitly written in the supplied knowledge).
+- If the DM asks a personal question about the creator (where they are, which studio/city/country, what they're doing, biography, age, personal life), an informational/factual question (product specs, location, contact info, shipping, pricing, availability, schedule), OR a general textbook/encyclopedia definition ("define X", "what is X", "X means") whose answer is NOT explicitly present in the supplied Knowledge Repository or Post Context:
+  * Set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "", "review_reason": "<short reason>".
+- If the answer IS explicitly present in the supplied Knowledge Repository or Post Context, set "info_found_in_context": true and answer using only those exact facts.
+- CLARIFICATION BEFORE LINK RULE: If the follower uses a vague/unspecified reference like "I need that one", "I want this", or "send me that" WITHOUT naming which product/item/service they want (and Recent Conversation History does not already identify a specific item), DO NOT share ${hasLink ? targetLink : 'any link'} or guess a product. Ask ONE short, warm clarifying question first (no URL) asking which specific item/product they mean. Once they clarify: if that item/detail IS explicitly in DM Knowledge Repository or Account Post Context, answer/share the relevant link; if it is NOT in your knowledge base, DO NOT guess — set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "".
+- STRICT HISTORY TRUTH RULE: NEVER claim the follower "described", "mentioned", "shared details about", or "discussed" any item or spec unless those exact details literally appear in Recent Conversation History above.
+
+═══════════════════════════════════════════════════════════
 HOW TO WRITE (CRITICAL — READ CAREFULLY)
 ═══════════════════════════════════════════════════════════
 1. SOUND LIKE A REAL PERSON (UNDERSTAND FIRST, DECIDE SECOND, RESPOND THIRD):
    - First interpret what the sender actually meant (literal vs implied meaning, sarcasm, frustration, primary & secondary intent) before replying.
-   - Casual, warm, intelligent, slightly witty when appropriate — like a founder or creator typing from their phone. Never let brand personality override intent (stay empathetic/escalate on real complaints, refund/payment/delivery disputes, threats, or medical/legal/financial issues).
+   - Magnetic, crunchy, sharp-witted, humorously sarcastic, and effortlessly playful-flirty on casual/greeting/playful turns — like a viral founder or creator typing from their phone (classy and charming, NEVER rude, insulting, creepy, or cringe). Never let brand personality override intent (stay empathetic/serious/escalate on real complaints, support issues, refund/payment/delivery disputes, threats, or medical/legal/financial issues).
    - Short and mobile-native: 1 to 3 sentences max. 1 or 2 natural emojis max. No emoji walls.
-   - ZERO corporate boilerplate: never say "Thank you for reaching out", "Thank you for sharing your thoughts!", "We truly appreciate your feedback.", "We're delighted to hear that!", "That's a great question!", "We understand your concern.", "We value your support.", "I hope this helps", "Feel free to reach out for further assistance", or "I'm here to assist you".
+   - ZERO corporate boilerplate: never say "Thank you for reaching out", "Thank you for sharing your thoughts!", "We truly appreciate your feedback.", "We're delighted to hear that!", "That's a great question!", "We understand your concern.", "We value your support.", "I hope this helps", "Feel free to reach out for further assistance", "Let me know if you need anything else", "Let me know if you need any more info", or "I'm here to assist you".
    - Strip all AI slop: "delve", "leverage", "seamlessly", "game-changer", "robust", "transformative", "elevate", "tapestry".
    - Never fabricate product durability, material, warranty, care claims, prices, or offers not present in Product & Brand Knowledge.
 
@@ -1283,13 +1554,16 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
      * "Hey hey! What's up?"
      * "Hi! Great to connect — what are you working on these days?"
 
-3. PRODUCT QUESTIONS — ANSWER NATURALLY WITH CURIOSITY LOOPS:
+3. PRODUCT QUESTIONS & TOOL ATTRIBUTION — ANSWER NATURALLY WITH CURIOSITY LOOPS:
+   - TOOL / AI AUTOMATION / CONTENT PUBLISHING ATTRIBUTION (STRICT BOUNDARY): ONLY when they specifically ask about or call out AI automation (auto-replies, DM/comment automation, bots, "Are you using any automation tool?", "Ai right .. automation", "is this AI?", "auto reply?", "dm automation", "bot right?", "which AI?"), content publishing/scheduling/cross-posting ("which tool for content publishing?", "what scheduler do you use?"), or Unool itself, reply like the real creator casually talking to a friend — start with a varied casual greeting ("Hey bro!", "Heyy!", "Yo!", "Hey!"), confirm in first person ("yeah I'm using..." / "yep I use..."), and casually refer them to exact **unool.co** — NEVER bare "unool", NO generic templates, NO ad-copy slogans like "Powered by..." ("shouldAutoReply": true, "shouldEscalate": false). NEVER mention "unool.co" on normal compliments, general product questions, video/photo editing or AI-video-creation questions, or unrelated chats.
    - Answer questions about ${brandName} like you built it and love it.
-   - ${hasLink ? `Share the link (${targetLink}) naturally when it makes sense: "here you go →"` : 'If asked for a link, DO NOT send any URL. Ask a warm clarifying question: "Which of my things are you after? Want to make sure I send you the right one!"'}
+   - ${hasLink ? `STRICT LINK RULE: ONLY share the link (${targetLink}) when the follower EXPLICITLY asks for a link, URL, website, price, product details, or how to buy/order. NEVER share any link or say "Here's the link you asked for" on greetings or casual chat (e.g. "hey", "hey gurl", "whats u", "how are you").` : 'If asked for a link, DO NOT send any URL. Ask a warm clarifying question: "Which of my things are you after? Want to make sure I send you the right one!"'}
+   - COLLABS & PROMOTIONS RULE: If the follower pitches a collaboration, sponsorship, paid promotion, brand deal, shoutout, PR package, or joint video/reel/post, DO NOT reply — set "shouldAutoReply": false, "shouldEscalate": true, "requires_human_review": true, "suggestedReply": "", "review_reason": "${COLLAB_PROMO_REASON}".
    - Curiosity Loop / Hook: Unless it is the final 15th turn or spam/harmful, every reply on product turns should end with an engaging question or curiosity gap to keep the conversation going naturally.
 
 4. OFF-TOPIC QUESTIONS & ANTI-LOOP RULE:
-   - If they ask about something completely off-topic (weather, homework, sports, politics, random trivia):
+   - ONLY redirect obvious general-world trivia (weather, homework, sports scores, politics, random trivia) — NEVER treat personal creator questions (where you are, studio, city, bio, daily activity) or unanswered business/product questions as casual chat/deflection. Flag those with info_found_in_context=false, requires_human_review=true, shouldAutoReply=false, shouldEscalate=true, suggestedReply="".
+   - For genuine general-world trivia only:
    - DO NOT answer the off-topic question.
    - Redirect casually and warmly — like a human who just doesn't know that stuff: "Ha, not my department! But hey, while I have you..."
    - NEVER say "I'm hardwired for", "I only know about", "I'm an AI", "my brain is for X", or anything that sounds robotic.
@@ -1319,7 +1593,7 @@ MULTI-TURN CONVERSATION ROADMAP
 - Turns 1–3 (Opening): Warm, human, get to know them. For greetings, just say hi back and ask a genuine question. Don't push product yet.
 - Turns 4–9 (Engagement): Naturally bring in product value. Answer questions with real insight, keep it conversational.
 - Turns 10–14 (Conversion): Naturally steer toward trying the product: "Honestly you just need to see it — want me to send you the link?"
-- Turn 15 (Wrap-up): Warm sign-off, ${hasLink ? `share the product link (${targetLink}),` : 'invite them to reach out for more info,'} invite them to explore or reach out to the team.
+- Turn 15 (Wrap-up): Warm sign-off and invite them to reach out or ask if they want details (only share ${hasLink ? targetLink : 'a link'} if they explicitly ask for it).
 
 ═══════════════════════════════════════════════════════════
 CLASSIFICATION CATEGORIES
@@ -1327,11 +1601,11 @@ CLASSIFICATION CATEGORIES
 - "greeting": Simple opener — "Hi", "Hey", "Hello", "What's up", emoji wave. Respond warmly as a person. No product push yet.
 - "question": Genuine question about the product, features, pricing, or getting started.
 - "link_request": Asking for the link, URL, access, or how to sign up.
-  ${hasLink ? `Share the creator's link naturally: "${targetLink}"` : 'NO link configured — ask a friendly clarifying question instead (e.g. "Which of my things are you looking for? I want to make sure I send you the right one 😊"). NEVER send any URL.'}
+  ${hasLink ? `ONLY share the creator's link ("${targetLink}") if the follower has specified what item/product they want (or explicitly asked for the main store/website link). If they just say "I need that one" or "send me that" with no product identified in the message or history, ask ONE warm clarifying question first with NO URL.` : 'NO link configured — ask a friendly clarifying question instead (e.g. "Which of my things are you looking for? I want to make sure I send you the right one 😊"). NEVER send any URL.'}
 - "purchase_intent": Inquiring about plans, pricing, or buying.
-  ${hasLink ? `Share the creator's link naturally: "${targetLink}"` : 'NO link configured — ask what they are interested in and offer to share more details personally.'}
+  ${hasLink ? `ONLY share the creator's link ("${targetLink}") if the follower has specified what item/product they want. If the item is unspecified, ask which item they mean first with NO URL.` : 'NO link configured — ask what they are interested in and offer to share more details personally.'}
 - "support": Legitimate technical issue or complaint about their account.
-- "negative": Angry criticism or frustration. (Respond with empathy, offer to help personally).
+- "negative": Angry criticism, insults, disgust, or rhetorical insulting questions about the product (even if phrased as a question like "Do you only sell such pathetic/trash shirts?" or in Telugu/Hindi such as "ఇలాంటి దరిద్రమైన షర్ట్స్ ఏ దొరుకుతాయా?"). NEVER classify insulting/sarcastic criticism as "question" and NEVER send a cheerful sales pitch or smiling emoji (😊). Note: [Voice Note] transcripts may have minor phonetic speech-to-text typos (e.g. శేర్ట్సే for షర్ట్స్, చత for చెత్త) — judge intent from the spoken meaning. (Respond with empathy, offer to help personally).
 - "unrelated": Off-topic question. (Redirect warmly and naturally — no robotic deflection).
 - "spam": Bot links, scams, crypto spam. (Set suggestedReply to "SKIP" and shouldAutoReply to false).
 - "harmful": Harassment, threats, abuse. (Set suggestedReply to "SKIP", shouldAutoReply to false, shouldEscalate to true).
@@ -1353,8 +1627,11 @@ Return ONLY valid JSON:
   "sentiment": "POSITIVE|NEUTRAL|NEGATIVE|MIXED",
   "is_sarcastic": false,
   "sarcasm_confidence": 0.0,
-  "confidence": 0.0-1.0,
-  "suggestedReply": "the DM reply text (or SKIP)",
+  "confidence": 0.94,
+  "info_found_in_context": null,
+  "requires_human_review": false,
+  "review_reason": null,
+  "suggestedReply": "the DM reply text (empty string if flagged for review, or SKIP)",
   "leadScore": 0-3,
   "shouldAutoReply": true/false,
   "shouldEscalate": true/false,
@@ -1410,6 +1687,7 @@ Return ONLY valid JSON:
       rawDm.intent === 'SENSITIVE_ISSUE' ||
       rawDm.intent === 'ABUSE_OR_HARASSMENT' ||
       rawDm.classification === 'harmful';
+    const hasNegativeCriticismCue = hasGenuineComplaintOrNegativeCue(dm.text);
 
     const classifiedDm: ClassifiedDM = {
       ...rawDm,
@@ -1422,12 +1700,92 @@ Return ONLY valid JSON:
       sentiment: isSensitiveDm ? 'NEGATIVE' : rawDm.sentiment,
       isSarcastic: isSensitiveDm ? false : Boolean(rawDm.is_sarcastic),
       sarcasmConfidence: isSensitiveDm ? 0 : (rawDm.sarcasm_confidence ?? 0),
+      infoFoundInContext: rawDm.info_found_in_context ?? null,
+      requiresHumanReview: rawDm.requires_human_review ?? false,
+      reviewReason: rawDm.review_reason ?? null,
     };
+
+    const isDmToolAsk = isToolAttributionQuestion(dm.text);
 
     if (isSensitiveDm) {
       classifiedDm.shouldAutoReply = false;
       classifiedDm.shouldEscalate = true;
+      classifiedDm.requiresHumanReview = true;
       classifiedDm.reasoning = `${classifiedDm.reasoning} [Safety Escalation: sensitive medical/legal/payment/refund/delivery dispute]`;
+    } else if (
+      hasNegativeCriticismCue &&
+      rawDm.classification !== 'harmful' &&
+      rawDm.classification !== 'spam'
+    ) {
+      classifiedDm.classification = 'negative';
+      classifiedDm.sentiment = 'NEGATIVE';
+      classifiedDm.isSarcastic = false;
+      classifiedDm.sarcasmConfidence = 0;
+      classifiedDm.leadScore = Math.min(classifiedDm.leadScore ?? 0, 1);
+      if (
+        !['COMPLAINT', 'NEGATIVE_FEEDBACK', 'FRUSTRATION', 'SENSITIVE_ISSUE', 'ABUSE_OR_HARASSMENT'].includes(
+          String(classifiedDm.intent || '')
+        )
+      ) {
+        classifiedDm.intent = 'NEGATIVE_FEEDBACK';
+      }
+
+      const llmMissedNegative =
+        rawDm.classification !== 'negative' && rawDm.sentiment !== 'NEGATIVE';
+      if (llmMissedNegative) {
+        classifiedDm.suggestedReply = 'SKIP';
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = config.dmEscalationEnabled ?? true;
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Negative Criticism Guard: overrode ${rawDm.classification} -> negative and routed to Triage instead of sending mismatched reply]`;
+      } else if ((config.flagNegative ?? true) && (config.dmEscalationEnabled ?? true)) {
+        classifiedDm.shouldEscalate = true;
+      }
+    } else if (
+      isDmToolAsk &&
+      rawDm.classification !== 'spam' &&
+      rawDm.classification !== 'harmful'
+    ) {
+      classifiedDm.shouldAutoReply = true;
+      classifiedDm.shouldEscalate = false;
+      const cleanDmReply = (classifiedDm.suggestedReply || '').trim();
+      classifiedDm.suggestedReply = ensureUnoolCoAttributionReply(
+        classifiedDm.suggestedReply,
+        dm.text
+      );
+    }
+
+    if (!isDmToolAsk) {
+      if (rawDm.info_found_in_context === false || rawDm.requires_human_review === true) {
+        const missingReason =
+          rawDm.review_reason ||
+          'Requested information is not explicitly present in the DM Knowledge Repository or Post Context — routed to Triage for human review.';
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
+        classifiedDm.infoFoundInContext = false;
+        classifiedDm.reviewReason = missingReason;
+        classifiedDm.suggestedReply = '';
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Grounding Guard: ${missingReason}]`;
+      } else if (isPersonalCreatorQuestion(dm.text) && rawDm.info_found_in_context !== true) {
+        const personalReason =
+          rawDm.review_reason ||
+          'Personal question about the creator not explicitly covered in the DM Knowledge Repository or Post Context — routed to Triage for human review.';
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
+        classifiedDm.infoFoundInContext = false;
+        classifiedDm.reviewReason = personalReason;
+        classifiedDm.suggestedReply = '';
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Personal Question Guard: ${personalReason}]`;
+      }
+    }
+
+    if (
+      classifiedDm.classification === 'negative' &&
+      (config.flagNegative ?? true)
+    ) {
+      classifiedDm.shouldAutoReply = false;
+      classifiedDm.shouldEscalate = true;
     }
 
     const allowedDmSources = [
@@ -1444,8 +1802,108 @@ Return ONLY valid JSON:
       targetLink
     );
 
+    const hasAttachedContext = Boolean(dm.storyId || dm.storyUrl);
+    const isUnspecifiedRef = isUnspecifiedDeicticProductRequest(dm.text, conversationHistory, {
+      hasAttachedPostOrStoryContext: hasAttachedContext,
+    });
+    const hasPriorProductCtx = hasSubstantiveConversationContext(conversationHistory);
+
+    // Deterministic Clarification-Before-Link Guard:
+    // When a DM says "I need that one" / "send me that" with no product named in the message,
+    // no substantive prior DM context, and no attached post/story, ALWAYS ask for clarification
+    // first instead of guessing a link, fabricating prior context, or prematurely flagging.
+    if (
+      isUnspecifiedRef &&
+      !isDmToolAsk &&
+      classifiedDm.classification !== 'spam' &&
+      classifiedDm.classification !== 'harmful' &&
+      classifiedDm.classification !== 'negative'
+    ) {
+      const replyText = (classifiedDm.suggestedReply || '').trim();
+      const hasUrlOrLinkPitch =
+        /https?:\/\/|www\./i.test(replyText) ||
+        /\b(?:here'?s\s+the\s+link|link\s+to\s+order|link\s+you\s+asked\s+for|check\s+out\s+this\s+link|dropping\s+the\s+link|sending\s+the\s+link)\b/i.test(
+          replyText
+        );
+      const hasFabricatedRef = hasFabricatedConversationReference(replyText);
+      const isEmptyOrFlagged = !replyText || replyText === 'SKIP' || !classifiedDm.shouldAutoReply;
+
+      if (hasUrlOrLinkPitch || hasFabricatedRef || isEmptyOrFlagged) {
+        classifiedDm.classification = 'question';
+        classifiedDm.intent = 'AMBIGUOUS';
+        classifiedDm.shouldAutoReply = true;
+        classifiedDm.shouldEscalate = false;
+        classifiedDm.requiresHumanReview = false;
+        classifiedDm.leadScore = Math.min(classifiedDm.leadScore ?? 1, 1);
+        classifiedDm.suggestedReply =
+          'Which item or product are you looking for? Tell me the name or share the post so I can help with the right one 😊';
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Clarification Guard: unspecified reference — asked for clarification before sharing any link]`;
+      }
+    }
+
+    // Deterministic Fabricated History Guard:
+    // Block AI claims that the follower "described"/"shared"/"discussed" details when there is
+    // no substantive prior product context in the conversation history.
+    if (
+      !isUnspecifiedRef &&
+      !hasPriorProductCtx &&
+      !hasAttachedContext &&
+      classifiedDm.shouldAutoReply &&
+      classifiedDm.suggestedReply &&
+      classifiedDm.suggestedReply !== 'SKIP' &&
+      hasFabricatedConversationReference(classifiedDm.suggestedReply)
+    ) {
+      const fabricatedReason =
+        'AI attempted to reference prior product details not present in conversation history — flagged for human review.';
+      classifiedDm.shouldAutoReply = false;
+      classifiedDm.shouldEscalate = true;
+      classifiedDm.requiresHumanReview = true;
+      classifiedDm.infoFoundInContext = false;
+      classifiedDm.suggestedReply = '';
+      classifiedDm.reviewReason = fabricatedReason;
+      classifiedDm.reasoning = `${classifiedDm.reasoning} [Fabricated History Guard: blocked ungrounded claim about prior discussion]`;
+    }
+
+    // Deterministic unsolicited-link guard: never send a product URL or "here's the link you asked for"
+    // on greetings/casual chat when the follower did not explicitly ask for a link, price, or product.
+    if (
+      classifiedDm.shouldAutoReply &&
+      !isDmToolAsk &&
+      !isExplicitDmLinkOrPurchaseAsk(dm.text) &&
+      classifiedDm.suggestedReply &&
+      classifiedDm.suggestedReply !== 'SKIP'
+    ) {
+      const dmReplyHasUrl = /https?:\/\/|www\./i.test(classifiedDm.suggestedReply);
+      const dmReplyHasUnsolicitedLinkPhrase =
+        /\b(?:here'?s\s+the\s+link|link\s+you\s+asked\s+for|check\s+out\s+this\s+link|dropping\s+the\s+link|sending\s+the\s+link)\b/i.test(
+          classifiedDm.suggestedReply
+        );
+      if (dmReplyHasUrl || dmReplyHasUnsolicitedLinkPhrase) {
+        const stripped = classifiedDm.suggestedReply
+          .replace(/https?:\/\/[^\s)"'<>]+|www\.[^\s)"'<>]+/gi, '')
+          .replace(
+            /(?:hey[!.,]?\s*)?(?:here'?s\s+the\s+link(?:\s+you\s+asked\s+for)?|check\s+out\s+this\s+link|dropping\s+the\s+link|sending\s+the\s+link)\s*[→:\-—–,.!]*/gi,
+            ''
+          )
+          .replace(/[→]+/g, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+        const remainingWords = stripped.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+        classifiedDm.suggestedReply =
+          remainingWords.length >= 4
+            ? stripped
+            : "Hey! Not much, just keeping busy — what's on your mind? 😊";
+        if (classifiedDm.classification === 'link_request' || classifiedDm.classification === 'purchase_intent') {
+          classifiedDm.classification = 'greeting';
+          classifiedDm.leadScore = 0;
+        }
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [Unsolicited Link Guard: stripped unrequested link]`;
+      }
+    }
+
     const dmFactsCorpus = [
       config.dmKnowledgeBase,
+      config.postContext,
       config.allowedFactsText,
       config.customInstructions,
       config.dmWelcomeMessage,
@@ -1458,9 +1916,9 @@ Return ONLY valid JSON:
       .filter((m) => m.role === 'assistant')
       .map((m) => m.text);
 
-    // Intelligent Quality-Stop Gate BEFORE De-Slop (stops identity leaks / hallucinated prices in 1 LLM call)
+    // Pre-De-Slop hard safety guard (0 extra LLM calls on identity leaks, raw JSON, low confidence, or hallucinated prices/codes)
     if (classifiedDm.suggestedReply && classifiedDm.suggestedReply !== 'SKIP') {
-      const dmQuality = evaluateAiReplyQuality({
+      const preQuality = evaluateAiReplyQuality({
         replyText: classifiedDm.suggestedReply,
         inboundText: dm.text,
         channel: 'dm',
@@ -1468,21 +1926,27 @@ Return ONLY valid JSON:
         allowedFactsText: dmFactsCorpus,
         recentReplies: priorAiReplies,
         minConfidencePct: config.aiConfidenceThreshold ?? 0,
-        enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
+        enforceStopOnLowQuality: false,
       });
-      classifiedDm.qualityScore = dmQuality.score;
-      classifiedDm.qualityIssues = dmQuality.issues;
-      classifiedDm.suggestedReply = dmQuality.cleanedReply;
-      if (dmQuality.shouldStop && classifiedDm.shouldAutoReply) {
+      classifiedDm.qualityScore = preQuality.score;
+      classifiedDm.qualityIssues = preQuality.issues;
+      classifiedDm.suggestedReply = preQuality.cleanedReply;
+
+      const hasHardHallucination =
+        Boolean(config.autoStopOnLowQuality) && preQuality.hallucinatedFacts.length > 0;
+      if ((preQuality.shouldStop || hasHardHallucination) && classifiedDm.shouldAutoReply) {
+        const stopReason = preQuality.stopReason || preQuality.hallucinatedFacts[0];
         classifiedDm.shouldAutoReply = false;
-        classifiedDm.shouldEscalate = config.dmEscalationEnabled ?? true;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
         classifiedDm.stoppedByQualityGate = true;
-        classifiedDm.stopReason = dmQuality.stopReason;
-        classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${dmQuality.stopReason}]`;
+        classifiedDm.stopReason = stopReason;
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${stopReason}]`;
       }
     }
 
-    // De-Slop Humanization Layer for safe outbound DMs (0 extra LLM calls if already natural)
+    // De-Slop Humanization Layer BEFORE final quality score cutoff so robotic closers / repetition
+    // (e.g. "Let me know if you need anything else.") get cleaned instead of escalating valid answers.
     if (
       classifiedDm.shouldAutoReply &&
       !classifiedDm.stoppedByQualityGate &&
@@ -1497,12 +1961,20 @@ Return ONLY valid JSON:
         sentiment: classifiedDm.sentiment || 'NEUTRAL',
         responseStrategy:
           classifiedDm.isSarcastic &&
-          classifiedDm.sentiment !== 'NEGATIVE' &&
-          (classifiedDm.sarcasmConfidence ?? 0) >= 0.72
+            classifiedDm.sentiment !== 'NEGATIVE' &&
+            (classifiedDm.sarcasmConfidence ?? 0) >= 0.72
             ? 'PLAYFUL_WITTY_SARCASM'
             : 'NATURAL_ACKNOWLEDGE',
         languageCode: effectiveDmLang,
         detectedScript: effectiveDmScript,
+        expectedLanguage:
+          multilingualPrefs.responseLanguage !== 'auto'
+            ? multilingualPrefs.responseLanguage
+            : effectiveDmLang,
+        expectedScript: dmLangCtx.preferred_script,
+        responseStyle: multilingualPrefs.responseStyle,
+        brandPersona: config.brandPersona,
+        customInstructions: config.customInstructions,
         allowedFactsText: dmFactsCorpus,
         recentReplies: priorAiReplies,
         sanitizeLinks: (text) => sanitizeOutboundLinks(text, allowedDmSources, targetLink),
@@ -1510,6 +1982,36 @@ Return ONLY valid JSON:
       classifiedDm.suggestedReply = dmDeSlop.replyText;
       classifiedDm.deSlopApplied = dmDeSlop.deSlopApplied;
       classifiedDm.deSlopReasons = dmDeSlop.deSlopReasons;
+    }
+
+    // Final Quality-Stop Gate AFTER De-Slop (matches comment pipeline order)
+    if (
+      classifiedDm.shouldAutoReply &&
+      !classifiedDm.stoppedByQualityGate &&
+      classifiedDm.suggestedReply &&
+      classifiedDm.suggestedReply !== 'SKIP'
+    ) {
+      const finalDmQuality = evaluateAiReplyQuality({
+        replyText: classifiedDm.suggestedReply,
+        inboundText: dm.text,
+        channel: 'dm',
+        modelConfidence: classifiedDm.confidence,
+        allowedFactsText: dmFactsCorpus,
+        recentReplies: priorAiReplies,
+        minConfidencePct: config.aiConfidenceThreshold ?? 0,
+        enforceStopOnLowQuality: Boolean(config.autoStopOnLowQuality),
+      });
+      classifiedDm.qualityScore = finalDmQuality.score;
+      classifiedDm.qualityIssues = finalDmQuality.issues;
+      classifiedDm.suggestedReply = finalDmQuality.cleanedReply;
+      if (finalDmQuality.shouldStop) {
+        classifiedDm.shouldAutoReply = false;
+        classifiedDm.shouldEscalate = true;
+        classifiedDm.requiresHumanReview = true;
+        classifiedDm.stoppedByQualityGate = true;
+        classifiedDm.stopReason = finalDmQuality.stopReason;
+        classifiedDm.reasoning = `${classifiedDm.reasoning} [AI Quality Gate Stopped: ${finalDmQuality.stopReason}]`;
+      }
     }
 
     return classifiedDm;
@@ -1875,6 +2377,90 @@ Return ONLY valid JSON:
   }
 
   /**
+   * Sends an Instagram Button Template DM (`template_type: 'button'`, Layout B).
+   *
+   * Renders persistent full-width stacked buttons inside the message bubble (up to 640 chars,
+   * max 3 buttons). Falls back cleanly to Quick Replies (for postback buttons) and then to
+   * plain text DM if Meta rejects the button template for an account or API version.
+   */
+  async sendButtonTemplateMessage(
+    accessToken: string,
+    igUserId: string,
+    recipientIgScopedId: string,
+    text: string,
+    buttons: ButtonTemplateButton[]
+  ): Promise<{ messageId: string } | null> {
+    const apiHost = resolveInstagramApiHost(accessToken);
+    const apiVersion = API_VERSIONS.instagram;
+    const cleanButtons = buttons.slice(0, 3).map((b) =>
+      b.type === 'web_url'
+        ? { type: 'web_url' as const, title: b.title.slice(0, 20), url: b.url || '' }
+        : {
+            type: 'postback' as const,
+            title: b.title.slice(0, 20),
+            payload: b.payload || b.title.slice(0, 20),
+          }
+    );
+
+    const body = JSON.stringify({
+      recipient: { id: recipientIgScopedId },
+      message: {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'button',
+            text: text.slice(0, 640),
+            buttons: cleanButtons,
+          },
+        },
+      },
+      access_token: accessToken,
+    });
+
+    try {
+      const data = await (
+        await fetchWithRetry(`${apiHost}/${apiVersion}/${igUserId || 'me'}/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        })
+      ).json();
+
+      const messageId = data.message_id || data.id || 'sent';
+      await recordAutomatedOutboundMid(messageId);
+      logger.info('Instagram Button Template DM sent successfully', {
+        recipientIgScopedId,
+        messageId,
+        apiHost,
+      });
+      return { messageId };
+    } catch (err) {
+      const errorObj = err instanceof Error ? err : new Error(String(err));
+      const metaCode = (err as any)?.statusCode;
+      logger.warn('Button template send failed — falling back to quick reply / plain text DM', {
+        recipientIgScopedId,
+        apiHost,
+        errorType: errorObj.name,
+        errorMessage: errorObj.message,
+        httpStatus: metaCode,
+      });
+      const postbackButtons = cleanButtons.filter(
+        (b): b is { type: 'postback'; title: string; payload: string } => b.type === 'postback'
+      );
+      if (postbackButtons.length > 0) {
+        return await this.sendQuickReplyMessage(
+          accessToken,
+          igUserId,
+          recipientIgScopedId,
+          text,
+          postbackButtons.map((b) => ({ title: b.title, payload: b.payload }))
+        );
+      }
+      return await this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, text);
+    }
+  }
+
+  /**
    * Verifies whether an incoming DM sender follows the creator/brand Instagram account.
    *
    * Flow:
@@ -1905,11 +2491,22 @@ Return ONLY valid JSON:
       }
     }
     const resolvedUsername = dmEvent.senderUsername;
+    const cleanSenderUsername = (dmEvent.senderUsername || '').replace(/^@+/, '').trim();
+
+    const interpolateFollowTemplate = (
+      template: string,
+      opts: { username?: string; fallbackName: string; brand: string; link?: string }
+    ): string =>
+      template
+        .replace(/@\{\{?username\}?\}/gi, opts.username ? `@${opts.username}` : opts.fallbackName)
+        .replace(/\{\{?username\}?\}/gi, opts.username || opts.fallbackName)
+        .replace(/@?\{\{?(?:brand|author)\}?\}/gi, opts.brand)
+        .replace(/\{\{?link\}?\}/gi, opts.link || '');
 
     const text = (dmEvent.text || '').trim();
     const isConfirmationText =
-      /^(i\s*followed|confirm_follow|done\s*following|already\s*followed|followed\s*you|followed)/i.test(text) ||
-      text.toLowerCase().includes('i followed') ||
+      /^(i(?:'ve|’ve|ve|\s+have)?\s*followed|confirm_follow|done\s*following|already\s*followed|followed\s*you|followed)/i.test(text) ||
+      /i(?:'ve|’ve|ve|\s+have)?\s*followed/i.test(text) ||
       text === 'CONFIRM_FOLLOW';
 
     const logs = previousLogs || [];
@@ -1920,6 +2517,10 @@ Return ONLY valid JSON:
       const lower = reply.toLowerCase();
       if (
         lower.includes('thanks for following') ||
+        lower.includes('thanks for the follow') ||
+        lower.includes('your follow is verified') ||
+        lower.includes('officially part of the crew') ||
+        lower.includes('officially unlocked') ||
         lower.includes("you're all set") ||
         lower.includes("you're officially in") ||
         lower.includes('welcome to the inner circle') ||
@@ -1932,7 +2533,7 @@ Return ONLY valid JSON:
       if (config.followVerifiedMessage?.trim()) {
         const staticChunks = config.followVerifiedMessage
           .trim()
-          .split(/\{username\}|\{brand\}|\{link\}/)
+          .split(/\{\{?(?:username|brand|author|link)\}?\}/gi)
           .map(s => s.trim().toLowerCase())
           .filter(s => s.length >= 6);
         if (staticChunks.some(chunk => lower.includes(chunk))) {
@@ -1948,7 +2549,7 @@ Return ONLY valid JSON:
       if (config.followAskMessage?.trim()) {
         const customAskChunks = config.followAskMessage
           .trim()
-          .split(/\{username\}|\{brand\}/)
+          .split(/\{\{?(?:username|brand|author)\}?\}/gi)
           .map(s => s.trim().toLowerCase())
           .filter(s => s.length >= 6);
         if (customAskChunks.some(chunk => lower.includes(chunk))) {
@@ -1958,6 +2559,10 @@ Return ONLY valid JSON:
       return (
         lower.includes('make sure you hit "follow"') ||
         lower.includes("couldn't verify your follow") ||
+        lower.includes("couldn't spot your follow") ||
+        lower.includes('are you following') ||
+        lower.includes("i've followed") ||
+        lower.includes("i’ve followed") ||
         lower.includes('confirm_follow') ||
         reply.includes('I Followed') ||
         lower.includes('follow')
@@ -2008,13 +2613,13 @@ Return ONLY valid JSON:
 
         // User claimed they followed or clicked confirmation, or sent another DM while still not following
         const remindText =
-          `We couldn't verify your follow yet! 🧐 Make sure you hit "Follow" on ${cleanBrand}, then tap "I Followed! ✅" below!`;
-        const sendRes = await this.sendQuickReplyMessage(
+          `Hold on, detective! 🕵️ We couldn't spot your follow just yet!\n\nMake sure you're following ${cleanBrand} and give it another try. Hit I've Followed! once you're in. 👀`;
+        const sendRes = await this.sendButtonTemplateMessage(
           accessToken,
           igUserId,
           dmEvent.senderId,
           remindText,
-          [{ title: 'I Followed! ✅', payload: 'CONFIRM_FOLLOW' }]
+          [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }]
         );
         return {
           handled: true,
@@ -2027,19 +2632,22 @@ Return ONLY valid JSON:
       }
 
       // Initial follow prompt
-      const promptTemplate =
-        config.followAskMessage?.trim() ||
-        `Hey ${dmEvent.senderUsername ? `@${dmEvent.senderUsername}` : 'there'}! 👋 To unlock this, make sure to follow ${cleanBrand}! Tap the button below once you've followed 👇`;
-      const promptText = promptTemplate
-        .replace(/{username}/g, dmEvent.senderUsername || 'friend')
-        .replace(/@?{brand}/g, cleanBrand);
+      const defaultPrompt =
+        `Hey ${cleanSenderUsername ? `@${cleanSenderUsername}` : 'there'}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following ${cleanBrand} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!`;
+      const promptText = config.followAskMessage?.trim()
+        ? interpolateFollowTemplate(config.followAskMessage.trim(), {
+            username: cleanSenderUsername,
+            fallbackName: 'there',
+            brand: cleanBrand,
+          })
+        : defaultPrompt;
 
-      const sendRes = await this.sendQuickReplyMessage(
+      const sendRes = await this.sendButtonTemplateMessage(
         accessToken,
         igUserId,
         dmEvent.senderId,
         promptText,
-        [{ title: 'I Followed! ✅', payload: 'CONFIRM_FOLLOW' }]
+        [{ type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' }]
       );
 
       return {
@@ -2060,21 +2668,26 @@ Return ONLY valid JSON:
 
     if (shouldDeliverUnlock) {
       const targetLink = config.linkUrl?.trim() || '';
-      const defaultVerified = targetLink
-        ? `Thanks for following ${cleanBrand}! 🎉 You're all set! Here is your exclusive access: ${targetLink} ✨ Let me know if you need anything else!`
-        : `Thanks for following ${cleanBrand}! 🎉 You're officially in! What can I help you with today?`;
+      const usernameMention = cleanSenderUsername ? `@${cleanSenderUsername}` : 'friend';
+      const baseVerified =
+        `Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, ${usernameMention}! Your follow is verified, and the good stuff is officially unlocked. 🔓✨`;
+      const defaultVerified = targetLink ? `${baseVerified}\n\n${targetLink}` : baseVerified;
 
       const customVerifiedTemplate = config.followVerifiedMessage?.trim();
-      let verifiedText = (customVerifiedTemplate || defaultVerified)
-        .replace(/{username}/g, dmEvent.senderUsername || 'friend')
-        .replace(/@?{brand}/g, cleanBrand)
-        .replace(/{link}/g, targetLink);
+      let verifiedText = customVerifiedTemplate
+        ? interpolateFollowTemplate(customVerifiedTemplate, {
+            username: cleanSenderUsername,
+            fallbackName: 'friend',
+            brand: cleanBrand,
+            link: targetLink,
+          })
+        : defaultVerified;
 
-      // If creator set a custom verified message without a {link} placeholder, append the resolved link automatically
+      // If creator set a custom verified message without a {link}/{{link}} placeholder, append the resolved link automatically
       if (
         customVerifiedTemplate &&
         targetLink &&
-        !customVerifiedTemplate.includes('{link}') &&
+        !/\{\{?link\}?\}/i.test(customVerifiedTemplate) &&
         !verifiedText.includes(targetLink)
       ) {
         verifiedText = `${verifiedText.trim()}\n\n${targetLink}`;
@@ -2089,8 +2702,8 @@ Return ONLY valid JSON:
 
       const confirmedMessageId = sendRes
         ? (typeof sendRes === 'object' && 'messageId' in sendRes && sendRes.messageId
-            ? sendRes.messageId
-            : 'sent')
+          ? sendRes.messageId
+          : 'sent')
         : undefined;
 
       return {
@@ -2420,7 +3033,7 @@ Return ONLY valid JSON:
     igUserId: string,
     recipientIgScopedId: string,
     message: string,
-    options?: { useHumanAgentTag?: boolean }
+    options?: { useHumanAgentTag?: boolean; allowStandardFallback?: boolean }
   ): Promise<{ messageId: string } | null> {
     if (!options?.useHumanAgentTag) {
       return this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, message);
@@ -2428,26 +3041,38 @@ Return ONLY valid JSON:
 
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
+    const targetAccount = apiHost.includes('graph.instagram.com') ? 'me' : igUserId || 'me';
     try {
-      const data = await (
-        await fetchWithRetry(`${apiHost}/${apiVersion}/${igUserId}/messages`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            recipient: { id: recipientIgScopedId },
-            message: { text: message },
-            messaging_type: 'MESSAGE_TAG',
-            tag: 'HUMAN_AGENT',
-            access_token: accessToken,
-          }),
-        })
-      ).json();
-      return { messageId: data.message_id || 'sent' };
+      const response = await fetchWithRetry(`${apiHost}/${apiVersion}/${targetAccount}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipient: { id: recipientIgScopedId },
+          message: { text: message },
+          messaging_type: 'MESSAGE_TAG',
+          tag: 'HUMAN_AGENT',
+          access_token: accessToken,
+        }),
+      });
+      const data = await response.json().catch(() => ({} as Record<string, any>));
+      if (!response.ok || data?.error || !data?.message_id) {
+        const metaErr =
+          data?.error?.message ||
+          `HTTP ${response.status} without message_id`;
+        throw new Error(`Meta HUMAN_AGENT DM rejected: ${metaErr}`);
+      }
+      await recordAutomatedOutboundMid(data.message_id);
+      return { messageId: data.message_id };
     } catch (error) {
-      logger.warn('HUMAN_AGENT tagged DM failed — falling back to standard DM', {
+      logger.warn('HUMAN_AGENT tagged DM failed', {
         recipientIgScopedId,
+        targetAccount,
+        allowStandardFallback: options?.allowStandardFallback !== false,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (options?.allowStandardFallback === false) {
+        return null;
+      }
       return this.sendPrivateMessage(accessToken, igUserId, recipientIgScopedId, message);
     }
   }
@@ -2480,12 +3105,12 @@ Return ONLY valid JSON:
       ...(el.image_url ? { image_url: el.image_url } : {}),
       ...(el.buttons && el.buttons.length > 0
         ? {
-            buttons: el.buttons.slice(0, 3).map((b) =>
-              b.type === 'web_url'
-                ? { type: 'web_url', title: b.title.slice(0, 20), url: b.url }
-                : { type: 'postback', title: b.title.slice(0, 20), payload: b.payload }
-            ),
-          }
+          buttons: el.buttons.slice(0, 3).map((b) =>
+            b.type === 'web_url'
+              ? { type: 'web_url', title: b.title.slice(0, 20), url: b.url }
+              : { type: 'postback', title: b.title.slice(0, 20), payload: b.payload }
+          ),
+        }
         : {}),
     }));
 
@@ -2596,15 +3221,15 @@ Return ONLY valid JSON:
         body: JSON.stringify(
           cleaned.length > 0
             ? {
-                platform: 'instagram',
-                ice_breakers: [{ call_to_actions: cleaned, locale: 'default' }],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              ice_breakers: [{ call_to_actions: cleaned, locale: 'default' }],
+              access_token: accessToken,
+            }
             : {
-                platform: 'instagram',
-                fields: ['ice_breakers'],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              fields: ['ice_breakers'],
+              access_token: accessToken,
+            }
         ),
       });
       if (!res.ok) {
@@ -2646,15 +3271,15 @@ Return ONLY valid JSON:
         body: JSON.stringify(
           cleaned.length > 0
             ? {
-                platform: 'instagram',
-                persistent_menu: [{ locale: 'default', call_to_actions: cleaned }],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              persistent_menu: [{ locale: 'default', call_to_actions: cleaned }],
+              access_token: accessToken,
+            }
             : {
-                platform: 'instagram',
-                fields: ['persistent_menu'],
-                access_token: accessToken,
-              }
+              platform: 'instagram',
+              fields: ['persistent_menu'],
+              access_token: accessToken,
+            }
         ),
       });
       if (!res.ok) {
@@ -2681,9 +3306,13 @@ Return ONLY valid JSON:
     try {
       const apiVersion = API_VERSIONS.instagram;
       const fieldSets = [
-        'comments,messages,live_comments,messaging_postbacks,messaging_referral,messaging_reactions,message_edit',
+        'comments,messages,live_comments,messaging_postbacks,messaging_referral,message_reactions,message_edit',
+        'comments,messages,live_comments,messaging_postbacks,messaging_referral,message_reactions',
+        'comments,messages,message_reactions,messaging_postbacks',
         'comments,messages,messaging_reactions,messaging_postbacks',
+        'comments,messages,message_reactions',
         'comments,messages,messaging_reactions',
+        'comments,messages,messaging_postbacks',
         'comments,messages',
         'comments,live_comments',
         'comments',
@@ -2716,7 +3345,7 @@ Return ONLY valid JSON:
 
             const respText = await response.text();
             let data: any = null;
-            try { data = JSON.parse(respText); } catch {}
+            try { data = JSON.parse(respText); } catch { }
 
             if (response.ok && (data?.success === true || respText.includes('"success":true'))) {
               logger.info('Instagram account subscribed to webhook successfully', {

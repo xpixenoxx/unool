@@ -52,6 +52,7 @@ export interface AutomationConfig {
 export interface CommentLog {
   id: string;
   comment_id: string;
+  media_id?: string;
   comment_text: string;
   commenter_username: string;
   classification: string;
@@ -86,7 +87,9 @@ export interface DmLog {
 
 export interface FlaggedComment {
   id: string;
-  item_type?: 'comment' | 'dm';
+  item_type?: 'comment' | 'dm' | 'story';
+  story_kind?: 'reaction' | 'reply';
+  is_collab_promo?: boolean;
   comment_id: string;
   comment_text: string;
   commenter_username: string;
@@ -96,6 +99,7 @@ export interface FlaggedComment {
   status: string;
   lead_score: number;
   priority: string;
+  is_vip?: boolean;
   owner_reply?: string;
   created_at: string;
   window_status?: 'open' | 'expiring_soon' | 'expired';

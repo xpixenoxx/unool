@@ -40,6 +40,7 @@ const {
     dmAutoReplyEnabled: true,
     requireFollowForDm: false,
     configuredLinkUrl: 'https://unool.co/link' as string | null,
+    threadChainingEnabled: true,
     profiles: [] as unknown[],
     brandPages: [] as unknown[],
     existingDmLogs: [] as unknown[],
@@ -116,6 +117,7 @@ vi.mock('@/lib/feature-flags-server', () => ({
 
 vi.mock('@/lib/services/automation/jitter', () => ({
   humanizedSleep: vi.fn().mockResolvedValue(undefined),
+  getHumanizedDelaySeconds: vi.fn((min = 25, max = 120) => Math.max(min, Math.min(max, Math.round((min + max) / 2)))),
 }));
 
 vi.mock('@/lib/services/automation/velocity', () => ({
@@ -179,6 +181,7 @@ vi.mock('@/lib/services/InstagramCommentAutomation', async (importOriginal) => {
       async processDmFollowGate(...args: unknown[]) { return mockProcessDmFollowGate(...args); }
       async checkUserFollowsBusiness() { return true; }
       async sendQuickReplyMessage() { return { messageId: 'qr_mock_id' }; }
+      async sendButtonTemplateMessage() { return { messageId: 'btn_mock_id' }; }
     },
   };
 });
@@ -210,6 +213,7 @@ vi.mock('@supabase/supabase-js', () => ({
             return Promise.resolve({ error: null });
           },
           single: () => Promise.resolve(resolvedValue),
+          maybeSingle: () => Promise.resolve(resolvedValue),
           // Make the chain itself thenable so `await chain` works
           then: (resolve: (v: unknown) => void, reject: (e: unknown) => void) => {
             Promise.resolve(resolvedValue).then(resolve, reject);
@@ -239,11 +243,29 @@ vi.mock('@supabase/supabase-js', () => ({
             max_replies_per_hour: 30,
             jitter_min_seconds: 1,
             jitter_max_seconds: 2,
-            thread_chaining_enabled: true,
+            thread_chaining_enabled: controlState.threadChainingEnabled,
             dm_auto_reply_enabled: controlState.dmAutoReplyEnabled,
             dm_escalation_enabled: true,
             dm_max_replies_per_hour: 20,
             require_follow_for_dm: controlState.requireFollowForDm,
+          },
+          error: null,
+        });
+      }
+
+      if (table === 'instagram_post_automation_contexts') {
+        return buildChain({
+          data: {
+            id: 'ctx_001',
+            workspace_id: 'ws_001',
+            user_id: 'user_001',
+            social_account_id: 'conn_001',
+            platform: 'instagram',
+            platform_media_id: 'media_001',
+            post_context: 'This Reel introduces our product guide and details.',
+            automation_enabled: true,
+            created_at: '2026-12-26T00:00:00Z',
+            updated_at: '2026-12-26T00:00:00Z',
           },
           error: null,
         });
@@ -435,8 +457,11 @@ describe('Inbound DM processing', () => {
     vi.mocked(velocityThrottle.canReply).mockResolvedValue(true);
     vi.mocked(velocityThrottle.recordReply).mockResolvedValue(undefined);
 
-    const { humanizedSleep } = await import('@/lib/services/automation/jitter');
+    const { humanizedSleep, getHumanizedDelaySeconds } = await import('@/lib/services/automation/jitter');
     vi.mocked(humanizedSleep).mockResolvedValue(undefined);
+    vi.mocked(getHumanizedDelaySeconds).mockImplementation((min = 25, max = 120) =>
+      Math.max(min, Math.min(max, Math.round((min + max) / 2)))
+    );
 
     const { ContentGuard } = await import('@/lib/ai/ContentGuard');
     vi.mocked(ContentGuard.validateComment).mockReturnValue({
@@ -860,6 +885,44 @@ describe('Follow-to-Unlock Gate in Inbound DM Webhook', () => {
     expect((dmLogUpsert?.data as any)?.auto_replied).toBe(true);
   });
 
+  it('routes Button Template postback payload CONFIRM_FOLLOW into processDmFollowGate', async () => {
+    controlState.requireFollowForDm = true;
+    mockProcessDmFollowGate.mockResolvedValueOnce({
+      handled: true,
+      action: 'follow_confirmed',
+      replyText: "Yayyy! You're officially part of the crew! https://creatorhub.unool.co/vip-kit",
+      isFollowing: true,
+      messageId: 'btn_unlock_01',
+      resolvedUsername: 'fan_handle',
+    });
+
+    const postbackPayload = {
+      object: 'instagram',
+      entry: [
+        {
+          id: 'ig_account_111',
+          messaging: [
+            {
+              sender: { id: 'user_pb_01' },
+              recipient: { id: 'ig_account_111' },
+              timestamp: Date.now(),
+              postback: {
+                mid: 'msg_pb_01',
+                title: "I've Followed!",
+                payload: 'CONFIRM_FOLLOW',
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const res = await POST(makeSignedRequest(postbackPayload));
+    expect(res.status).toBe(200);
+    expect(mockProcessDmFollowGate).toHaveBeenCalledTimes(1);
+    expect(mockProcessDmFollowGate.mock.calls[0][0].dmEvent.text).toBe('CONFIRM_FOLLOW');
+  });
+
   it('marks auto_replied=false, escalates, and queues flagged DM when follow-gate Meta send fails', async () => {
     controlState.requireFollowForDm = true;
     const { velocityThrottle } = await import('@/lib/services/automation/velocity');
@@ -897,6 +960,7 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     supabaseCalls.length = 0;
     controlState.dmAutoReplyEnabled = true;
     controlState.requireFollowForDm = false;
+    controlState.threadChainingEnabled = true;
     controlState.existingDmLogs = [];
     controlState.dmHistoryLogs = [];
     controlState.existingCommentLogs = [];
@@ -908,8 +972,11 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     const { velocityThrottle } = await import('@/lib/services/automation/velocity');
     vi.mocked(velocityThrottle.canReply).mockResolvedValue(true);
     vi.mocked(velocityThrottle.recordReply).mockResolvedValue(undefined);
-    const { humanizedSleep } = await import('@/lib/services/automation/jitter');
+    const { humanizedSleep, getHumanizedDelaySeconds } = await import('@/lib/services/automation/jitter');
     vi.mocked(humanizedSleep).mockResolvedValue(undefined);
+    vi.mocked(getHumanizedDelaySeconds).mockImplementation((min = 25, max = 120) =>
+      Math.max(min, Math.min(max, Math.round((min + max) / 2)))
+    );
     const { ContentHumanizer } = await import('@/lib/ai/engines/ContentHumanizer');
     vi.mocked(ContentHumanizer.humanize).mockImplementation((text: string) => ({ humanized: text }) as any);
     const { lexicalEntropyGuard } = await import('@/lib/services/automation/lexical');
@@ -1025,6 +1092,73 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     expect(mockSendPrivateMessage).toHaveBeenCalledTimes(1);
     const flagged = supabaseCalls.find(c => c.table === 'instagram_flagged_dms' && c.op === 'upsert');
     expect(flagged).toBeDefined();
+  });
+
+  it('skips nested reply comments when thread_chaining_enabled is false and processes them when true', async () => {
+    controlState.threadChainingEnabled = false;
+    const nestedPayload = makeCommentPayload('comment_nested_off', 'reply_user', 'user_reply_1');
+    (nestedPayload.entry[0].changes[0].value as any).parent_id = 'comment_parent_1';
+
+    const resOff = await POST(makeSignedRequest(nestedPayload));
+    expect(resOff.status).toBe(200);
+    expect(mockClassifyAndGenerateReply).not.toHaveBeenCalled();
+
+    const skippedLog = supabaseCalls.find(
+      c =>
+        c.table === 'instagram_comment_logs' &&
+        (c.data as any)?.comment_id === 'comment_nested_off'
+    );
+    expect(skippedLog).toBeDefined();
+    expect((skippedLog?.data as any)?.reasoning).toContain('Thread Continuity Chaining disabled');
+
+    vi.clearAllMocks();
+    supabaseCalls.length = 0;
+    controlState.threadChainingEnabled = true;
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'question',
+      confidence: 0.94,
+      suggestedReply: 'It is ₹1,499!',
+      suggestedDM: null,
+      threadHook: 'Want the link?',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Nested price question',
+    });
+    mockPostPublicReply.mockResolvedValueOnce({ replyId: 'nested_reply_ok' });
+
+    const nestedPayloadOn = makeCommentPayload('comment_nested_on', 'reply_user', 'user_reply_1');
+    (nestedPayloadOn.entry[0].changes[0].value as any).parent_id = 'comment_parent_1';
+
+    const resOn = await POST(makeSignedRequest(nestedPayloadOn));
+    expect(resOn.status).toBe(200);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledTimes(1);
+    expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes randomized Poisson jitter delaySeconds into QStash when enqueuing live comments', async () => {
+    const { queueService } = await import('@/lib/services/QueueService');
+    const origIsAvailable = queueService.isAvailable.bind(queueService);
+    const origEnqueue = queueService.enqueueInstagramOutboundTask.bind(queueService);
+    const isAvailSpy = vi.spyOn(queueService, 'isAvailable').mockReturnValue(true);
+    const enqueueSpy = vi.spyOn(queueService, 'enqueueInstagramOutboundTask').mockResolvedValue('qstash_msg_jitter_1');
+
+    try {
+      const res = await POST(
+        makeSignedRequest(makeCommentPayload('comment_jitter_qstash', 'fan_user', 'user_fan_1'))
+      );
+      expect(res.status).toBe(200);
+      expect(enqueueSpy).toHaveBeenCalledTimes(1);
+      const args = enqueueSpy.mock.calls[0]?.[0];
+      expect(args?.delaySeconds).toBeGreaterThanOrEqual(1);
+      expect(args?.delaySeconds).toBeLessThanOrEqual(2);
+    } finally {
+      isAvailSpy.mockRestore();
+      enqueueSpy.mockRestore();
+      void origIsAvailable;
+      void origEnqueue;
+    }
   });
 });
 

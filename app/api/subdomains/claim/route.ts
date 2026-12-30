@@ -6,6 +6,7 @@ import { SupabaseProfileRepository } from '@/lib/repositories/supabase/SupabaseP
 import { validateSubdomain } from '@/lib/validation/subdomain';
 import { analytics } from '@/lib/analytics/track';
 import { logger } from '@/lib/logger';
+import { syncWorkspaceSubdomainUrls } from '@/lib/services/automation/linkResolver';
 
 const profileRepository = new SupabaseProfileRepository();
 
@@ -72,6 +73,17 @@ export async function POST(request: NextRequest) {
       }
     } catch {
       // Safe no-op in non-Next test runtime
+    }
+
+    if (previousSubdomain && profile.subdomain && previousSubdomain !== profile.subdomain) {
+      try {
+        await syncWorkspaceSubdomainUrls(auth.workspaceId, previousSubdomain, profile.subdomain);
+      } catch (syncErr) {
+        logger.warn('Failed to sync workspace URLs after subdomain change', {
+          workspaceId: auth.workspaceId,
+          error: syncErr instanceof Error ? syncErr.message : String(syncErr),
+        });
+      }
     }
 
     return NextResponse.json({

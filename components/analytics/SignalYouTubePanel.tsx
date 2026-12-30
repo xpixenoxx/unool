@@ -62,6 +62,12 @@ function formatWatchTime(minutes: number | null | undefined): string {
     const hrs = minutes / 60;
     return hrs >= 100 ? `${Math.round(hrs).toLocaleString()} hrs` : `${hrs.toFixed(1)} hrs`;
   }
+  if (minutes > 0 && minutes < 1) {
+    return `${Math.max(1, Math.round(minutes * 60))} sec`;
+  }
+  if (minutes >= 1 && minutes < 10 && Math.abs(minutes - Math.round(minutes)) >= 0.05) {
+    return `${minutes.toFixed(1)} min`;
+  }
   return `${Math.round(minutes)} min`;
 }
 

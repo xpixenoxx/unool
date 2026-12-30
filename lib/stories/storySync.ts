@@ -210,7 +210,9 @@ export async function syncWorkspaceStoryInteractions(
         if (Array.isArray(fields)) {
           summary.subscribedFields = fields.map(String);
           summary.hasMessagesWebhook = summary.subscribedFields.includes('messages');
-          summary.hasReactionsWebhook = summary.subscribedFields.includes('messaging_reactions');
+          summary.hasReactionsWebhook =
+            summary.subscribedFields.includes('message_reactions') ||
+            summary.subscribedFields.includes('messaging_reactions');
         }
       }
     } catch {

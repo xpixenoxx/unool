@@ -231,7 +231,7 @@ export const ShapeLayerSchema = BaseLayerSchema.extend({
 export const EmojiLayerSchema = BaseLayerSchema.extend({
   type: z.literal('emoji'),
   emoji: z.string().min(1).max(16),
-  fontSize: z.number().finite().min(24).max(320).default(120),
+  fontSize: z.number().finite().min(24).max(520).default(120),
 });
 
 export const ImageOverlayLayerSchema = BaseLayerSchema.extend({
@@ -272,6 +272,49 @@ export const GifLayerSchema = BaseLayerSchema.extend({
   }),
 });
 
+export const STORY_FILTER_PRESETS = [
+  'none',
+  'editorial_warm',
+  'vivid',
+  'cinematic',
+  'moody',
+  'vintage',
+  'bw',
+  'crisp',
+] as const;
+
+export type StoryFilterPreset = (typeof STORY_FILTER_PRESETS)[number];
+
+export const STORY_FRAME_PRESETS = [
+  'none',
+  'thin_border',
+  'polaroid',
+  'matte_rounded',
+  'cinematic_bars',
+] as const;
+
+export type StoryFramePreset = (typeof STORY_FRAME_PRESETS)[number];
+
+export const DrawingPointSchema = z.object({
+  x: z.number().finite().min(0).max(1),
+  y: z.number().finite().min(0).max(1),
+});
+
+export const DrawingLayerSchema = BaseLayerSchema.extend({
+  type: z.literal('drawing'),
+  points: z.array(DrawingPointSchema).min(2).max(1500),
+  strokeColor: HexColorSchema.default('#FFFFFF'),
+  strokeWidth: z.number().finite().min(2).max(64).default(12),
+  brushMode: z.enum(['pen', 'highlighter']).default('pen'),
+});
+
+export const PrivacyLayerSchema = BaseLayerSchema.extend({
+  type: z.literal('privacy'),
+  effect: z.enum(['blur', 'pixelate']).default('blur'),
+  intensity: z.number().finite().min(4).max(40).default(16),
+  borderRadius: z.number().finite().min(0).max(240).default(24),
+});
+
 export const StoryLayerSchema = z.discriminatedUnion('type', [
   TextLayerSchema,
   ShapeLayerSchema,
@@ -279,6 +322,8 @@ export const StoryLayerSchema = z.discriminatedUnion('type', [
   ImageOverlayLayerSchema,
   StickerLayerSchema,
   GifLayerSchema,
+  DrawingLayerSchema,
+  PrivacyLayerSchema,
 ]);
 
 export type StoryLayer = z.infer<typeof StoryLayerSchema>;
@@ -288,6 +333,20 @@ export type EmojiLayer = z.infer<typeof EmojiLayerSchema>;
 export type ImageOverlayLayer = z.infer<typeof ImageOverlayLayerSchema>;
 export type StickerLayer = z.infer<typeof StickerLayerSchema>;
 export type GifLayer = z.infer<typeof GifLayerSchema>;
+export type DrawingLayer = z.infer<typeof DrawingLayerSchema>;
+export type PrivacyLayer = z.infer<typeof PrivacyLayerSchema>;
+
+export const StoryMediaAdjustmentsSchema = z.object({
+  brightness: z.number().finite().min(-100).max(100).default(0),
+  contrast: z.number().finite().min(-100).max(100).default(0),
+  saturation: z.number().finite().min(-100).max(100).default(0),
+  exposure: z.number().finite().min(-100).max(100).default(0),
+  temperature: z.number().finite().min(-100).max(100).default(0),
+  sharpness: z.number().finite().min(0).max(100).default(0),
+  vignette: z.number().finite().min(0).max(100).default(0),
+});
+
+export type StoryMediaAdjustments = z.infer<typeof StoryMediaAdjustmentsSchema>;
 
 export const StoryMediaTransformSchema = z.object({
   fit: z.enum(['cover', 'contain', 'fill']).default('cover'),
@@ -301,6 +360,12 @@ export const StoryMediaTransformSchema = z.object({
   trimStartSec: z.number().finite().min(0).max(600).default(0),
   trimEndSec: z.number().finite().min(0).max(600).optional(),
   originalVideoVolume: z.number().finite().min(0).max(1).default(1),
+  rotation: z.number().finite().min(-180).max(180).default(0),
+  flipX: z.boolean().default(false),
+  flipY: z.boolean().default(false),
+  filterPreset: z.enum(STORY_FILTER_PRESETS).default('none'),
+  adjustments: StoryMediaAdjustmentsSchema.optional(),
+  framePreset: z.enum(STORY_FRAME_PRESETS).default('none'),
 });
 
 export type StoryMediaTransform = z.infer<typeof StoryMediaTransformSchema>;
@@ -520,6 +585,11 @@ export function createEmptyStorySlide(orderIndex = 0): StorySlide {
       offsetY: 0,
       trimStartSec: 0,
       originalVideoVolume: 1,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+      filterPreset: 'none',
+      framePreset: 'none',
     },
     durationSeconds: 5,
     transition: { type: 'none', durationMs: 300 },

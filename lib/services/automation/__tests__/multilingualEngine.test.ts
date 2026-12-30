@@ -153,6 +153,18 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(hi.detectedLanguages).toEqual(['hi', 'en']);
     });
 
+    it('strips [Voice Note]: prefix before language/script detection and recognizes Telugu shipping verbs', () => {
+      const nativeTe = analyzeMessageLanguage('[Voice Note]: ఇండియాలో ఆంధ్రప్రదేశ్‌కి షిప్ చేస్తారా?');
+      expect(nativeTe.primaryLanguage).toBe('te');
+      expect(nativeTe.script).toBe('native');
+      expect(nativeTe.isCodeMixed).toBe(false);
+      expect(nativeTe.detectedLanguages).toEqual(['te']);
+
+      const romanTe = analyzeMessageLanguage('[Voice Note]: India lo Andhra Pradesh ki ship chestara?');
+      expect(romanTe.primaryLanguage).toBe('te');
+      expect(romanTe.script).toBe('romanized');
+    });
+
     it('detects Tamil, Kannada, Malayalam, Bengali, and Marathi', () => {
       expect(analyzeMessageLanguage('இந்த product விலை என்ன?').primaryLanguage).toBe('ta');
       expect(analyzeMessageLanguage('Indha product price evlo?').primaryLanguage).toBe('ta');

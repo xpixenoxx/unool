@@ -10,7 +10,11 @@ import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
+import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
@@ -25,9 +29,19 @@ import { loadAdaptiveAiContext, recordAiReplyFeedback } from '@/lib/services/aut
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
 import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
 import {
+  getPostAutomationContext,
+  listWorkspacePostContexts,
+} from '@/lib/services/automation/postContextService';
+import {
   classifyStoryEmojiReaction,
   processStoryReplyInbound,
 } from '@/lib/stories/storyEngagement';
+import {
+  upsertWorkspaceContact,
+  getContactAutomationStatus,
+} from '@/lib/services/automation/leadCapture';
+import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
+import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 
 export const maxDuration = 60;
 
@@ -261,6 +275,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
       // `human_ai_replies_per_month` reservation is acquired AFTER enabled/velocity checks so skipped/deferred jobs never leak slots.
       const { checkHumanAiReplyQuota, releaseQuotaReservation: releaseCommentQuota } = await import('@/lib/services/automation/aiQuotaGuard');
       let commentPlanCtx: Awaited<ReturnType<typeof getPlanContext>> | null = null;
+      let canAutoHideSpamOnPlan = false;
       try {
         commentPlanCtx = await getPlanContext(connection.user_id || '', workspaceId);
         if (!commentPlanCtx) {
@@ -270,6 +285,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           return NextResponse.json({ error: missingPlanMsg, code: 'PLAN_UNAVAILABLE' }, { status: 200 });
         }
 
+        canAutoHideSpamOnPlan = Boolean(commentPlanCtx?.features?.auto_hide_spam);
         const monthlyIgLimit = commentPlanCtx?.limits?.ig_comments_per_month;
         if (typeof monthlyIgLimit === 'number' && monthlyIgLimit > 0) {
           const monthStart = new Date();
@@ -317,6 +333,51 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, action: 'automation_disabled' }, { status: 200 });
       }
 
+      // Respect Audience Vault 24h AI Pause & STOP opt-out on queued comment replies
+      if (commenterId) {
+        const contactStatus = await getContactAutomationStatus(workspaceId, commenterId, 'instagram');
+        if (contactStatus.optedOut || contactStatus.aiPaused) {
+          logger.info('Skipping queued comment_reply — contact opted out or AI paused', {
+            workspaceId,
+            commentId,
+            commenterId,
+            optedOut: contactStatus.optedOut,
+            aiPausedUntil: contactStatus.aiPausedUntil,
+          });
+          await markJobSent(workspaceId, jobType, targetId);
+          return NextResponse.json({ success: true, action: 'contact_paused_or_opted_out' }, { status: 200 });
+        }
+      }
+
+      // Respect Thread Continuity Chaining toggle on queued nested replies
+      if (params.parentId && cfg?.thread_chaining_enabled === false) {
+        logger.info('Thread Continuity Chaining disabled — skipping queued nested reply comment', {
+          workspaceId,
+          commentId,
+          parentId: params.parentId,
+        });
+        await persistCommentLog({
+          workspaceId,
+          commentId,
+          mediaId,
+          commentText,
+          commenterUsername,
+          fields: {
+            classification: 'unrelated',
+            confidence: 1,
+            auto_replied: false,
+            delivery_status: 'sent',
+            flagged_for_review: false,
+            suggested_reply: '',
+            reasoning: 'Thread Continuity Chaining disabled — skipped nested reply comment',
+            lead_score: 0,
+            thread_hook: null,
+          },
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'skipped_thread_chaining_disabled' }, { status: 200 });
+      }
+
       const canReply = await velocityThrottle.canReply(workspaceId, cfg?.max_replies_per_hour || 30);
       if (!canReply) {
         const delaySeconds = velocityThrottle.getSecondsUntilNextHourBucket(30, 180);
@@ -343,12 +404,21 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, deferred: true, delaySeconds }, { status: 200 });
       }
 
-      // Resolve canonical or post-linked subdomain/slug link BEFORE classification
-      const activeLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: cfg?.link_url,
-        brandUsername: connection.username,
-        mediaId,
-      });
+      // Optional Post-Specific Context lookup (used as primary source of truth when provided)
+      const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId });
+      const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
+
+      // Resolve canonical or post-linked subdomain/slug link AND promotional subdomain BEFORE classification
+      const [activeLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: cfg?.link_url,
+          brandUsername: connection.username,
+          mediaId,
+        }),
+        resolveWorkspaceSubdomainUrl(workspaceId, {
+          ownerUserId: connection.user_id,
+        }),
+      ]);
 
       // Optional Adaptive Creator Voice & Brand Materials Context
       let adaptiveCommentCtx: { combinedPromptBlock: string; allowedFactsText: string } | null = null;
@@ -418,6 +488,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
             autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
             autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
             linkUrl: activeLinkUrl,
+            promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+            brandName: connection.username || null,
             customInstructions: cfg?.custom_instructions || undefined,
             brandPersona: cfg?.brand_persona || undefined,
             dmTemplate: cfg?.dm_template || undefined,
@@ -437,6 +509,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
             writingScript: cfg?.writing_script || 'match_customer',
             creatorVoiceContext: adaptiveCommentCtx?.combinedPromptBlock || undefined,
             allowedFactsText: adaptiveCommentCtx?.allowedFactsText || undefined,
+            postContext: optionalPostContext,
+            requirePostContext: false,
           },
           recentReplies,
           ...(threadContext.length > 0 ? [threadContext] : [])
@@ -444,6 +518,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
       } finally {
         releaseCommentQuota(commentQuotaReservation);
       }
+
+      trackPromotionalCommentEvent({
+        event: 'comment_promotional_classified',
+        workspaceId,
+        platform: 'instagram',
+        mediaId,
+        commentId,
+        promotionalLink: classified.promotionalLink,
+      });
 
       if (classified.stoppedByQualityGate) {
         void recordAiReplyFeedback({
@@ -459,8 +542,45 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
         logger.info('AI classified comment as not needing auto-reply', { commentId, classification: classified.classification });
+        const effectiveReasoning = classified.reviewReason || classified.reasoning;
         if (classified.shouldFlagForReview) {
-          await flagCommentForDeadLetter(workspaceId, params, classified.reasoning, classified.suggestedReply);
+          await flagCommentForDeadLetter(
+            workspaceId,
+            params,
+            effectiveReasoning,
+            classified.suggestedReply,
+            classified.classification,
+            classified.leadScore
+          );
+        }
+        // Quarantine spam comments via Graph API when flagSpam is ON and workspace has auto-hide enabled/entitled
+        if (
+          classified.classification === 'spam' &&
+          cfg?.flag_spam !== false &&
+          (cfg?.auto_hide_spam === true || canAutoHideSpamOnPlan) &&
+          commentId &&
+          !commentId.startsWith('test_')
+        ) {
+          try {
+            const hideHost = resolveInstagramApiHost(accessToken);
+            const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
+            const hideRes = await fetch(
+              `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: hideParams.toString(),
+              }
+            );
+            if (hideRes.ok) {
+              logger.info('Spam comment hidden via Graph API in QStash worker', { commentId });
+            } else {
+              const hideErr = await hideRes.text();
+              logger.warn('Failed to hide spam comment in QStash worker', { commentId, error: hideErr });
+            }
+          } catch (hideErr) {
+            logger.warn('Error hiding spam comment in QStash worker', { commentId, error: hideErr });
+          }
         }
         await persistCommentLog({
           workspaceId,
@@ -475,7 +595,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
             delivery_status: classified.shouldFlagForReview ? 'needs_review' : 'sent',
             flagged_for_review: classified.shouldFlagForReview,
             suggested_reply: classified.suggestedReply || '',
-            reasoning: classified.reasoning,
+            reasoning: effectiveReasoning,
             lead_score: classified.leadScore ?? 0,
             thread_hook: classified.threadHook ?? null,
           },
@@ -498,7 +618,25 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       const isLinkDelivery = Boolean(classified.shouldSendDM && (classified.suggestedDM || activeLinkUrl));
 
-      if (!isLinkDelivery && lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
+      const isFactualAnswer =
+        classified.classification === 'question' ||
+        classified.classification === 'purchase_intent' ||
+        Boolean(classified.promotionalLink?.shared);
+      const allowedSharedFactsText = [
+        optionalPostContext,
+        cfg?.dm_knowledge_base,
+        adaptiveCommentCtx?.allowedFactsText,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      if (
+        !isLinkDelivery &&
+        lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
+          allowedSharedFactsText,
+          isFactualAnswer,
+        })
+      ) {
         const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
         await flagCommentForDeadLetter(workspaceId, params, errorMsg, finalReply);
         await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
@@ -590,6 +728,34 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       await velocityThrottle.recordReply(workspaceId);
       lexicalEntropyGuard.recordReply(workspaceId, publicReplyToPost, mediaId);
+      trackPromotionalCommentEvent({
+        event: 'comment_promotional_reply_sent',
+        workspaceId,
+        platform: 'instagram',
+        mediaId,
+        commentId,
+        promotionalLink: classified.promotionalLink,
+      });
+
+      // Populate Audience Vault CRM for regular QStash-replied comments (non-blocking)
+      if (commenterId || commenterUsername) {
+        const cmtIntent = computeContactIntentScore({
+          leadScoreLegacy: classified.leadScore,
+          classification: classified.classification,
+          inboundText: commentText,
+          totalComments: 1,
+          lastInteractionAt: new Date().toISOString(),
+        });
+        void upsertWorkspaceContact({
+          workspaceId,
+          platform: 'instagram',
+          platformUserId: commenterId || commenterUsername!,
+          username: commenterUsername || null,
+          incrementComments: true,
+          intentScore: cmtIntent.score,
+          vipFollowerThreshold: cfg?.vip_follower_threshold,
+        });
+      }
 
       logger.info('QStash outbound worker: comment reply confirmed sent', { commentId, replyId: replyResult?.replyId });
       return NextResponse.json({ success: true, replyId: replyResult?.replyId }, { status: 200 });
@@ -632,6 +798,21 @@ async function handleJob(params: InstagramOutboundJobParams) {
         .select('*')
         .eq('workspace_id', workspaceId)
         .single();
+
+      // Respect Audience Vault 24h AI Pause & STOP opt-out on queued DM replies
+      const isEmojiOnlyForPause = classifyStoryEmojiReaction(effectiveDmText).isEmojiOnly;
+      const contactStatus = await getContactAutomationStatus(workspaceId, senderId, 'instagram');
+      if (contactStatus.optedOut || (contactStatus.aiPaused && !isEmojiOnlyForPause)) {
+        logger.info('Skipping queued dm_reply — contact opted out or AI paused', {
+          workspaceId,
+          messageId,
+          senderId,
+          optedOut: contactStatus.optedOut,
+          aiPausedUntil: contactStatus.aiPausedUntil,
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'contact_paused_or_opted_out' }, { status: 200 });
+      }
 
       const canReply = await velocityThrottle.canReply(`dm:${workspaceId}`, cfg?.dm_max_replies_per_hour || 20);
       if (!canReply) {
@@ -696,7 +877,11 @@ async function handleJob(params: InstagramOutboundJobParams) {
           brandUsername: connection.username || undefined,
           brandPersona: cfg?.brand_persona || undefined,
           customInstructions: cfg?.custom_instructions || undefined,
+          dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
           creatorVoiceContext: adaptiveStoryCtx,
+          responseLanguage: cfg?.response_language || 'auto',
+          responseStyle: cfg?.response_style || 'natural_code_mixed',
+          writingScript: cfg?.writing_script || 'match_customer',
           triggerSurface: params.triggerSurface === 'story_reply' ? 'story_reply' : 'dm_keyword',
           reactionOnlyNoDmFallback: params.triggerSurface !== 'story_reply',
           onReplySent: async () => {
@@ -970,8 +1155,24 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ error: dmQuotaReason, code: dmAiQuota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
       }
 
+      let combinedPostContext: string | undefined;
       let classified;
       try {
+        try {
+          const contexts = await listWorkspacePostContexts(workspaceId);
+          if (Array.isArray(contexts)) {
+            const enabledTexts = contexts
+              .filter((c) => c?.automation_enabled === true && typeof c?.post_context === 'string' && c.post_context.trim().length > 0)
+              .slice(0, 5)
+              .map((c) => c.post_context.trim());
+            if (enabledTexts.length > 0) {
+              combinedPostContext = enabledTexts.join('\n---\n');
+            }
+          }
+        } catch {
+          // Non-fatal: continue without Post Context snippets
+        }
+
         classified = await automation.classifyAndReplyDM(
           dmEventObj,
           {
@@ -981,6 +1182,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
             autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
             autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
             linkUrl: resolvedLinkUrl,
+            brandPersona: cfg?.brand_persona || undefined,
+            customInstructions: cfg?.custom_instructions || undefined,
             flagNegative: cfg?.flag_negative ?? true,
             flagSpam: cfg?.flag_spam ?? true,
             maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
@@ -1004,6 +1207,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
             writingScript: cfg?.writing_script || 'match_customer',
             creatorVoiceContext: adaptiveDmCtx?.combinedPromptBlock || undefined,
             allowedFactsText: adaptiveDmCtx?.allowedFactsText || undefined,
+            postContext: combinedPostContext,
           },
           conversationHistory,
           priorTurnCount + 1,
@@ -1034,10 +1238,13 @@ async function handleJob(params: InstagramOutboundJobParams) {
         if (
           classified.shouldEscalate &&
           !alreadyEscalated &&
+          !classified.stoppedByQualityGate &&
+          !classified.requiresHumanReview &&
           handoffReply &&
           handoffReply !== 'SKIP' &&
           classified.classification !== 'harmful' &&
-          classified.classification !== 'spam'
+          classified.classification !== 'spam' &&
+          classified.classification !== 'negative'
         ) {
           try {
             const humanized = ContentHumanizer.humanize(handoffReply, 'instagram');
@@ -1058,7 +1265,29 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
 
         if (classified.shouldEscalate) {
-          await flagDmForDeadLetter(workspaceId, params, classified.reasoning, classified.suggestedReply);
+          let resolvedEscalationUsername = params.senderUsername || '';
+          if (!resolvedEscalationUsername && typeof automation.fetchMessagingUserProfile === 'function') {
+            const prof = await automation.fetchMessagingUserProfile(accessToken, senderId).catch(() => null);
+            if (prof?.username) {
+              resolvedEscalationUsername = prof.username;
+            }
+          }
+          await flagDmForDeadLetter(
+            workspaceId,
+            resolvedEscalationUsername
+              ? { ...params, senderUsername: resolvedEscalationUsername }
+              : params,
+            classified.reasoning,
+            classified.suggestedReply,
+            classified.classification,
+            classified.leadScore
+          );
+          if (resolvedEscalationUsername && !params.senderUsername) {
+            await supabaseAdmin
+              .from('instagram_dm_logs')
+              .update({ sender_username: resolvedEscalationUsername })
+              .eq('message_id', messageId);
+          }
         }
         await supabaseAdmin
           .from('instagram_dm_logs')
@@ -1101,6 +1330,16 @@ async function handleJob(params: InstagramOutboundJobParams) {
       }
 
       // CONFIRMED SUCCESS: Update all tables
+      if (classified.shouldEscalate) {
+        await flagDmForDeadLetter(
+          workspaceId,
+          params,
+          classified.reasoning,
+          finalReply,
+          classified.classification,
+          classified.leadScore
+        );
+      }
       await markJobSent(workspaceId, jobType, targetId);
       await supabaseAdmin
         .from('instagram_dm_logs')
@@ -1108,6 +1347,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           classification: classified.classification,
           confidence: classified.confidence,
           auto_replied: true,
+          escalated: classified.shouldEscalate,
           delivery_status: 'sent',
           reply_sent_at: new Date().toISOString(),
           ai_reply: finalReply,
@@ -1116,6 +1356,45 @@ async function handleJob(params: InstagramOutboundJobParams) {
         .eq('message_id', messageId);
 
       await velocityThrottle.recordReply(`dm:${workspaceId}`);
+
+      // Best-effort resolve real @username + populate Audience Vault CRM + fire dm.replied webhook
+      const resolvedProfile =
+        !params.senderUsername && typeof automation.fetchMessagingUserProfile === 'function'
+          ? await automation.fetchMessagingUserProfile(accessToken, senderId).catch(() => null)
+          : null;
+      const resolvedUsername = resolvedProfile?.username || params.senderUsername || null;
+      const dmIntent = computeContactIntentScore({
+        leadScoreLegacy: classified.leadScore,
+        classification: classified.classification,
+        inboundText: effectiveDmText,
+        isFollowing: resolvedProfile?.isUserFollowBusiness ?? contactStatus.contact?.is_following_business,
+        hasEmail: Boolean(contactStatus.contact?.email),
+        hasPhone: Boolean(contactStatus.contact?.phone),
+        totalClicks: contactStatus.contact?.total_clicks || 0,
+        totalComments: contactStatus.contact?.total_comments || 0,
+        totalDms: (contactStatus.contact?.total_dms || 0) + 1,
+        lastInteractionAt: new Date().toISOString(),
+      });
+      void upsertWorkspaceContact({
+        workspaceId,
+        platform: 'instagram',
+        platformUserId: senderId,
+        username: resolvedUsername,
+        profile: resolvedProfile,
+        incrementDms: true,
+        intentScore: dmIntent.score,
+        vipFollowerThreshold: cfg?.vip_follower_threshold,
+      });
+      void dispatchWorkspaceWebhooks(workspaceId, 'dm.replied', {
+        messageId,
+        senderId,
+        username: resolvedUsername,
+        inboundText: effectiveDmText,
+        replyText: finalReply,
+        classification: classified.classification,
+        intentScore: dmIntent.score,
+      });
+
       logger.info('QStash outbound worker: DM confirmed sent', { messageId, sentMsgId: sendRes.messageId });
       return NextResponse.json({ success: true, messageId: sendRes.messageId }, { status: 200 });
     }
@@ -1279,22 +1558,32 @@ async function flagCommentForDeadLetter(
   workspaceId: string,
   params: InstagramOutboundJobParams,
   reasoning: string,
-  suggestedReply?: string
+  suggestedReply?: string,
+  classification?: string,
+  leadScore?: number
 ) {
   if (!params.commentId) return;
   try {
+    const resolvedClassification = classification || 'question';
+    const resolvedLeadScore = leadScore ?? 1;
+    const priority =
+      leadScore !== undefined
+        ? (leadScore >= 2 || resolvedClassification === 'negative' || resolvedClassification === 'harmful'
+            ? 'high'
+            : 'normal')
+        : 'high';
     await supabaseAdmin.from('instagram_flagged_comments').upsert({
       workspace_id: workspaceId,
       comment_id: params.commentId,
       media_id: params.mediaId || '',
       comment_text: params.commentText || '',
       commenter_username: params.commenterUsername || '',
-      classification: 'question',
+      classification: resolvedClassification,
       suggested_reply: suggestedReply || '',
       reasoning,
       status: 'pending',
-      priority: 'high',
-      lead_score: 1,
+      priority,
+      lead_score: resolvedLeadScore,
     }, { onConflict: 'comment_id', ignoreDuplicates: false });
   } catch (err) {
     logger.warn('Failed to insert dead-letter comment into flagged_comments', { error: err });
@@ -1305,7 +1594,9 @@ async function flagDmForDeadLetter(
   workspaceId: string,
   params: InstagramOutboundJobParams,
   reasoning: string,
-  suggestedReply?: string
+  suggestedReply?: string,
+  classification?: string,
+  leadScore?: number
 ) {
   if (!params.messageId || !params.senderId) return;
   try {
@@ -1315,9 +1606,9 @@ async function flagDmForDeadLetter(
       sender_id: params.senderId,
       sender_username: params.senderUsername || '',
       message_text: params.dmText || '',
-      classification: 'question',
-      ai_suggested_reply: suggestedReply || null,
-      lead_score: 1,
+      classification: classification || 'question',
+      ai_suggested_reply: suggestedReply && suggestedReply !== 'SKIP' ? suggestedReply : null,
+      lead_score: leadScore ?? 1,
       reasoning,
       status: 'pending',
     }, { onConflict: 'workspace_id,message_id', ignoreDuplicates: false });

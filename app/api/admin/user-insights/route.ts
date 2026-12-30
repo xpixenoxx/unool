@@ -8,7 +8,19 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
-import { SECTION_METADATA, formatSeconds } from './helpers';
+import { SECTION_METADATA, formatSeconds, buildAutomationAdoptionStats } from './helpers';
+
+async function safeSelectRows<T = any>(
+  loader: () => PromiseLike<{ data?: T[] | null; error?: unknown }>
+): Promise<T[]> {
+  try {
+    const res = await loader();
+    if (!res || res.error || !Array.isArray(res.data)) return [];
+    return res.data;
+  } catch {
+    return [];
+  }
+}
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdmin(request, 'analytics');
@@ -48,13 +60,45 @@ export async function GET(request: NextRequest) {
     }
 
     // ── 2. Platform connections & multi-channel stats ─────────────────────────
-    const { data: platformConnsRaw } = await supabaseAdmin
-      .from('platform_connections')
-      .select('workspace_id, platform');
-
-    const { data: wmRaw } = await supabaseAdmin
-      .from('workspace_members')
-      .select('workspace_id, user_id');
+    const [
+      platformConnsRaw,
+      wmRaw,
+      workspacesRaw,
+      automationConfigsRaw,
+      postContextsRaw,
+      campaignsRaw,
+    ] = await Promise.all([
+      safeSelectRows(() =>
+        supabaseAdmin
+          .from('platform_connections')
+          .select('workspace_id, platform, platform_user_id, username, display_name, status')
+      ),
+      safeSelectRows(() =>
+        supabaseAdmin
+          .from('workspace_members')
+          .select('workspace_id, user_id')
+      ),
+      safeSelectRows(() =>
+        supabaseAdmin
+          .from('workspaces')
+          .select('id, owner_id')
+      ),
+      safeSelectRows(() =>
+        supabaseAdmin
+          .from('instagram_automation_config')
+          .select('workspace_id, enabled, dm_auto_reply_enabled, ice_breakers, updated_at')
+      ),
+      safeSelectRows(() =>
+        supabaseAdmin
+          .from('instagram_post_automation_contexts')
+          .select('workspace_id, user_id, post_context, automation_enabled, updated_at')
+      ),
+      safeSelectRows(() =>
+        supabaseAdmin
+          .from('instagram_campaigns')
+          .select('workspace_id, is_active, updated_at')
+      ),
+    ]);
 
     const wsToUsers: Record<string, string[]> = {};
     const userToWs: Record<string, string[]> = {};
@@ -327,6 +371,17 @@ export async function GET(request: NextRequest) {
       };
     });
 
+    const automationStats = buildAutomationAdoptionStats({
+      authUsers,
+      workspaces: workspacesRaw,
+      wsToUsers,
+      platformConnections: platformConnsRaw,
+      automationConfigs: automationConfigsRaw,
+      postContexts: postContextsRaw,
+      campaigns: campaignsRaw,
+      totalRegisteredUsers: userBreakdown.total,
+    });
+
     return NextResponse.json(
       {
         userBreakdown: {
@@ -358,6 +413,7 @@ export async function GET(request: NextRequest) {
           mostActiveSection,
           sections: sectionBreakdown,
         },
+        automationStats,
         generatedAt: new Date().toISOString(),
       },
       {

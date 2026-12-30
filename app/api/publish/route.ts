@@ -26,7 +26,11 @@ export async function POST(request: NextRequest) {
       }
 
       const body = await request.json();
-      const { postId, workspaceId, drafts, mediaItems, automationRule, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
+      const { postId, workspaceId, drafts, mediaItems, automationRule, brandMaterialsSlug, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
+      const sanitizedBrandMaterialsSlug =
+        typeof brandMaterialsSlug === 'string' && brandMaterialsSlug.trim()
+          ? brandMaterialsSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
+          : undefined;
       const defaultPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const defaultVideoCover = sanitizeVideoCoverOptions(videoCover);
       const defaultYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
@@ -186,16 +190,24 @@ export async function POST(request: NextRequest) {
                   : undefined
               : undefined;
 
+          const draftBrandSlug =
+            d.platform === 'instagram' || d.platform === 'facebook'
+              ? (typeof d.brandMaterialsSlug === 'string' && d.brandMaterialsSlug.trim()
+                  ? d.brandMaterialsSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
+                  : sanitizedBrandMaterialsSlug)
+              : undefined;
+
           if (targetVariant) {
             matchedVariantIds.add(targetVariant.id);
             const mergedMetadata =
-              draftPinterestOptions || draftVideoCover || draftYouTubeOptions || draftRedditOptions
+              draftPinterestOptions || draftVideoCover || draftYouTubeOptions || draftRedditOptions || draftBrandSlug
                 ? {
                     ...(targetVariant.platformMetadata || {}),
                     ...(draftPinterestOptions ? { pinterest: draftPinterestOptions } : {}),
                     ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
                     ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
                     ...(draftRedditOptions ? { reddit: draftRedditOptions } : {}),
+                    ...(draftBrandSlug ? { brandMaterialsSlug: draftBrandSlug } : {}),
                   }
                 : undefined;
             await postRepository.updateVariant(targetVariant.id, {
@@ -215,6 +227,7 @@ export async function POST(request: NextRequest) {
               ...(draftVideoCover ? { videoCover: draftVideoCover } : {}),
               ...(draftYouTubeOptions ? { youtube: draftYouTubeOptions } : {}),
               ...(draftRedditOptions ? { reddit: draftRedditOptions } : {}),
+              ...(draftBrandSlug ? { brandMaterialsSlug: draftBrandSlug } : {}),
             };
             await postRepository.createVariant({
               postId,
@@ -244,6 +257,7 @@ export async function POST(request: NextRequest) {
         }
       } else {
         for (const v of existingVariants) {
+          if (v.status === 'published') continue;
           const variantVideoCover =
             (v.platform === 'instagram' || v.platform === 'facebook') && defaultVideoCover
               ? defaultVideoCover
@@ -256,8 +270,12 @@ export async function POST(request: NextRequest) {
             v.platform === 'reddit' && defaultRedditOptions
               ? defaultRedditOptions
               : undefined;
+          const variantBrandSlug =
+            (v.platform === 'instagram' || v.platform === 'facebook') && sanitizedBrandMaterialsSlug
+              ? sanitizedBrandMaterialsSlug
+              : undefined;
           const mergedMetadata =
-            (v.platform === 'pinterest' && defaultPinterestOptions) || variantVideoCover || variantYouTubeOptions || variantRedditOptions
+            (v.platform === 'pinterest' && defaultPinterestOptions) || variantVideoCover || variantYouTubeOptions || variantRedditOptions || variantBrandSlug
               ? {
                   ...(v.platformMetadata || {}),
                   ...(v.platform === 'pinterest' && defaultPinterestOptions
@@ -266,6 +284,7 @@ export async function POST(request: NextRequest) {
                   ...(variantVideoCover ? { videoCover: variantVideoCover } : {}),
                   ...(variantYouTubeOptions ? { youtube: variantYouTubeOptions } : {}),
                   ...(variantRedditOptions ? { reddit: variantRedditOptions } : {}),
+                  ...(variantBrandSlug ? { brandMaterialsSlug: variantBrandSlug } : {}),
                 }
               : undefined;
           await postRepository.updateVariant(v.id, {
@@ -279,14 +298,29 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Try enqueuing via QStash if token is configured
+      // Fan out one isolated QStash job per publishing channel variant
       let enqueued = false;
       if (config.QSTASH_TOKEN) {
         try {
+          const currentVariants = await postRepository.findVariantsByPostId(postId);
+          const publishingVariantIds = currentVariants
+            .filter((v) => v.status === 'publishing')
+            .map((v) => v.id);
           const { queueService } = await import('@/lib/services/QueueService');
-          const messageId = await queueService.enqueuePublishTask(postId, resolvedWorkspaceId);
-          if (messageId) {
-            enqueued = true;
+          if (publishingVariantIds.length > 0) {
+            const batch = await queueService.enqueuePublishVariantsBatch(
+              postId,
+              resolvedWorkspaceId,
+              publishingVariantIds
+            );
+            if (batch.enqueuedIds.length > 0 && batch.failedVariantIds.length === 0) {
+              enqueued = true;
+            }
+          } else {
+            const messageId = await queueService.enqueuePublishTask(postId, resolvedWorkspaceId);
+            if (messageId) {
+              enqueued = true;
+            }
           }
         } catch (queueErr) {
           logger.warn('Failed to enqueue publish task to QStash, using fallback', { postId, error: queueErr });

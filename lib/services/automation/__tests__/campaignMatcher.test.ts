@@ -5,6 +5,9 @@ import {
   isWithinActiveHours,
   analyzeCampaignKeywords,
   selectAbVariant,
+  getCampaignSurfaces,
+  levenshteinDistance,
+  CAMPAIGN_PLAYBOOK_PRESETS,
   type InstagramCampaign,
 } from '@/lib/services/automation/campaignMatcher';
 
@@ -147,5 +150,120 @@ describe('campaignMatcher — Hybrid Deterministic Waterfall Engine', () => {
 
     const noB = makeCampaign({ id: 'no-b', ab_variant_b_dm: null });
     expect(selectAbVariant(noB, 'user-123')).toBe('A');
+  });
+
+  it('enables dm_opening_enabled on the giveaway_entry playbook preset so email capture runs after tap', () => {
+    const giveaway = CAMPAIGN_PLAYBOOK_PRESETS.find((p) => p.id === 'giveaway_entry');
+    expect(giveaway).toBeDefined();
+    expect(giveaway?.defaults.dm_opening_enabled).toBe(true);
+    expect(giveaway?.defaults.capture_email).toBe(true);
+  });
+
+  it('supports multi-surface campaigns including bare shared reels and cross-surface collision detection', () => {
+    const legacy = makeCampaign({ trigger_surface: 'story_reply', trigger_surfaces: undefined });
+    expect(getCampaignSurfaces(legacy)).toEqual(['story_reply']);
+
+    const deduped = makeCampaign({
+      trigger_surface: 'comment',
+      trigger_surfaces: ['comment', 'reel_share', 'comment'],
+    });
+    expect(getCampaignSurfaces(deduped)).toEqual(['comment', 'reel_share']);
+
+    const multiCamp = makeCampaign({
+      id: 'multi-1',
+      name: 'Comment + Share + DM',
+      trigger_surface: 'comment',
+      trigger_surfaces: ['comment', 'reel_share', 'dm_keyword'],
+      trigger_mode: 'fuzzy',
+      keywords: ['LINK'],
+      exclude_keywords: ['scam'],
+      media_id: 'media-42',
+    });
+
+    // Matches comment on the bound post
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'comment',
+        text: 'link please',
+        mediaId: 'media-42',
+      })?.campaign.id
+    ).toBe('multi-1');
+
+    // Matches fuzzy DM keyword (adjacent swap LIKN->LINK + deletion LNK->LINK) even without mediaId
+    expect(levenshteinDistance('likn', 'link')).toBe(1);
+    expect(levenshteinDistance('giude', 'guide')).toBe(1);
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'dm_keyword',
+        text: 'LIKN',
+      })?.campaign.id
+    ).toBe('multi-1');
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'dm_keyword',
+        text: 'LNK',
+      })?.campaign.id
+    ).toBe('multi-1');
+
+    // Matches bare Shared Reel DM with no typed keyword and no mediaId
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'reel_share',
+        text: '[Shared Reel]',
+      })?.campaign.id
+    ).toBe('multi-1');
+
+    // Matches bare and keyword-accompanied Shared Post DM when post_share is enabled
+    const postShareCamp = makeCampaign({
+      id: 'post-share-1',
+      trigger_surface: 'post_share',
+      trigger_surfaces: ['comment', 'post_share'],
+      trigger_mode: 'fuzzy',
+      keywords: ['LINK'],
+      media_id: 'media-99',
+    });
+    expect(
+      matchCampaignWaterfall([postShareCamp], {
+        surface: 'post_share',
+        text: '[Shared Post]',
+      })?.campaign.id
+    ).toBe('post-share-1');
+    expect(
+      matchCampaignWaterfall([postShareCamp], {
+        surface: 'post_share',
+        text: 'send me this link',
+      })?.campaign.id
+    ).toBe('post-share-1');
+    expect(
+      matchCampaignWaterfall([postShareCamp], {
+        surface: 'reel_share',
+        text: '[Shared Reel]',
+      })
+    ).toBeNull();
+
+    // Still blocks excluded keyword and unselected surface
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'dm_keyword',
+        text: 'this link is a scam',
+      })
+    ).toBeNull();
+    expect(
+      matchCampaignWaterfall([multiCamp], {
+        surface: 'story_reply',
+        text: 'LINK',
+      })
+    ).toBeNull();
+
+    // Detects keyword collisions when multi-surface sets overlap
+    const collisionCheck = analyzeCampaignKeywords(
+      ['LINK'],
+      ['story_reply', 'reel_share'],
+      'media-42',
+      [multiCamp]
+    );
+    expect(collisionCheck.collisions).toEqual([
+      { keyword: 'LINK', campaignName: 'Comment + Share + DM' },
+    ]);
   });
 });

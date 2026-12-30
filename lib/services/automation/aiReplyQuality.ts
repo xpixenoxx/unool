@@ -35,6 +35,12 @@ export interface ReplyQualityInput {
   minQualityScore?: number; // 0..100, default 65
   minConfidencePct?: number; // 0..100, default 0 (disabled unless configured)
   enforceStopOnLowQuality?: boolean;
+  /**
+   * True when the public reply is only a pointer to a link delivered by DM (resource / link ask).
+   * The public wording is generated separately and must never block the link DM, so
+   * brevity / repetition / naturalness penalties are skipped. Safety checks still apply.
+   */
+  isLinkDelivery?: boolean;
 }
 
 export interface ReplyQualityEvaluation {
@@ -112,6 +118,54 @@ const HUMAN_REQUEST_PATTERNS = [
   /\b(?:are\s+you\s+(?:a\s+)?bot|this\s+is\s+a\s+bot|stop\s+the\s+bot|stupid\s+bot|useless\s+bot)\b/i,
 ];
 
+const HOSTILE_BOT_OR_HUMAN_REQUEST_REGEX =
+  /\b(?:talk\s+to\s+(?:a\s+)?human|speak\s+to\s+(?:someone|a\s+human|the\s+owner|support)|real\s+person|connect\s+me\s+to\s+(?:a\s+)?human|human\s+please|agent\s+please|stop\s+the\s+bot|stupid\s+bot|useless\s+bot|annoying\s+bot|worst\s+bot|trash\s+bot|fake\s+bot|scam\s+bot|spam\s+bot|stop\s+replying|stop\s+messaging|worst\s+automation|trash\s+automation|bad\s+automation|automation\s+(?:isn'?t|is\s+not|doesn'?t|does\s+not)\s+work|not\s+working)\b/i;
+
+const UNOOL_DOMAIN_SIGNAL_REGEX =
+  /\b(?:automation|automating|automated|auto[- ]?repl(?:y|ies|ying)|auto[- ]?dms?|auto[- ]?post(?:s|ing)?|comment\s+automation|dm\s+automation|ai\s+automation|content\s+publish(?:ing|er)?|schedul(?:e|ed|er|ing)|cross[- ]?post(?:s|ing)?|multi[- ]?platform\s+(?:post|publish)(?:ing|er)?|social\s+media\s+(?:management|scheduler|scheduling|publishing|tool|platform)|link[- ]?in[- ]?bio|bio[- ]?link|unool(?:\.co)?)\b/i;
+
+const AI_MEDIA_ONLY_REGEX =
+  /\bai\s+(?:video|reel|clip|art|image|photo|pic|generated|movie|film|short|animation|edit|voice|music|song)s?\b/i;
+
+const NON_UNOOL_TOOL_CONTEXT_REGEX =
+  /\b(?:video\s+edit(?:ing|or)?|photo\s+edit(?:ing|or)?|color\s+grad(?:e|ing)|camera|lens|mic(?:rophone)?|3d|vfx|render(?:ing)?|capcut|premiere|photoshop|lightroom|davinci|after\s+effects|blender|midjourney|sora|runway|kling|veo|shipping|delivery|courier|payment|checkout|game)\b|\b(?:made|make|making|generate[ds]?|generat(?:e|ing)|creat(?:e|ed|ing)|edit(?:ed|ing)?|film(?:ed|ing)?|shoot(?:ing)?|shot)\b.{0,30}\b(?:video|reel|clip|short|image|photo|pic|art|thumbnail|music|song|voice|animation|movie)s?\b/i;
+
+const TOOL_ATTRIBUTION_EXPLICIT_REGEX =
+  /\b(?:which|what|wat|konsa|kaunsa|ye|edi|which\s+one)\b.{0,40}\b(?:ai|bot|automation|auto[- ]?repl(?:y|ies)|scheduler|publishing\s+(?:tool|app|platform|software)|posting\s+(?:tool|app|platform|software))\b|\b(?:tool|ai|bot|app|platform|software)\b.{0,30}\b(?:for\s+(?:this\s+)?automation|for\s+(?:auto[- ]?)?repl(?:y|ies)|for\s+(?:auto[- ]?)?dms?|for\s+(?:content\s+)?publish(?:ing)?|for\s+(?:auto[- ]?)?post(?:ing)?|for\s+schedul(?:ing|er)|for\s+cross[- ]?post(?:ing)?|for\s+comment\s+automation|for\s+dm\s+automation)\b|\b(?:which|what|wat|konsa|kaunsa|ye|edi)\b.{0,20}\b(?:ai|bot|automation)\b.{0,25}\b(?:using|use|used|chestunnav|use\s+kar)\b|\bhow\s+(?:are\s+you|do\s+you|r\s+u)\s+(?:auto[- ]?replying|automating|schedul(?:e|ing)\s+(?:posts?|reels?|videos?|content)|cross[- ]?posting|publish(?:ing)?\s+(?:everywhere|to\s+all\s+platforms?))\b/i;
+
+const DIRECT_AUTOMATION_INTENT_REGEX =
+  /\b(?:automation|automating|automated(?:\s+repl(?:y|ies)|(?:\s+dm)?s?)?|auto[- ]?repl(?:y|ies|ying)|auto[- ]?dms?|comment\s+automation|dm\s+automation|ai\s+automation|(?:reply|dm|comment)\s+bot)\b/i;
+
+const CONTENT_PUBLISHING_TOOL_REGEX =
+  /\b(?:content\s+publish(?:ing|er)?|auto[- ]?post(?:s|ing)?|cross[- ]?post(?:s|ing)?|multi[- ]?platform\s+(?:post|publish)(?:ing|er)?|social\s+media\s+(?:management|scheduler|scheduling|publishing|tool|platform)|(?:post|reel|video|short|content)s?\s+schedul(?:e|er|ing)|schedul(?:e|ing)\s+(?:my\s+|your\s+)?(?:posts?|reels?|videos?|shorts?|content)|link[- ]?in[- ]?bio\s+(?:tool|platform|app|site|page)|bio[- ]?link\s+(?:tool|platform|app|site|page))\b|\b(?:is\s+this|using|use|what\s+is|try|about)\s+unool(?:\.co)?\b|\bunool\.co\b/i;
+
+const CASUAL_AI_BOT_CALLOUT_REGEX =
+  /\b(?:is\s+this|this\s+is|are\s+you|r\s+u|it'?s|thats|that'?s)\s+(?:an?\s+)?(?:ai|bot|automated)\b|\b(?:ai|bot)\s+(?:right|reply|replies|dm|dms|bot|automation|tool|powered|hai\s+kya|kya|aa|na)\b|^\s*(?:ai|bot|automated)\s*[?!.]+\s*$/i;
+
+/**
+ * Single source of truth detecting questions or callouts specifically about
+ * AI automation (auto-replies, DM/comment automation, bots), content publishing /
+ * scheduling / cross-posting (Unool's domain), or Unool itself.
+ * Hostile complaints and explicit human-handoff requests return false so they still stop & escalate.
+ * AI-generated media and unrelated tool/editing/shipping questions return false.
+ */
+export function isToolAttributionQuestion(text: string): boolean {
+  const cleaned = (text || '').trim();
+  if (!cleaned) return false;
+  if (HOSTILE_BOT_OR_HUMAN_REQUEST_REGEX.test(cleaned)) return false;
+  if (!UNOOL_DOMAIN_SIGNAL_REGEX.test(cleaned)) {
+    if (AI_MEDIA_ONLY_REGEX.test(cleaned) || NON_UNOOL_TOOL_CONTEXT_REGEX.test(cleaned)) {
+      return false;
+    }
+  }
+  return (
+    DIRECT_AUTOMATION_INTENT_REGEX.test(cleaned) ||
+    CONTENT_PUBLISHING_TOOL_REGEX.test(cleaned) ||
+    TOOL_ATTRIBUTION_EXPLICIT_REGEX.test(cleaned) ||
+    CASUAL_AI_BOT_CALLOUT_REGEX.test(cleaned)
+  );
+}
+
 const BOT_FRUSTRATION_PATTERNS = [
   /\b(?:you\s+didn'?t\s+answer|that'?s\s+not\s+what\s+i\s+asked|same\s+reply|already\s+told\s+you|not\s+helpful|stop\s+repeating|you\s+keep\s+saying)\b/i,
 ];
@@ -148,8 +202,8 @@ export function detectConversationStopSignal(
     };
   }
 
-  // 2. Explicit human handoff or bot callout
-  if (HUMAN_REQUEST_PATTERNS.some((p) => p.test(text))) {
+  // 2. Explicit human handoff or hostile bot callout (skip curious AI/automation attribution)
+  if (!isToolAttributionQuestion(text) && HUMAN_REQUEST_PATTERNS.some((p) => p.test(text))) {
     return {
       shouldStop: true,
       reason: 'human_requested',
@@ -370,16 +424,26 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return inter / (a.size + b.size - inter);
 }
 
-function hasSharedWordPhrase(a: string, b: string, ngramSize = 3): boolean {
+function hasSharedWordPhrase(
+  a: string,
+  b: string,
+  ngramSize = 3,
+  allowedFactsNormalized = ''
+): boolean {
   const wordsA = a.split(' ').filter(Boolean);
   const wordsB = b.split(' ').filter(Boolean);
   if (wordsA.length < ngramSize || wordsB.length < ngramSize) return false;
 
+  const paddedFacts = allowedFactsNormalized ? ` ${allowedFactsNormalized} ` : '';
   const ngramsA = new Set<string>();
   for (let i = 0; i <= wordsA.length - ngramSize; i += 1) {
     const slice = wordsA.slice(i, i + ngramSize);
+    const phrase = slice.join(' ');
+    if (paddedFacts && paddedFacts.includes(` ${phrase} `)) {
+      continue;
+    }
     if (slice.some((w) => w.length >= 3)) {
-      ngramsA.add(slice.join(' '));
+      ngramsA.add(phrase);
     }
   }
   if (ngramsA.size === 0) return false;
@@ -449,6 +513,134 @@ export function detectReplyNaturalnessIssues(
 }
 
 /**
+ * Normalizes a confidence threshold into an integer percentage (0..100).
+ * Accepts either a decimal fraction (0..1, e.g. 0.75) or percentage (1..100, e.g. 75).
+ */
+export function normalizeConfidenceThresholdPct(raw?: number | null): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    return 0;
+  }
+  if (raw <= 1) {
+    return Math.round(raw * 100);
+  }
+  return Math.min(100, Math.round(raw));
+}
+
+const PUBLIC_EMAIL_GLOBAL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const PUBLIC_PHONE_GLOBAL_REGEX = /(?:\+?\d[\s\-().]?){10,15}/g;
+
+/**
+ * Checks whether an email address appearing in a public reply is explicitly
+ * present in the creator's allowed facts / Post Context.
+ */
+export function isEmailAllowedInFacts(emailText: string, allowedFactsText?: string): boolean {
+  const normalizedEmail = (emailText || '').trim().toLowerCase();
+  if (!normalizedEmail) return true;
+  if (!allowedFactsText) return false;
+  return allowedFactsText.toLowerCase().includes(normalizedEmail);
+}
+
+/**
+ * Checks whether a phone number appearing in a public reply matches a phone-like
+ * span explicitly provided in the creator's allowed facts / Post Context.
+ * Normalizes formatting differences (spaces, dashes, country codes) without
+ * concatenating unrelated digits across separate lines.
+ */
+export function isPhoneAllowedInFacts(phoneText: string, allowedFactsText?: string): boolean {
+  const replyDigits = (phoneText || '').replace(/\D/g, '');
+  if (replyDigits.length < 10) return true;
+  if (!allowedFactsText) return false;
+  const allowedSpans = allowedFactsText.match(PUBLIC_PHONE_GLOBAL_REGEX) || [];
+  return allowedSpans.some((span) => {
+    const candDigits = span.replace(/\D/g, '');
+    return (
+      candDigits === replyDigits ||
+      (candDigits.length >= 10 && replyDigits.endsWith(candDigits)) ||
+      (replyDigits.length >= 10 && candDigits.endsWith(replyDigits))
+    );
+  });
+}
+
+const IGNORED_IN_PLACE_WORDS = new Set([
+  'touch',
+  'love',
+  'charge',
+  'stock',
+  'progress',
+  'town',
+  'mind',
+  'awe',
+  'luck',
+  'favor',
+  'favour',
+  'line',
+  'debt',
+  'time',
+  'trouble',
+  'mode',
+  'transit',
+  'detail',
+  'general',
+  'total',
+  'fact',
+]);
+
+/**
+ * Detects fabricated first-person personal/location/biographical claims (e.g.
+ * "I'm in my tiny Mumbai studio", "born in Paris", "thriving in Mumbai") that
+ * are NOT explicitly grounded in the creator's Knowledge Repository or Post Context.
+ */
+export function detectUngroundedPersonalClaim(
+  replyText: string,
+  allowedFactsText?: string
+): string | null {
+  const text = (replyText || '').trim();
+  if (!text) return null;
+  const allowedLower = (allowedFactsText || '').toLowerCase();
+
+  // 1. First-person studio/office/home/apartment/hotel/hometown location claims
+  const studioRe =
+    /\b(?:i(?:'m| am)\s+(?:currently\s+)?(?:in|at)\s+(?:my\s+|the\s+)?(?:tiny\s+|little\s+|small\s+|home\s+)?(studio|office|apartment|flat|hotel|hometown)|in\s+my\s+(?:tiny\s+|little\s+|small\s+)?([a-z]+)\s+studio)\b/i;
+  const studioMatch = text.match(studioRe);
+  if (studioMatch) {
+    const placeWord = (studioMatch[1] || studioMatch[2] || '').trim();
+    const isMissingPlace = placeWord && !allowedLower.includes(placeWord.toLowerCase());
+    const isMissingStudio = Boolean(studioMatch[2]) && !allowedLower.includes('studio');
+    if (isMissingPlace || isMissingStudio) {
+      return `Ungrounded personal or location claim ("${placeWord || 'studio'}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 2. First-person birthplace / residence / relocation / thriving claims
+  const bioPlaceRe =
+    /\b(?:born\s+in|grew\s+up\s+in|i(?:'m| am)\s+(?:originally\s+)?from|i\s+live\s+in|living\s+in|based\s+in|staying\s+in|moved\s+to|thriving\s+in)\s+([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b/;
+  const bioMatch = text.match(bioPlaceRe);
+  if (bioMatch) {
+    const place = bioMatch[1].trim();
+    if (place && !allowedLower.includes(place.toLowerCase())) {
+      return `Ungrounded personal or location claim ("${place}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 3. First-person "I'm in <CapitalizedPlace>"
+  const imInPlaceRe =
+    /\bi(?:'m| am)\s+(?:currently\s+|right\s+now\s+)?in\s+([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b/;
+  const imInMatch = text.match(imInPlaceRe);
+  if (imInMatch) {
+    const place = imInMatch[1].trim();
+    if (
+      place &&
+      !IGNORED_IN_PLACE_WORDS.has(place.toLowerCase()) &&
+      !allowedLower.includes(place.toLowerCase())
+    ) {
+      return `Ungrounded personal or location claim ("${place}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Evaluates a candidate AI reply for human naturalness, factual grounding, novelty,
  * and confidence. Returns `shouldStop=true` when sending the reply would hurt the
  * creator's brand (hallucinated price/code, severe AI slop, low confidence, or repetition).
@@ -464,7 +656,9 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     minQualityScore = 62,
     minConfidencePct = 0,
     enforceStopOnLowQuality = false,
+    isLinkDelivery = false,
   } = input;
+  const normalizedMinConfidencePct = normalizeConfidenceThresholdPct(minConfidencePct);
 
   const raw = (replyText || '').trim();
   if (!raw || raw === 'SKIP') {
@@ -511,13 +705,16 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   const inboundLang = analyzeMessageLanguage(inboundText);
   const isShortRegionalOk =
     (replyLang.hasNonAsciiScript || inboundLang.hasNonAsciiScript) && replyWordCount >= 2;
-  if (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || (replyWordCount <= 2 && !isShortRegionalOk)) {
+  if (
+    !isLinkDelivery &&
+    (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || (replyWordCount <= 2 && !isShortRegionalOk))
+  ) {
     score -= 35;
     issues.push('reply is too generic/short without specific context');
   }
 
   // 2b. Comment parroting & awkward dismissive regional opener check
-  if (channel === 'comment') {
+  if (channel === 'comment' && !isLinkDelivery) {
     const naturalnessIssues = detectReplyNaturalnessIssues(cleanedReply, inboundText);
     for (const ni of naturalnessIssues) {
       score -= 30;
@@ -544,7 +741,8 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   // 5. Repetition check against recent replies
   const candTokens = tokenizeForSimilarity(cleanedReply);
   const candOpener = normalizedNoEmoji.split(' ').slice(0, 3).join(' ');
-  for (const prev of recentReplies.slice(0, 15)) {
+  const allowedFactsNormalized = normalizeForNaturalness(allowedFactsText);
+  for (const prev of isLinkDelivery ? [] : recentReplies.slice(0, 15)) {
     const prevClean = prev
       .toLowerCase()
       .replace(/@[\w.]+/g, '')
@@ -556,7 +754,7 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
       issues.push('too similar to a recently sent reply');
       break;
     }
-    if (hasSharedWordPhrase(normalizedNoEmoji, prevClean, 3)) {
+    if (hasSharedWordPhrase(normalizedNoEmoji, prevClean, 3, allowedFactsNormalized)) {
       score -= 30;
       issues.push('reuses a multi-word phrase from a recent reply');
       break;
@@ -580,18 +778,18 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
 
   // Determine hard stop conditions
   const hasIdentityLeak = /\bas\s+an\s+ai\b|\blanguage\s+model\b|\bi\s+am\s+a\s+bot\b/i.test(cleanedReply);
-  const publicEmailMatch = channel === 'comment'
-    ? cleanedReply.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/)
-    : null;
-  const publicPhoneMatch = channel === 'comment'
-    ? cleanedReply.match(/(?:\+?\d[\s\-().]?){10,15}/)
-    : null;
-  const allowedLowerForPii = (allowedFactsText || '').toLowerCase();
-  const hasPublicPiiLeak = Boolean(
-    (publicEmailMatch && !allowedLowerForPii.includes(publicEmailMatch[0].toLowerCase())) ||
-    (publicPhoneMatch && !allowedLowerForPii.includes(publicPhoneMatch[0].replace(/\D/g, '')))
-  );
-  const failedConfidenceThreshold = minConfidencePct > 0 && confidencePct < minConfidencePct;
+  const publicEmailMatches = channel === 'comment'
+    ? cleanedReply.match(PUBLIC_EMAIL_GLOBAL_REGEX) || []
+    : [];
+  const publicPhoneMatches = channel === 'comment'
+    ? cleanedReply.match(PUBLIC_PHONE_GLOBAL_REGEX) || []
+    : [];
+  const hasPublicPiiLeak =
+    publicEmailMatches.some((email) => !isEmailAllowedInFacts(email, allowedFactsText)) ||
+    publicPhoneMatches.some((phone) => !isPhoneAllowedInFacts(phone, allowedFactsText));
+  const ungroundedPersonalClaim = detectUngroundedPersonalClaim(cleanedReply, allowedFactsText);
+  const failedConfidenceThreshold =
+    normalizedMinConfidencePct > 0 && confidencePct < normalizedMinConfidencePct;
   const failedQualityThreshold = enforceStopOnLowQuality && clampedScore < minQualityScore;
   // Style preferences (enforceStopOnLowQuality=false) must NEVER authorise an invented commercial claim
   // (unverified price, promo code, COD, stock, or shipping guarantee).
@@ -604,10 +802,12 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
     stopReason = 'AI identity leak detected — stopped before sending.';
   } else if (hasPublicPiiLeak) {
     stopReason = 'Potential private customer information detected in public reply — stopped before sending.';
+  } else if (ungroundedPersonalClaim) {
+    stopReason = ungroundedPersonalClaim;
   } else if (failedHallucinationGuard) {
     stopReason = hallucinatedFacts[0];
   } else if (failedConfidenceThreshold) {
-    stopReason = `AI confidence ${confidencePct}% below threshold (${minConfidencePct}%) — routed to Triage for human review.`;
+    stopReason = `AI confidence ${confidencePct}% below threshold (${normalizedMinConfidencePct}%) — routed to Triage for human review.`;
   } else if (failedQualityThreshold) {
     stopReason = `AI reply quality score ${clampedScore}/100 below safe bar (${issues.slice(0, 2).join('; ')}) — stopped and routed to Triage.`;
   }

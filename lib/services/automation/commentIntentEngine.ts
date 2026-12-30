@@ -2,13 +2,24 @@ import { z } from 'zod';
 import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { lexicalEntropyGuard } from './lexical';
-import { detectReplyNaturalnessIssues, isRawJsonOrAnalysisLeak } from './aiReplyQuality';
+import {
+  detectReplyNaturalnessIssues,
+  isEmailAllowedInFacts,
+  isPhoneAllowedInFacts,
+  isRawJsonOrAnalysisLeak,
+  isToolAttributionQuestion,
+} from './aiReplyQuality';
+export { isToolAttributionQuestion };
 import {
   LANGUAGE_DISPLAY_NAMES,
   analyzeMessageLanguage,
   type DetectedLanguageCode,
   type DetectedScriptType,
 } from './multilingualEngine';
+import type {
+  PromotionalExclusionReason,
+  PromotionalIntentCategory,
+} from './promotionalLinkEngine';
 
 // ─── Core Constants & Enums (Spec Sections 4, 5, 6, 9, 10) ──────────────────
 
@@ -93,6 +104,7 @@ export const StructuredCommentDecisionSchema = z.object({
   is_sarcastic: z.boolean(),
   sarcasm_confidence: z.number().min(0).max(1),
   confidence: z.number().min(0).max(1),
+  info_found_in_context: z.boolean().nullable().optional(),
   response_strategy: z.enum(COMMENT_RESPONSE_STRATEGIES),
   action: z.enum(COMMENT_ACTIONS),
   reply: z.string().nullable(),
@@ -154,9 +166,13 @@ export function resolveConfidenceThresholds(
 
   let autoApproveMin = clampThreshold(baseAuto, 0.85);
   if (cfg?.aiConfidenceThreshold && cfg.aiConfidenceThreshold > 0) {
+    const thresholdFraction =
+      cfg.aiConfidenceThreshold <= 1
+        ? cfg.aiConfidenceThreshold
+        : cfg.aiConfidenceThreshold / 100;
     autoApproveMin = Math.max(
       autoApproveMin,
-      clampThreshold(cfg.aiConfidenceThreshold / 100, 0.85)
+      clampThreshold(thresholdFraction, 0.85)
     );
   }
   const contextualEvalMin = Math.min(
@@ -184,10 +200,523 @@ const HUMOR_REGEX =
   /\b(?:haha+|hahaha+|lol|lmao|rofl|dead\s+😂|joke|funny|hilarious|bro\s+really)\b/i;
 
 const GENUINE_COMPLAINT_CUE_REGEX =
-  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
+  /\b(?:worst|terrible|horrible|pathetic|scam|fraud|cheat|cheated|fake|broken|damaged|defective|useless|garbage|trash|waste\s+of\s+money|waste\s+product|cheap\s+quality|poor\s+quality|not\s+satisfied|this\s+is\s+not\s+good|very\s+bad|never\s+buying\s+again|want\s+(?:a\s+)?refund|refund\s+now|no\s+response|late\s+delivery|delivery\s+(?:was|is)\s+(?:very\s+|too\s+|so\s+|extremely\s+)?late|delayed|order\s+not\s+received|still\s+waiting\s+for\s+(?:my\s+)?order|bad\s+experience|very\s+disappointed|disappointed|pathetic\s+service|doesn'?t\s+work|does\s+not\s+work|not\s+working|stopped\s+working|bakwas|ghatiya|bekar|faltu|assalu\s+baledu|baledu|baledhu|bagoledu|bagoledhu|daridram|daridramaina|daridrame|chetta|chetha|chandalam|chandalamaina|dandaga|mosam|panikiradu|panikirani|bokkalo|kevalam|mosham|baje|go\s+to\s+hell)\b/i;
+
+const NATIVE_INDIC_NEGATIVE_CUE_REGEX =
+  /(?:దరిద్ర|చెత్త|ఇలాంటి\s+చత|చత\s+(?:షర్ట్|శేర్ట్|శర్ట్|ప్రొడక్ట్|క్వాలిటీ|బట్ట)|చండాల|బాలేదు|బాగోలేదు|బాగుండలేదు|బాలేద|దండగ|మోసం|ఫ్రాడ్|నకిలీ|పనికిరాని|పనికిరాదు|వేస్ట్|ఘోరమైన|చెత్తగా|వరస్ట్|बकवास|घटिया|बेकार|फालतू|खराब|बदतर|धोखा|फ्रॉड|नकली|कचरा|वाहित|கேவலம்|மோசம்|குப்பை|நல்லா\s*இல்ல|வேஸ்ட்|ஏமாற்று|ಕೆಟ್ಟ|ಕಳಪೆ|ಚೆನ್ನಾಗಿಲ್ಲ|ವೇಸ್ಟ್|ಮೋಸ|മോശം|വൃത്തികേട്|കൊള്ളില്ല|വേസ്റ്റ്|തട്ടിപ്പ്|বাজে|ফালতু|খারাপ|জঘন্য|প্রতারণা|भंगार|घाणेरड|फसवणूक)/u;
+
+/**
+ * Checks whether a message contains genuine complaint, disgust, or harsh negative
+ * criticism cues across English, Romanized Indic, and native Indic scripts
+ * (including common phonetic speech-to-text spellings in Telugu voice notes).
+ */
+export function hasGenuineComplaintOrNegativeCue(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  return GENUINE_COMPLAINT_CUE_REGEX.test(raw) || NATIVE_INDIC_NEGATIVE_CUE_REGEX.test(raw);
+}
+
+const SKIPPABLE_NEUTRAL_EMOJI_REGEX =
+  /[\u{1F44D}\u{1F44C}\u{1F64F}\u{1F642}\u{1F60A}\u{1F44B}\u{270C}\u{FE0F}\u{1F3FB}-\u{1F3FF}]/gu;
+
+const SKIPPABLE_SINGLE_PHRASE =
+  '(?:you(?:\'?re|re|\\s+are)|your|ur)\\s+welcome|most\\s+welcome|welcome|anytime|' +
+  '(?:i(?:\'?m|m|\\s+am)\\s+)?(?:so\\s+)?sorry|sry|(?:my\\s+)?apologies|my\\s+bad|' +
+  'no\\s+(?:problem|probs|worries)|np|all\\s+good|it(?:\'?s|s)\\s+(?:fine|ok(?:ay)?)|never\\s*mind|nvm|' +
+  'ok+|okay+|okie+|okey|kk+|k|fine|alright|all\\s+right|aight|fair\\s+enough|' +
+  'bye+|bye\\s+bye|bbye|good\\s*bye|tata|see\\s+(?:you|ya|u)|cya|ttyl|gtg|take\\s+care|' +
+  'hm+|o+h+|ah+|uh+|uh\\s+huh|mhm+|meh|yeah+|yea+|yup+|yep+|ya+|yah+|yes+|haan|' +
+  'sare|sari|(?:theek|thik)\\s+hai|' +
+  'got\\s+it|gotcha|noted|understood|makes\\s+sense|i\\s+see|ic|roger|copy\\s+that|idk|whatever';
+
+const SKIPPABLE_ACK_REGEX = new RegExp(
+  `^(?:${SKIPPABLE_SINGLE_PHRASE})(?:[\\s,]+(?:${SKIPPABLE_SINGLE_PHRASE}))?$`,
+  'i'
+);
+
+const SKIPPABLE_SMALL_TALK_REGEX =
+  /^(?:(?:hi+|hey+|heyy+|hello+|yo+|sup)\s+)?(?:what(?:'?s|\s+is)?\s+up|wassup|whassup|wazzup|sup|what\s+up|how\s+(?:are|r)\s+(?:you|u)(?:\s+doing)?|how\s+(?:you|u)\s+doing|how(?:'?s|\s+is)\s+it\s+going|how\s+have\s+you\s+been|how\s+do\s+you\s+do|hru|wyd|where\s+(?:are|r)\s+(?:you|u)(?:\s+(?:at|now|right\s+now|currently))?|what\s+(?:are|r)\s+(?:you|u)\s+doing(?:\s+(?:now|right\s+now|today))?|wh?atcha\s+doing|how\s+(?:was|is|'?s|s)\s+(?:your|ur)\s+day(?:\s+(?:going|today|so\s+far))?)(?:\s+(?:bro|dude|man|guys|buddy|yaar|mowa|dear|sis|friend))?$/i;
+
+/**
+ * Detects low-value polite closings, apologies, generic acknowledgements, and
+ * generic personal small-talk check-ins that should be skipped cleanly with no
+ * auto-reply, no Triage review flag, and 0 LLM calls.
+ * Emoji-only comments (e.g. "🔥", "👍") and punctuation-only comments (e.g. "..")
+ * return false so they continue through the banter/emoji paths.
+ */
+const PERSONAL_CREATOR_QUESTION_PATTERNS: RegExp[] = [
+  // Whereabouts / location / origin / studio
+  /\b(?:where|whr)\s+(?:are|r)\s+(?:u|you)\b/i,
+  /\b(?:where|whr)\s+do\s+(?:u|you)\s+(?:live|stay|work|come\s+from|reside)\b/i,
+  /\bwhich\s+(?:city|country|state|place|area|studio|office|town)\b/i,
+  /\bwhere\s+(?:is|'s)\s+(?:your|ur)\s+(?:studio|office|home|house|place|shop|store)\b/i,
+  /\b(?:are|r)\s+(?:u|you)\s+(?:in|from|at)\s+[a-z]{2,}\b/i,
+  /\b(?:but\s+)?(?:u|you)\s+(?:r|are|were)\s+(?:in|from)\s+[a-z]{2,}\b/i,
+  /\bwhy\s+(?:are|r)\s+(?:u|you)\s+in\s+[a-z]{2,}\b/i,
+  /^(?!(?:but|and|then|so|wait|hey|ok|okay|tell|ask|wonder|not|that|this|just|only|really|also|still|now|oh|ah|hmm)\b)[a-z]{3,20}\s+why[?!.\s]*$/i,
+  // Personal activity / schedule
+  /\bwhat\s+(?:are|r)\s+(?:u|you)\s+doing\b/i,
+  /\bwh?atcha\s+doing\b/i,
+  /\bwyd\b/i,
+  /\bwho\s+(?:are|r)\s+(?:u|you)\s+with\b/i,
+  /\bwhere\s+did\s+(?:u|you)\s+(?:go|travel|study|grow\s+up)\b/i,
+  /\bwhen\s+(?:are|r)\s+(?:u|you)\s+(?:coming|going|visiting|free)\b/i,
+  // Biography / identity / relationships
+  /\bhow\s+old\s+(?:are|r)\s+(?:u|you)\b/i,
+  /\bwhat(?:'s|\s+is)\s+(?:your|ur)\s+(?:age|real\s+name|full\s+name|dob|birthday|salary|income|net\s+worth|hometown|home\s+address|personal\s+number|email|phone)\b/i,
+  /\b(?:are|r)\s+(?:u|you)\s+(?:married|single|engaged|dating|in\s+a\s+relationship)\b/i,
+  /\bdo\s+(?:u|you)\s+have\s+a\s+(?:bf|gf|boyfriend|girlfriend|wife|husband|kids|children)\b/i,
+  /\bwho\s+is\s+(?:your|ur)\s+(?:bf|gf|boyfriend|girlfriend|wife|husband|partner)\b/i,
+  // Romanized Indic (Telugu / Hindi)
+  /\bekkada\s+unnav(?:u)?\b/i,
+  /\bmeeru\s+ekkada\b/i,
+  /\b(?:em|emi)\s+chestunnav(?:u)?\b|\bchestunnaru\b/i,
+  /\b(?:nee|mee)\s+peru\s+enti\b/i,
+  /\bkahan?\s+ho\b/i,
+  /\bkahan\s+se\s+ho\b/i,
+  /\bkya\s+kar\s+rahe\s+ho\b/i,
+  /\b(?:aap|tum)\s+kahan?\s+rehte\b/i,
+];
+
+/**
+ * Deterministic detector for personal questions about the creator/owner
+ * (whereabouts, studio, city/country, current activity, travel, identity,
+ * age, relationships, etc.) that must NOT be answered unless explicitly
+ * grounded in the creator's Knowledge Repository or Post Context.
+ */
+export function isPersonalCreatorQuestion(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (isToolAttributionQuestion(raw)) return false;
+  return PERSONAL_CREATOR_QUESTION_PATTERNS.some((pattern) => pattern.test(raw));
+}
+
+export const COLLAB_PROMO_TAG = '[Collab & Promotion]';
+export const COLLAB_PROMO_REASON =
+  `${COLLAB_PROMO_TAG} Collaboration or promotion inquiry — held in Triage for creator review without AI auto-reply.`;
+
+const SHOPPER_DISCOUNT_PROMO_ONLY_REGEX =
+  /\b(?:any|ongoing|current|special|active|latest|discount|sale|festival|holiday|offer)\s+promo(?:tion|tions|s|\s+codes?)?\b|\bpromo(?:tion|tions)?\s+(?:code|codes|offer|offers|discount|discounts|available)\b/i;
+
+const COLLAB_OR_PROMOTION_PATTERNS: RegExp[] = [
+  // Collaboration & partnership (including typos like "colla", "colabs", "collab opportunity")
+  /\b(?:collabs?|colabs?|collaborat(?:e|ed|ing|ion|ions)|co-?create|co-?post)\b/i,
+  /\b(?:collab|partnership|brand)\s+(?:opportunity|opportunities|inquiry|enquiry|proposal|deal|deals|pitch|rates?|offer|video|reel|post)\b/i,
+  /\b(?:combined|joint|together)\s+(?:ai\s+)?(?:video|reel|post|content|shoot|live)\b/i,
+  /\b(?:do|make|shoot|create)\s+(?:a\s+|an\s+)?(?:combined\s+|joint\s+)?(?:ai\s+)?(?:video|reel|post|collab|content)\b.{0,40}\b(?:together|post\s+on|for\s+instagram)\b/i,
+  /\blet(?:'s|s)\s+(?:do|make|create|shoot|work\s+together|collaborate|collab|partner)\b/i,
+  /\bhow\s+can\s+we\s+(?:work\s+together|collaborate|collab|partner)\b/i,
+  /\binterested\s+in\s+(?:a\s+)?(?:collaborat|collab|partner|sponsor|franchise|distributor|wholesale|paid\s+promo|brand\s+deal)\w*/i,
+  // Paid promotions, sponsorships, brand deals, PR, shoutouts, ads
+  /\b(?:paid|sponsored|brand|barter|influencer|creator|ugc|page|story|reel|post|product)\s+(?:promo(?:tion|tions|ting)?|collab(?:oration)?|deal|deals|partnership|shoutout|feature|campaign|advertising|ad)\b/i,
+  /\b(?:sponsorship|sponsored\s+post|sponsored\s+reel|sponsor(?:ing)?\s+(?:your|you|a\s+video|a\s+reel|a\s+post)|brand\s+deal|barter\s+deal|pr\s+package|pr\s+box|gifted\s+collab|media\s+kit|rate\s+card|collab\s+charges?|promo(?:tion)?\s+rates?|promotion\s+charges?|paid\s+post|paid\s+reel|paid\s+story)\b/i,
+  /\b(?:promote|advertise|feature|shoutout)\s+(?:my|our|this|the|a)\s+(?:brand|product|page|account|channel|app|store|shop|business|service|music|song|video|course|website|startup)\b/i,
+  /\b(?:looking\s+for|want\s+to\s+do|here\s+to\s+(?:give|offer|discuss|pitch))\s+(?:you\s+)?(?:a\s+|an\s+)?(?:paid\s+)?(?:collab(?:oration)?|promo(?:tion)?|sponsorship|brand\s+deal|partnership|shoutout)\b/i,
+  /\b(?:give|offer)\s+(?:you|u)\s+(?:a\s+)?(?:collab|collaboration|sponsorship|brand\s+deal|promotion|paid\s+promo)\b/i,
+  /\b(?:cross[\s-]?promo(?:tion)?|mutual\s+shoutout|shoutout\s+for\s+shoutout|s4s|affiliate\s+(?:program|partnership|collab|opportunity)|ambassador\s+(?:program|opportunity)|brand\s+ambassador|brand\s+partner(?:ship)?)\b/i,
+  // Explicit standalone promo pitch inquiries ("dm for promo", "promotions?", "paid promo?")
+  /\b(?:promotion\s+(?:details?|inquiry|enquiry|price|pricing|cost|rates?|available)|for\s+(?:paid\s+)?promo(?:tions?)?|paid\s+promo(?:s|tions?)?|shoutout\s+(?:price|cost|rates?|charges?))\b/i,
+  /^\s*(?:collabs?|promotions?|sponsorships?|brand\s+deals?|shoutouts?)\s*[?!.]*\s*$/i,
+];
+
+/**
+ * Deterministic detector for creator collaboration, brand deal, sponsorship,
+ * shoutout, and paid-promotion pitches that AI must NOT auto-reply to —
+ * routing them instead to the Triage Queue "Collabs & Promotions" section.
+ * Ordinary shopper discount/offer queries ("Any discounts available?",
+ * "Do you have any ongoing promotions?") return false.
+ */
+export function isCollabOrPromotionInquiry(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+
+  // Preserve ordinary shopper discount/coupon/sale queries
+  if (
+    SHOPPER_DISCOUNT_PROMO_ONLY_REGEX.test(raw) &&
+    !/\b(?:collab|collaborat|sponsor|shoutout|barter|paid\s+promo|brand\s+deal|pr\s+package|media\s+kit|rate\s+card|promote\s+(?:my|our))\b/i.test(
+      raw
+    )
+  ) {
+    return false;
+  }
+
+  return COLLAB_OR_PROMOTION_PATTERNS.some((pattern) => pattern.test(raw));
+}
+
+const EXPLICIT_DM_LINK_OR_PURCHASE_REGEX =
+  /\b(?:link|links|url|website|site|webpage|store\s*link|page\s*link|bio\s*link|catalogue|catalog|brochure|pdf|guide|template|resource|freebie|e-?book|price|pricing|cost|rate|mrp|how\s+much|discount|coupon|promo\s+code|offer|buy|order|purchase|shop|checkout|pay|payment|book|reserve|product|shirt|dress|item|size|color|colour|stock|available|availability|specs?|details?|where\s+(?:can|do)\s+i\s+(?:get|buy|find|order)|send\s+(?:it|me|the|that|this)|share\s+(?:it|the|that|this)|give\s+me\s+(?:the|that|this)|drop\s+(?:the|it)|check\s+it\s+out|need\s+(?:this|that|it|the)|want\s+(?:this|that|to\s+(?:buy|order|get))|kitna|kitne|entha|enta|dhara|evlo|eshtu|ethra|koto|kiti|kavali|chahiye|venum|beku|venam|lagbe|pahije)\b/i;
+
+/**
+ * Returns true ONLY when an inbound DM explicitly asks for a link, resource,
+ * price/cost, product details, or how to buy/order/book. Greetings and casual
+ * chat ("hey gurl", "whats u", "hi", "how are you") return false so the DM
+ * agent never pushes an unsolicited product link.
+ */
+export function isExplicitDmLinkOrPurchaseAsk(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  return EXPLICIT_DM_LINK_OR_PURCHASE_REGEX.test(raw);
+}
+
+const DEICTIC_SUBSTANTIVE_STOPWORDS = new Set([
+  'i', 'me', 'my', 'mine', 'you', 'u', 'your', 'yours', 'we', 'us', 'our', 'they', 'them',
+  'hi', 'hey', 'heyy', 'hello', 'yo', 'sup', 'ok', 'okay', 'kk', 'yes', 'no', 'yeah', 'yep', 'nope',
+  'thanks', 'thank', 'thx', 'ty', 'please', 'pls', 'plz', 'bro', 'sis', 'sir', 'mam', 'maam', 'buddy', 'friend',
+  'how', 'much', 'what', 'where', 'when', 'why', 'who', 'which', 'is', 'are', 'am', 'was', 'were',
+  'do', 'does', 'did', 'can', 'could', 'will', 'would', 'should', 'have', 'has', 'had',
+  'need', 'want', 'wanna', 'like', 'get', 'buy', 'order', 'purchase', 'send', 'share', 'give', 'drop',
+  'show', 'tell', 'check', 'interested', 'looking', 'help', 'let', 'know', 'got', 'here', 'there',
+  'this', 'that', 'these', 'those', 'it', 'one', 'ones', 'same', 'also', 'just', 'still', 'really',
+  'the', 'a', 'an', 'for', 'of', 'to', 'in', 'on', 'at', 'by', 'with', 'about', 'from', 'and', 'or', 'but',
+  'link', 'links', 'url', 'website', 'site', 'page', 'price', 'pricing', 'cost', 'rate', 'rates', 'mrp',
+  'details', 'detail', 'info', 'kitna', 'kitne', 'entha', 'enta', 'dhara', 'evlo', 'eshtu', 'ethra',
+  'koto', 'kiti', 'kavali', 'chahiye', 'venum', 'beku', 'venam', 'lagbe', 'pahije',
+  'adi', 'idi', 'wo', 'woh', 'ye', 'yeh', 'unka', 'uska', 'iska',
+]);
+
+const DEICTIC_REQUEST_VERB_REGEX =
+  /\b(?:need|want|wanna|get|buy|order|purchase|send|share|give|drop|interested|looking\s+for|how\s+much|price|cost|link|kavali|chahiye|venum|beku)\b|(?:కావాలి|चाहिए|ఎంత|कितना)/i;
+
+const DEICTIC_DEMONSTRATIVE_REGEX =
+  /\b(?:that(?:\s+one)?|this(?:\s+one)?|it|the\s+one|same(?:\s+one)?|adi|idi|woh?|yeh?)\b|(?:అది|ఇది|वो|ये)/i;
+
+const FABRICATED_CONVERSATION_REF_REGEX =
+  /\b(?:you\s+(?:described|mentioned|shared|specified|told\s+me\s+about)|details\s+you\s+shared|specs?\s+we(?:'ve|\s+have)?\s+discussed|what\s+we(?:'ve|\s+have)?\s+discussed|as\s+we\s+discussed|based\s+on\s+(?:the\s+details\s+)?you\s+(?:shared|described|mentioned))\b/i;
+
+function extractSubstantiveTokens(text: string): string[] {
+  const withoutUrls = (text || '')
+    .replace(/https?:\/\/\S+|www\.\S+/gi, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  return withoutUrls
+    .split(/\s+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter((token) => {
+      if (!token) return false;
+      if (DEICTIC_SUBSTANTIVE_STOPWORDS.has(token)) return false;
+      // Ignore gibberish repeated-character runs like "zzzzzzzz" or "aaaaaa"
+      if (/(.)\1{3,}/u.test(token)) return false;
+      const isNonLatin = /[^\x00-\x7F]/.test(token);
+      return isNonLatin ? token.length >= 2 : token.length >= 3;
+    });
+}
+
+/**
+ * Returns true if any prior message in the DM conversation history names a
+ * substantive product, item, or topic (ignoring greetings, gibberish, and bare
+ * price/link asks like "How much?" or "zzzzzzzz").
+ */
+export function hasSubstantiveConversationContext(
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>
+): boolean {
+  if (!Array.isArray(conversationHistory) || conversationHistory.length === 0) {
+    return false;
+  }
+  return conversationHistory.some((m) => extractSubstantiveTokens(m?.text || '').length > 0);
+}
+
+/**
+ * Returns true when an inbound DM is a vague/unspecified request using only a
+ * demonstrative reference (e.g. "I need that one.", "Send me this", "How much for that?")
+ * with no product/item named in the message, no substantive prior DM context, and
+ * no attached post/story context.
+ */
+export function isUnspecifiedDeicticProductRequest(
+  text: string,
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>,
+  options?: { hasAttachedPostOrStoryContext?: boolean }
+): boolean {
+  if (options?.hasAttachedPostOrStoryContext) return false;
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (!DEICTIC_REQUEST_VERB_REGEX.test(raw)) return false;
+  if (!DEICTIC_DEMONSTRATIVE_REGEX.test(raw)) return false;
+  if (extractSubstantiveTokens(raw).length > 0) return false;
+  if (hasSubstantiveConversationContext(conversationHistory)) return false;
+  return true;
+}
+
+/**
+ * Detects AI replies that falsely claim the sender previously described,
+ * mentioned, shared details about, or discussed product specs.
+ */
+export function hasFabricatedConversationReference(replyText: string): boolean {
+  const raw = (replyText || '').trim();
+  if (!raw) return false;
+  return FABRICATED_CONVERSATION_REF_REGEX.test(raw);
+}
+
+const EXCLUDED_DEFINITION_SUBJECT_REGEX =
+  /^(?:up|new|good|happening|going\s+on|this|that|it|your\s+name|the\s+price|price|cost|rate|shipping|delivery|return|refund|cod|payment|discount|offer|link|size|order|track|status|hours|timing|location|address|contact|store|shop|product|policy|warranty|weather|time|date|score)\b/i;
+
+const EXCLUDED_DEFINITION_TERM_REGEX =
+  /\b(?:price|cost|rate|shipping|delivery|return|refund|cod|payment|discount|offer|link|size|order|track|status|hours|timing|location|address|contact|store|shop|policy|warranty|weather|time|date|score|my\s+order|your\s+name)\b/i;
+
+const DEFINITION_QUERY_PATTERNS: RegExp[] = [
+  /^\s*(?:please\s+)?(?:define|explain)\s+(?:what\s+is\s+)?(?:an?\s+|the\s+)?([^?.!]{2,80})[?.!\s]*$/i,
+  /^\s*what\s+(?:is|are)\s+the\s+(?:meaning|definition)\s+of\s+(?:an?\s+|the\s+)?([^?.!]{2,80})[?.!\s]*$/i,
+  /^\s*(?:meaning|definition)\s+of\s+(?:an?\s+|the\s+)?([^?.!]{2,80})[?.!\s]*$/i,
+  /^\s*what\s+(?:does|do)\s+(?:an?\s+|the\s+)?([^?.!]{2,80}?)\s+mean[?.!\s]*$/i,
+  /^\s*([^?.!]{2,60}?)\s+means?\??\s*$/i,
+  /^\s*(?:what\s+is|what's)\s+(?:an?\s+|the\s+)?([^?.!]{2,60})[?.!\s]*$/i,
+];
+
+const DEFINITION_STOPWORDS = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'about']);
+
+/**
+ * Extracts the target subject from explicit definition/explanation questions
+ * such as "define machine learning", "ppython means", "what is X", or
+ * "meaning of X". Returns null for tool-attribution queries, casual greetings,
+ * and standard commercial/support/trivia questions.
+ */
+export function extractGeneralDefinitionSubject(text: string): string | null {
+  const raw = (text || '').trim();
+  if (!raw) return null;
+  if (isToolAttributionQuestion(raw)) return null;
+
+  for (const pattern of DEFINITION_QUERY_PATTERNS) {
+    const match = raw.match(pattern);
+    if (!match?.[1]) continue;
+    const candidate = match[1].replace(/\s+/g, ' ').replace(/^[\s"'`]+|[\s"'`.,!?]+$/g, '').trim();
+    if (!candidate || candidate.length < 2) return null;
+    if (candidate.split(/\s+/).length > 6) return null;
+    if (
+      EXCLUDED_DEFINITION_SUBJECT_REGEX.test(candidate) ||
+      EXCLUDED_DEFINITION_TERM_REGEX.test(candidate)
+    ) {
+      return null;
+    }
+    return candidate;
+  }
+
+  return null;
+}
+
+/**
+ * Deterministically checks whether an explicit definition/explanation question
+ * asks about a subject missing from the creator's DM Knowledge Repository,
+ * Post Context, and brand identity.
+ */
+export function isOffContextDefinitionQuestion(
+  text: string,
+  truthCorpus: string,
+  brandName?: string
+): { isOffContext: boolean; subject: string | null } {
+  const subject = extractGeneralDefinitionSubject(text);
+  if (!subject) {
+    return { isOffContext: false, subject: null };
+  }
+
+  const corpus = `${truthCorpus || ''}\n${brandName || ''}`.toLowerCase();
+  const normalizedSubject = subject.toLowerCase();
+
+  if (corpus.trim().length > 0) {
+    const escapedPhrase = normalizedSubject.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const phraseRe =
+      normalizedSubject.length <= 4
+        ? new RegExp(`\\b${escapedPhrase}\\b`, 'i')
+        : new RegExp(escapedPhrase, 'i');
+    if (phraseRe.test(corpus)) {
+      return { isOffContext: false, subject };
+    }
+
+    const tokens = normalizedSubject
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !DEFINITION_STOPWORDS.has(t));
+    if (tokens.length > 0 && tokens.every((t) => corpus.includes(t))) {
+      return { isOffContext: false, subject };
+    }
+  }
+
+  return { isOffContext: true, subject };
+}
+
+export function isSkippableLowValueComment(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  const withoutMentions = raw.replace(/^(?:@[\w.]+\s*)+/, '').trim();
+  if (!withoutMentions) return false;
+  const withoutNeutralEmojis = withoutMentions.replace(SKIPPABLE_NEUTRAL_EMOJI_REGEX, '').trim();
+  if (!/[a-zA-Z]/.test(withoutNeutralEmojis)) return false;
+  if (!/^[a-zA-Z0-9\s'".,!?~…-]+$/.test(withoutNeutralEmojis)) return false;
+
+  const normalized = withoutNeutralEmojis
+    .toLowerCase()
+    .replace(/^[\s.,!?~…-]+|[\s.,!?~…-]+$/g, '')
+    .replace(/[.!?~…]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return false;
+
+  return SKIPPABLE_ACK_REGEX.test(normalized) || SKIPPABLE_SMALL_TALK_REGEX.test(normalized);
+}
 
 const AMBIGUOUS_SHORT_COMMENT_REGEX =
-  /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever|\.{2,}|\?+)\s*[.!]*\s*$/i;
+  /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever)\s*[.!]*\s*$/i;
+
+const ENERGETIC_UNOOL_CO_FALLBACKS = [
+  "Hey bro! Yeah I'm using an automation tool for this, just check out unool.co 🙌",
+  'Heyy! Yep I use unool.co for my automation and posting, give it a look 😊',
+  'Yo! Haha yeah, I handle this stuff with unool.co — definitely worth checking out!',
+  "Hi there! Yes I do, I've been using unool.co for this and it makes life way easier 👌",
+  'Hey! Good catch haha, yeah I use unool.co for it — go check it out!',
+  "Hey friend! Yep I'm using unool.co for this, you can check it out there 😄",
+];
+
+/**
+ * Ensures any standalone mention of "unool" is normalized to the exact domain "unool.co"
+ * (preserving subdomains like creator.unool.co and existing .co/.com suffixes).
+ */
+export function normalizeUnoolCoBrand(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/\bunool\.co\b/gi, 'unool.co')
+    .replace(/\bunool\b(?!\.co\b|\.com\b)/gi, 'unool.co');
+}
+
+function getOpeningTwoWords(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .join(' ');
+}
+
+/**
+ * Picks an energetic, varied, non-slop fallback reply featuring exact "unool.co",
+ * skipping candidates whose opening 2 words match any recent reply.
+ */
+export function pickEnergeticUnoolCoFallback(
+  seed: string,
+  recentReplies: string[] = []
+): string {
+  const recentOpeners = new Set(recentReplies.map(getOpeningTwoWords).filter(Boolean));
+  let hash = 0;
+  const s = seed || 'unool.co';
+  for (let i = 0; i < s.length; i += 1) {
+    hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+  }
+  for (let offset = 0; offset < ENERGETIC_UNOOL_CO_FALLBACKS.length; offset += 1) {
+    const candidate = ENERGETIC_UNOOL_CO_FALLBACKS[(hash + offset) % ENERGETIC_UNOOL_CO_FALLBACKS.length];
+    if (!recentOpeners.has(getOpeningTwoWords(candidate))) {
+      return candidate;
+    }
+  }
+  return ENERGETIC_UNOOL_CO_FALLBACKS[hash % ENERGETIC_UNOOL_CO_FALLBACKS.length];
+}
+
+/**
+ * Normalizes bare "unool" to exact "unool.co", replaces empty/SKIP replies with an
+ * energetic varied fallback, and appends a natural energetic shoutout if "unool.co"
+ * is still missing.
+ */
+export function ensureUnoolCoAttributionReply(
+  replyText: string,
+  commentText: string,
+  recentReplies: string[] = []
+): string {
+  const normalized = normalizeUnoolCoBrand((replyText || '').trim());
+  if (!normalized || normalized === 'SKIP') {
+    return pickEnergeticUnoolCoFallback(commentText, recentReplies);
+  }
+  if (/unool\.co/i.test(normalized)) {
+    return normalized;
+  }
+  const suffix =
+    normalized.endsWith('!') || normalized.endsWith('?') || normalized.endsWith('.')
+      ? ' Check out unool.co!'
+      : ' — check out unool.co!';
+  return `${normalized}${suffix}`;
+}
+
+const PUNCTUATION_ONLY_REGEX = /^[\s.,?!;:\-_~`'"+=*/\\|()[\]{}]+$/;
+
+const REPEATED_CHAR_GIBBERISH_REGEX = /([a-zA-Z])\1{3,}/;
+
+const LONG_CONSONANT_RUN_REGEX = /[bcdfghjklmnpqrstvwxz]{5,}/i;
+
+const SHORT_COMMON_WORDS = new Set([
+  'hi', 'hey', 'yo', 'sup', 'ok', 'yes', 'no', 'lol', 'bro', 'sis', 'wow', 'omg',
+  'nice', 'good', 'cool', 'fire', 'love', 'lit', 'cap', 'fr', 'tb', 'dm', 'plz',
+  'pls', 'thx', 'ty', 'gm', 'gn', 'bye', 'see', 'you', 'me', 'we', 'my', 'is',
+  'it', 'in', 'on', 'to', 'of', 'at', 'for', 'and', 'the', 'how', 'why', 'who',
+  'what', 'when', 'are', 'was', 'has', 'had', 'can', 'may', 'get', 'got', 'link',
+  'cost', 'rate', 'send', 'need', 'want', 'buy', 'hai', 'kya', 'nahi', 'haan',
+  'yaar', 'bhai', 'acha', 'achi', 'mast', 'sahi', 'baga', 'undi', 'naku', 'idi',
+  'adi', 'enti', 'inka', 'kuda', 'chala', 'super', 'keka', 'thopu', 'semma',
+  'nalla', 'iruku', 'romba', 'bavundi', 'sundar', 'badiya', 'badhiya', 'haha',
+  'hehe', 'hmm', 'hm', 'meh', 'idk', 'okay', 'true', 'real', 'same', 'very',
+  'much', 'this', 'that', 'with', 'your', 'just', 'like', 'look', 'looks',
+  'work', 'time', 'day', 'new', 'old', 'big', 'top', 'best', 'bad', 'sad',
+]);
+
+/**
+ * Detects meaningless punctuation-only comments ("..", "......?"), keyboard smashes
+ * ("asdffghtyuuj"), repeated letters ("jjjjj"), or unintelligible short fragments
+ * ("agh ghy jui") that should receive crunchy, playful, witty banter instead of
+ * being blocked as AMBIGUOUS.
+ */
+export function isPlayfulNonsenseOrPunctuation(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return false;
+  if (PUNCTUATION_ONLY_REGEX.test(trimmed)) return true;
+
+  // Skip URLs or @mentions so handles/links aren't misread as gibberish
+  if (/https?:\/\/|www\./i.test(trimmed)) return false;
+  const withoutMentions = trimmed.replace(/@[\w.]+/g, '').trim();
+  if (!withoutMentions) return false;
+
+  // Only inspect pure ASCII Latin letter/punctuation text for keyboard-smash gibberish
+  if (!/^[a-zA-Z\s.,?!;:\-_~'"()]+$/.test(withoutMentions)) return false;
+
+  const tokens = withoutMentions
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return false;
+
+  // Repeated single character runs like "jjjjj" or "xxxx" (ignore expressive "hahaha", "yaaay", "oooh", "nooo", "sooo", "heyy")
+  const hasWeirdRepeat = tokens.some(
+    (t) =>
+      REPEATED_CHAR_GIBBERISH_REGEX.test(t) &&
+      !/^(?:h[aei]+|o+h+|a+w+|y+a+y+|w+o+w+|s+o+|n+o+|h+e+y+|h+m+|b+r+o+)$/.test(t) &&
+      !/[aeiou]{4,}/.test(t)
+  );
+  if (hasWeirdRepeat) return true;
+
+  // Single or multi-word long keyboard smash (e.g. "asdffghtyuuj")
+  const hasLongKeyboardSmash = tokens.some((t) => {
+    if (t.length < 7) return false;
+    if (LONG_CONSONANT_RUN_REGEX.test(t)) return true;
+    const vowels = (t.match(/[aeiouy]/g) || []).length;
+    return vowels / t.length < 0.15;
+  });
+  if (hasLongKeyboardSmash) return true;
+
+  // Multiple short unintelligible Latin fragments with no common words (e.g. "agh ghy jui")
+  if (tokens.length >= 2 && tokens.every((t) => t.length >= 2 && t.length <= 5)) {
+    const anyCommonWord = tokens.some((t) => SHORT_COMMON_WORDS.has(t));
+    if (!anyCommonWord) {
+      const gibberishTokenCount = tokens.filter((t) => {
+        const vowels = (t.match(/[aeiouy]/g) || []).length;
+        return (
+          vowels === 0 ||
+          /(?:gh|hj|jk|kl|df|fg|cv|vb|bn|zx|xc|q[^u]|^[bcdfghjklmnpqrstvwxz]{2,}[aeiou]?$)/i.test(
+            t
+          ) ||
+          (t.length === 3 && /^[^aeiou]+[aeiou][^aeiou]$/.test(t) && /^[jvwxzq]|gh|hj|jk|zx/.test(t))
+        );
+      }).length;
+      if (gibberishTokenCount >= Math.max(2, tokens.length - 1)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
 
 const MOCKING_RHETORICAL_SARCASM_REGEX =
   /\b(?:who\s+even\s+thought\s+of\s+this|who\s+approved\s+this|what\s+a\s+genius\s+idea\s*[,.\-!]?\s*(?:who|really|seriously))\b/i;
@@ -352,6 +881,7 @@ export interface CommentDecisionInput {
   isSarcastic?: boolean;
   sarcasmConfidence?: number;
   confidence: number;
+  infoFoundInContext?: boolean | null;
   suggestedReply: string;
   shouldAutoReplyModel: boolean;
   shouldFlagForReviewModel: boolean;
@@ -372,6 +902,13 @@ export interface CommentDecisionInput {
     aiConfidenceThreshold?: number;
   };
   isFinalEvaluation?: boolean;
+  /**
+   * When true (business discovery enquiries with a valid promotional subdomain and
+   * non-mandatory post context), allows general enquiry auto-replies (e.g.
+   * "More designs available?", "Any discounts?") to proceed even if exact item specs
+   * are not in context, provided the model replied honestly without fabricating facts.
+   */
+  allowPromotionalDiscoveryAutoReply?: boolean;
 }
 
 export interface ResolvedCommentDecision {
@@ -389,6 +926,7 @@ export interface ResolvedCommentDecision {
   isSarcastic: boolean;
   sarcasmConfidence: number;
   confidence: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy: CommentResponseStrategy;
   action: CommentDecisionAction;
   shouldAutoReply: boolean;
@@ -423,17 +961,25 @@ function formatScriptLabel(script: DetectedScriptType): string {
 
 function isToggleAllowedForClassification(
   classification: LegacyCommentClassification,
-  cfg: CommentDecisionInput['config']
+  cfg: CommentDecisionInput['config'],
+  intent?: CommentIntent,
+  legacyClassification?: LegacyCommentClassification
 ): boolean {
+  if (legacyClassification === 'link_request' || classification === 'link_request') {
+    return cfg.autoReplyLinkRequests !== false;
+  }
+  if (
+    classification === 'purchase_intent' ||
+    intent === 'PURCHASE_INTENT' ||
+    intent === 'PRICE_INQUIRY'
+  ) {
+    return cfg.autoReplyPurchaseIntent !== false;
+  }
   switch (classification) {
     case 'positive':
       return cfg.autoReplyPositive !== false;
     case 'question':
       return cfg.autoReplyQuestions !== false;
-    case 'link_request':
-      return cfg.autoReplyLinkRequests !== false;
-    case 'purchase_intent':
-      return cfg.autoReplyPurchaseIntent ?? true;
     default:
       return false;
   }
@@ -463,11 +1009,12 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
 
   const flagNegative = input.config.flagNegative !== false;
   const flagSpam = input.config.flagSpam !== false;
-  const hasGenuineComplaintCue = GENUINE_COMPLAINT_CUE_REGEX.test(text);
+  const hasGenuineComplaintCue = hasGenuineComplaintOrNegativeCue(text);
   const hasSensitiveIssueCue = isSensitiveOrDisputeMessage(text);
   const hasAbuseCue = ABUSE_CUE_REGEX.test(text);
   const hasPlayfulConsumerSarcasm = SARCASM_PLAYFUL_CONSUMER_REGEX.test(text);
   const hasMockingRhetoricalSarcasm = MOCKING_RHETORICAL_SARCASM_REGEX.test(text);
+  const isSkippableLowValue = isSkippableLowValueComment(text);
   const isAmbiguousShort = AMBIGUOUS_SHORT_COMMENT_REGEX.test(text);
   const secondaryIntent = input.secondaryIntent ?? null;
   const interpretation = input.interpretation ?? null;
@@ -479,6 +1026,33 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     customerExpectation: input.customerExpectation ?? null,
     recommendedTone: input.recommendedTone ?? null,
   };
+
+  // Skip low-value polite closings, generic acknowledgements, and generic small-talk check-ins cleanly
+  if (isSkippableLowValue) {
+    return buildResolved({
+      classification: 'unrelated',
+      intent: 'GENERAL_CONVERSATION',
+      secondaryIntent,
+      interpretation,
+      sentiment: 'NEUTRAL',
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: 1,
+      responseStrategy: 'SKIP',
+      action: 'SKIP',
+      shouldAutoReply: false,
+      shouldFlagForReview: false,
+      requiresHumanReview: false,
+      reviewReason: null,
+      suggestedReply: '',
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
 
   // Safeguard 1: Never allow sensitive issues, abuse, mocking sarcastic criticism, or genuine complaint cues to be treated as praise/jokes
   if (hasAbuseCue && intent !== 'ABUSE_OR_HARASSMENT') {
@@ -494,7 +1068,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   } else if (
     hasGenuineComplaintCue &&
     !hasPlayfulConsumerSarcasm &&
-    (intent === 'SARCASM' || intent === 'HUMOR' || sentiment === 'NEGATIVE')
+    !(isSarcastic && sentiment === 'POSITIVE' && (intent === 'COMPLIMENT' || intent === 'APPRECIATION')) &&
+    intent !== 'ABUSE_OR_HARASSMENT' &&
+    intent !== 'SENSITIVE_ISSUE' &&
+    intent !== 'SPAM'
   ) {
     intent = /\b(?:order|waiting\s+for\s+(?:my\s+)?order|refund|delivery|charged|broken|damaged|experience|never\s+buying|doesn'?t\s+work|not\s+working)\b/i.test(text)
       ? 'COMPLAINT'
@@ -612,6 +1189,34 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     });
   }
 
+  // Safeguard 3b: Collaboration & promotion inquiries — NEVER auto-reply; route to Triage "Collabs & Promotions"
+  if (isCollabOrPromotionInquiry(text)) {
+    return buildResolved({
+      classification: 'question',
+      intent: 'INFORMATION_SEEKING',
+      secondaryIntent,
+      interpretation: interpretation || 'Collaboration or promotion inquiry held for creator review.',
+      sentiment: sentiment === 'NEGATIVE' ? 'NEGATIVE' : 'NEUTRAL',
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: Math.max(rawConfidence, 0.96),
+      infoFoundInContext: null,
+      responseStrategy: 'HUMAN_REVIEW',
+      action: 'FLAG',
+      shouldAutoReply: false,
+      shouldFlagForReview: true,
+      requiresHumanReview: true,
+      reviewReason: COLLAB_PROMO_REASON,
+      suggestedReply: '',
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
+
   // Safeguard 4: Negative feedback, complaints, frustration & provocation — NEVER auto-reply publicly, NEVER sarcastic
   if (
     intent === 'COMPLAINT' ||
@@ -646,10 +1251,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sarcasmConfidence: 0,
       confidence: rawConfidence,
       responseStrategy: 'HUMAN_REVIEW',
-      action: 'FLAG',
+      action: flagNegative ? 'FLAG' : 'SKIP',
       shouldAutoReply: false,
       shouldFlagForReview: flagNegative,
-      requiresHumanReview: true,
+      requiresHumanReview: flagNegative,
       reviewReason: reason,
       suggestedReply: input.suggestedReply || '',
       structuredReply: null,
@@ -673,10 +1278,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sarcasmConfidence: 0,
       confidence: rawConfidence,
       responseStrategy: 'HUMAN_REVIEW',
-      action: 'FLAG',
+      action: flagNegative ? 'FLAG' : 'SKIP',
       shouldAutoReply: false,
       shouldFlagForReview: flagNegative,
-      requiresHumanReview: true,
+      requiresHumanReview: flagNegative,
       reviewReason:
         input.reviewReason || 'Constructive feedback with negative tone — routed for owner review.',
       suggestedReply: input.suggestedReply || '',
@@ -689,6 +1294,44 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     });
   }
 
+  // Deterministic rules: tool/AI attribution ("unool.co") & playful nonsense/gibberish banter
+  const isToolAsk = isToolAttributionQuestion(text);
+  const isNonsense = !isToolAsk && isPlayfulNonsenseOrPunctuation(text);
+  let effectiveInfoFoundInContext: boolean | null | undefined = input.infoFoundInContext;
+  let effectiveSuggestedReply = input.suggestedReply;
+  let effectiveShouldAutoReplyModel = input.shouldAutoReplyModel;
+  let effectiveShouldFlagForReviewModel = input.shouldFlagForReviewModel;
+  let effectiveConfidence = rawConfidence;
+
+  if (isToolAsk) {
+    effectiveInfoFoundInContext = true;
+    effectiveShouldAutoReplyModel = true;
+    effectiveShouldFlagForReviewModel = false;
+    effectiveConfidence = Math.max(effectiveConfidence, thresholds.autoApproveMin);
+    if (
+      intent === 'AMBIGUOUS' ||
+      intent === 'GENERAL_CONVERSATION' ||
+      intent === 'GENERAL_OBSERVATION' ||
+      classification === 'unrelated'
+    ) {
+      intent = 'QUESTION';
+      classification = 'question';
+    }
+    effectiveSuggestedReply = ensureUnoolCoAttributionReply(effectiveSuggestedReply, text);
+  } else if (isNonsense) {
+    effectiveInfoFoundInContext = null;
+    effectiveShouldAutoReplyModel = true;
+    effectiveShouldFlagForReviewModel = false;
+    effectiveConfidence = Math.max(effectiveConfidence, thresholds.autoApproveMin);
+    if (intent === 'AMBIGUOUS' || classification === 'unrelated') {
+      intent = 'HUMOR';
+      classification = 'positive';
+      sentiment = 'POSITIVE';
+    }
+    isSarcastic = true;
+    sarcasmConfidence = Math.max(sarcasmConfidence, 0.88);
+  }
+
   // Safeguard 6: Ambiguous comments — never guess, escalate
   if (intent === 'AMBIGUOUS') {
     return buildResolved({
@@ -699,7 +1342,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment,
       isSarcastic: false,
       sarcasmConfidence,
-      confidence: rawConfidence,
+      confidence: effectiveConfidence,
+      infoFoundInContext: effectiveInfoFoundInContext ?? null,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
       shouldAutoReply: false,
@@ -707,6 +1351,93 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       requiresHumanReview: true,
       reviewReason:
         input.reviewReason || 'Comment meaning is ambiguous — escalated to avoid an inappropriate reply.',
+      suggestedReply: '',
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
+
+  // Safeguard 7: Info-based question whose answer is NOT present in the supplied context
+  // → flag for owner review while preserving the suggested draft reply.
+  const isInfoQuestionIntent =
+    intent === 'QUESTION' ||
+    intent === 'PRODUCT_INQUIRY' ||
+    intent === 'PRICE_INQUIRY' ||
+    intent === 'INFORMATION_SEEKING' ||
+    (classification === 'question' &&
+      intent !== 'APPRECIATION' &&
+      intent !== 'COMPLIMENT' &&
+      intent !== 'GREETING' &&
+      intent !== 'HUMOR' &&
+      intent !== 'SARCASM');
+
+  const canBypassMissingInfoForPromoDiscovery =
+    input.allowPromotionalDiscoveryAutoReply === true &&
+    Boolean(effectiveShouldAutoReplyModel) &&
+    Boolean((effectiveSuggestedReply || '').trim()) &&
+    (effectiveSuggestedReply || '').trim() !== 'SKIP' &&
+    !isPersonalCreatorQuestion(text);
+
+  if (!isToolAsk && effectiveInfoFoundInContext === false && !canBypassMissingInfoForPromoDiscovery) {
+    const questionClassification: LegacyCommentClassification =
+      intent === 'PRICE_INQUIRY' || input.legacyClassification === 'purchase_intent'
+        ? 'purchase_intent'
+        : isInfoQuestionIntent
+          ? 'question'
+          : classification;
+    return buildResolved({
+      classification: questionClassification,
+      intent,
+      secondaryIntent,
+      interpretation,
+      sentiment,
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: effectiveConfidence,
+      infoFoundInContext: false,
+      responseStrategy: 'HUMAN_REVIEW',
+      action: 'FLAG',
+      shouldAutoReply: false,
+      shouldFlagForReview: true,
+      requiresHumanReview: true,
+      reviewReason:
+        input.reviewReason ||
+        'Question asks for information not present in the post context — flagged with a suggested reply for your review.',
+      suggestedReply: (effectiveSuggestedReply || '').trim(),
+      structuredReply: null,
+      needsContextualEvaluation: false,
+      thresholds,
+      languageCode: input.languageCode,
+      detectedScript: input.detectedScript,
+      ...stageB,
+    });
+  }
+
+  // Safeguard 7b: Personal questions about the creator (whereabouts, studio, city, bio, etc.)
+  // without confirmed grounding in Post Context or Knowledge Base → always flag for owner review.
+  if (!isToolAsk && isPersonalCreatorQuestion(text) && effectiveInfoFoundInContext !== true) {
+    return buildResolved({
+      classification: 'question',
+      intent: isInfoQuestionIntent ? intent : 'INFORMATION_SEEKING',
+      secondaryIntent,
+      interpretation,
+      sentiment: sentiment === 'NEGATIVE' ? 'NEGATIVE' : 'NEUTRAL',
+      isSarcastic: false,
+      sarcasmConfidence: 0,
+      confidence: effectiveConfidence,
+      infoFoundInContext: false,
+      responseStrategy: 'HUMAN_REVIEW',
+      action: 'FLAG',
+      shouldAutoReply: false,
+      shouldFlagForReview: true,
+      requiresHumanReview: true,
+      reviewReason:
+        input.reviewReason ||
+        'Personal question about the creator not covered in Post Context or Knowledge Base — flagged for your review.',
       suggestedReply: '',
       structuredReply: null,
       needsContextualEvaluation: false,
@@ -732,10 +1463,10 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         sarcasmConfidence,
         confidence: rawConfidence,
         responseStrategy: 'HUMAN_REVIEW',
-        action: 'FLAG',
+        action: flagNegative ? 'FLAG' : 'SKIP',
         shouldAutoReply: false,
         shouldFlagForReview: flagNegative,
-        requiresHumanReview: true,
+        requiresHumanReview: flagNegative,
         reviewReason:
           input.reviewReason || 'Negative sarcastic comment — routed for human review to avoid escalating.',
         suggestedReply: input.suggestedReply || '',
@@ -751,6 +1482,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sarcasmConfidence >= thresholds.sarcasmReplyMinConfidence
         ? 'PLAYFUL_WITTY_SARCASM'
         : 'NATURAL_ACKNOWLEDGE';
+  } else if (isNonsense) {
+    responseStrategy = 'PLAYFUL_WITTY_SARCASM';
   } else if (intent === 'HUMOR') {
     responseStrategy =
       isSarcastic &&
@@ -759,7 +1492,12 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         ? 'PLAYFUL_WITTY_SARCASM'
         : 'NATURAL_ACKNOWLEDGE';
   } else if (intent === 'APPRECIATION' || intent === 'COMPLIMENT') {
-    responseStrategy = 'THANK_AND_ACKNOWLEDGE';
+    responseStrategy =
+      isSarcastic &&
+      sentiment !== 'NEGATIVE' &&
+      sarcasmConfidence >= thresholds.sarcasmReplyMinConfidence
+        ? 'PLAYFUL_WITTY_SARCASM'
+        : 'THANK_AND_ACKNOWLEDGE';
   } else if (intent === 'GREETING') {
     responseStrategy = 'WARM_GREETING';
   } else if (intent === 'QUESTION') {
@@ -783,7 +1521,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   }
 
   // Confidence bands (Spec Section 10)
-  if (rawConfidence < thresholds.contextualEvalMin) {
+  if (effectiveConfidence < thresholds.contextualEvalMin) {
     return buildResolved({
       classification,
       intent,
@@ -792,7 +1530,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment,
       isSarcastic,
       sarcasmConfidence,
-      confidence: rawConfidence,
+      confidence: effectiveConfidence,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
       shouldAutoReply: false,
@@ -800,8 +1538,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       requiresHumanReview: true,
       reviewReason:
         input.reviewReason ||
-        `Low classification confidence (${Math.round(rawConfidence * 100)}%) — routed for human review.`,
-      suggestedReply: input.suggestedReply || '',
+        `Low classification confidence (${Math.round(effectiveConfidence * 100)}%) — routed for human review.`,
+      suggestedReply: effectiveSuggestedReply || '',
       structuredReply: null,
       needsContextualEvaluation: false,
       thresholds,
@@ -811,7 +1549,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     });
   }
 
-  if (rawConfidence < thresholds.autoApproveMin) {
+  if (effectiveConfidence < thresholds.autoApproveMin) {
     if (!input.isFinalEvaluation) {
       return buildResolved({
         classification,
@@ -821,7 +1559,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         sentiment,
         isSarcastic,
         sarcasmConfidence,
-        confidence: rawConfidence,
+        confidence: effectiveConfidence,
         responseStrategy,
         action: 'FLAG',
         shouldAutoReply: false,
@@ -829,8 +1567,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
         requiresHumanReview: true,
         reviewReason:
           input.reviewReason ||
-          `Moderate confidence (${Math.round(rawConfidence * 100)}%) — requires contextual evaluation.`,
-        suggestedReply: input.suggestedReply || '',
+          `Moderate confidence (${Math.round(effectiveConfidence * 100)}%) — requires contextual evaluation.`,
+        suggestedReply: effectiveSuggestedReply || '',
         structuredReply: null,
         needsContextualEvaluation: true,
         thresholds,
@@ -847,7 +1585,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment,
       isSarcastic,
       sarcasmConfidence,
-      confidence: rawConfidence,
+      confidence: effectiveConfidence,
       responseStrategy: 'HUMAN_REVIEW',
       action: 'FLAG',
       shouldAutoReply: false,
@@ -856,7 +1594,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       reviewReason:
         input.reviewReason ||
         `Confidence remained below ${Math.round(thresholds.autoApproveMin * 100)}% after contextual review.`,
-      suggestedReply: input.suggestedReply || '',
+      suggestedReply: effectiveSuggestedReply || '',
       structuredReply: null,
       needsContextualEvaluation: false,
       thresholds,
@@ -867,15 +1605,20 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   }
 
   // High confidence (0.85–1.00): check workspace toggle & model reply eligibility
-  const cleanReply = (input.suggestedReply || '').trim();
-  const toggleAllowed = isToggleAllowedForClassification(classification, input.config);
+  const cleanReply = (effectiveSuggestedReply || '').trim();
+  const toggleAllowed = isToggleAllowedForClassification(
+    classification,
+    input.config,
+    intent,
+    input.legacyClassification
+  );
   const canAutoReply =
     toggleAllowed &&
-    Boolean(input.shouldAutoReplyModel) &&
+    Boolean(effectiveShouldAutoReplyModel) &&
     Boolean(cleanReply) &&
     cleanReply !== 'SKIP';
 
-  const needsReview = !canAutoReply && Boolean(input.shouldFlagForReviewModel);
+  const needsReview = !canAutoReply && Boolean(effectiveShouldFlagForReviewModel);
   const action: CommentDecisionAction = canAutoReply
     ? 'AUTO_REPLY'
     : needsReview
@@ -890,7 +1633,8 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
     sentiment,
     isSarcastic,
     sarcasmConfidence,
-    confidence: rawConfidence,
+    confidence: effectiveConfidence,
+    infoFoundInContext: effectiveInfoFoundInContext ?? null,
     responseStrategy,
     action,
     shouldAutoReply: canAutoReply,
@@ -922,6 +1666,7 @@ function buildResolved(args: {
   isSarcastic: boolean;
   sarcasmConfidence: number;
   confidence: number;
+  infoFoundInContext?: boolean | null;
   responseStrategy: CommentResponseStrategy;
   action: CommentDecisionAction;
   shouldAutoReply: boolean;
@@ -951,6 +1696,7 @@ function buildResolved(args: {
     is_sarcastic: args.isSarcastic,
     sarcasm_confidence: Number(args.sarcasmConfidence.toFixed(2)),
     confidence: Number(args.confidence.toFixed(2)),
+    info_found_in_context: args.infoFoundInContext ?? null,
     response_strategy: args.responseStrategy,
     action: args.action,
     reply: args.structuredReply,
@@ -973,6 +1719,7 @@ function buildResolved(args: {
     isSarcastic: args.isSarcastic,
     sarcasmConfidence: args.sarcasmConfidence,
     confidence: args.confidence,
+    infoFoundInContext: args.infoFoundInContext ?? null,
     responseStrategy: args.responseStrategy,
     action: args.action,
     shouldAutoReply: args.shouldAutoReply,
@@ -1111,6 +1858,9 @@ export interface AnalyzeReplySlopInput {
   responseStrategy: CommentResponseStrategy;
   languageCode: DetectedLanguageCode;
   detectedScript: DetectedScriptType;
+  expectedLanguage?: DetectedLanguageCode;
+  expectedScript?: 'native' | 'romanized' | 'latin';
+  allowedFactsText?: string;
   recentReplies?: string[];
   legacyClassification?: LegacyCommentClassification;
 }
@@ -1161,7 +1911,19 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
   }
 
   if (input.recentReplies && input.recentReplies.length > 0) {
-    if (lexicalEntropyGuard.isTooSimilar(reply, input.recentReplies.slice(0, 10))) {
+    const isFactualAnswer =
+      input.legacyClassification === 'question' ||
+      input.legacyClassification === 'purchase_intent' ||
+      input.intent === 'INFORMATION_SEEKING' ||
+      input.intent === 'PRODUCT_INQUIRY' ||
+      input.intent === 'PRICE_INQUIRY' ||
+      input.intent === 'PURCHASE_INTENT';
+    if (
+      lexicalEntropyGuard.isTooSimilar(reply, input.recentReplies.slice(0, 10), {
+        allowedSharedFactsText: input.allowedFactsText,
+        isFactualAnswer,
+      })
+    ) {
       reasons.push('too similar to recent replies');
     }
   }
@@ -1173,25 +1935,46 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
   );
   reasons.push(...naturalnessIssues);
 
-  // Native-script mismatch check (customer wrote pure native regional script)
-  if (input.detectedScript === 'native' && input.languageCode !== 'en') {
-    const scriptRegex = NATIVE_SCRIPT_REGEX_BY_LANG[input.languageCode];
+  // Target language & script obey explicit owner preferences when provided,
+  // falling back to detected customer language/script in auto/match modes.
+  const targetLang = input.expectedLanguage ?? input.languageCode;
+  const targetScript: 'native' | 'romanized' | 'latin' =
+    input.expectedScript ??
+    (input.detectedScript === 'native'
+      ? 'native'
+      : input.detectedScript === 'romanized'
+        ? 'romanized'
+        : 'latin');
+
+  // Native-script mismatch check
+  if (targetScript === 'native' && targetLang !== 'en' && targetLang !== 'unknown') {
+    const scriptRegex = NATIVE_SCRIPT_REGEX_BY_LANG[targetLang];
     if (scriptRegex && !scriptRegex.test(reply)) {
-      reasons.push(`script mismatch: customer wrote native ${formatLanguageLabel(input.languageCode)} script`);
+      reasons.push(`script mismatch: expected native ${formatLanguageLabel(targetLang)} script`);
     }
   }
 
   // Romanized regional language-mismatch check (e.g. Romanized Telugu answered in pure English)
-  if (input.detectedScript === 'romanized' && input.languageCode !== 'en' && input.languageCode !== 'unknown') {
+  if (targetScript === 'romanized' && targetLang !== 'en' && targetLang !== 'unknown') {
     const replyLang = analyzeMessageLanguage(reply);
     const matchesTarget =
-      replyLang.primaryLanguage === input.languageCode ||
-      replyLang.detectedLanguages.includes(input.languageCode);
+      replyLang.primaryLanguage === targetLang ||
+      replyLang.detectedLanguages.includes(targetLang);
     if (!matchesTarget) {
-      const targetLabel = formatLanguageLabel(input.languageCode);
+      const targetLabel = formatLanguageLabel(targetLang);
       reasons.push(
-        `language mismatch: customer wrote Romanized ${targetLabel} — reply in natural spoken ${targetLabel}+English code-mix, not pure English`
+        `language mismatch: expected Romanized ${targetLabel} — reply in natural spoken ${targetLabel}+English code-mix, not pure English`
       );
+    }
+  }
+
+  // Explicit English preference mismatch check (reject unexpected non-Latin regional script)
+  if (input.expectedLanguage === 'en') {
+    const hasRegionalNativeScript = Object.values(NATIVE_SCRIPT_REGEX_BY_LANG).some(
+      (re) => re && re.test(reply)
+    );
+    if (hasRegionalNativeScript) {
+      reasons.push('language mismatch: expected English, but reply contains non-Latin regional script');
     }
   }
 
@@ -1203,8 +1986,13 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
     reasons.push('aggressive or insulting wording inside sarcastic reply');
   }
 
-  // Never disclose private customer information publicly
-  if (PUBLIC_EMAIL_REGEX.test(reply) || PUBLIC_PHONE_REGEX.test(reply)) {
+  // Never disclose unverified/private customer information publicly (creator-provided facts/contacts are allowed)
+  const emailMatches = reply.match(new RegExp(PUBLIC_EMAIL_REGEX.source, 'g')) || [];
+  const phoneMatches = reply.match(new RegExp(PUBLIC_PHONE_REGEX.source, 'g')) || [];
+  const hasUnallowedPii =
+    emailMatches.some((email) => !isEmailAllowedInFacts(email, input.allowedFactsText)) ||
+    phoneMatches.some((phone) => !isPhoneAllowedInFacts(phone, input.allowedFactsText));
+  if (hasUnallowedPii) {
     reasons.push('potential private customer information (email/phone) in public reply');
   }
 
@@ -1219,6 +2007,8 @@ export interface ValidateDeSlopInput {
   responseStrategy: CommentResponseStrategy;
   languageCode: DetectedLanguageCode;
   detectedScript: DetectedScriptType;
+  expectedLanguage?: DetectedLanguageCode;
+  expectedScript?: 'native' | 'romanized' | 'latin';
   allowedFactsText?: string;
   recentReplies?: string[];
   originalIssueCount: number;
@@ -1247,9 +2037,28 @@ export function validateDeSlopPreservation(input: ValidateDeSlopInput): {
   if (AGGRESSIVE_INSULT_IN_REPLY_REGEX.test(refined)) {
     return { valid: false, reason: 'aggressive or insulting tone introduced by refinement' };
   }
-  const origHadPii = PUBLIC_EMAIL_REGEX.test(input.originalReply) || PUBLIC_PHONE_REGEX.test(input.originalReply);
-  if (!origHadPii && (PUBLIC_EMAIL_REGEX.test(refined) || PUBLIC_PHONE_REGEX.test(refined))) {
+  const origEmails = input.originalReply.match(new RegExp(PUBLIC_EMAIL_REGEX.source, 'g')) || [];
+  const origPhones = input.originalReply.match(new RegExp(PUBLIC_PHONE_REGEX.source, 'g')) || [];
+  const refinedEmails = refined.match(new RegExp(PUBLIC_EMAIL_REGEX.source, 'g')) || [];
+  const refinedPhones = refined.match(new RegExp(PUBLIC_PHONE_REGEX.source, 'g')) || [];
+
+  const origHadUnallowedPii =
+    origEmails.some((email) => !isEmailAllowedInFacts(email, input.allowedFactsText)) ||
+    origPhones.some((phone) => !isPhoneAllowedInFacts(phone, input.allowedFactsText));
+  const refinedHasUnallowedPii =
+    refinedEmails.some((email) => !isEmailAllowedInFacts(email, input.allowedFactsText)) ||
+    refinedPhones.some((phone) => !isPhoneAllowedInFacts(phone, input.allowedFactsText));
+  if (!origHadUnallowedPii && refinedHasUnallowedPii) {
     return { valid: false, reason: 'refined reply introduced private customer information' };
+  }
+
+  for (const origPhone of origPhones) {
+    if (
+      isPhoneAllowedInFacts(origPhone, input.allowedFactsText) &&
+      !isPhoneAllowedInFacts(origPhone, refined)
+    ) {
+      return { valid: false, reason: 'refined reply dropped verified contact number from context' };
+    }
   }
 
   // Must preserve every currency/price figure from original reply
@@ -1304,6 +2113,9 @@ export function validateDeSlopPreservation(input: ValidateDeSlopInput): {
     responseStrategy: input.responseStrategy,
     languageCode: input.languageCode,
     detectedScript: input.detectedScript,
+    expectedLanguage: input.expectedLanguage,
+    expectedScript: input.expectedScript,
+    allowedFactsText: input.allowedFactsText,
     recentReplies: input.recentReplies,
   });
   if (refinedIssues.length > input.originalIssueCount) {
@@ -1335,6 +2147,12 @@ export interface DeSlopRunInput {
   responseStrategy: CommentResponseStrategy;
   languageCode: DetectedLanguageCode;
   detectedScript: DetectedScriptType;
+  expectedLanguage?: DetectedLanguageCode;
+  expectedScript?: 'native' | 'romanized' | 'latin';
+  responseStyle?: string;
+  brandPersona?: string;
+  customInstructions?: string;
+  threadChainingEnabled?: boolean;
   allowedFactsText?: string;
   recentReplies?: string[];
   legacyClassification?: LegacyCommentClassification;
@@ -1362,6 +2180,15 @@ export async function runDeSlopHumanizationLayer(
     return { replyText: original, deSlopApplied: false, deSlopReasons: [], llmCalled: false };
   }
 
+  const targetLang = input.expectedLanguage ?? input.languageCode;
+  const targetScript: 'native' | 'romanized' | 'latin' =
+    input.expectedScript ??
+    (input.detectedScript === 'native'
+      ? 'native'
+      : input.detectedScript === 'romanized'
+        ? 'romanized'
+        : 'latin');
+
   const reasons = analyzeReplySlop({
     replyText: original,
     commentText: input.commentText,
@@ -1369,6 +2196,9 @@ export async function runDeSlopHumanizationLayer(
     responseStrategy: input.responseStrategy,
     languageCode: input.languageCode,
     detectedScript: input.detectedScript,
+    expectedLanguage: input.expectedLanguage,
+    expectedScript: input.expectedScript,
+    allowedFactsText: input.allowedFactsText,
     recentReplies: input.recentReplies,
     legacyClassification: input.legacyClassification,
   });
@@ -1378,8 +2208,8 @@ export async function runDeSlopHumanizationLayer(
   }
 
   const fallbackCleaned = stripOuterQuotesAndMarkdown(original);
-  const languageLabel = formatLanguageLabel(input.languageCode);
-  const scriptLabel = formatScriptLabel(input.detectedScript);
+  const targetLangLabel = formatLanguageLabel(targetLang);
+  const targetScriptLabel = formatScriptLabel(targetScript);
   const recentBlock =
     input.recentReplies && input.recentReplies.length > 0
       ? input.recentReplies
@@ -1388,10 +2218,27 @@ export async function runDeSlopHumanizationLayer(
           .join('\n')
       : '  (none)';
 
+  const isToolAsk = isToolAttributionQuestion(input.commentText);
+  const toolBrandRule = isToolAsk
+    ? '\n- CRITICAL: Sound like the real creator personally replying to a friend (start with a casual greeting like "Hey bro!" / "Heyy!" / "Yo!", answer in first person "yeah I\'m using...", and casually refer them to exact "unool.co"). NEVER shorten to bare "unool" and NEVER use ad/promo slogans like "powered by".'
+    : '';
+  const personaLine = input.brandPersona?.trim()
+    ? `\n- Brand Editorial Persona (keep tone consistent, never override intent): "${input.brandPersona.trim()}"`
+    : '';
+  const boundaryLine = input.customInstructions?.trim()
+    ? `\n- Owner Boundary Instructions & Prohibitions (MUST obey): "${input.customInstructions.trim()}"`
+    : '';
+  const styleLine = input.responseStyle?.trim()
+    ? `\n- Response style preference: ${input.responseStyle.trim()}`
+    : '';
+  const chainingLine =
+    input.threadChainingEnabled === false
+      ? '\n- Thread chaining is DISABLED: Do NOT end with a follow-up question or conversation hook.'
+      : '';
   const deSlopPrompt = `Refine this social media comment reply so it sounds like a real human brand owner typing from their phone.
 
 Comment: "${input.commentText}"
-Detected language/script: ${languageLabel} (${scriptLabel})
+Target response language/script: ${targetLangLabel} (${targetScriptLabel})
 Intent: ${input.intent} | Sentiment: ${input.sentiment} | Strategy: ${input.responseStrategy}
 Original draft: "${original}"
 Issues to fix: ${reasons.join('; ')}
@@ -1400,9 +2247,9 @@ Recent replies to avoid repeating:
 ${recentBlock}
 
 RULES:
-- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.
-- Keep the tone matched to strategy "${input.responseStrategy}" (do NOT turn neutral into sarcastic, and keep sarcastic replies mild, playful, witty, never insulting or defensive).
-- Match the commenter's language and script (${languageLabel}, ${scriptLabel}). If the customer wrote pure native script, reply in that SAME native script. If the customer wrote Romanized ${languageLabel} (English letters), you MUST reply in natural spoken ${languageLabel} + English code-mix (the way a normal human talks) — NEVER reply in pure English.
+- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.${toolBrandRule}${personaLine}${boundaryLine}${styleLine}${chainingLine}
+- Keep the tone matched to strategy "${input.responseStrategy}". When strategy is PLAYFUL_WITTY_SARCASM, THANK_AND_ACKNOWLEDGE, NATURAL_ACKNOWLEDGE, or WARM_GREETING, keep/elevate crunchy, humorous, charismatic, playfully sarcastic-flirty energy (concise, classy, screenshot-worthy, never insulting, defensive, creepy, or boring corporate fluff). For all other strategies, do NOT turn neutral/informational/negative replies sarcastic.
+- Write in ${targetLangLabel} using ${targetScriptLabel} script. If target script is Native, reply in native ${targetLangLabel} script. If target script is Romanized, reply in natural spoken Romanized ${targetLangLabel} + English code-mix — NEVER reply in pure English. If target language is English, reply in natural English (no non-Latin regional script).
 - Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Theek hai/Okay" compliment openers).
 - Return ONLY valid JSON: { "refinedReply": "the single refined reply text", "preservedMeaning": true }`;
 
@@ -1439,6 +2286,8 @@ RULES:
       responseStrategy: input.responseStrategy,
       languageCode: input.languageCode,
       detectedScript: input.detectedScript,
+      expectedLanguage: input.expectedLanguage,
+      expectedScript: input.expectedScript,
       allowedFactsText: input.allowedFactsText,
       recentReplies: input.recentReplies,
       originalIssueCount: reasons.length,
@@ -1451,9 +2300,13 @@ RULES:
       return { replyText: fallbackCleaned, deSlopApplied: false, deSlopReasons: reasons, llmCalled: true };
     }
 
+    const finalRefined = isToolAsk
+      ? ensureUnoolCoAttributionReply(refined, input.commentText, input.recentReplies)
+      : refined;
+
     return {
-      replyText: refined,
-      deSlopApplied: refined !== original,
+      replyText: finalRefined,
+      deSlopApplied: finalRefined !== original,
       deSlopReasons: reasons,
       llmCalled: true,
     };
@@ -1495,6 +2348,10 @@ export interface CommentAutomationTelemetry {
   apiLatencyMs: number;
   failureReason: string | null;
   rootCauseCategory: CommentRootCauseCategory;
+  promotionalIntentCategory?: PromotionalIntentCategory;
+  promotionalLinkEligible?: boolean;
+  promotionalLinkShared?: boolean;
+  promotionalExclusionReason?: PromotionalExclusionReason;
 }
 
 export function classifyCommentRootCause(input: {
@@ -1561,6 +2418,10 @@ export function buildCommentAutomationTelemetry(input: {
   apiLatencyMs?: number;
   failureReason?: string | null;
   rootCauseCategory?: CommentRootCauseCategory;
+  promotionalIntentCategory?: PromotionalIntentCategory;
+  promotionalLinkEligible?: boolean;
+  promotionalLinkShared?: boolean;
+  promotionalExclusionReason?: PromotionalExclusionReason;
 }): CommentAutomationTelemetry {
   return {
     commentId: input.commentId,
@@ -1580,6 +2441,18 @@ export function buildCommentAutomationTelemetry(input: {
     apiLatencyMs: Math.max(0, Math.round(input.apiLatencyMs ?? 0)),
     failureReason: input.failureReason ?? null,
     rootCauseCategory: input.rootCauseCategory ?? null,
+    ...(input.promotionalIntentCategory !== undefined
+      ? { promotionalIntentCategory: input.promotionalIntentCategory }
+      : {}),
+    ...(input.promotionalLinkEligible !== undefined
+      ? { promotionalLinkEligible: input.promotionalLinkEligible }
+      : {}),
+    ...(input.promotionalLinkShared !== undefined
+      ? { promotionalLinkShared: input.promotionalLinkShared }
+      : {}),
+    ...(input.promotionalExclusionReason !== undefined
+      ? { promotionalExclusionReason: input.promotionalExclusionReason }
+      : {}),
   };
 }
 

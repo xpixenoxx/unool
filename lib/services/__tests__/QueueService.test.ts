@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { mockPublishJSON, mockDeleteMessage } = vi.hoisted(() => ({
+const { mockPublishJSON, mockBatchJSON, mockDeleteMessage } = vi.hoisted(() => ({
   mockPublishJSON: vi.fn(),
+  mockBatchJSON: vi.fn(),
   mockDeleteMessage: vi.fn(),
 }));
 
 vi.mock('@upstash/qstash', () => ({
   Client: vi.fn().mockImplementation(() => ({
     publishJSON: mockPublishJSON,
+    batchJSON: mockBatchJSON,
     messages: {
       delete: mockDeleteMessage,
     },
@@ -136,6 +138,52 @@ describe('QueueService', () => {
       const success = await queueService.cancelScheduledTask('msg-missing');
 
       expect(success).toBe(false);
+    });
+  });
+
+  describe('enqueuePublishVariantsBatch', () => {
+    it('fans out one isolated QStash job per variant via batchJSON', async () => {
+      mockBatchJSON.mockResolvedValue([
+        { messageId: 'msg-v1' },
+        { messageId: 'msg-v2' },
+        { messageId: 'msg-v3' },
+      ]);
+
+      const result = await queueService.enqueuePublishVariantsBatch('post-1', 'ws-1', [
+        'v1',
+        'v2',
+        'v3',
+        'v2',
+      ]);
+
+      expect(result).toEqual({
+        enqueuedIds: ['msg-v1', 'msg-v2', 'msg-v3'],
+        failedVariantIds: [],
+      });
+      expect(mockBatchJSON).toHaveBeenCalledTimes(1);
+      const batchArgs = mockBatchJSON.mock.calls[0][0];
+      expect(batchArgs).toHaveLength(3);
+      expect(batchArgs.map((r: any) => r.body)).toEqual([
+        { postId: 'post-1', workspaceId: 'ws-1', variantId: 'v1', isScheduled: false },
+        { postId: 'post-1', workspaceId: 'ws-1', variantId: 'v2', isScheduled: false },
+        { postId: 'post-1', workspaceId: 'ws-1', variantId: 'v3', isScheduled: false },
+      ]);
+      expect(mockPublishJSON).not.toHaveBeenCalled();
+    });
+
+    it('falls back to individual publishJSON calls when batchJSON throws', async () => {
+      mockBatchJSON.mockRejectedValue(new Error('Batch API unavailable'));
+      mockPublishJSON
+        .mockResolvedValueOnce({ messageId: 'msg-fallback-1' })
+        .mockResolvedValueOnce({ messageId: 'msg-fallback-2' });
+
+      const result = await queueService.enqueuePublishVariantsBatch('post-2', 'ws-1', ['va', 'vb']);
+
+      expect(result).toEqual({
+        enqueuedIds: ['msg-fallback-1', 'msg-fallback-2'],
+        failedVariantIds: [],
+      });
+      expect(mockPublishJSON).toHaveBeenCalledTimes(2);
     });
   });
 });

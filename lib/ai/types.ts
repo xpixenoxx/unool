@@ -13,6 +13,7 @@ export interface GenerationOptions {
   model?: string;
   systemPrompt?: string;
   skipCache?: boolean;
+  timeoutMs?: number;
 }
 
 export interface AIResponse {

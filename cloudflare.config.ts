@@ -1,4 +1,4 @@
-import { bindings, defineConfig, defineWorker } from "cf/config";
+import { bindings, defineConfig, defineWorker, triggers } from "cf/config";
 import { createWorkersCacheConfig } from "@vinext/cloudflare/cache/config";
 
 const cache = await createWorkersCacheConfig();
@@ -8,9 +8,12 @@ export default defineConfig({
   worker: defineWorker({
     ...cache,
     name: "unool",
-    entrypoint: "vinext/server/fetch-handler",
+    entrypoint: "./worker/index.ts",
     compatibilityDate: "2026-11-20",
     compatibilityFlags: ["nodejs_compat"],
+    triggers: [
+      triggers.scheduled({ schedule: "*/15 * * * *" }),
+    ],
     placement: {
       mode: "smart",
     },

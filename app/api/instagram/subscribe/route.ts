@@ -103,7 +103,9 @@ export async function POST(request: NextRequest) {
         subscribed,
         subscribedFields: normalizedFields,
         hasMessages: normalizedFields.includes('messages'),
-        hasReactions: normalizedFields.includes('messaging_reactions'),
+        hasReactions:
+          normalizedFields.includes('message_reactions') ||
+          normalizedFields.includes('messaging_reactions'),
       });
     }
 

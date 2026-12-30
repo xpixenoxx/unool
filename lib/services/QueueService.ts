@@ -84,6 +84,34 @@ export interface ThreadsOutboundJobParams {
   delaySeconds?: number;
 }
 
+export interface DiscordAIJobParams {
+  jobId: string;
+  workspaceId: string;
+  guildId: string;
+  channelId: string;
+  connectionId?: string | null;
+  parentChannelId?: string | null;
+  message: {
+    id: string;
+    channelId: string;
+    guildId: string | null;
+    content: string;
+    timestamp: string;
+    type: number;
+    authorId: string;
+    authorUsername: string;
+    authorDisplayName: string;
+    isBot: boolean;
+    hasAttachments: boolean;
+    hasEmbeds: boolean;
+    jumpUrl: string | null;
+    referencedMessageId?: string | null;
+    referencedMessageAuthor?: string | null;
+    referencedMessageContent?: string | null;
+  };
+  source: 'poll_sync' | 'webhook' | 'manual_reprocess';
+}
+
 export interface ScheduleStoryPublishParams {
   storyDraftId: string;
   workspaceId: string;
@@ -130,6 +158,10 @@ class QueueService {
     return `${this.baseAppUrl}/api/webhooks/qstash/story-publish`;
   }
 
+  private get discordAIWebhookUrl(): string {
+    return `${this.baseAppUrl}/api/webhooks/qstash/discord-ai`;
+  }
+
   /**
    * Returns true if QStash is configured and available for background queuing.
    */
@@ -166,6 +198,151 @@ class QueueService {
       });
       return null;
     }
+  }
+
+  /**
+   * Enqueues a single isolated publish job for one channel variant.
+   * Each variant gets its own Cloudflare Worker invocation, memory budget, and retry cycle.
+   */
+  async enqueuePublishVariantTask(
+    postId: string,
+    workspaceId: string,
+    variantId: string,
+    options?: { delaySeconds?: number; continuationAttempt?: number }
+  ): Promise<string | null> {
+    if (!this.client) {
+      logger.error('Cannot enqueue publish variant task: QStash client is not initialized');
+      return null;
+    }
+
+    try {
+      const delaySec =
+        options?.delaySeconds && options.delaySeconds > 0
+          ? Math.floor(options.delaySeconds)
+          : 0;
+      const isContinuation = delaySec > 0;
+      const notBeforeSeconds = isContinuation
+        ? Math.floor(Date.now() / 1000) + delaySec
+        : undefined;
+
+      const res = await this.client.publishJSON({
+        url: this.webhookUrl,
+        body: {
+          postId,
+          workspaceId,
+          variantId,
+          isScheduled: false,
+          ...(isContinuation ? { isContinuation: true } : {}),
+        },
+        retries: 3,
+        headers: {
+          'Upstash-Timeout': '300s',
+        },
+        ...(notBeforeSeconds
+          ? {
+              notBefore: notBeforeSeconds,
+              deduplicationId: `publish-cont-${variantId}-${options?.continuationAttempt ?? 1}-${notBeforeSeconds}`,
+            }
+          : {}),
+      });
+
+      logger.info('Enqueued isolated variant publish task', {
+        messageId: res.messageId,
+        postId,
+        variantId,
+        delaySeconds: delaySec,
+        isContinuation,
+      });
+      return res.messageId;
+    } catch (error) {
+      logger.error('Failed to enqueue isolated variant publish task', {
+        error: new Error(error instanceof Error ? error.message : String(error)),
+        postId,
+        variantId,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Fans out one isolated QStash job per variant so all selected channels publish
+   * simultaneously in separate Worker isolates without exhausting RAM or connections.
+   */
+  async enqueuePublishVariantsBatch(
+    postId: string,
+    workspaceId: string,
+    variantIds: string[]
+  ): Promise<{ enqueuedIds: string[]; failedVariantIds: string[] }> {
+    const uniqueVariantIds = Array.from(
+      new Set(variantIds.map((id) => (id || '').trim()).filter(Boolean))
+    );
+    if (uniqueVariantIds.length === 0 || !this.client) {
+      return { enqueuedIds: [], failedVariantIds: uniqueVariantIds };
+    }
+
+    if (uniqueVariantIds.length === 1) {
+      const msgId = await this.enqueuePublishVariantTask(postId, workspaceId, uniqueVariantIds[0]);
+      return msgId
+        ? { enqueuedIds: [msgId], failedVariantIds: [] }
+        : { enqueuedIds: [], failedVariantIds: [uniqueVariantIds[0]] };
+    }
+
+    const enqueuedIds: string[] = [];
+    const failedVariantIds: string[] = [];
+
+    if (typeof this.client.batchJSON === 'function') {
+      try {
+        const responses = await this.client.batchJSON(
+          uniqueVariantIds.map((variantId) => ({
+            url: this.webhookUrl,
+            body: { postId, workspaceId, variantId, isScheduled: false },
+            retries: 3,
+            headers: {
+              'Upstash-Timeout': '300s',
+            },
+          }))
+        );
+
+        const missingVariantIds: string[] = [];
+        for (let i = 0; i < uniqueVariantIds.length; i++) {
+          const item = Array.isArray(responses) ? responses[i] : undefined;
+          const messageId = item && 'messageId' in item ? String(item.messageId || '') : '';
+          if (messageId) {
+            enqueuedIds.push(messageId);
+          } else {
+            missingVariantIds.push(uniqueVariantIds[i]);
+          }
+        }
+
+        for (const variantId of missingVariantIds) {
+          const retryId = await this.enqueuePublishVariantTask(postId, workspaceId, variantId);
+          if (retryId) enqueuedIds.push(retryId);
+          else failedVariantIds.push(variantId);
+        }
+
+        logger.info('Fanned out variant publish batch to QStash', {
+          postId,
+          total: uniqueVariantIds.length,
+          enqueued: enqueuedIds.length,
+          failed: failedVariantIds.length,
+        });
+        return { enqueuedIds, failedVariantIds };
+      } catch (error) {
+        logger.warn('QStash batchJSON failed — falling back to individual variant enqueue', {
+          postId,
+          variantCount: uniqueVariantIds.length,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    for (const variantId of uniqueVariantIds) {
+      const msgId = await this.enqueuePublishVariantTask(postId, workspaceId, variantId);
+      if (msgId) enqueuedIds.push(msgId);
+      else failedVariantIds.push(variantId);
+    }
+
+    return { enqueuedIds, failedVariantIds };
   }
 
   /**
@@ -424,6 +601,41 @@ class QueueService {
       logger.error('Failed to schedule Story publish task via QStash', {
         error: new Error(error instanceof Error ? error.message : String(error)),
         storyDraftId: params.storyDraftId,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Enqueues an idempotent Discord AI message processing job via QStash.
+   */
+  async enqueueDiscordAITask(params: DiscordAIJobParams): Promise<string | null> {
+    if (!this.client) {
+      logger.error('Cannot enqueue Discord AI task: QStash client is not initialized');
+      return null;
+    }
+    try {
+      const dedupeKey = `discord-ai-${params.workspaceId}-${params.message.id}`;
+      const res = await this.client.publishJSON({
+        url: this.discordAIWebhookUrl,
+        body: params,
+        retries: 3,
+        headers: {
+          'Upstash-Timeout': '60s',
+        },
+        deduplicationId: dedupeKey,
+      });
+      logger.info('Enqueued Discord AI task via QStash', {
+        messageId: res.messageId,
+        jobId: params.jobId,
+        workspaceId: params.workspaceId,
+        discordMessageId: params.message.id,
+      });
+      return res.messageId;
+    } catch (error) {
+      logger.error('Failed to enqueue Discord AI task via QStash', {
+        error: new Error(error instanceof Error ? error.message : String(error)),
+        jobId: params.jobId,
       });
       return null;
     }

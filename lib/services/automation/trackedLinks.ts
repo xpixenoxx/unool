@@ -5,6 +5,7 @@ import { queueService } from '@/lib/services/QueueService';
 import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
 import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 import { getEdgeKv, runEdgeWaitUntil } from '@/lib/cloudflare/edgeBindings';
+import { rewriteWorkspaceUnoolSubdomainUrl } from '@/lib/services/automation/linkResolver';
 
 interface EdgeCachedLink {
   id: string;
@@ -35,6 +36,59 @@ export function isValidRedirectUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+const PREVIEW_BOT_UA_REGEX =
+  /facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher|facebookcatalog|whatsapp\/|slackbot|twitterbot|discordbot|telegrambot|linkedinbot|pinterestbot|googlebot|bingbot|applebot|duckduckbot|yandexbot|headlesschrome|playwright|puppeteer|curl\/|wget\/|python-requests|go-http-client|crawler|spider|linkpreview/i;
+
+/**
+ * Identifies automated link-preview crawlers and scrapers (e.g., Meta's DM preview bot)
+ * so we still return the redirect target for previews without inflating CTR or prematurely
+ * cancelling 3h follow-up nudges. Real Instagram in-app mobile browsers pass through as false.
+ */
+export function isLinkPreviewBotUserAgent(userAgent?: string | null): boolean {
+  const ua = (userAgent || '').trim();
+  if (!ua) return false;
+  return PREVIEW_BOT_UA_REGEX.test(ua);
+}
+
+export interface CampaignClickRow {
+  id?: string | null;
+  tracked_link_id?: string | null;
+  contact_id?: string | null;
+  ab_variant?: string | null;
+  user_agent?: string | null;
+}
+
+/**
+ * Filters out preview-bot hits and deduplicates repeat opens by the same tracked link / contact
+ * so campaign CTR reflects unique human clicks instead of raw crawler + refresh totals.
+ */
+export function summarizeCampaignClicks(clicks: CampaignClickRow[]): {
+  uniqueClicks: number;
+  totalClicks: number;
+  variantAUniqueClicks: number;
+  variantBUniqueClicks: number;
+} {
+  const humanClicks = clicks.filter((cl) => !isLinkPreviewBotUserAgent(cl.user_agent));
+  const uniqueKeys = new Set<string>();
+  const uniqueAKeys = new Set<string>();
+  const uniqueBKeys = new Set<string>();
+
+  for (let i = 0; i < humanClicks.length; i++) {
+    const cl = humanClicks[i];
+    const key = String(cl.tracked_link_id || cl.contact_id || cl.id || `idx_${i}`);
+    uniqueKeys.add(key);
+    if (cl.ab_variant === 'B') uniqueBKeys.add(key);
+    else uniqueAKeys.add(key);
+  }
+
+  return {
+    uniqueClicks: uniqueKeys.size,
+    totalClicks: humanClicks.length,
+    variantAUniqueClicks: uniqueAKeys.size,
+    variantBUniqueClicks: uniqueBKeys.size,
+  };
 }
 
 /**
@@ -176,6 +230,19 @@ export async function resolveAndRecordTrackedClick(
   }
 
   const resolvedLink = link;
+  const finalDestinationUrl = resolvedLink.workspace_id
+    ? await rewriteWorkspaceUnoolSubdomainUrl(
+        resolvedLink.workspace_id,
+        resolvedLink.destination_url
+      )
+    : resolvedLink.destination_url;
+
+  // Return redirect target normally for link-preview bots (e.g. Meta DM crawler)
+  // without recording fake clicks, cancelling 3h nudges, or firing webhooks.
+  if (isLinkPreviewBotUserAgent(meta.userAgent)) {
+    return { destinationUrl: finalDestinationUrl };
+  }
+
   const nowIso = new Date().toISOString();
 
   // Telemetry & side effects execute in Cloudflare `waitUntil` when served from Edge KV
@@ -268,7 +335,7 @@ export async function resolveAndRecordTrackedClick(
 
       await dispatchWorkspaceWebhooks(resolvedLink.workspace_id, 'link.clicked', {
         code,
-        destinationUrl: resolvedLink.destination_url,
+        destinationUrl: finalDestinationUrl,
         campaignId: resolvedLink.campaign_id,
         contactId: resolvedLink.contact_id,
         abVariant: resolvedLink.ab_variant,
@@ -284,5 +351,5 @@ export async function resolveAndRecordTrackedClick(
 
   await runEdgeWaitUntil(telemetryPromise);
 
-  return { destinationUrl: resolvedLink.destination_url };
+  return { destinationUrl: finalDestinationUrl };
 }

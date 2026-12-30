@@ -20,7 +20,9 @@ export type FunnelEventName =
   | 'public_profile_published'
   | 'public_profile_cta_clicked'
   | 'post_published_confirmed'
-  | 'human_reply_delivered';
+  | 'human_reply_delivered'
+  | 'comment_promotional_classified'
+  | 'comment_promotional_reply_sent';
 
 const SENSITIVE_PROP_PATTERN =
   /(email|token|secret|password|passwd|auth|cookie|phone|mobile|caption|content|dmtext|dm_text|message|body)/i;

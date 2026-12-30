@@ -4,6 +4,7 @@ import {
   detectConversationStopSignal,
   isOptInResumeSignal,
   detectMessageLanguageHint,
+  normalizeConfidenceThresholdPct,
   splitIntoNaturalBubbles,
 } from '@/lib/services/automation/aiReplyQuality';
 
@@ -23,6 +24,29 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
     expect(res.passed).toBe(true);
     expect(res.score).toBeGreaterThanOrEqual(85);
     expect(res.hallucinatedFacts).toHaveLength(0);
+  });
+
+  it('does not stop a short, repeated link-delivery reply (resource ask) but still blocks unsafe content', () => {
+    const base = {
+      replyText: 'Check DM',
+      inboundText: 'Link please',
+      channel: 'comment' as const,
+      modelConfidence: 0.9,
+      recentReplies: ['Check DM', 'Check your DM!'],
+      enforceStopOnLowQuality: true,
+    };
+    expect(evaluateAiReplyQuality(base).shouldStop).toBe(true);
+
+    const delivery = evaluateAiReplyQuality({ ...base, isLinkDelivery: true });
+    expect(delivery.shouldStop).toBe(false);
+    expect(delivery.passed).toBe(true);
+
+    const unsafe = evaluateAiReplyQuality({
+      ...base,
+      replyText: 'As an AI language model, check your DM',
+      isLinkDelivery: true,
+    });
+    expect(unsafe.shouldStop).toBe(true);
   });
 
   it('hard-stops hallucinated prices and promo codes not present in Brand Materials', () => {
@@ -80,6 +104,25 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
     expect(res.shouldStop).toBe(true);
     expect(res.stopReason).toContain('58%');
     expect(res.stopReason).toContain('75%');
+  });
+
+  it('normalizes both decimal (0..1) and integer (1..100) confidence thresholds accurately', () => {
+    expect(normalizeConfidenceThresholdPct(0)).toBe(0);
+    expect(normalizeConfidenceThresholdPct(0.8)).toBe(80);
+    expect(normalizeConfidenceThresholdPct(80)).toBe(80);
+    expect(normalizeConfidenceThresholdPct(150)).toBe(100);
+
+    const decimalRes = evaluateAiReplyQuality({
+      replyText: 'Starter plan is available now — happy to share the breakdown!',
+      inboundText: 'Tell me about plans',
+      channel: 'dm',
+      modelConfidence: 0.72,
+      minConfidencePct: 0.8,
+      enforceStopOnLowQuality: false,
+    });
+    expect(decimalRes.shouldStop).toBe(true);
+    expect(decimalRes.stopReason).toContain('72%');
+    expect(decimalRes.stopReason).toContain('80%');
   });
 
   it('detects exact repetition against recent creator replies', () => {
@@ -151,6 +194,88 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
       );
       expect(multi).toHaveLength(3);
       expect(multi[1]).toContain('https://unool.co/go/abc123');
+    });
+  });
+
+  describe('public contact details allowlist from Post Context', () => {
+    const postContext = 'contact number : 98744 54567\naddress -bspur colony mumb,76567';
+
+    it('allows formatted phone numbers provided in Post Context across spacing/country-code variants', () => {
+      for (const variant of ['98744 54567', '9874454567', '+91 98744 54567']) {
+        const res = evaluateAiReplyQuality({
+          replyText: `You can reach us on ${variant}!`,
+          inboundText: 'Can you share me the contact number',
+          channel: 'comment',
+          modelConfidence: 0.95,
+          allowedFactsText: postContext,
+          enforceStopOnLowQuality: true,
+        });
+        expect(res.shouldStop, `Expected ${variant} to be allowed`).toBe(false);
+        expect(res.stopReason).toBeNull();
+      }
+    });
+
+    it('still blocks unverified phone numbers and emails not present in Post Context', () => {
+      const badPhone = evaluateAiReplyQuality({
+        replyText: 'You can reach us on 99999 88888!',
+        inboundText: 'Can you share me the contact number',
+        channel: 'comment',
+        modelConfidence: 0.95,
+        allowedFactsText: postContext,
+      });
+      expect(badPhone.shouldStop).toBe(true);
+      expect(badPhone.stopReason).toContain('private customer information');
+
+      const badEmail = evaluateAiReplyQuality({
+        replyText: 'Email us at customer@example.com for details.',
+        inboundText: 'Can you share email?',
+        channel: 'comment',
+        modelConfidence: 0.95,
+        allowedFactsText: postContext,
+      });
+      expect(badEmail.shouldStop).toBe(true);
+      expect(badEmail.stopReason).toContain('private customer information');
+    });
+  });
+
+  describe('ungrounded personal/location claim hard stop', () => {
+    it('stops fabricated Mumbai studio and Paris bio claims when missing from allowedFactsText', () => {
+      for (const channel of ['dm', 'comment'] as const) {
+        const studioClaim = evaluateAiReplyQuality({
+          replyText: "Hey! I'm in my tiny Mumbai studio juggling a few projects.",
+          inboundText: 'Which studio',
+          channel,
+          modelConfidence: 0.96,
+          allowedFactsText: 'Brown shirt available in S, M, L.',
+          enforceStopOnLowQuality: false,
+        });
+        expect(studioClaim.shouldStop).toBe(true);
+        expect(studioClaim.stopReason).toContain('Ungrounded personal or location claim');
+
+        const bioClaim = evaluateAiReplyQuality({
+          replyText: "Haha, yep - born in Paris, now thriving in Mumbai's chaos.",
+          inboundText: 'But u r from Paris',
+          channel,
+          modelConfidence: 0.96,
+          allowedFactsText: '',
+          enforceStopOnLowQuality: false,
+        });
+        expect(bioClaim.shouldStop).toBe(true);
+        expect(bioClaim.stopReason).toContain('Ungrounded personal or location claim');
+      }
+    });
+
+    it('allows grounded location details when explicitly present in allowedFactsText', () => {
+      const grounded = evaluateAiReplyQuality({
+        replyText: 'Our Mumbai studio is open 10am-6pm.',
+        inboundText: 'Which studio',
+        channel: 'dm',
+        modelConfidence: 0.96,
+        allowedFactsText: 'Mumbai studio open 10am-6pm.',
+        enforceStopOnLowQuality: true,
+      });
+      expect(grounded.shouldStop).toBe(false);
+      expect(grounded.stopReason).toBeNull();
     });
   });
 });

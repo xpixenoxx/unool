@@ -115,6 +115,19 @@ export function PublicProfileClient({ profile }: PublicProfileClientProps) {
     }
 
     const referrer = typeof document !== 'undefined' ? document.referrer : '';
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const utmSource = params?.get('utm_source') || undefined;
+    const utmMedium = params?.get('utm_medium') || undefined;
+    const utmCampaign = params?.get('utm_campaign') || undefined;
+    const utmContent = params?.get('utm_content') || undefined;
+    const sourceSignal = `${utmSource || ''} ${referrer}`.toLowerCase();
+    const inferredPlatform = sourceSignal.includes('threads.')
+      ? 'threads'
+      : sourceSignal.includes('instagram.')
+        ? 'instagram'
+        : sourceSignal.includes('facebook.') || sourceSignal.includes('fb.com')
+          ? 'facebook'
+          : undefined;
     fetch('/api/analytics/track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -128,6 +141,11 @@ export function PublicProfileClient({ profile }: PublicProfileClientProps) {
               template: canonicalTemplate,
               subdomain: profile.subdomain,
               ...(referrer ? { referrer } : {}),
+              ...(utmSource ? { utm_source: utmSource } : {}),
+              ...(utmMedium ? { utm_medium: utmMedium } : {}),
+              ...(utmCampaign ? { utm_campaign: utmCampaign } : {}),
+              ...(utmContent ? { utm_content: utmContent } : {}),
+              ...(inferredPlatform ? { platform: inferredPlatform } : {}),
             },
           },
         ],

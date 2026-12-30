@@ -1,13 +1,16 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useId } from 'react';
-import type {
-  InstagramCampaign,
-  CampaignPlaybookPreset,
-  CampaignTriggerSurface,
-  CampaignTriggerMode,
+import {
+  ALL_CAMPAIGN_TRIGGER_SURFACES,
+  getCampaignSurfaces,
+  type InstagramCampaign,
+  type CampaignPlaybookPreset,
+  type CampaignTriggerSurface,
+  type CampaignTriggerMode,
 } from '@/lib/services/automation/campaignMatcher';
 import type { CampaignDiagnostic, CampaignFunnelMetrics } from '@/lib/services/automation/campaignDoctor';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 
 interface CampaignsPanelProps {
   workspaceId: string;
@@ -23,11 +26,12 @@ const SURFACE_LABELS: Record<CampaignTriggerSurface, string> = {
   dm_keyword: 'Inbound DM Keyword',
   ad_referral: 'Click-to-DM Ad',
   reel_share: 'Shared Reel DM',
+  post_share: 'Shared Post DM',
 };
 
 const EMPTY_FORM = {
   name: '',
-  trigger_surface: 'comment' as CampaignTriggerSurface,
+  trigger_surfaces: ['comment'] as CampaignTriggerSurface[],
   trigger_mode: 'fuzzy' as CampaignTriggerMode,
   media_id: '',
   ad_id: '',
@@ -75,6 +79,7 @@ export default function CampaignsPanel({
   const [presets, setPresets] = useState<CampaignPlaybookPreset[]>([]);
   const [loading, setLoading] = useState(true);
   const [showBuilder, setShowBuilder] = useState(false);
+  const [editingCampaignId, setEditingCampaignId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
   const [keywordWarnings, setKeywordWarnings] = useState<string[]>([]);
@@ -94,6 +99,9 @@ export default function CampaignsPanel({
   const [iceBreakers, setIceBreakers] = useState<Array<{ question: string; payload: string }>>([]);
   const [persistentMenu, setPersistentMenu] = useState<Array<{ type: 'web_url' | 'postback'; title: string; url?: string; payload?: string }>>([]);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const campaignsHint = useFeatureHint(workspaceId, 'campaigns', !loading && campaigns.length > 0);
+  const iceBreakersHint = useFeatureHint(workspaceId, 'ice_breakers', !loading && iceBreakers.length > 0);
 
   const loadCampaigns = useCallback(async () => {
     setLoading(true);
@@ -125,11 +133,15 @@ export default function CampaignsPanel({
 
   const applyPreset = (preset: CampaignPlaybookPreset) => {
     const d = preset.defaults;
+    const presetSurfaces: CampaignTriggerSurface[] =
+      Array.isArray(d.trigger_surfaces) && d.trigger_surfaces.length > 0
+        ? d.trigger_surfaces
+        : [d.trigger_surface || 'comment'];
     setForm({
       ...EMPTY_FORM,
       name: d.name || preset.title,
       playbook_id: preset.id,
-      trigger_surface: d.trigger_surface || 'comment',
+      trigger_surfaces: presetSurfaces,
       trigger_mode: d.trigger_mode || 'fuzzy',
       keywords: (d.keywords || []).join(', '),
       exclude_keywords: (d.exclude_keywords || []).join(', '),
@@ -153,31 +165,107 @@ export default function CampaignsPanel({
       nudge_delay_minutes: d.nudge_delay_minutes ?? 180,
       nudge_text: d.nudge_text || EMPTY_FORM.nudge_text,
     });
+    setEditingCampaignId(null);
     setKeywordWarnings([]);
     setShowBuilder(true);
   };
 
-  const handleCreateCampaign = async (e: React.FormEvent) => {
+  const startEditCampaign = (camp: InstagramCampaign) => {
+    setForm({
+      ...EMPTY_FORM,
+      name: camp.name || '',
+      playbook_id: camp.playbook_id || '',
+      trigger_surfaces: getCampaignSurfaces(camp),
+      trigger_mode: camp.trigger_mode || 'fuzzy',
+      media_id: camp.media_id || '',
+      ad_id: camp.ad_id || '',
+      keywords: (camp.keywords || []).join(', '),
+      exclude_keywords: (camp.exclude_keywords || []).join(', '),
+      ignore_sub_comments: Boolean(camp.ignore_sub_comments),
+      ignore_tag_only_comments: Boolean(camp.ignore_tag_only_comments),
+      dedup_user_post_hours: camp.dedup_user_post_hours ?? 24,
+      humanize_opening: camp.humanize_opening !== false,
+      public_replies: (camp.public_replies || []).join('\n'),
+      dm_opening_enabled: Boolean(camp.dm_opening_enabled),
+      dm_opening_text: camp.dm_opening_text || EMPTY_FORM.dm_opening_text,
+      dm_opening_button_title: camp.dm_opening_button_title || 'Send it to me',
+      dm_message: camp.dm_message || '',
+      dm_card_title: camp.dm_card_title || '',
+      dm_card_subtitle: camp.dm_card_subtitle || '',
+      dm_cta_title: camp.dm_cta_title || 'Open Resource',
+      dm_cta_url: camp.dm_cta_url || '',
+      dm_extra_bubbles: (camp.dm_extra_bubbles || []).join('\n'),
+      require_follow: Boolean(camp.require_follow),
+      follow_ask_text: camp.follow_ask_text || '',
+      capture_email: Boolean(camp.capture_email),
+      capture_phone: Boolean(camp.capture_phone),
+      capture_prompt: camp.capture_prompt || EMPTY_FORM.capture_prompt,
+      send_email_delivery: Boolean(camp.send_email_delivery),
+      ab_variant_b_dm: camp.ab_variant_b_dm || '',
+      ab_split_pct: camp.ab_split_pct ?? 50,
+      nudge_enabled: Boolean(camp.nudge_enabled),
+      nudge_delay_minutes: camp.nudge_delay_minutes ?? 180,
+      nudge_text: camp.nudge_text || EMPTY_FORM.nudge_text,
+      closed_dm_public_fallback: camp.closed_dm_public_fallback || EMPTY_FORM.closed_dm_public_fallback,
+      max_total_sends: camp.max_total_sends ? String(camp.max_total_sends) : '',
+    });
+    setEditingCampaignId(camp.id);
+    setKeywordWarnings([]);
+    setShowBuilder(true);
+  };
+
+  const toggleTriggerSurface = (surface: CampaignTriggerSurface) => {
+    setForm((prev) => {
+      const exists = prev.trigger_surfaces.includes(surface);
+      if (exists) {
+        if (prev.trigger_surfaces.length <= 1) {
+          onToast('Select at least one trigger surface', 'error');
+          return prev;
+        }
+        return {
+          ...prev,
+          trigger_surfaces: prev.trigger_surfaces.filter((s) => s !== surface),
+        };
+      }
+      return {
+        ...prev,
+        trigger_surfaces: [...prev.trigger_surfaces, surface],
+      };
+    });
+  };
+
+  const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
       onToast('Enter a campaign name', 'error');
       return;
     }
+    if (form.trigger_surfaces.length === 0) {
+      onToast('Select at least one trigger surface', 'error');
+      return;
+    }
     setSaving(true);
     try {
-      const res = await fetch('/api/instagram/campaigns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId,
-          ...form,
-          keywords: form.keywords.split(',').map((s) => s.trim()).filter(Boolean),
-          exclude_keywords: form.exclude_keywords.split(',').map((s) => s.trim()).filter(Boolean),
-          public_replies: form.public_replies.split('\n').map((s) => s.trim()).filter(Boolean),
-          dm_extra_bubbles: form.dm_extra_bubbles.split('\n').map((s) => s.trim()).filter(Boolean),
-          max_total_sends: form.max_total_sends ? Number(form.max_total_sends) : null,
-        }),
-      });
+      const payload = {
+        workspaceId,
+        ...form,
+        trigger_surface: form.trigger_surfaces[0],
+        trigger_surfaces: form.trigger_surfaces,
+        keywords: form.keywords.split(',').map((s) => s.trim()).filter(Boolean),
+        exclude_keywords: form.exclude_keywords.split(',').map((s) => s.trim()).filter(Boolean),
+        public_replies: form.public_replies.split('\n').map((s) => s.trim()).filter(Boolean),
+        dm_extra_bubbles: form.dm_extra_bubbles.split('\n').map((s) => s.trim()).filter(Boolean),
+        max_total_sends: form.max_total_sends ? Number(form.max_total_sends) : null,
+      };
+      const isEditing = Boolean(editingCampaignId);
+      const res = await fetch(
+        isEditing ? `/api/instagram/campaigns/${editingCampaignId}` : '/api/instagram/campaigns',
+        {
+          method: isEditing ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }
+      );
       const data = await res.json();
       if (res.ok) {
         const warns: string[] = [
@@ -187,11 +275,12 @@ export default function CampaignsPanel({
           ),
         ];
         setKeywordWarnings(warns);
-        onToast(`Campaign "${form.name}" launched!`);
+        onToast(isEditing ? `Campaign "${form.name}" updated!` : `Campaign "${form.name}" launched!`);
+        setEditingCampaignId(null);
         setShowBuilder(false);
         loadCampaigns();
       } else {
-        onToast(data.error || 'Failed to create campaign', 'error');
+        onToast(data.error || (isEditing ? 'Failed to update campaign' : 'Failed to create campaign'), 'error');
       }
     } finally {
       setSaving(false);
@@ -311,11 +400,21 @@ export default function CampaignsPanel({
       });
       const data = await res.json();
       if (res.ok) {
-        onToast(
-          data.metaSync?.iceBreakers || data.metaSync?.persistentMenu
-            ? 'Synced Ice Breakers & Persistent Menu live to Instagram!'
-            : 'Saved Ice Breakers & Menu (connect Instagram to push live).'
-        );
+        if (Array.isArray(data.iceBreakers)) {
+          setIceBreakers(data.iceBreakers);
+          if (data.iceBreakers.length > 0) iceBreakersHint.complete();
+        }
+        if (Array.isArray(data.persistentMenu)) setPersistentMenu(data.persistentMenu);
+        const syncErrors: string[] = Array.isArray(data.metaSync?.errors)
+          ? data.metaSync.errors.filter(Boolean)
+          : [];
+        if (syncErrors.length > 0) {
+          onToast(`Saved locally, but Meta sync reported: ${syncErrors.join(' · ')}`, 'error');
+        } else if (data.metaSync?.iceBreakers || data.metaSync?.persistentMenu) {
+          onToast('Synced Ice Breakers & Persistent Menu live to Instagram!');
+        } else {
+          onToast('Saved Ice Breakers & Menu (connect Instagram to push live).');
+        }
       } else {
         onToast(data.error || 'Sync failed', 'error');
       }
@@ -327,34 +426,70 @@ export default function CampaignsPanel({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Header Bar */}
-      <div className="un-master-hero" style={{ padding: '20px 24px' }}>
-        <div>
-          <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-            Hybrid Keyword Campaigns &amp; Playbooks
-          </h3>
-          <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0' }}>
-            Deterministic zero-miss keyword triggers (Comments, Stories, Mentions, Live, Ads, Shared Reels) with AI fallback when no rule matches.
-          </p>
+      <div style={{ position: 'relative' }}>
+        <div className="un-master-hero" style={{ padding: '20px 24px', marginBottom: 0 }}>
+          <div>
+            <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
+              Hybrid Keyword Campaigns &amp; Playbooks
+            </h3>
+            <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0' }}>
+              Deterministic zero-miss keyword triggers (Comments, Stories, Mentions, Live, Ads, Shared Reels) with AI fallback when no rule matches.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="un-btn un-btn-secondary"
+              onClick={() => {
+                setShowMessengerProfile((v) => !v);
+              }}
+            >
+              {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
+            </button>
+            <button
+              type="button"
+              className="un-btn un-btn-primary"
+              onClick={() => {
+                campaignsHint.complete();
+                setEditingCampaignId(null);
+                setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
+                setShowBuilder((v) => !v);
+              }}
+            >
+              {showBuilder ? 'Close Builder' : '+ New Campaign'}
+            </button>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="un-btn un-btn-secondary"
-            onClick={() => setShowMessengerProfile((v) => !v)}
-          >
-            {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
-          </button>
-          <button
-            type="button"
-            className="un-btn un-btn-primary"
-            onClick={() => {
-              setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
-              setShowBuilder((v) => !v);
-            }}
-          >
-            {showBuilder ? 'Close Builder' : '+ New Campaign'}
-          </button>
-        </div>
+
+        {/* Floating Obsidian Coach Pills */}
+        {!loading && !showMessengerProfile && iceBreakersHint.visible && (
+          <FeatureDiscoveryCallout
+            visible
+            testId="hint-ice-breakers"
+            icon="chat"
+            eyebrow="One-Tap DM Starters"
+            message="Add up to 4 clickable Ice Breakers so visitors never face a blank DM."
+            pointer="bottom-right"
+            placement="above-right"
+            actionLabel="Set Up"
+            onAction={() => setShowMessengerProfile(true)}
+            onDismiss={iceBreakersHint.dismiss}
+            style={{ bottom: 'calc(100% + 10px)', right: 16 }}
+          />
+        )}
+        {!loading && !showBuilder && campaignsHint.visible && (
+          <FeatureDiscoveryCallout
+            visible
+            testId="hint-campaigns"
+            icon="target"
+            eyebrow="Zero-Miss Keywords"
+            message={'Pick a magic word like "LINK" — every comment or story reply triggers an instant DM.'}
+            pointer="top-right"
+            placement="below-right"
+            onDismiss={campaignsHint.dismiss}
+            style={{ top: 'calc(100% + 10px)', right: 16 }}
+          />
+        )}
       </div>
 
       {/* Campaign Doctor Live Diagnostics */}
@@ -414,7 +549,19 @@ export default function CampaignsPanel({
             </button>
           </div>
           <div className="un-grid-2">
-            <div>
+            <div style={{ position: 'relative' }}>
+              <FeatureDiscoveryCallout
+                visible={!loading && iceBreakers.length === 0 && iceBreakersHint.visible}
+                testId="hint-ice-breakers-studio"
+                icon="chat"
+                eyebrow="Add Your First Starter"
+                message="Followers tap these questions before typing — link them to a keyword campaign or AI reply."
+                pointer="bottom-left"
+                placement="above-left"
+                actionLabel="Add First"
+                onAction={() => setIceBreakers((prev) => (prev.length === 0 ? [{ question: '', payload: '' }] : prev))}
+                onDismiss={iceBreakersHint.dismiss}
+              />
               <div className="un-label" style={{ marginBottom: 8 }}>DM Starter Questions (Shown before a follower types)</div>
               {iceBreakers.map((ib, idx) => (
                 <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
@@ -422,10 +569,11 @@ export default function CampaignsPanel({
                     className="un-input"
                     aria-label={`Ice breaker question ${idx + 1}`}
                     placeholder="e.g. Send me the free starter kit"
+                    maxLength={80}
                     value={ib.question}
                     onChange={(e) => {
                       const next = [...iceBreakers];
-                      next[idx] = { ...next[idx], question: e.target.value, payload: next[idx].payload || e.target.value };
+                      next[idx] = { ...next[idx], question: e.target.value, payload: e.target.value };
                       setIceBreakers(next);
                     }}
                   />
@@ -442,7 +590,10 @@ export default function CampaignsPanel({
                 <button
                   type="button"
                   className="un-btn un-btn-secondary"
-                  onClick={() => setIceBreakers([...iceBreakers, { question: '', payload: '' }])}
+                  onClick={() => {
+                    iceBreakersHint.complete();
+                    setIceBreakers([...iceBreakers, { question: '', payload: '' }]);
+                  }}
                 >
                   + Add Ice Breaker ({iceBreakers.length}/4)
                 </button>
@@ -451,12 +602,13 @@ export default function CampaignsPanel({
             <div>
               <div className="un-label" style={{ marginBottom: 8 }}>Persistent DM Menu (Up to 5 links or quick triggers)</div>
               {persistentMenu.map((item, idx) => (
-                <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <input
                     className="un-input"
                     style={{ flex: 1, minWidth: 120 }}
                     aria-label={`Menu label ${idx + 1}`}
                     placeholder="Button title (max 30 chars)"
+                    maxLength={30}
                     value={item.title}
                     onChange={(e) => {
                       const next = [...persistentMenu];
@@ -467,18 +619,31 @@ export default function CampaignsPanel({
                   <input
                     className="un-input"
                     style={{ flex: 1, minWidth: 160 }}
-                    aria-label={`Menu URL ${idx + 1}`}
-                    placeholder="https://... (leave blank for postback)"
-                    value={item.url || ''}
+                    aria-label={`Menu URL or trigger ${idx + 1}`}
+                    placeholder="https://... or keyword trigger (e.g. GUIDE)"
+                    value={item.type === 'web_url' ? (item.url ?? '') : (item.payload ?? '')}
                     onChange={(e) => {
                       const next = [...persistentMenu];
                       const val = e.target.value;
-                      next[idx] = val.startsWith('http')
+                      next[idx] = /^https?:\/\//i.test(val.trim())
                         ? { type: 'web_url', title: next[idx].title, url: val }
-                        : { type: 'postback', title: next[idx].title, payload: val || next[idx].title };
+                        : { type: 'postback', title: next[idx].title, payload: val };
                       setPersistentMenu(next);
                     }}
                   />
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '4px 8px',
+                      borderRadius: 999,
+                      background: item.type === 'web_url' ? '#EEF2FF' : '#FEF3C7',
+                      color: item.type === 'web_url' ? '#3730A3' : '#92400E',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {item.type === 'web_url' ? 'URL' : 'Trigger'}
+                  </span>
                   <button
                     type="button"
                     className="un-btn un-btn-secondary"
@@ -495,7 +660,9 @@ export default function CampaignsPanel({
                   onClick={() =>
                     setPersistentMenu([
                       ...persistentMenu,
-                      { type: 'web_url', title: 'Visit My Hub', url: defaultLinkUrl || 'https://' },
+                      defaultLinkUrl
+                        ? { type: 'web_url', title: 'Visit My Hub', url: defaultLinkUrl }
+                        : { type: 'postback', title: '', payload: '' },
                     ])
                   }
                 >
@@ -545,12 +712,19 @@ export default function CampaignsPanel({
 
       {/* Campaign Builder Form */}
       {showBuilder && (
-        <form className="un-card" onSubmit={handleCreateCampaign} aria-labelledby={`${formUid}-heading`}>
+        <form className="un-card" onSubmit={handleSaveCampaign} aria-labelledby={`${formUid}-heading`}>
           <div className="un-card-header">
             <h4 id={`${formUid}-heading`} style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>
-              Configure SignalDM Campaign
+              {editingCampaignId ? 'Edit SignalDM Campaign' : 'Configure SignalDM Campaign'}
             </h4>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowBuilder(false)}>
+            <button
+              type="button"
+              className="un-btn un-btn-secondary"
+              onClick={() => {
+                setEditingCampaignId(null);
+                setShowBuilder(false);
+              }}
+            >
               Cancel
             </button>
           </div>
@@ -570,20 +744,42 @@ export default function CampaignsPanel({
                 />
               </div>
 
-              <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-surface`}>Official Trigger Surface</label>
-                <select
-                  id={`${formUid}-surface`}
-                  name="trigger_surface"
-                  className="un-input"
-                  value={form.trigger_surface}
-                  onChange={(e) => setForm({ ...form, trigger_surface: e.target.value as CampaignTriggerSurface })}
-                >
-                  {(Object.keys(SURFACE_LABELS) as CampaignTriggerSurface[]).map((s) => (
-                    <option key={s} value={s}>{SURFACE_LABELS[s]}</option>
-                  ))}
-                </select>
-              </div>
+              <fieldset className="un-field" style={{ border: '1px solid #E8E0D4', borderRadius: 12, padding: '10px 12px' }}>
+                <legend className="un-label" style={{ padding: '0 6px', marginBottom: 0 }}>
+                  Official Trigger Surfaces (select one or more)
+                </legend>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8, marginTop: 6, fontSize: 12.5 }}>
+                  {ALL_CAMPAIGN_TRIGGER_SURFACES.map((surface) => {
+                    const checked = form.trigger_surfaces.includes(surface);
+                    return (
+                      <label
+                        key={surface}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: 'pointer',
+                          padding: '4px 6px',
+                          borderRadius: 8,
+                          background: checked ? '#FAF4E8' : 'transparent',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          name="trigger_surfaces"
+                          value={surface}
+                          checked={checked}
+                          onChange={() => toggleTriggerSurface(surface)}
+                        />
+                        <span>{SURFACE_LABELS[surface]}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div style={{ fontSize: 11, color: '#8B7355', marginTop: 6, lineHeight: 1.35 }}>
+                  Any checked surface can fire this campaign. Bare Shared Posts, Shared Reels &amp; Story Mentions trigger automatically even without typed text.
+                </div>
+              </fieldset>
 
               <div className="un-field">
                 <label className="un-label" htmlFor={`${formUid}-mode`}>Matching Mode</label>
@@ -638,6 +834,20 @@ export default function CampaignsPanel({
                   placeholder="Optional IG media ID"
                 />
               </div>
+
+              {form.trigger_surfaces.includes('ad_referral') && (
+                <div className="un-field">
+                  <label className="un-label" htmlFor={`${formUid}-ad-id`}>Click-to-DM Ad ID (optional — leave blank for all ads)</label>
+                  <input
+                    id={`${formUid}-ad-id`}
+                    name="ad_id"
+                    className="un-input"
+                    value={form.ad_id}
+                    onChange={(e) => setForm({ ...form, ad_id: e.target.value })}
+                    placeholder="Optional Meta Ad ID"
+                  />
+                </div>
+              )}
 
               <div className="un-field" style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
                 <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
@@ -778,7 +988,7 @@ export default function CampaignsPanel({
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 12, borderTop: '1px solid #E8E0D4' }}>
             <button type="submit" className="un-btn un-btn-primary" disabled={saving}>
-              {saving ? 'Launching...' : 'Launch Live Campaign'}
+              {saving ? 'Saving...' : editingCampaignId ? 'Save Changes' : 'Launch Live Campaign'}
             </button>
           </div>
         </form>
@@ -873,7 +1083,7 @@ export default function CampaignsPanel({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {campaigns.map((camp) => {
             const m = metrics[camp.id];
-            const ctr = m && m.dmSent > 0 ? Math.round((m.linkClicks / m.dmSent) * 100) : 0;
+            const ctr = m && m.dmSent > 0 ? Math.min(100, Math.round((m.linkClicks / m.dmSent) * 100)) : 0;
             return (
               <div key={camp.id} className="un-card" style={{ padding: '18px 20px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
@@ -883,9 +1093,14 @@ export default function CampaignsPanel({
                       <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 20, background: camp.is_active ? '#ECFDF5' : '#F1F5F9', color: camp.is_active ? '#047857' : '#64748B' }}>
                         {camp.is_active ? 'LIVE' : 'PAUSED'}
                       </span>
-                      <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 20, background: '#FAF4E8', color: '#8B6914' }}>
-                        {SURFACE_LABELS[camp.trigger_surface]}
-                      </span>
+                      {getCampaignSurfaces(camp).map((s) => (
+                        <span
+                          key={s}
+                          style={{ fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 20, background: '#FAF4E8', color: '#8B6914' }}
+                        >
+                          {SURFACE_LABELS[s]}
+                        </span>
+                      ))}
                       {camp.require_follow && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: '#EFF6FF', color: '#1D4ED8' }}>Follow-Gate</span>}
                       {(camp.capture_email || camp.capture_phone) && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: '#F5F3FF', color: '#6D28D9' }}>Lead Capture</span>}
                     </div>
@@ -896,7 +1111,7 @@ export default function CampaignsPanel({
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    {camp.trigger_surface === 'comment' && (
+                    {getCampaignSurfaces(camp).includes('comment') && (
                       <button
                         type="button"
                         className="un-btn un-btn-secondary"
@@ -913,6 +1128,9 @@ export default function CampaignsPanel({
                     <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => { setWinnerTargetId(camp.id); setWinnerResult(null); }}>
                       Pick Winner
                     </button>
+                    <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => startEditCampaign(camp)}>
+                      Edit
+                    </button>
                     <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => toggleCampaign(camp)}>
                       {camp.is_active ? 'Pause' : 'Activate'}
                     </button>
@@ -928,7 +1146,19 @@ export default function CampaignsPanel({
                   <div><div style={{ fontSize: 11, color: '#8B7355' }}>DMs Sent</div><div style={{ fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>{m?.dmSent ?? 0}</div></div>
                   <div><div style={{ fontSize: 11, color: '#8B7355' }}>Follow Unlocks</div><div style={{ fontSize: 16, fontWeight: 700, color: '#1D4ED8' }}>{m?.followVerified ?? 0}</div></div>
                   <div><div style={{ fontSize: 11, color: '#8B7355' }}>Leads Captured</div><div style={{ fontSize: 16, fontWeight: 700, color: '#047857' }}>{m?.leadsCaptured ?? 0}</div></div>
-                  <div><div style={{ fontSize: 11, color: '#8B7355' }}>Link Clicks (CTR)</div><div style={{ fontSize: 16, fontWeight: 700, color: '#C8613D' }}>{m?.linkClicks ?? 0} ({ctr}%)</div></div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#8B7355' }}>Link Clicks (CTR)</div>
+                    <div
+                      style={{ fontSize: 16, fontWeight: 700, color: '#C8613D' }}
+                      title={
+                        m && (m.totalLinkClicks ?? 0) > m.linkClicks
+                          ? `${m.totalLinkClicks} total human clicks · ${m.linkClicks} unique`
+                          : undefined
+                      }
+                    >
+                      {m?.linkClicks ?? 0} ({ctr}%)
+                    </div>
+                  </div>
                 </div>
 
                 {/* A/B Split Comparison */}

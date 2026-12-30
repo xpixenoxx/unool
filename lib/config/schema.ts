@@ -20,7 +20,7 @@ const configSchema = z.object({
   // Upstash Redis (for rate limiting, OAuth state, etc.) - use REST API URL from .env.local
   UPSTASH_REDIS_REST_URL: z.string().url().optional(),
   UPSTASH_REDIS_REST_TOKEN: z.string().optional(),
-  
+
   QSTASH_URL: z.string().url().optional(),
   QSTASH_TOKEN: z.string().optional(),
   QSTASH_CURRENT_SIGNING_KEY: z.string().optional(),
@@ -98,10 +98,12 @@ const configSchema = z.object({
   REDDIT_REPOST_ENABLED: z.coerce.boolean().default(false),
   REDDIT_AI_ANALYSIS_PERMITTED: z.coerce.boolean().default(false),
 
-  // Discord OAuth
+  // Discord OAuth & AI Interactions
   DISCORD_CLIENT_ID: z.string().optional(),
   DISCORD_CLIENT_SECRET: z.string().optional(),
   DISCORD_REDIRECT_URI: z.string().url().optional(),
+  DISCORD_BOT_TOKEN: z.string().optional(),
+  DISCORD_PUBLIC_KEY: z.string().optional(),
 
   // Dribbble OAuth
   DRIBBBLE_CLIENT_ID: z.string().optional(),
@@ -262,5 +264,5 @@ export const config: Config = buildConfig();
 // Augment NodeJS.ProcessEnv for type safety
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-  interface ProcessEnv extends Config {}
+  interface ProcessEnv extends Config { }
 }

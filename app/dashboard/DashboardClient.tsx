@@ -1242,9 +1242,12 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                     <div className="tile-accts" onClick={(e) => e.stopPropagation()}>
                       {p.accounts.map((acct) => {
                         const acctExpired = acct.status === 'expired' || acct.status === 'error';
-                        const acctLabel = acct.username
-                          ? `@${acct.username.replace(/^@/, '')}`
-                          : acct.displayName || (acctExpired ? 'Reconnect required' : 'Connected');
+                        const acctLabel =
+                          p.id === 'discord'
+                            ? acct.username || acct.displayName || (acctExpired ? 'Reconnect required' : 'Connected')
+                            : acct.username
+                              ? `@${acct.username.replace(/^@/, '')}`
+                              : acct.displayName || (acctExpired ? 'Reconnect required' : 'Connected');
                         return (
                           <span key={acct.id} className="tile-acct-pill" title={acctLabel}>
                             <span className={`tile-acct-dot ${acctExpired ? 'warn' : ''}`} />
@@ -1622,7 +1625,9 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
         <DialogContent className="sm:max-w-md bg-white dark:bg-[#1F1A16] border-[#E4D9C8] dark:border-[#382F27]">
           <DialogHeader>
             <DialogTitle className="text-[#3D2B1F] dark:text-[#F5EFE6]">
-              Add another {addAccountOverviewTarget?.name || ''} account
+              {addAccountOverviewTarget?.id === 'discord'
+                ? 'Add another Discord server / channel'
+                : `Add another ${addAccountOverviewTarget?.name || ''} account`}
             </DialogTitle>
             <DialogDescription className="text-[#6E5A48] dark:text-[#B8A896]">
               You can connect multiple accounts per channel and publish to any of them.
@@ -1636,7 +1641,11 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                   <ul className="text-xs space-y-0.5">
                     {addAccountOverviewTarget.accounts.map((a) => (
                       <li key={a.id} className="truncate">
-                        {a.username ? `@${a.username.replace(/^@/, '')}` : a.displayName || 'Account'}
+                        {addAccountOverviewTarget.id === 'discord'
+                          ? a.username || a.displayName || 'Discord channel'
+                          : a.username
+                            ? `@${a.username.replace(/^@/, '')}`
+                            : a.displayName || 'Account'}
                         {a.status !== 'connected' ? ' — needs reconnect' : ''}
                       </li>
                     ))}
@@ -1644,9 +1653,11 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                 </div>
               )}
               <p className="text-xs leading-relaxed">
-                {OVERVIEW_CUSTOM_CONNECT_PLATFORMS.has(addAccountOverviewTarget.id)
-                  ? `Enter the handle, API credentials, or webhook details for the additional ${addAccountOverviewTarget.name} account.`
-                  : `${addAccountOverviewTarget.name} signs you in with whichever account is currently active in this browser. To add a different account, switch accounts on ${addAccountOverviewTarget.name} first (or use a private window), then continue. Connecting the same account again refreshes its tokens.`}
+                {addAccountOverviewTarget.id === 'discord'
+                  ? 'Select any Discord server and channel in the Discord authorization screen. You can connect multiple channels across the same server or different servers using the same Discord account — reconnecting the same server & channel refreshes its webhook.'
+                  : OVERVIEW_CUSTOM_CONNECT_PLATFORMS.has(addAccountOverviewTarget.id)
+                    ? `Enter the handle, API credentials, or webhook details for the additional ${addAccountOverviewTarget.name} account.`
+                    : `${addAccountOverviewTarget.name} signs you in with whichever account is currently active in this browser. To add a different account, switch accounts on ${addAccountOverviewTarget.name} first (or use a private window), then continue. Connecting the same account again refreshes its tokens.`}
               </p>
             </div>
           )}
@@ -1708,9 +1719,12 @@ export default function DashboardClient({ data }: { data: DashboardData }) {
                 <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
                   {list.map((acct) => {
                     const expired = acct.status === 'expired' || acct.status === 'error' || acct.needsReconnect;
-                    const label = acct.username
-                      ? `@${acct.username.replace(/^@/, '')}`
-                      : acct.displayName || pName;
+                    const label =
+                      manageOverviewTarget === 'discord'
+                        ? acct.username || acct.displayName || pName
+                        : acct.username
+                          ? `@${acct.username.replace(/^@/, '')}`
+                          : acct.displayName || pName;
                     return (
                       <div
                         key={acct.id}

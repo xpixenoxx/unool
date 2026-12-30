@@ -14,7 +14,16 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
+import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
+import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
+import {
+  loadAdaptiveAiContext,
+  recordAiReplyFeedback,
+} from '@/lib/services/automation/voiceContextLoader';
 import {
   formatFollowGatePublicAsk,
   ensureFollowerLinkPublicReply,
@@ -82,6 +91,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'workspaceId required' }, { status: 400 });
     }
 
+    const SYNC_START_MS = Date.now();
+    const SYNC_BUDGET_MS = 38_000;
+    const META_FETCH_TIMEOUT_MS = 8_000;
+    const hasTimeBudget = () => Date.now() - SYNC_START_MS < SYNC_BUDGET_MS;
+
     // 2. Fetch platform connection
     const { data: connections, error: connErr } = await supabaseAdmin
       .from('platform_connections')
@@ -143,45 +157,59 @@ export async function POST(request: NextRequest) {
       .eq('workspace_id', workspaceId)
       .single();
 
-    const resolvedWorkspaceLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-      configuredLinkUrl: rawConfig?.link_url,
-      brandUsername,
-    });
+    const [resolvedWorkspaceLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+      resolveCreatorDeliveryLink(workspaceId, {
+        configuredLinkUrl: rawConfig?.link_url,
+        brandUsername,
+        userId: connection.user_id,
+      }),
+      resolveWorkspaceSubdomainUrl(workspaceId, {
+        ownerUserId: connection.user_id,
+      }),
+    ]);
 
     const automationConfig: AutomationConfig = (rawConfig && globalAutomationEnabled)
       ? {
-          enabled: rawConfig.enabled ?? true,
-          autoReplyPositive: rawConfig.auto_reply_positive ?? true,
-          autoReplyQuestions: rawConfig.auto_reply_questions ?? true,
-          autoReplyLinkRequests: rawConfig.auto_reply_link_requests ?? true,
-          autoReplyPurchaseIntent: rawConfig.auto_reply_purchase_intent ?? true,
-          linkUrl: resolvedWorkspaceLinkUrl,
-          customInstructions: rawConfig.custom_instructions,
-          brandPersona: rawConfig.brand_persona,
-          flagNegative: rawConfig.flag_negative ?? true,
-          flagSpam: rawConfig.flag_spam ?? true,
-          maxRepliesPerHour: rawConfig.max_replies_per_hour ?? 30,
-          jitterMinSeconds: rawConfig.jitter_min_seconds ?? 5,
-          jitterMaxSeconds: rawConfig.jitter_max_seconds ?? 30,
-          threadChainingEnabled: rawConfig.thread_chaining_enabled ?? true,
-          dmTemplate: rawConfig.dm_template,
-          autoHideSpam: rawConfig.auto_hide_spam ?? false,
-          dmAutoReplyEnabled: rawConfig.dm_auto_reply_enabled ?? false,
-          dmWelcomeMessage: rawConfig.dm_welcome_message,
-          dmKnowledgeBase: rawConfig.dm_knowledge_base,
-          dmEscalationEnabled: rawConfig.dm_escalation_enabled ?? false,
-          dmMaxRepliesPerHour: rawConfig.dm_max_replies_per_hour ?? 20,
-          requireFollowForDm: rawConfig.require_follow_for_dm ?? false,
-          followAskMessage: rawConfig.follow_ask_message || undefined,
-          followVerifiedMessage: rawConfig.follow_verified_message || undefined,
-        }
+        enabled: rawConfig.enabled ?? true,
+        autoReplyPositive: rawConfig.auto_reply_positive ?? true,
+        autoReplyQuestions: rawConfig.auto_reply_questions ?? true,
+        autoReplyLinkRequests: rawConfig.auto_reply_link_requests ?? true,
+        autoReplyPurchaseIntent: rawConfig.auto_reply_purchase_intent ?? true,
+        linkUrl: resolvedWorkspaceLinkUrl,
+        promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+        brandName: connection.username || null,
+        customInstructions: rawConfig.custom_instructions,
+        brandPersona: rawConfig.brand_persona,
+        flagNegative: rawConfig.flag_negative ?? true,
+        flagSpam: rawConfig.flag_spam ?? true,
+        maxRepliesPerHour: rawConfig.max_replies_per_hour ?? 30,
+        jitterMinSeconds: rawConfig.jitter_min_seconds ?? 5,
+        jitterMaxSeconds: rawConfig.jitter_max_seconds ?? 30,
+        threadChainingEnabled: rawConfig.thread_chaining_enabled ?? true,
+        dmTemplate: rawConfig.dm_template,
+        autoHideSpam: rawConfig.auto_hide_spam ?? false,
+        dmAutoReplyEnabled: rawConfig.dm_auto_reply_enabled ?? false,
+        dmWelcomeMessage: rawConfig.dm_welcome_message,
+        dmKnowledgeBase: rawConfig.dm_knowledge_base,
+        dmEscalationEnabled: rawConfig.dm_escalation_enabled ?? false,
+        dmMaxRepliesPerHour: rawConfig.dm_max_replies_per_hour ?? 20,
+        requireFollowForDm: rawConfig.require_follow_for_dm ?? false,
+        followAskMessage: rawConfig.follow_ask_message || undefined,
+        followVerifiedMessage: rawConfig.follow_verified_message || undefined,
+        aiConfidenceThreshold: rawConfig.ai_confidence_threshold ?? 0,
+        adaptiveVoiceEnabled: rawConfig.adaptive_voice_enabled ?? false,
+        autoStopOnLowQuality: rawConfig.auto_stop_on_low_quality ?? false,
+        responseLanguage: rawConfig.response_language || 'auto',
+        responseStyle: rawConfig.response_style || 'natural_code_mixed',
+        writingScript: rawConfig.writing_script || 'match_customer',
+      }
       : DEFAULT_AUTOMATION_CONFIG;
 
     if (!automationConfig.enabled) {
       return NextResponse.json({ ok: false, message: 'Instagram automation is disabled for this workspace' });
     }
 
-    const groqApiKey = config.GROQ_API_KEY || process.env.GROQ_API_KEY;
+    const groqApiKey = process.env.GROQ_API_KEY || config.GROQ_API_KEY;
     if (!groqApiKey) {
       return NextResponse.json({ ok: false, message: 'GROQ_API_KEY not configured' }, { status: 500 });
     }
@@ -189,7 +217,7 @@ export async function POST(request: NextRequest) {
     const automation = new InstagramCommentAutomation(groqApiKey);
 
     // ── Step-by-step diagnostic log ──────────────────────────────────────
-    const diagnostics: Array<{ step: string; status: string; detail?: string; [key: string]: any }> = [];
+    const diagnostics: Array<{ step: string; status: string; detail?: string;[key: string]: any }> = [];
 
     // Step 0: Connection info
     diagnostics.push({
@@ -202,7 +230,8 @@ export async function POST(request: NextRequest) {
     let metaProfile: any = null;
     try {
       const profileRes = await fetch(
-        `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id,username,name,account_type&access_token=${accessToken}`
+        `https://graph.instagram.com/${API_VERSIONS.instagram}/me?fields=id,username,name,account_type&access_token=${accessToken}`,
+        { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
       );
       if (profileRes.ok) {
         metaProfile = await profileRes.json();
@@ -233,7 +262,8 @@ export async function POST(request: NextRequest) {
     // Check webhook subscriptions
     try {
       const subRes = await fetch(
-        `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/subscribed_apps?access_token=${accessToken}`
+        `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/subscribed_apps?access_token=${accessToken}`,
+        { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
       );
       if (subRes.ok) {
         const subData = await subRes.json();
@@ -257,10 +287,6 @@ export async function POST(request: NextRequest) {
     }
 
     // 4. Fetch recent media from Instagram with bounded time budget and endpoint fallbacks
-    const SYNC_START_MS = Date.now();
-    const SYNC_BUDGET_MS = 38_000;
-    const hasTimeBudget = () => Date.now() - SYNC_START_MS < SYNC_BUDGET_MS;
-
     let mediaItems: Array<{ id: string; caption?: string; timestamp?: string; comments_count?: number; comments?: { data?: any[] } }> = [];
     const fetchLimit = 50;
     let mediaSource = '';
@@ -272,7 +298,9 @@ export async function POST(request: NextRequest) {
       let pageCount = 0;
       while (nextUrl && pageCount < 2 && hasTimeBudget()) {
         pageCount++;
-        const mediaRes: Response = await fetch(nextUrl);
+        const mediaRes: Response = await fetch(nextUrl, {
+          signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+        });
         if (mediaRes.ok) {
           const mediaData: any = await mediaRes.json();
           const items = mediaData.data || [];
@@ -282,7 +310,8 @@ export async function POST(request: NextRequest) {
         } else {
           // If bulk comments edge fails, try without comments field
           const fallbackRes: Response = await fetch(
-            `https://graph.instagram.com/${API_VERSIONS.instagram}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`
+            `https://graph.instagram.com/${API_VERSIONS.instagram}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`,
+            { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
           );
           if (fallbackRes.ok) {
             const fbData: any = await fallbackRes.json();
@@ -312,13 +341,15 @@ export async function POST(request: NextRequest) {
     }
 
     // Endpoint B: graph.facebook.com/{version}/{platform_user_id}/media
-    if (mediaItems.length === 0 && connection.platform_user_id) {
+    if (mediaItems.length === 0 && connection.platform_user_id && hasTimeBudget()) {
       try {
         let nextUrl: string | null = `https://graph.facebook.com/${API_VERSIONS.facebook}/${connection.platform_user_id}/media?fields=id,caption,timestamp,comments_count,media_type,comments{id,text,username,timestamp}&limit=${fetchLimit}&access_token=${accessToken}`;
         let pageCount = 0;
-        while (nextUrl && pageCount < 3) {
+        while (nextUrl && pageCount < 3 && hasTimeBudget()) {
           pageCount++;
-          const fbRes: Response = await fetch(nextUrl);
+          const fbRes: Response = await fetch(nextUrl, {
+            signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+          });
           if (fbRes.ok) {
             const fbData: any = await fbRes.json();
             const items = fbData.data || [];
@@ -348,10 +379,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Endpoint C: graph.instagram.com/{version}/{platform_user_id}/media
-    if (mediaItems.length === 0 && connection.platform_user_id) {
+    if (mediaItems.length === 0 && connection.platform_user_id && hasTimeBudget()) {
       try {
         const igUserRes = await fetch(
-          `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`
+          `https://graph.instagram.com/${API_VERSIONS.instagram}/${connection.platform_user_id}/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`,
+          { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
         );
         if (igUserRes.ok) {
           const igUserData = await igUserRes.json();
@@ -376,10 +408,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Endpoint D: graph.facebook.com/{version}/me/media
-    if (mediaItems.length === 0) {
+    if (mediaItems.length === 0 && hasTimeBudget()) {
       try {
         const fbMeRes = await fetch(
-          `https://graph.facebook.com/${API_VERSIONS.facebook}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`
+          `https://graph.facebook.com/${API_VERSIONS.facebook}/me/media?fields=id,caption,timestamp,comments_count,media_type&limit=${fetchLimit}&access_token=${accessToken}`,
+          { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
         );
         if (fbMeRes.ok) {
           const fbMeData = await fbMeRes.json();
@@ -473,10 +506,12 @@ export async function POST(request: NextRequest) {
         for (const endpoint of queryCandidates) {
           if (!hasTimeBudget()) break;
           try {
-            const res = await fetch(endpoint);
+            const res = await fetch(endpoint, {
+              signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+            });
             const resText = await res.text();
             let resData: any = null;
-            try { resData = JSON.parse(resText); } catch {}
+            try { resData = JSON.parse(resText); } catch { }
 
             if (res.ok && resData) {
               const items = resData.data || resData.comments?.data || [];
@@ -518,7 +553,10 @@ export async function POST(request: NextRequest) {
           const sampleCount = diagnostics.filter(d => d.step.startsWith('withheld_sample')).length;
           if (sampleCount < 2) {
             try {
-              const sampleRes = await fetch(`https://graph.instagram.com/${API_VERSIONS.instagram}/${media.id}/comments?fields=id,text,timestamp,username&access_token=${accessToken}`);
+              const sampleRes = await fetch(
+                `https://graph.instagram.com/${API_VERSIONS.instagram}/${media.id}/comments?fields=id,text,timestamp,username&access_token=${accessToken}`,
+                { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
+              );
               const sampleBody = await sampleRes.text();
               logger.warn('Meta Graph API returned empty data for post with comments (Dev Mode withholding)', {
                 mediaId: media.id,
@@ -552,7 +590,14 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
+      // Optional Post-Specific Context lookup (fetched once per post and reused across all comments)
+      const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId: media.id });
+      const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
+
       const recentReplies = await lexicalEntropyGuard.getRecentReplies(workspaceId, 15, media.id);
+      const adaptiveCtx = automationConfig.adaptiveVoiceEnabled
+        ? await loadAdaptiveAiContext(workspaceId, 'comment')
+        : null;
       const mediaLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
         configuredLinkUrl: rawConfig?.link_url,
         brandUsername,
@@ -561,6 +606,14 @@ export async function POST(request: NextRequest) {
       const effectiveMediaConfig: AutomationConfig = {
         ...automationConfig,
         linkUrl: mediaLinkUrl,
+        postContext: optionalPostContext,
+        requirePostContext: false,
+        ...(adaptiveCtx?.combinedPromptBlock
+          ? {
+              creatorVoiceContext: adaptiveCtx.combinedPromptBlock,
+              allowedFactsText: adaptiveCtx.allowedFactsText,
+            }
+          : {}),
       };
 
       for (const item of rawComments) {
@@ -577,13 +630,14 @@ export async function POST(request: NextRequest) {
         if (!rawUsername && commentId) {
           try {
             const cRes = await fetch(
-              `https://graph.instagram.com/${API_VERSIONS.instagram}/${commentId}?fields=from{id,username},username&access_token=${accessToken}`
+              `https://graph.instagram.com/${API_VERSIONS.instagram}/${commentId}?fields=from{id,username},username&access_token=${accessToken}`,
+              { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) }
             );
             if (cRes.ok) {
               const cData = await cRes.json();
               rawUsername = cData.from?.username || cData.username || '';
             }
-          } catch {}
+          } catch { }
         }
 
         const commenterUsername = (rawUsername || 'instagram_user').toLowerCase().trim();
@@ -621,7 +675,10 @@ export async function POST(request: NextRequest) {
           const isPendingOrRetryable =
             row.classification === 'pending' ||
             row.delivery_status === 'queued' ||
-            row.delivery_status === 'failed';
+            row.delivery_status === 'failed' ||
+            (row.delivery_status === 'skipped' &&
+              row.classification !== 'harmful' &&
+              row.classification !== 'spam');
           if (row.auto_replied === true || !isPendingOrRetryable) {
             continue; // Already processed and logged
           }
@@ -668,12 +725,32 @@ export async function POST(request: NextRequest) {
           effectiveMediaConfig,
           recentReplies
         );
+        trackPromotionalCommentEvent({
+          event: 'comment_promotional_classified',
+          workspaceId,
+          platform: 'instagram',
+          mediaId: media.id,
+          commentId,
+          promotionalLink: result.promotionalLink,
+        });
+
+        if (result.stoppedByQualityGate) {
+          void recordAiReplyFeedback({
+            workspaceId,
+            channel: 'comment',
+            inboundText: commentText,
+            aiDraft: result.suggestedReply,
+            action: 'quality_stopped',
+            qualityScore: result.qualityScore ?? null,
+            stopReason: result.stopReason || 'Quality gate stopped weak reply',
+          });
+        }
 
         let finalReply = result.suggestedReply;
         if (result.shouldAutoReply && finalReply && finalReply !== 'SKIP') {
           try {
             finalReply = ContentHumanizer.humanize(finalReply, 'instagram').humanized || finalReply;
-          } catch {}
+          } catch { }
           finalReply = ContentGuard.sanitizeOutput(finalReply);
         }
 
@@ -711,7 +788,7 @@ export async function POST(request: NextRequest) {
           auto_replied: false,
           delivery_status: result.shouldAutoReply || willPostFollowGate || isLinkDelivery ? 'processing' : (result.shouldFlagForReview ? 'needs_review' : 'sent'),
           flagged_for_review: result.shouldFlagForReview,
-          reasoning: result.reasoning + ' (Live sync)',
+          reasoning: (result.reviewReason || result.reasoning) + ' (Live sync)',
           lead_score: result.leadScore,
           dm_sent: false,
           dm_message: result.suggestedDM,
@@ -737,6 +814,14 @@ export async function POST(request: NextRequest) {
             repliesPosted++;
             await velocityThrottle.recordReply(workspaceId);
             lexicalEntropyGuard.recordReply(workspaceId, plannedReplyText, media.id);
+            trackPromotionalCommentEvent({
+              event: 'comment_promotional_reply_sent',
+              workspaceId,
+              platform: 'instagram',
+              mediaId: media.id,
+              commentId,
+              promotionalLink: result.promotionalLink,
+            });
             logger.info('Auto-reply posted via comment sync', { commentId, replyId: replyResult.replyId });
           }
         }
@@ -754,7 +839,7 @@ export async function POST(request: NextRequest) {
               commenter_username: rawUsername || commenterUsername || 'instagram_user',
               classification: result.classification,
               suggested_reply: plannedReplyText || '',
-              reasoning: result.reasoning + (didReply ? '' : ' (Auto-reply failed/pending review)'),
+              reasoning: (result.reviewReason || result.reasoning) + (didReply ? '' : ' (Auto-reply failed/pending review)'),
               status: 'pending',
               priority: result.leadScore > 0 ? 'high' : 'normal',
               lead_score: result.leadScore || 0,
@@ -804,8 +889,8 @@ export async function POST(request: NextRequest) {
           } else {
             const dmText = result.suggestedDM
               ? (automationConfig.linkUrl && activeLinkUrl !== automationConfig.linkUrl
-                  ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
-                  : result.suggestedDM)
+                ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
+                : result.suggestedDM)
               : `Hey @${commentEvent.username}! Here's the link: ${activeLinkUrl}`;
             const dmRes = await automation.sendDmForComment(
               accessToken,
@@ -823,9 +908,10 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        // autoHideSpam: hide spam comments if enabled
+        // autoHideSpam: hide spam comments if flagSpam is ON and auto-hide is enabled
         if (
           result.classification === 'spam' &&
+          automationConfig.flagSpam !== false &&
           automationConfig.autoHideSpam &&
           commentId &&
           !commentId.startsWith('test_')
@@ -839,6 +925,7 @@ export async function POST(request: NextRequest) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: hideParams.toString(),
+                signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
               }
             );
             if (hideRes.ok) {
@@ -871,8 +958,8 @@ export async function POST(request: NextRequest) {
       detail: totalCommentsExamined > 0
         ? `Found and examined ${totalCommentsExamined} comments across ${mediaItems.length} posts.`
         : (isMetaWithheld
-            ? `Meta Withheld Comments in Development Mode: Instagram reports ${postsWithCommentsCount} post(s) have comments, but Meta Graph API returned 0 comment objects. The commenter must have an accepted Tester role in your Meta App at developers.facebook.com or facebook.com/settings -> Developer Invites.`
-            : `All ${mediaItems.length} posts have 0 comments according to Instagram.`),
+          ? `Meta Withheld Comments in Development Mode: Instagram reports ${postsWithCommentsCount} post(s) have comments, but Meta Graph API returned 0 comment objects. The commenter must have an accepted Tester role in your Meta App at developers.facebook.com or facebook.com/settings -> Developer Invites.`
+          : `All ${mediaItems.length} posts have 0 comments according to Instagram.`),
       metaWithheld: isMetaWithheld,
       postsWithCommentsCount,
       guidance: isMetaWithheld ? [

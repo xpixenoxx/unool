@@ -4,12 +4,14 @@ import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { logger } from '@/lib/logger';
 import {
+  ALL_CAMPAIGN_TRIGGER_SURFACES,
   CAMPAIGN_PLAYBOOK_PRESETS,
   analyzeCampaignKeywords,
   type InstagramCampaign,
   type CampaignTriggerSurface,
 } from '@/lib/services/automation/campaignMatcher';
 import { diagnoseCampaigns, type CampaignFunnelMetrics } from '@/lib/services/automation/campaignDoctor';
+import { summarizeCampaignClicks } from '@/lib/services/automation/trackedLinks';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,7 +42,7 @@ export async function GET(request: NextRequest) {
         .limit(2000),
       supabaseAdmin
         .from('tracked_link_clicks')
-        .select('campaign_id, ab_variant')
+        .select('id, campaign_id, tracked_link_id, contact_id, ab_variant, user_agent')
         .eq('workspace_id', workspaceId)
         .limit(2000),
       supabaseAdmin
@@ -60,6 +62,7 @@ export async function GET(request: NextRequest) {
       const cEnrolls = enrollments.filter((e) => e.campaign_id === c.id);
       const cClicks = clicks.filter((cl) => cl.campaign_id === c.id);
       const cCoupons = coupons.filter((cp) => cp.campaign_id === c.id);
+      const clickStats = summarizeCampaignClicks(cClicks);
       metricsByCampaign[c.id] = {
         campaignId: c.id,
         campaignName: c.name,
@@ -67,11 +70,12 @@ export async function GET(request: NextRequest) {
         dmSent: cEnrolls.filter((e) => e.dm_sent_at).length || c.total_sends || 0,
         followVerified: cEnrolls.filter((e) => e.follow_verified).length,
         leadsCaptured: cEnrolls.filter((e) => e.lead_captured).length,
-        linkClicks: cClicks.length,
+        linkClicks: clickStats.uniqueClicks,
+        totalLinkClicks: clickStats.totalClicks,
         variantASends: cEnrolls.filter((e) => e.ab_variant === 'A').length,
-        variantAClicks: cClicks.filter((cl) => cl.ab_variant === 'A').length,
+        variantAClicks: clickStats.variantAUniqueClicks,
         variantBSends: cEnrolls.filter((e) => e.ab_variant === 'B').length,
-        variantBClicks: cClicks.filter((cl) => cl.ab_variant === 'B').length,
+        variantBClicks: clickStats.variantBUniqueClicks,
         availableCoupons: cCoupons.filter((cp) => !cp.claimed_at).length,
         totalCoupons: cCoupons.length,
       };
@@ -110,7 +114,23 @@ export async function POST(request: NextRequest) {
     const name = String(body.name || '').trim();
     if (!name) return NextResponse.json({ error: 'Campaign name is required' }, { status: 400 });
 
-    const triggerSurface: CampaignTriggerSurface = body.trigger_surface || 'comment';
+    const validSurfaceSet = new Set<string>(ALL_CAMPAIGN_TRIGGER_SURFACES);
+    const rawSurfaces: CampaignTriggerSurface[] = Array.isArray(body.trigger_surfaces)
+      ? Array.from(
+          new Set(
+            body.trigger_surfaces.filter((s: unknown): s is CampaignTriggerSurface =>
+              typeof s === 'string' && validSurfaceSet.has(s)
+            )
+          )
+        )
+      : [];
+    const fallbackSurface: CampaignTriggerSurface =
+      typeof body.trigger_surface === 'string' && validSurfaceSet.has(body.trigger_surface)
+        ? (body.trigger_surface as CampaignTriggerSurface)
+        : 'comment';
+    const triggerSurfaces: CampaignTriggerSurface[] =
+      rawSurfaces.length > 0 ? rawSurfaces : [fallbackSurface];
+    const triggerSurface: CampaignTriggerSurface = triggerSurfaces[0];
     const keywords = Array.isArray(body.keywords)
       ? body.keywords.map((k: unknown) => String(k).trim()).filter(Boolean)
       : typeof body.keywords === 'string'
@@ -137,7 +157,7 @@ export async function POST(request: NextRequest) {
 
     const keywordAnalysis = analyzeCampaignKeywords(
       keywords,
-      triggerSurface,
+      triggerSurfaces,
       body.media_id || null,
       (existingRows || []) as InstagramCampaign[]
     );
@@ -147,6 +167,7 @@ export async function POST(request: NextRequest) {
       name,
       playbook_id: body.playbook_id || null,
       trigger_surface: triggerSurface,
+      trigger_surfaces: triggerSurfaces,
       media_id: body.media_id?.trim() || null,
       post_id: body.post_id || null,
       ad_id: body.ad_id?.trim() || null,
@@ -200,8 +221,20 @@ export async function POST(request: NextRequest) {
       .select('*')
       .single();
 
-    if (error && (error.code === 'PGRST204' || error.code === '42703' || String(error.message || '').includes('humanize_opening'))) {
-      delete insertPayload.humanize_opening;
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        String(error.message || '').includes('humanize_opening') ||
+        String(error.message || '').includes('trigger_surfaces'))
+    ) {
+      const msg = String(error.message || '');
+      if (msg.includes('humanize_opening') || !msg.includes('trigger_surfaces')) {
+        delete insertPayload.humanize_opening;
+      }
+      if (msg.includes('trigger_surfaces') || !msg.includes('humanize_opening')) {
+        delete insertPayload.trigger_surfaces;
+      }
       const retry = await supabaseAdmin
         .from('instagram_campaigns')
         .insert(insertPayload)

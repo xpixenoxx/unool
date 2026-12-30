@@ -3,6 +3,10 @@ import { getCurrentAuth } from '@/lib/auth/server';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { logger } from '@/lib/logger';
+import {
+  ALL_CAMPAIGN_TRIGGER_SURFACES,
+  type CampaignTriggerSurface,
+} from '@/lib/services/automation/campaignMatcher';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,6 +63,7 @@ export async function PATCH(
     const allowedFields = [
       'name',
       'trigger_surface',
+      'trigger_surfaces',
       'media_id',
       'ad_id',
       'trigger_mode',
@@ -110,6 +115,30 @@ export async function PATCH(
       if (key in body) patch[key] = body[key];
     }
 
+    const validSurfaceSet = new Set<string>(ALL_CAMPAIGN_TRIGGER_SURFACES);
+    if ('trigger_surfaces' in patch) {
+      const cleaned = Array.isArray(patch.trigger_surfaces)
+        ? Array.from(
+            new Set(
+              patch.trigger_surfaces.filter((s: unknown): s is CampaignTriggerSurface =>
+                typeof s === 'string' && validSurfaceSet.has(s)
+              )
+            )
+          )
+        : [];
+      if (cleaned.length > 0) {
+        patch.trigger_surfaces = cleaned;
+        patch.trigger_surface = cleaned[0];
+      } else {
+        delete patch.trigger_surfaces;
+      }
+    } else if (
+      typeof patch.trigger_surface === 'string' &&
+      validSurfaceSet.has(patch.trigger_surface)
+    ) {
+      patch.trigger_surfaces = [patch.trigger_surface];
+    }
+
     let { data, error } = await supabaseAdmin
       .from('instagram_campaigns')
       .update(patch)
@@ -122,10 +151,16 @@ export async function PATCH(
       error &&
       (error.code === 'PGRST204' ||
         error.code === '42703' ||
-        String(error.message || '').includes('humanize_opening')) &&
-      'humanize_opening' in patch
+        String(error.message || '').includes('humanize_opening') ||
+        String(error.message || '').includes('trigger_surfaces'))
     ) {
-      delete patch.humanize_opening;
+      const msg = String(error.message || '');
+      if ('humanize_opening' in patch && (msg.includes('humanize_opening') || !msg.includes('trigger_surfaces'))) {
+        delete patch.humanize_opening;
+      }
+      if ('trigger_surfaces' in patch && (msg.includes('trigger_surfaces') || !msg.includes('humanize_opening'))) {
+        delete patch.trigger_surfaces;
+      }
       const retry = await supabaseAdmin
         .from('instagram_campaigns')
         .update(patch)

@@ -17,6 +17,7 @@ import {
   type DmEvent,
   type AutomationConfig,
 } from '../InstagramCommentAutomation';
+import { hasGenuineComplaintOrNegativeCue } from '@/lib/services/automation/commentIntentEngine';
 
 // ─── Mock Groq Provider ──────────────────────────────────────────────────────
 
@@ -25,8 +26,8 @@ const mockClassifyAndGenerate = vi.fn();
 vi.mock('@/lib/ai/providers/GroqProvider', () => {
   return {
     GroqProvider: class MockGroqProvider {
-      async generateObject() {
-        const val = await mockClassifyAndGenerate();
+      async generateObject(...args: unknown[]) {
+        const val = await mockClassifyAndGenerate(...args);
         return { ok: true, value: val };
       }
       generateStructuredJSON = mockClassifyAndGenerate;
@@ -445,6 +446,238 @@ describe('InstagramCommentAutomation', () => {
       expect(result.shouldAutoReply).toBe(true);
       expect(result.suggestedReply).toContain('https://unool.com/u/testbrand');
     });
+
+    it('blocks personal creator questions with 0 Groq calls when no Knowledge Repository or Post Context is set', async () => {
+      const personalDms = [
+        'Where are u',
+        'Which studio',
+        'What are you doing in Mumbai ????',
+        'But u r from Paris',
+      ];
+      mockClassifyAndGenerate.mockClear();
+
+      for (const text of personalDms) {
+        const res = await automation.classifyAndReplyDM(
+          makeDmEvent(text),
+          {
+            ...baseConfig,
+            dmAutoReplyEnabled: true,
+            dmKnowledgeBase: '',
+            postContext: '',
+            allowedFactsText: '',
+            customInstructions: '',
+          }
+        );
+        expect(res.shouldAutoReply, text).toBe(false);
+        expect(res.shouldEscalate, text).toBe(true);
+        expect(res.requiresHumanReview, text).toBe(true);
+        expect(res.infoFoundInContext, text).toBe(false);
+        expect(res.suggestedReply, text).toBe('');
+      }
+      expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+    });
+
+    it('forces Triage review when info_found_in_context is false or unconfirmed on a personal question even with Knowledge Base', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.91,
+        info_found_in_context: false,
+        requires_human_review: false,
+        suggestedReply: 'Maybe tomorrow!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Not in knowledge base.',
+      });
+
+      const missingInfo = await automation.classifyAndReplyDM(
+        makeDmEvent('Do you ship internationally to Brazil?'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: 'Brown shirts cost Rs 999.' }
+      );
+      expect(missingInfo.shouldAutoReply).toBe(false);
+      expect(missingInfo.shouldEscalate).toBe(true);
+      expect(missingInfo.requiresHumanReview).toBe(true);
+      expect(missingInfo.infoFoundInContext).toBe(false);
+      expect(missingInfo.suggestedReply).toBe('');
+
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.9,
+        suggestedReply: 'I am around!',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model omitted info_found_in_context.',
+      });
+
+      const unconfirmedPersonal = await automation.classifyAndReplyDM(
+        makeDmEvent('Where are u'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: 'Brown shirts cost Rs 999.' }
+      );
+      expect(unconfirmedPersonal.shouldAutoReply).toBe(false);
+      expect(unconfirmedPersonal.shouldEscalate).toBe(true);
+      expect(unconfirmedPersonal.requiresHumanReview).toBe(true);
+      expect(unconfirmedPersonal.suggestedReply).toBe('');
+    });
+
+    it('allows grounded personal/location DM replies when Post Context or Knowledge Base explicitly provides the answer', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.96,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: 'Our studio is in Bandra, Mumbai — open 10am to 6pm!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Grounded directly in supplied Post Context.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Which studio'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          postContext: 'Studio location: Bandra, Mumbai (open 10am to 6pm)',
+        }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(false);
+      expect(res.suggestedReply).toContain('Bandra, Mumbai');
+    });
+
+    it('hard-stops hallucinated Mumbai studio DM reply and routes to Triage', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.94,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: "Hey! I'm in my tiny Mumbai studio juggling a few projects.",
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model hallucinated personal studio location.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Which studio'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: 'Shirts available in M and L.' }
+      );
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.requiresHumanReview).toBe(true);
+      expect(res.stoppedByQualityGate).toBe(true);
+      expect(res.stopReason).toContain('Ungrounded personal or location claim');
+    });
+
+    it('strips unsolicited DM link on casual chat ("whats u", "hey gurl") even if LLM hallucinates a URL', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        confidence: 0.92,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply:
+          "Hey! Here's the link you asked for → https://usha.unool.co/hey-checkout-this-shirt-and-co",
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model pushed link unprompted.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('whats u'),
+        { ...baseConfig, dmAutoReplyEnabled: true, linkUrl: 'https://usha.unool.co/hey-checkout-this-shirt-and-co' }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.suggestedReply).not.toMatch(/https?:\/\//i);
+      expect(res.suggestedReply.toLowerCase()).not.toContain('link you asked for');
+      expect(res.classification).toBe('greeting');
+      expect(res.leadScore).toBe(0);
+      expect(res.reasoning).toContain('Unsolicited Link Guard');
+
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'greeting',
+        confidence: 0.95,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: 'Hey hey! Check out https://usha.unool.co/hey-checkout-this-shirt-and-co',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Model slipped link into greeting.',
+      });
+
+      const res2 = await automation.classifyAndReplyDM(
+        makeDmEvent('hey gurl'),
+        { ...baseConfig, dmAutoReplyEnabled: true, linkUrl: 'https://usha.unool.co/hey-checkout-this-shirt-and-co' }
+      );
+      expect(res2.shouldAutoReply).toBe(true);
+      expect(res2.suggestedReply).not.toMatch(/https?:\/\//i);
+    });
+
+    it('still shares the configured link when the follower explicitly asks for it in DM', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        confidence: 0.97,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: "Sure thing, here's the link → https://usha.unool.co/hey-checkout-this-shirt-and-co",
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'User explicitly requested link.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Can you send the link?'),
+        { ...baseConfig, dmAutoReplyEnabled: true, linkUrl: 'https://usha.unool.co/hey-checkout-this-shirt-and-co' }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.suggestedReply).toContain('https://usha.unool.co/hey-checkout-this-shirt-and-co');
+    });
+
+    it('holds collab & promotion DMs for Triage without calling Groq or replying', async () => {
+      const pitches = [
+        "axctually i'm here to give you collab opportunity",
+        "I'm also Ai creator ,so lets do a combined Ai video and post on instagram ,what do you think",
+        'Paid promotion rates?',
+        'Looking for a brand deal / sponsorship with your page',
+      ];
+      for (const pitch of pitches) {
+        const res = await automation.classifyAndReplyDM(
+          makeDmEvent(pitch),
+          { ...baseConfig, dmAutoReplyEnabled: true }
+        );
+        expect(res.shouldAutoReply).toBe(false);
+        expect(res.shouldEscalate).toBe(true);
+        expect(res.requiresHumanReview).toBe(true);
+        expect(res.suggestedReply).toBe('');
+        expect(res.reasoning).toContain('[Collab & Promotion]');
+      }
+      expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+    });
+
+    it('does NOT misclassify ordinary shopper discount/promotion asks as collab pitches', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.94,
+        info_found_in_context: true,
+        requires_human_review: false,
+        suggestedReply: 'We have a 10% launch offer listed in our store details!',
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Customer asking about shopping discounts.',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Do you have any ongoing promotions or discounts?'),
+        { ...baseConfig, dmAutoReplyEnabled: true, dmKnowledgeBase: '10% launch offer active.' }
+      );
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.reasoning).not.toContain('[Collab & Promotion]');
+    });
   });
 
   // ─── Follow-to-Unlock Gate Tests ────────────────────────────────────────────
@@ -511,9 +744,18 @@ describe('InstagramCommentAutomation', () => {
       expect(res1.resolvedUsername).toBe('new_fan');
       expect(turn1Dm.senderUsername).toBe('new_fan');
       expect(res1.replyText).toContain('@new_fan');
+      expect(res1.replyText).toContain('Before we unlock the good stuff');
+      expect(res1.replyText).toContain('Are you following @creatorhub yet?');
+
+      const promptSendBody = JSON.parse(fetchMock.mock.calls[1][1]!.body as string);
+      expect(promptSendBody.message.attachment.type).toBe('template');
+      expect(promptSendBody.message.attachment.payload.template_type).toBe('button');
+      expect(promptSendBody.message.attachment.payload.buttons).toEqual([
+        { type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' },
+      ]);
 
       const res2 = await automation.processDmFollowGate({
-        dmEvent: { ...turn1Dm, messageId: 'dm_turn_2', text: 'hello still waiting' },
+        dmEvent: { ...turn1Dm, messageId: 'dm_turn_2', text: "I've Followed!" },
         config: gateConfig,
         accessToken: 'IGqxTEST_TOKEN',
         igUserId: 'brand_ig_1',
@@ -534,9 +776,111 @@ describe('InstagramCommentAutomation', () => {
       if (!res2.handled) throw new Error('Expected res2.handled to be true');
       expect(res2.action).toBe('remind_follow');
       expect(res2.isFollowing).toBe(false);
+      expect(res2.replyText).toContain("Hold on, detective!");
+      expect(res2.replyText).toContain("We couldn't spot your follow just yet!");
+      const remindSendBody = JSON.parse(fetchMock.mock.calls[3][1]!.body as string);
+      expect(remindSendBody.message.attachment.payload.template_type).toBe('button');
+      expect(remindSendBody.message.attachment.payload.buttons).toEqual([
+        { type: 'postback', title: "I've Followed!", payload: 'CONFIRM_FOLLOW' },
+      ]);
       // Every new inbound DM triggers a fresh Graph API follow-status check
       const lookupCalls = fetchMock.mock.calls.filter(c => String(c[0]).includes('is_user_follow_business'));
       expect(lookupCalls).toHaveLength(2);
+    });
+
+    it('delivers new crew unlock copy on "I\'ve Followed!", does not loop afterward, and avoids @@ in {{username}}/{{author}} templates', async () => {
+      const fetchMock = vi.mocked(global.fetch);
+      fetchMock
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'igsid_200', username: 'crew_fan', is_user_follow_business: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ message_id: 'crew_unlock_1' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'igsid_200', username: 'crew_fan', is_user_follow_business: true }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'igsid_201', username: 'double_brace_fan', is_user_follow_business: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ message_id: 'double_brace_prompt' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+
+      const link = 'https://creatorhub.unool.co/crew-kit';
+      const defaultGateConfig: AutomationConfig = {
+        ...baseConfig,
+        dmAutoReplyEnabled: true,
+        requireFollowForDm: true,
+        linkUrl: link,
+      };
+
+      const unlockRes = await automation.processDmFollowGate({
+        dmEvent: makeDmEvent("I've Followed!", 'igsid_200'),
+        config: defaultGateConfig,
+        accessToken: 'IGqxTEST_TOKEN',
+        igUserId: 'brand_ig_1',
+        brandUsername: 'creatorhub',
+        previousLogs: [],
+      });
+
+      expect(unlockRes.handled).toBe(true);
+      if (!unlockRes.handled) throw new Error('Expected unlockRes.handled to be true');
+      expect(unlockRes.action).toBe('follow_confirmed');
+      expect(unlockRes.replyText).toContain("Yayyy! You're officially part of the crew!");
+      expect(unlockRes.replyText).toContain('@dm_sender');
+      expect(unlockRes.replyText).toContain('Your follow is verified');
+      expect(unlockRes.replyText).toContain(link);
+
+      // Post-unlock message without structured follow_status must NOT loop
+      const afterUnlockRes = await automation.processDmFollowGate({
+        dmEvent: makeDmEvent('Awesome thanks!', 'igsid_200'),
+        config: defaultGateConfig,
+        accessToken: 'IGqxTEST_TOKEN',
+        igUserId: 'brand_ig_1',
+        brandUsername: 'creatorhub',
+        previousLogs: [
+          {
+            message_text: "I've Followed!",
+            ai_reply: unlockRes.replyText,
+            auto_replied: true,
+          },
+        ],
+      });
+      expect(afterUnlockRes.handled).toBe(false);
+      expect(afterUnlockRes.isFollowing).toBe(true);
+
+      // Double-brace template with leading @ must NOT produce @@
+      const customPromptRes = await automation.processDmFollowGate({
+        dmEvent: { ...makeDmEvent('link', 'igsid_201'), senderUsername: undefined },
+        config: {
+          ...defaultGateConfig,
+          followAskMessage: 'Hey @{{username}}! Are you following @{{author}} yet?',
+        },
+        accessToken: 'IGqxTEST_TOKEN',
+        igUserId: 'brand_ig_1',
+        brandUsername: '@creatorhub',
+        previousLogs: [],
+      });
+      expect(customPromptRes.handled).toBe(true);
+      if (!customPromptRes.handled) throw new Error('Expected customPromptRes.handled to be true');
+      expect(customPromptRes.replyText).toBe('Hey @double_brace_fan! Are you following @creatorhub yet?');
+      expect(customPromptRes.replyText).not.toContain('@@');
     });
 
     it('unlocks once followed with subdomain/slug link (even when custom message omits {link}) and does NOT loop afterward', async () => {
@@ -673,6 +1017,509 @@ describe('InstagramCommentAutomation', () => {
 
       expect(generalQRes.handled).toBe(false);
       expect(generalQRes.isFollowing).toBe(true);
+    });
+
+    it('replies with unool.co when a DM asks which tool/AI is used for automation', async () => {
+      mockClassifyAndGenerate.mockResolvedValue({
+        classification: 'question',
+        confidence: 0.93,
+        suggestedReply: 'We automate our replies cleanly!',
+        leadScore: 1,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        reasoning: 'User asked which tool powers the automation',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('which tool are you using for this automation?'),
+        { ...baseConfig, dmAutoReplyEnabled: true }
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(false);
+      expect(res.suggestedReply.toLowerCase()).toContain('unool.co');
+    });
+
+    it('enforces threadChainingEnabled in comment prompt and suppresses threadHook when false', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'positive',
+        confidence: 0.96,
+        suggestedReply: 'Appreciate you! Which part stood out most?',
+        suggestedDM: null,
+        threadHook: 'Which part stood out most?',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Positive comment',
+      });
+
+      const enabledRes = await automation.classifyAndGenerateReply(
+        { commentId: 'cmt_tc_1', mediaId: 'm1', text: 'Super helpful reel!', username: 'alex', timestamp: '2026-12-27T06:00:00Z' },
+        'Creator guide',
+        { ...baseConfig, threadChainingEnabled: true }
+      );
+      const enabledPrompt = String(mockClassifyAndGenerate.mock.calls[0]?.[0] || '');
+      expect(enabledPrompt).toContain('THREAD CONTINUITY CHAINING — ENABLED');
+      expect(enabledRes.threadHook).toBe('Which part stood out most?');
+
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'positive',
+        confidence: 0.96,
+        suggestedReply: 'Appreciate you!',
+        suggestedDM: null,
+        threadHook: 'Should not survive',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Positive comment',
+      });
+
+      const disabledRes = await automation.classifyAndGenerateReply(
+        { commentId: 'cmt_tc_2', mediaId: 'm1', text: 'Super helpful reel!', username: 'alex', timestamp: '2026-12-27T06:00:00Z' },
+        'Creator guide',
+        { ...baseConfig, threadChainingEnabled: false }
+      );
+      const disabledPrompt = String(mockClassifyAndGenerate.mock.calls[0]?.[0] || '');
+      expect(disabledPrompt).toContain('THREAD CONTINUITY CHAINING — DISABLED');
+      expect(disabledRes.threadHook).toBeNull();
+    });
+
+    it('deterministically sets shouldSendDM=true on link_request when linkUrl is configured and autoReplyLinkRequests is ON', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        confidence: 0.95,
+        suggestedReply: 'Check your DM!',
+        suggestedDM: 'Here is the link: https://example.unool.co/kit',
+        threadHook: null,
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldSendDM: false, // LLM omitted shouldSendDM
+        shouldFlagForReview: false,
+        reasoning: 'Requested resource link',
+      });
+
+      const res = await automation.classifyAndGenerateReply(
+        { commentId: 'cmt_lr_1', mediaId: 'm1', text: 'link please', username: 'maya', timestamp: '2026-12-27T06:00:00Z' },
+        'Guide drop',
+        { ...baseConfig, autoReplyLinkRequests: true, linkUrl: 'https://example.unool.co/kit' }
+      );
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldSendDM).toBe(true);
+    });
+
+    it('keeps productName as account identity and injects brandPersona and customInstructions separately in DM prompt', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.94,
+        suggestedReply: 'Happy to share details!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Product question',
+      });
+
+      await automation.classifyAndReplyDM(
+        makeDmEvent('Tell me about your guide'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          brandPersona: 'Warm, concise founder tone',
+          customInstructions: 'Never mention competitor apps',
+        },
+        [],
+        1,
+        '@usha_brand'
+      );
+      const dmPrompt = String(mockClassifyAndGenerate.mock.calls[0]?.[0] || '');
+      expect(dmPrompt).toContain('You are @usha_brand');
+      expect(dmPrompt).toContain('Brand Editorial Persona / Voice');
+      expect(dmPrompt).toContain('Warm, concise founder tone');
+      expect(dmPrompt).toContain('Never mention competitor apps');
+    });
+
+    it('sendPrivateMessageWithTag uses /me/messages for IG tokens and returns null on HTTP 400 when fallback disabled', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch');
+      try {
+        fetchSpy.mockResolvedValueOnce(
+          new Response(JSON.stringify({ message_id: 'mid_ha_123' }), { status: 200 })
+        );
+        const okRes = await automation.sendPrivateMessageWithTag(
+          'IGqxTEST_TOKEN',
+          'ig_biz_999',
+          'recipient_456',
+          'Thanks for waiting — here is your update!',
+          { useHumanAgentTag: true, allowStandardFallback: false }
+        );
+        expect(okRes).toEqual({ messageId: 'mid_ha_123' });
+        expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('graph.instagram.com');
+        expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/me/messages');
+
+        fetchSpy.mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: { message: 'Outside allowed window' } }), { status: 400 })
+        );
+        const failRes = await automation.sendPrivateMessageWithTag(
+          'IGqxTEST_TOKEN',
+          'ig_biz_999',
+          'recipient_456',
+          'Too late reply',
+          { useHumanAgentTag: true, allowStandardFallback: false }
+        );
+        expect(failRes).toBeNull();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('runs De-Slop before final Quality-Stop on DMs so valid factual answers with robotic closers get cleaned instead of escalated', async () => {
+      mockClassifyAndGenerate
+        .mockResolvedValueOnce({
+          classification: 'question',
+          confidence: 0.94,
+          suggestedReply: 'Hey! Returns are accepted within 5 days of delivery 😊 Let me know if you need anything else.',
+          leadScore: 0,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Answered from knowledge base',
+        })
+        .mockResolvedValueOnce({
+          refinedReply: 'Returns are accepted within 5 days of delivery 😊',
+          preservedMeaning: true,
+        });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('What about return policy?'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          autoStopOnLowQuality: true,
+          dmKnowledgeBase: 'World wide shipping available\nno cod\nreturn request accepted within 5 days',
+        },
+        [
+          { role: 'user', text: 'Is world wide shipping available for the product?' },
+          { role: 'assistant', text: 'Yes, we ship worldwide 🌎 Let me know if you need any more info!' },
+        ],
+        2
+      );
+
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(2);
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.stoppedByQualityGate).toBeFalsy();
+      expect(res.deSlopApplied).toBe(true);
+      expect(res.suggestedReply).toBe('Returns are accepted within 5 days of delivery 😊');
+    });
+
+    it('still hard-stops hallucinated DM prices before calling De-Slop', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        confidence: 0.92,
+        suggestedReply: 'You can buy it for ₹999 with code FAKE50!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Guessed price',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Any discount?'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          autoStopOnLowQuality: true,
+          dmKnowledgeBase: 'Product price is 250 rs',
+        }
+      );
+
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1); // De-Slop NOT called
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.stoppedByQualityGate).toBe(true);
+    });
+
+    it('detects native-script Telugu/Hindi negative criticism cues without false positives on neutral/positive Telugu', () => {
+      expect(
+        hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు')
+      ).toBe(true);
+      expect(
+        hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇంట దరిద్రమే శేడ్సే క్కడా శోడ్లేగు నేను')
+      ).toBe(true);
+      expect(hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇలాంటి చత షర్ట్స్')).toBe(true);
+      expect(hasGenuineComplaintOrNegativeCue('इतने घटिया कपड़े क्यों बेचते हो')).toBe(true);
+
+      expect(
+        hasGenuineComplaintOrNegativeCue('[Voice Note]: ఇండియాలో ఆంధ్రప్రదేశ్‌కి షిప్ చేస్తారా?')
+      ).toBe(false);
+      expect(hasGenuineComplaintOrNegativeCue('చాలా బాగుంది')).toBe(false);
+    });
+
+    it('overrides LLM question misclassification on insulting Telugu voice notes to negative + Triage', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        sentiment: 'NEUTRAL',
+        confidence: 0.91,
+        suggestedReply: 'అవును, సరళ ధరలో షర్ట్స్ మా వద్ద ఉన్నాయి 😊 లింక్ కావాలంటే చెప్పండి!',
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Answered product inquiry',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('[Voice Note]: ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          dmEscalationEnabled: true,
+          flagNegative: true,
+        }
+      );
+
+      expect(res.classification).toBe('negative');
+      expect(res.sentiment).toBe('NEGATIVE');
+      expect(res.intent).toBe('NEGATIVE_FEEDBACK');
+      expect(res.suggestedReply).toBe('SKIP');
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.leadScore).toBeLessThanOrEqual(1);
+      expect(res.reasoning).toContain('Negative Criticism Guard');
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds recognized negative DM reply as Triage draft without auto-replying when flagNegative is enabled', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'negative',
+        intent: 'NEGATIVE_FEEDBACK',
+        sentiment: 'NEGATIVE',
+        confidence: 0.9,
+        suggestedReply: 'ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.',
+        leadScore: 0,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Empathetic reply to negative voice note',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('[Voice Note]: ఇలాంటి దరిద్రమైన శేర్ట్సే దురుక్తాయా మీకు'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          dmEscalationEnabled: true,
+          flagNegative: true,
+        }
+      );
+
+      expect(res.classification).toBe('negative');
+      expect(res.sentiment).toBe('NEGATIVE');
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.suggestedReply).toBe('ఆ మాట వినడానికి చాలా బాధగా ఉంది. మీకు ఏం నచ్చలేదో చెప్తే సరిదిద్దుతాం.');
+    });
+
+    it('asks for clarification with no URL when DM says "I need that one." without prior product context', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'purchase_intent',
+        intent: 'PURCHASE_INTENT',
+        confidence: 0.92,
+        info_found_in_context: true,
+        suggestedReply:
+          'Got it! Here’s the link to order: https://usha.unool.co/checkout-this-materials 😊 Let me know if you have any questions or need help with sizes.',
+        leadScore: 3,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Sent product link',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('I need that one.'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          linkUrl: 'https://usha.unool.co/checkout-this-materials',
+        },
+        [
+          { role: 'user', text: 'zzzzzzzz' },
+          { role: 'user', text: 'How much?' },
+        ],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(false);
+      expect(res.requiresHumanReview).toBe(false);
+      expect(res.intent).toBe('AMBIGUOUS');
+      expect(res.suggestedReply).not.toMatch(/https?:\/\//i);
+      expect(res.suggestedReply.toLowerCase()).toContain('which item');
+      expect(res.reasoning).toContain('Clarification Guard');
+    });
+
+    it('allows grounded link delivery once the follower has clarified a specific product in history', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'purchase_intent',
+        intent: 'PURCHASE_INTENT',
+        confidence: 0.95,
+        info_found_in_context: true,
+        suggestedReply: 'Here is the link for the linen shirt: https://usha.unool.co/checkout-this-materials',
+        leadScore: 3,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Product already clarified in prior turn',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('I need that one.'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          linkUrl: 'https://usha.unool.co/checkout-this-materials',
+        },
+        [{ role: 'user', text: 'I want the linen shirt' }],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.suggestedReply).toContain('https://usha.unool.co/checkout-this-materials');
+    });
+
+    it('flags for human review when clarified item is not in knowledge base', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'PRODUCT_INQUIRY',
+        confidence: 0.88,
+        info_found_in_context: false,
+        requires_human_review: true,
+        review_reason: 'Requested leather jacket is not in knowledge base.',
+        suggestedReply: '',
+        leadScore: 2,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        reasoning: 'Missing product info',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Do you have the black leather jacket in XL?'),
+        { ...baseConfig, dmAutoReplyEnabled: true },
+        [{ role: 'user', text: 'I want a leather jacket' }],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.requiresHumanReview).toBe(true);
+      expect(res.suggestedReply).toBe('');
+    });
+
+    it('blocks and flags fabricated claims about prior discussion when conversation history has no product context', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.85,
+        info_found_in_context: true,
+        suggestedReply:
+          "I picked it based on the details you shared – the shirt you described and the specs we've discussed.",
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Explained selection',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent("how do you know this is the one i'm asking for ?"),
+        { ...baseConfig, dmAutoReplyEnabled: true },
+        [
+          { role: 'user', text: 'zzzzzzzz' },
+          { role: 'user', text: 'How much?' },
+          { role: 'user', text: 'I need that one.' },
+        ],
+        2
+      );
+
+      expect(res.shouldAutoReply).toBe(false);
+      expect(res.shouldEscalate).toBe(true);
+      expect(res.requiresHumanReview).toBe(true);
+      expect(res.suggestedReply).toBe('');
+      expect(res.reasoning).toContain('Fabricated History Guard');
+    });
+
+    it('deterministically flags off-context definition questions ("define machine learning", "ppython means", "define Artificial engineering") without calling Groq', async () => {
+      for (const msg of [
+        'define machine learning',
+        'ppython means',
+        'define Artificial engineering',
+      ]) {
+        mockClassifyAndGenerate.mockClear();
+        const res = await automation.classifyAndReplyDM(
+          makeDmEvent(msg),
+          {
+            ...baseConfig,
+            dmAutoReplyEnabled: true,
+            dmKnowledgeBase: 'World wide shipping available. Returns accepted within 5 days.',
+          }
+        );
+
+        expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+        expect(res.shouldAutoReply).toBe(false);
+        expect(res.shouldEscalate).toBe(true);
+        expect(res.requiresHumanReview).toBe(true);
+        expect(res.infoFoundInContext).toBe(false);
+        expect(res.suggestedReply).toBe('');
+        expect(res.reasoning).toContain('Grounding Guard: Definition not present');
+      }
+    });
+
+    it('allows definition questions when the subject IS covered in dmKnowledgeBase and never blocks tool-attribution queries like "What is Unool?"', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.94,
+        info_found_in_context: true,
+        suggestedReply: 'We teach machine learning fundamentals in our 6-week cohort!',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Covered in KB',
+      });
+
+      const kbRes = await automation.classifyAndReplyDM(
+        makeDmEvent('define machine learning'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          dmKnowledgeBase: 'Our 6-week cohort covers machine learning fundamentals and deployment.',
+        }
+      );
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+      expect(kbRes.shouldAutoReply).toBe(true);
+
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'QUESTION',
+        confidence: 0.95,
+        info_found_in_context: true,
+        suggestedReply: 'Hey! I use unool.co to automate DMs and publish everywhere.',
+        leadScore: 1,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Tool attribution query',
+      });
+
+      const toolRes = await automation.classifyAndReplyDM(
+        makeDmEvent('What is Unool?'),
+        { ...baseConfig, dmAutoReplyEnabled: true }
+      );
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(1);
+      expect(toolRes.shouldAutoReply).toBe(true);
+      expect(toolRes.suggestedReply).toContain('unool.co');
     });
   });
 });

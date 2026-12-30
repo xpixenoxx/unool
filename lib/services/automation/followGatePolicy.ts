@@ -48,6 +48,99 @@ const BANNED_BOT_CUE_REGEX =
 const ALREADY_SAYS_INBOX_REGEX =
   /\binbox\b|\b(?:pampincha|share\s+chesanu|pettanu|share\s+kar\s+di|drop\s+kar\s+diya|share\s+panniruken|anuppi\s+vachiruken)\b/i;
 
+const UNIQUE_REPLY_OPENERS = [
+  'Done!',
+  'Sent!',
+  'On its way!',
+  'All yours!',
+  'Boom —',
+  'There you go!',
+  'Got it!',
+  'Yep!',
+  'Sorted!',
+  'Just now —',
+  'Okay!',
+  'Hey!',
+];
+const UNIQUE_REPLY_BODIES = [
+  'the link just landed in your inbox',
+  'peek in your inbox, it is there',
+  'dropped it in your inbox',
+  'slid it into your inbox',
+  'it is waiting in your inbox',
+  'your inbox has a little something for you',
+  'peek at your inbox for the link',
+  'sent it over, take a look in your inbox',
+];
+const UNIQUE_REPLY_CLOSERS = ['📩', '👀', '🙌', '✨', '💌', '🚀', ''];
+
+function normalizeForReplyCompare(text: string): string {
+  return (text || '')
+    .toLowerCase()
+    .replace(/@[\w.]+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sharesWordPhrase(a: string, b: string, size = 3): boolean {
+  const wa = a.split(' ').filter(Boolean);
+  const wb = b.split(' ').filter(Boolean);
+  if (wa.length < size || wb.length < size) return false;
+  const grams = new Set<string>();
+  for (let i = 0; i <= wb.length - size; i++) grams.add(wb.slice(i, i + size).join(' '));
+  for (let i = 0; i <= wa.length - size; i++) {
+    if (grams.has(wa.slice(i, i + size).join(' '))) return true;
+  }
+  return false;
+}
+
+type ReplyRepetitionLevel = 'identical' | 'same_opening' | 'shared_phrase' | 'unique';
+
+function classifyReplyRepetition(candidate: string, recentReplies: string[]): ReplyRepetitionLevel {
+  const c = normalizeForReplyCompare(candidate);
+  const cOpening = c.split(' ').slice(0, 2).join(' ');
+  let level: ReplyRepetitionLevel = 'unique';
+  for (const prev of recentReplies.slice(0, 30)) {
+    const p = normalizeForReplyCompare(prev);
+    if (!p) continue;
+    if (p === c) return 'identical';
+    if (cOpening && p.split(' ').slice(0, 2).join(' ') === cOpening) level = 'same_opening';
+    else if (level === 'unique' && sharesWordPhrase(c, p, 3)) level = 'shared_phrase';
+  }
+  return level;
+}
+
+/**
+ * Builds a fresh "check your DM" public reply (hundreds of combinations) that avoids
+ * repeating any recent reply's wording, opening, or multi-word phrase.
+ */
+function generateUniqueCheckDmReply(recentReplies: string[]): string {
+  const combos: string[] = [];
+  for (const opener of UNIQUE_REPLY_OPENERS) {
+    for (const body of UNIQUE_REPLY_BODIES) {
+      const text = opener.endsWith('!')
+        ? body.charAt(0).toUpperCase() + body.slice(1)
+        : body;
+      for (const closer of UNIQUE_REPLY_CLOSERS) {
+        combos.push(`${opener} ${text}${closer ? ` ${closer}` : '!'}`);
+      }
+    }
+  }
+  // Fisher-Yates shuffle so every call explores a different order
+  for (let i = combos.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [combos[i], combos[j]] = [combos[j], combos[i]];
+  }
+  const levels = combos.map((c) => ({ c, level: classifyReplyRepetition(c, recentReplies) }));
+  const pick =
+    levels.find((x) => x.level === 'unique') ||
+    levels.find((x) => x.level === 'shared_phrase') ||
+    levels.find((x) => x.level === 'same_opening') ||
+    levels[0];
+  return pick.c;
+}
+
 /**
  * Ensures the public reply sent to a verified follower whose link is dispatched via DM
  * directs them naturally to their inbox — never "DM us link" and never robotic
@@ -64,7 +157,8 @@ export function ensureFollowerLinkPublicReply(
     trimmed !== 'SKIP' &&
     !ASK_TO_DM_OR_FOLLOW_REGEX.test(trimmed) &&
     !BANNED_BOT_CUE_REGEX.test(trimmed) &&
-    ALREADY_SAYS_INBOX_REGEX.test(trimmed)
+    ALREADY_SAYS_INBOX_REGEX.test(trimmed) &&
+    classifyReplyRepetition(trimmed, recentReplies) === 'unique'
   ) {
     return trimmed;
   }
@@ -82,12 +176,18 @@ export function ensureFollowerLinkPublicReply(
   );
 
   let pool = INBOX_HANDOFF_VARIANTS;
+  let useGenerator = true;
   if (inboundText?.trim()) {
     const lang = analyzeMessageLanguage(inboundText);
     const regional = INBOX_HANDOFF_REGIONAL_VARIANTS[lang.primaryLanguage];
     if (regional && regional.length > 0 && lang.script === 'romanized') {
       pool = regional;
+      useGenerator = false;
     }
+  }
+
+  if (useGenerator) {
+    return generateUniqueCheckDmReply(recentReplies);
   }
 
   for (const variant of pool) {
@@ -160,7 +260,7 @@ export async function resolveCommenterFollowStatus(params: {
       if (commenterId) {
         const { data: contactById } = await supabaseAdmin
           .from('workspace_contacts')
-          .select('id, platform_user_id, is_following')
+          .select('id, platform_user_id, is_following_business')
           .eq('workspace_id', workspaceId)
           .eq('platform', 'instagram')
           .eq('platform_user_id', commenterId.trim())
@@ -168,8 +268,10 @@ export async function resolveCommenterFollowStatus(params: {
         if (contactById) {
           matchedContactId = contactById.id || null;
           addCandidateId(contactById.platform_user_id);
-          if (typeof contactById.is_following === 'boolean') {
-            cachedIsFollowing = contactById.is_following;
+          if (typeof contactById.is_following_business === 'boolean') {
+            cachedIsFollowing = contactById.is_following_business;
+          } else if (typeof (contactById as unknown as { is_following?: unknown }).is_following === 'boolean') {
+            cachedIsFollowing = (contactById as unknown as { is_following: boolean }).is_following;
           }
         }
       }
@@ -177,7 +279,7 @@ export async function resolveCommenterFollowStatus(params: {
       if (!matchedContactId && cleanUsername) {
         const { data: contactByName } = await supabaseAdmin
           .from('workspace_contacts')
-          .select('id, platform_user_id, is_following')
+          .select('id, platform_user_id, is_following_business')
           .eq('workspace_id', workspaceId)
           .eq('platform', 'instagram')
           .ilike('username', cleanUsername)
@@ -185,8 +287,10 @@ export async function resolveCommenterFollowStatus(params: {
         if (contactByName) {
           matchedContactId = contactByName.id || null;
           addCandidateId(contactByName.platform_user_id);
-          if (typeof contactByName.is_following === 'boolean') {
-            cachedIsFollowing = contactByName.is_following;
+          if (typeof contactByName.is_following_business === 'boolean') {
+            cachedIsFollowing = contactByName.is_following_business;
+          } else if (typeof (contactByName as unknown as { is_following?: unknown }).is_following === 'boolean') {
+            cachedIsFollowing = (contactByName as unknown as { is_following: boolean }).is_following;
           }
         }
       }
@@ -256,7 +360,7 @@ export async function resolveCommenterFollowStatus(params: {
           if (matchedContactId) {
             void supabaseAdmin
               .from('workspace_contacts')
-              .update({ is_following: isFollower })
+              .update({ is_following_business: isFollower })
               .eq('id', matchedContactId)
               .then(
                 () => {},

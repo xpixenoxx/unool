@@ -10,6 +10,11 @@ import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
 import { queueService, type ThreadsOutboundJobParams } from '@/lib/services/QueueService';
 import { threadsAdapter, clampThreadsText } from '@/lib/platforms/ThreadsAdapter';
+import {
+  resolveWorkspaceSubdomainUrl,
+  rewriteWorkspaceUnoolSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
+import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 
 export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams) {
   const { jobId, jobType, workspaceId, connectionId, threadsUserId, replyId, replyText, eventType } = params;
@@ -169,8 +174,13 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
       return NextResponse.json({ success: true, deferred: true, delaySeconds });
     }
 
-    // Resolve parent / root Threads post context so @mentions and replies are grounded in the actual post
-    const postContext = await resolveThreadsPostContext(accessToken, params);
+    // Resolve parent / root Threads post context & workspace promotional subdomain
+    const [postContext, promotionalSubdomainUrl] = await Promise.all([
+      resolveThreadsPostContext(accessToken, params),
+      resolveWorkspaceSubdomainUrl(workspaceId, {
+        ownerUserId: connection.user_id,
+      }),
+    ]);
 
     // AI classification
     const recentReplies = await lexicalEntropyGuard.getRecentReplies(`threads:${workspaceId}`, 15);
@@ -191,7 +201,11 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
         autoReplyQuestions: cfg?.auto_reply_questions ?? true,
         autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
         autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-        linkUrl: cfg?.link_url || undefined,
+        linkUrl: cfg?.link_url
+          ? await rewriteWorkspaceUnoolSubdomainUrl(workspaceId, cfg.link_url)
+          : undefined,
+        promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+        brandName: connection.username || null,
         customInstructions: cfg?.custom_instructions || undefined,
         brandPersona: cfg?.brand_persona || undefined,
         flagNegative: cfg?.flag_negative ?? true,
@@ -212,6 +226,14 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     classified.shouldFlagForReview = resolveCommentReviewFlag(classified, {
       flagNegative,
       flagSpam,
+    });
+    trackPromotionalCommentEvent({
+      event: 'comment_promotional_classified',
+      workspaceId,
+      platform: 'threads',
+      mediaId: params.postId,
+      commentId: replyId,
+      promotionalLink: classified.promotionalLink,
     });
 
     // Spam → hide and skip (must run BEFORE !shouldAutoReply early return because spam always has shouldAutoReply=false)
@@ -241,7 +263,16 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     pendingClassified = classified;
     pendingFinalReply = finalReply;
 
-    if (lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies)) {
+    const isFactualAnswer =
+      classified.classification === 'question' ||
+      classified.classification === 'purchase_intent' ||
+      Boolean(classified.promotionalLink?.shared);
+    if (
+      lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
+        allowedSharedFactsText: postContext || undefined,
+        isFactualAnswer,
+      })
+    ) {
       const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
       await markDeadLetter(workspaceId, jobType, replyId, errorMsg, params);
       return NextResponse.json({ success: true, flagged: true });
@@ -254,6 +285,14 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     await upsertReplyLog(workspaceId, params, classified, finalReply, true);
     await velocityThrottle.recordReply(`threads:${workspaceId}`);
     lexicalEntropyGuard.recordReply(`threads:${workspaceId}`, finalReply);
+    trackPromotionalCommentEvent({
+      event: 'comment_promotional_reply_sent',
+      workspaceId,
+      platform: 'threads',
+      mediaId: params.postId,
+      commentId: replyId,
+      promotionalLink: classified.promotionalLink,
+    });
 
     // Non-blocking Audience Vault CRM ingestion for Threads participants
     if (params.replierId) {

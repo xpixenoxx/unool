@@ -6,7 +6,10 @@ import {
   type CommentEvent,
   type AutomationConfig,
 } from '@/lib/services/InstagramCommentAutomation';
-import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import {
+  resolveCreatorDeliveryLink,
+  resolveWorkspaceSubdomainUrl,
+} from '@/lib/services/automation/linkResolver';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
@@ -17,6 +20,7 @@ import {
   matchCampaignWaterfall,
 } from '@/lib/services/automation/campaignMatcher';
 import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
+import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
 
 
@@ -32,10 +36,12 @@ export async function POST(request: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const body = await request.json();
-    const { workspaceId, commentText, postCaption, isDmSimulation, dmText, conversationHistory, conversationTurn } = body as {
+    const { workspaceId, commentText, postCaption, postContext, mediaId, isDmSimulation, dmText, conversationHistory, conversationTurn } = body as {
       workspaceId: string;
       commentText?: string;
       postCaption?: string;
+      postContext?: string;
+      mediaId?: string;
       isDmSimulation?: boolean;
       dmText?: string;
       conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
@@ -77,10 +83,14 @@ export async function POST(request: NextRequest) {
         .eq('workspace_id', workspaceId)
         .single();
 
-      const resolvedLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: data?.link_url || undefined,
-        userId: user.id,
-      });
+      // Never pass the logged-in admin session user.id into subdomain resolution
+      const [resolvedLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: data?.link_url || undefined,
+          mediaId: typeof mediaId === 'string' ? mediaId.trim() || undefined : undefined,
+        }),
+        resolveWorkspaceSubdomainUrl(workspaceId),
+      ]);
 
       if (data) {
         automationConfig = {
@@ -90,6 +100,7 @@ export async function POST(request: NextRequest) {
           autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
           autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
           linkUrl: resolvedLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
           customInstructions: data.custom_instructions || undefined,
           brandPersona: data.brand_persona || undefined,
           flagNegative: data.flag_negative ?? true,
@@ -116,17 +127,24 @@ export async function POST(request: NextRequest) {
           enabled: true,
           dmAutoReplyEnabled: true,
           linkUrl: resolvedLinkUrl,
+          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
         };
       }
     } catch {
       // Use defaults
     }
 
-    // Load Adaptive Creator Voice & Learned Exemplars context for simulator transparency
-    const adaptiveCtx = await loadAdaptiveAiContext(
-      workspaceId,
-      isDmSimulation ? 'dm' : 'comment'
-    );
+    // Load Adaptive Creator Voice & Learned Exemplars context only when enabled (mirrors real-time webhook)
+    const adaptiveCtx = automationConfig.adaptiveVoiceEnabled
+      ? await loadAdaptiveAiContext(workspaceId, isDmSimulation ? 'dm' : 'comment')
+      : {
+          voiceFingerprintBlock: '',
+          brandMaterialsFacts: '',
+          learnedExemplarsBlock: '',
+          combinedPromptBlock: '',
+          allowedFactsText: '',
+          exemplarCount: 0,
+        };
     if (adaptiveCtx.combinedPromptBlock) {
       automationConfig.creatorVoiceContext = adaptiveCtx.combinedPromptBlock;
       automationConfig.allowedFactsText = adaptiveCtx.allowedFactsText;
@@ -222,10 +240,19 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Simulate comment classification
+    // Simulate comment classification (use explicit postContext or load saved post-specific context by mediaId)
+    if (typeof postContext === 'string' && postContext.trim()) {
+      automationConfig.postContext = postContext.trim();
+    } else if (typeof mediaId === 'string' && mediaId.trim()) {
+      const savedCtx = await getPostAutomationContext({ workspaceId, mediaId: mediaId.trim() });
+      if (savedCtx.ok) {
+        automationConfig.postContext = savedCtx.postContext;
+      }
+    }
+
     const mockComment: CommentEvent = {
       commentId: 'sim_' + Date.now(),
-      mediaId: 'sim_media',
+      mediaId: (typeof mediaId === 'string' && mediaId.trim()) || 'sim_media',
       text: commentText!,
       username: 'simulated_user',
       timestamp: new Date().toISOString(),
@@ -284,6 +311,7 @@ export async function POST(request: NextRequest) {
       apiLatencyMs: result.apiLatencyMs,
       rootCauseCategory: result.rootCauseCategory,
       structuredOutput: result.structuredOutput,
+      promotionalLink: result.promotionalLink,
       adaptiveExemplarsUsed: adaptiveCtx.exemplarCount,
       matchedCampaign: matchedCampaign ? { id: matchedCampaign.campaign.id, name: matchedCampaign.campaign.name, matchType: matchedCampaign.matchType } : null,
       reasoning: result.reasoning,

@@ -150,7 +150,10 @@ export async function GET(request: NextRequest) {
           platformUserId: String(c.platform_user_id || ''),
           subscribedFields,
           hasMessages: subscribedFields ? subscribedFields.includes('messages') : null,
-          hasReactions: subscribedFields ? subscribedFields.includes('messaging_reactions') : null,
+          hasReactions: subscribedFields
+            ? subscribedFields.includes('message_reactions') ||
+              subscribedFields.includes('messaging_reactions')
+            : null,
         };
       })
     );

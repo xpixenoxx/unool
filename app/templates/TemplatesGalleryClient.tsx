@@ -10,7 +10,7 @@ import './templates.css';
 // ── Category config ────────────────────────────────────────────────────────────
 
 const CATEGORIES = [
-  { id: 'all', label: 'All templates', count: 16 },
+  { id: 'all', label: 'All templates' },
   { id: 'individual', label: 'Individual' },
   { id: 'influencer', label: 'Influencer' },
   { id: 'entrepreneur', label: 'Entrepreneur' },
@@ -68,7 +68,7 @@ export function TemplatesGalleryClient({ templates }: { templates: TemplateMeta[
       <section className="tg-hero">
         <div className="tg-hero-badge">
           <Layers className="h-3.5 w-3.5" />
-          16 studio-grade templates · Free on every plan
+          {templates.length} studio-grade templates · Free on every plan
         </div>
         <h1 className="tg-hero-title">
           Your brand.<br />
@@ -79,9 +79,9 @@ export function TemplatesGalleryClient({ templates }: { templates: TemplateMeta[
           Pick your persona, launch in minutes.
         </p>
         <div className="tg-hero-stats">
-          <div className="tg-stat"><span>16</span>Unique templates</div>
+          <div className="tg-stat"><span>{templates.length}</span>Unique templates</div>
           <div className="tg-stat-divider" />
-          <div className="tg-stat"><span>6</span>Creator categories</div>
+          <div className="tg-stat"><span>{new Set(templates.map((t) => t.category)).size}</span>Creator categories</div>
           <div className="tg-stat-divider" />
           <div className="tg-stat"><span>3D</span>Effects on Pro</div>
         </div>
@@ -89,7 +89,9 @@ export function TemplatesGalleryClient({ templates }: { templates: TemplateMeta[
 
       {/* Category filter */}
       <div className="tg-filter-bar">
-        {CATEGORIES.map((cat) => (
+        {CATEGORIES.filter(
+          (cat) => cat.id === 'all' || templates.some((t) => t.category === cat.id)
+        ).map((cat) => (
           <button
             key={cat.id}
             id={`filter-${cat.id}`}
@@ -97,7 +99,7 @@ export function TemplatesGalleryClient({ templates }: { templates: TemplateMeta[
             onClick={() => setActiveCategory(cat.id)}
           >
             {cat.label}
-            {cat.count && <span className="tg-filter-count">{cat.count}</span>}
+            {cat.id === 'all' && <span className="tg-filter-count">{templates.length}</span>}
           </button>
         ))}
       </div>

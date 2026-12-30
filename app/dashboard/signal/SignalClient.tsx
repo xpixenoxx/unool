@@ -109,6 +109,9 @@ function hasStalePublishedMetrics(data: SignalAnalyticsPayload): boolean {
   if (!data?.syncHealth || data.syncHealth.connectedAccountCount === 0) {
     return false;
   }
+  if ((data.audienceGrowth?.perPlatform?.length ?? 0) === 0) {
+    return true;
+  }
   if (data.syncHealth.pendingVariants > 0) {
     return true;
   }
@@ -208,6 +211,11 @@ export function SignalClient() {
   const [debouncedSearch, setDebouncedSearch] = useState<string>(searchText);
 
   const [contentLayout, setContentLayout] = useState<'cards' | 'table'>('cards');
+  const [highlightedPostId, setHighlightedPostId] = useState<string | null>(
+    () => urlParams?.get('postId')?.trim() || null
+  );
+  const highlightedPostIdRef = useRef<string | null>(urlParams?.get('postId')?.trim() || null);
+  const scrolledPostIdRef = useRef<string | null>(null);
   const [analytics, setAnalytics] = useState<SignalAnalyticsPayload | null>(() => memorySignalAnalytics);
   const [loading, setLoading] = useState<boolean>(() => !memorySignalAnalytics);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -219,6 +227,9 @@ export function SignalClient() {
     nativeMediaSynced: number;
     postsSynced: number;
   } | null>(null);
+  const [lastAccountSyncStatuses, setLastAccountSyncStatuses] = useState<
+    Array<{ platform: string; accountLabel: string | null; status: string; note?: string }> | null
+  >(null);
   const [inspectorPost, setInspectorPost] = useState<EnrichedSignalPost | null>(null);
   const [sharePost, setSharePost] = useState<EnrichedSignalPost | null>(null);
   const [storiesData, setStoriesData] = useState<SignalStoriesPayload | null>(null);
@@ -300,6 +311,16 @@ export function SignalClient() {
     activeWorkspaceId,
   ]);
 
+  // Sync deep-linked ?postId=... into the Content tab
+  useEffect(() => {
+    const urlPostId = urlParams?.get('postId')?.trim() || null;
+    if (urlPostId && urlPostId !== scrolledPostIdRef.current) {
+      setView('content');
+      setHighlightedPostId(urlPostId);
+      highlightedPostIdRef.current = urlPostId;
+    }
+  }, [urlParams]);
+
   // Keep browser URL synchronized cleanly
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -327,17 +348,138 @@ export function SignalClient() {
       }
 
       try {
-        const extraParams = sync
-          ? '&sync=true'
-          : autoSync
-          ? '&sync=auto'
-          : silent
-          ? '&poll=1'
-          : '';
-        const url = `/api/signal/analytics?${queryString}${extraParams}`;
+        type AccountStatusItem = {
+          platform: string;
+          accountLabel: string | null;
+          status: string;
+          note?: string;
+        };
+        type SyncSummaryShape = {
+          syncedCount: number;
+          failedCount: number;
+          skippedCount: number;
+          unsupportedCount: number;
+          expiredTokenCount: number;
+          rateLimitedCount: number;
+          errors: string[];
+        };
+        type AccountSyncShape = {
+          accountsSynced: number;
+          accountsSkipped: number;
+          accountsFailed: number;
+          nativeMediaSynced: number;
+          platformStatuses: AccountStatusItem[];
+          remainingEligible?: number;
+          processedConnectionIds?: string[];
+        };
+
+        let syncSummary: SyncSummaryShape | null = null;
+        let accountSyncSummary: AccountSyncShape | null = null;
+
+        if (sync) {
+          const isAudienceOnly = view === 'audience';
+          const statusPriority: Record<string, number> = {
+            synced: 4,
+            expired: 3,
+            failed: 3,
+            skipped: 1,
+            unsupported: 0,
+          };
+          const mergedStatusMap = new Map<string, AccountStatusItem>();
+          const seenConnIds = new Set<string>();
+          const maxBatches = isAudienceOnly ? 3 : 1;
+
+          for (let batch = 0; batch < maxBatches; batch++) {
+            const batchParams = new URLSearchParams();
+            batchParams.set('syncOnly', isAudienceOnly ? 'audience' : 'all');
+            if (batch > 0) {
+              batchParams.set('forceRefresh', 'false');
+              if (seenConnIds.size > 0) {
+                batchParams.set('excludeIds', Array.from(seenConnIds).join(','));
+              }
+            }
+            const syncRes = await fetch(
+              `/api/signal/analytics?${queryString}&view=${encodeURIComponent(view)}&${batchParams.toString()}`,
+              { credentials: 'include', cache: 'no-store' }
+            );
+            if (!syncRes.ok) {
+              if (batch === 0) {
+                const errBody = await syncRes.json().catch(() => ({}));
+                const msg = errBody.error || `Request failed (${syncRes.status})`;
+                setSyncNotice(`Sync failed: ${msg}`);
+                toast.error(`Live sync failed: ${msg}`);
+                return;
+              }
+              break;
+            }
+            const syncBody = await syncRes.json();
+            if (syncBody.syncSummary) {
+              syncSummary = syncBody.syncSummary;
+            }
+            const batchAcct: AccountSyncShape | null = syncBody.accountSyncSummary || null;
+            if (batchAcct) {
+              if (!accountSyncSummary) {
+                accountSyncSummary = {
+                  accountsSynced: batchAcct.accountsSynced ?? 0,
+                  accountsSkipped: batchAcct.accountsSkipped ?? 0,
+                  accountsFailed: batchAcct.accountsFailed ?? 0,
+                  nativeMediaSynced: batchAcct.nativeMediaSynced ?? 0,
+                  platformStatuses: [],
+                  remainingEligible: batchAcct.remainingEligible ?? 0,
+                  processedConnectionIds: [],
+                };
+              } else {
+                accountSyncSummary.accountsSynced += batchAcct.accountsSynced ?? 0;
+                accountSyncSummary.accountsSkipped += batchAcct.accountsSkipped ?? 0;
+                accountSyncSummary.accountsFailed += batchAcct.accountsFailed ?? 0;
+                accountSyncSummary.nativeMediaSynced += batchAcct.nativeMediaSynced ?? 0;
+                accountSyncSummary.remainingEligible = batchAcct.remainingEligible ?? 0;
+              }
+
+              for (const st of batchAcct.platformStatuses || []) {
+                const key = `${st.platform}:${st.accountLabel || ''}`;
+                const prev = mergedStatusMap.get(key);
+                if (!prev || (statusPriority[st.status] ?? 0) >= (statusPriority[prev.status] ?? 0)) {
+                  mergedStatusMap.set(key, st);
+                }
+              }
+
+              const processed = batchAcct.processedConnectionIds || [];
+              for (const id of processed) seenConnIds.add(id);
+              accountSyncSummary.platformStatuses = Array.from(mergedStatusMap.values());
+              accountSyncSummary.processedConnectionIds = Array.from(seenConnIds);
+
+              if (!isAudienceOnly || !(batchAcct.remainingEligible && batchAcct.remainingEligible > 0 && processed.length > 0)) {
+                break;
+              }
+            } else {
+              break;
+            }
+          }
+
+          if (Array.isArray(accountSyncSummary?.platformStatuses)) {
+            setLastAccountSyncStatuses(accountSyncSummary.platformStatuses);
+          }
+        } else if (autoSync) {
+          const autoRes = await fetch(
+            `/api/signal/analytics?${queryString}&view=${encodeURIComponent(view)}&syncOnly=auto`,
+            { credentials: 'include', cache: 'no-store' }
+          );
+          if (!autoRes.ok) return;
+          const autoBody = await autoRes.json();
+          const postsUpdated = autoBody.syncSummary?.syncedCount ?? 0;
+          const acctsUpdated = autoBody.accountSyncSummary?.accountsSynced ?? 0;
+          if (Array.isArray(autoBody.accountSyncSummary?.platformStatuses)) {
+            setLastAccountSyncStatuses(autoBody.accountSyncSummary.platformStatuses);
+          }
+          if (postsUpdated === 0 && acctsUpdated === 0) return;
+        }
+
+        const extraParams = sync || autoSync || silent ? '&poll=1' : '';
+        const url = `/api/signal/analytics?${queryString}&view=${encodeURIComponent(view)}${extraParams}`;
         const res = await fetch(url, {
           credentials: 'include',
-          ...(sync || autoSync ? { cache: 'no-store' as const } : {}),
+          ...(sync || autoSync || Boolean(highlightedPostIdRef.current) ? { cache: 'no-store' as const } : {}),
         });
 
         if (!res.ok) {
@@ -357,6 +499,9 @@ export function SignalClient() {
         memoryAnalyticsKey = cacheKey;
         hasLoadedOnce.current = true;
         setAnalytics(data);
+        if (Array.isArray(data.accountSyncSummary?.platformStatuses)) {
+          setLastAccountSyncStatuses(data.accountSyncSummary.platformStatuses);
+        }
         if (Array.isArray(data.posts)) {
           setInspectorPost(prev =>
             prev ? data.posts.find((p: EnrichedSignalPost) => p.id === prev.id) ?? prev : null
@@ -386,26 +531,37 @@ export function SignalClient() {
           );
         }
 
-        if (sync && (data.syncSummary || data.accountSyncSummary)) {
-          const s = data.syncSummary;
-          const acct = data.accountSyncSummary;
+        const effectiveSync = syncSummary || data.syncSummary;
+        const effectiveAcct = accountSyncSummary || data.accountSyncSummary;
+        if (sync && (effectiveSync || effectiveAcct)) {
+          const s = effectiveSync;
+          const acct = effectiveAcct;
           setLastLiveSyncMeta({
             accountsSynced: acct?.accountsSynced ?? 0,
             nativeMediaSynced: acct?.nativeMediaSynced ?? 0,
             postsSynced: s?.syncedCount ?? 0,
           });
-          if (
-            s &&
-            (s.expiredTokenCount > 0 || s.rateLimitedCount > 0 || s.failedCount > 0)
-          ) {
+          const hasPostErrors = Boolean(
+            s && (s.expiredTokenCount > 0 || s.rateLimitedCount > 0 || s.failedCount > 0)
+          );
+          const hasAcctErrors = Boolean(acct && acct.accountsFailed > 0);
+          if (hasPostErrors || hasAcctErrors) {
             const parts: string[] = [];
-            if (s.syncedCount > 0) parts.push(`${s.syncedCount} post(s) updated`);
-            if (acct?.accountsSynced) parts.push(`${acct.accountsSynced} account(s)`);
+            if ((s?.syncedCount ?? 0) > 0) parts.push(`${s.syncedCount} post(s) updated`);
+            if (acct?.accountsSynced) parts.push(`${acct.accountsSynced} account(s) synced`);
             if (acct?.nativeMediaSynced) parts.push(`${acct.nativeMediaSynced} native post(s)`);
-            if (s.expiredTokenCount > 0) parts.push(`${s.expiredTokenCount} expired token(s)`);
-            if (s.rateLimitedCount > 0) parts.push(`${s.rateLimitedCount} rate limited`);
-            if (s.failedCount - s.expiredTokenCount - s.rateLimitedCount > 0) {
+            if ((s?.expiredTokenCount ?? 0) > 0) parts.push(`${s.expiredTokenCount} expired token(s)`);
+            if ((s?.rateLimitedCount ?? 0) > 0) parts.push(`${s.rateLimitedCount} rate limited`);
+            if (s && s.failedCount - s.expiredTokenCount - s.rateLimitedCount > 0) {
               parts.push(`${s.failedCount - s.expiredTokenCount - s.rateLimitedCount} API error(s)`);
+            }
+            if (acct && acct.accountsFailed > 0) {
+              const firstAcctErr = acct.platformStatuses.find(
+                (st: AccountStatusItem) => st.status === 'failed' || st.status === 'expired'
+              );
+              parts.push(
+                `${acct.accountsFailed} account(s) failed${firstAcctErr?.note ? ` (${firstAcctErr.platform}: ${firstAcctErr.note})` : ''}`
+              );
             }
             const summaryText = `Partial sync: ${parts.join(', ')}. Cached metrics preserved.`;
             setSyncNotice(summaryText);
@@ -435,12 +591,41 @@ export function SignalClient() {
         setIsSyncing(false);
       }
     },
-    [queryString, activeWorkspaceId]
+    [queryString, activeWorkspaceId, view]
   );
 
   useEffect(() => {
     fetchAnalytics();
   }, [fetchAnalytics]);
+
+  // Auto-scroll to and briefly highlight a deep-linked post/draft in the Content tab
+  useEffect(() => {
+    if (view !== 'content' || !highlightedPostId) return;
+    if (scrolledPostIdRef.current === highlightedPostId) return;
+    const targetExists = analytics?.posts?.some(p => p.id === highlightedPostId);
+    if (!targetExists) return;
+
+    scrolledPostIdRef.current = highlightedPostId;
+    const escapedId = highlightedPostId.replace(/"/g, '\\"');
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-signal-post-id="${escapedId}"]`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      timer = setTimeout(() => {
+        setHighlightedPostId(prev => (prev === highlightedPostId ? null : prev));
+        if (highlightedPostIdRef.current === highlightedPostId) {
+          highlightedPostIdRef.current = null;
+        }
+      }, 4500);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (timer) clearTimeout(timer);
+    };
+  }, [view, highlightedPostId, analytics?.posts, contentLayout]);
 
   const fetchStories = useCallback(
     async (options: { sync?: boolean } = {}) => {
@@ -709,8 +894,12 @@ export function SignalClient() {
 
   const availablePlatforms = useMemo(() => {
     if (!analytics) return [];
+    const allChannels =
+      analytics.availableAccounts && analytics.availableAccounts.length > 0
+        ? analytics.availableAccounts
+        : analytics.channelBreakdown;
     const seen = new Map<string, string>();
-    for (const c of analytics.channelBreakdown) {
+    for (const c of allChannels) {
       if (!seen.has(c.platform)) seen.set(c.platform, c.label);
     }
     return Array.from(seen.entries()).map(([id, label]) => ({ id, label }));
@@ -718,7 +907,11 @@ export function SignalClient() {
 
   const availableAccounts = useMemo(() => {
     if (!analytics) return [];
-    return analytics.channelBreakdown.filter(c => platform === 'all' || c.platform === platform);
+    const allChannels =
+      analytics.availableAccounts && analytics.availableAccounts.length > 0
+        ? analytics.availableAccounts
+        : analytics.channelBreakdown;
+    return allChannels.filter(c => platform === 'all' || c.platform === platform);
   }, [analytics, platform]);
 
   const publishedPostsInWindow = useMemo(
@@ -1580,6 +1773,45 @@ export function SignalClient() {
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {analytics && view === 'audience' && analytics.audienceGrowth && (
         <div className="space-y-5">
+          {(analytics.audienceGrowth.perPlatform?.length ?? 0) === 0 &&
+            (analytics.syncHealth?.connectedAccountCount ?? 0) > 0 && (
+              <div className="bg-[#FAF7F2] border border-[#E8E0D4] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-[#1A1612]">
+                    {accountId !== 'all' || platform !== 'all'
+                      ? 'No follower snapshots synced for this account/channel yet'
+                      : 'No follower snapshots synced yet'}
+                  </div>
+                  <p className="text-xs text-[#78716C]">
+                    Live follower tracking supports Instagram, Facebook, Threads, YouTube, and Pinterest.
+                    Click Sync Audience Now to pull account metrics.
+                  </p>
+                  {lastAccountSyncStatuses &&
+                    lastAccountSyncStatuses.some((s) => s.status === 'failed' || s.status === 'expired') && (
+                      <div className="text-[11px] text-rose-700 pt-1 space-y-0.5">
+                        {lastAccountSyncStatuses
+                          .filter((s) => s.status === 'failed' || s.status === 'expired')
+                          .slice(0, 4)
+                          .map((s, idx) => (
+                            <div key={`${s.platform}-${idx}`}>
+                              <span className="font-semibold capitalize">{s.platform}</span>
+                              {s.accountLabel ? ` (${s.accountLabel})` : ''}: {s.note || s.status}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                </div>
+                <button
+                  type="button"
+                  disabled={isSyncing}
+                  onClick={() => void fetchAnalytics({ sync: true })}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#3D2B1F] disabled:opacity-50 shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  {isSyncing ? 'Syncing…' : 'Sync Audience Now'}
+                </button>
+              </div>
+            )}
           <FollowerGrowthChart
             growth={analytics.audienceGrowth}
             posts={analytics.posts}
@@ -1744,8 +1976,11 @@ export function SignalClient() {
                     {analytics.posts.map(post => (
                       <tr
                         key={post.id}
+                        data-signal-post-id={post.id}
                         onClick={() => setInspectorPost(post)}
-                        className="hover:bg-[#FAF7F2] cursor-pointer"
+                        className={`hover:bg-[#FAF7F2] cursor-pointer transition-colors ${
+                          highlightedPostId === post.id ? 'bg-[#FFF4EC] ring-1 ring-inset ring-[#C8613D]' : ''
+                        }`}
                       >
                         <td className="py-2.5 pr-3 max-w-xs">
                           <div className="font-medium text-[#1A1612] truncate">{post.content}</div>
@@ -1817,7 +2052,12 @@ export function SignalClient() {
                   return (
                     <article
                       key={post.id}
-                      className="rounded-2xl border border-[#E8E0D4] bg-[#FAF9F6] hover:border-[#C8613D] transition-colors p-4 flex flex-col justify-between gap-3"
+                      data-signal-post-id={post.id}
+                      className={`rounded-2xl border transition-all p-4 flex flex-col justify-between gap-3 ${
+                        highlightedPostId === post.id
+                          ? 'border-[#C8613D] bg-[#FFF8F2] ring-2 ring-[#C8613D]/60 shadow-md'
+                          : 'border-[#E8E0D4] bg-[#FAF9F6] hover:border-[#C8613D]'
+                      }`}
                     >
                       <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">

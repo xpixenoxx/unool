@@ -320,6 +320,10 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   }, []);
   const [previewPlatform, setPreviewPlatform] = useState<PlatformType>('linkedin');
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [editingDiscordAccount, setEditingDiscordAccount] = useState<ConnectedAccount | null>(null);
+  const [discordChannelNameInput, setDiscordChannelNameInput] = useState('');
+  const [discordServerNameInput, setDiscordServerNameInput] = useState('');
+  const [savingDiscordLabel, setSavingDiscordLabel] = useState(false);
   const [scheduleDate, setScheduleDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 1);
@@ -802,6 +806,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               username: a.username,
               displayName: a.displayName,
               avatarUrl: a.avatarUrl,
+              guildId: a.guildId,
+              guildName: a.guildName,
+              channelId: a.channelId,
+              channelName: a.channelName,
+              channelUrl: a.channelUrl,
               status: a.status,
             }));
         } else if (data.connections) {
@@ -1565,6 +1574,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           workspaceId,
           mediaItems: effectiveMedia,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
+          ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(ytDraft ? { youtubeOptions } : {}),
@@ -1608,7 +1618,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         throw new Error(data.error || 'Publish failed');
       }
 
-      studioToast.success('Published successfully!', {
+      studioToast.success('Draft ready', {
+        title: 'Studio',
         platforms: readyDrafts.map(d => d.platform),
       });
 
@@ -1616,7 +1627,6 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       if (results) {
         for (const [platform, result] of Object.entries(results)) {
           if (result.success) {
-            studioToast.success(`${platform}: Published`, { description: result.platformUrl, platforms: [platform] });
             const ytRes = result as any;
             if (platform === 'youtube' && ytRes.postVariantId && ytRes.youtubeExecution) {
               setLatestYouTubeStatus({
@@ -1630,9 +1640,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         }
       }
 
+      const targetPostId = (data as any)?.postId || postId;
+
       // Fire the SignalStrip with pending state so it monitors live publishing progress
       emitSignalStrip({
-        postId,
+        postId: targetPostId,
         content: sourceContent,
         platforms: readyDrafts.map(d => ({
           platform: d.platform,
@@ -1650,6 +1662,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
+
+      const redirectQuery = targetPostId ? `&postId=${encodeURIComponent(String(targetPostId))}` : '';
+      router.push(`/dashboard/signal?view=content${redirectQuery}`);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Publish failed';
       studioToast.error(errorMsg);
@@ -1709,6 +1726,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             postId: postId || undefined,
             scheduledAt: scheduledDateObj.toISOString(),
             strategy: scheduleStrategy,
+            ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
             platforms: readyDrafts.map(d => ({
               platform: d.platform,
               platformConnectionId: d.platformConnectionId ?? undefined,
@@ -1747,6 +1765,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
       setRedditOptions(DEFAULT_REDDIT_PUBLISH_OPTIONS);
       setInstagramFirstComment('');
       setVideoCoverOptions(undefined);
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Scheduling failed';
       studioToast.error(errorMsg);
@@ -1844,6 +1864,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           studioProfile: profile?.studioProfile || null,
           postId: postId || undefined,
           automationRule: studioAutoDmRule.enabled ? studioAutoDmRule : undefined,
+          ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
           pinterestOptions: hasPinterestOptions ? pinterestOptions : undefined,
           ...(videoCoverOptions ? { videoCover: videoCoverOptions } : {}),
           ...(platformsToUse.includes('youtube') ? { youtubeOptions } : {}),
@@ -1874,23 +1895,24 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         throw new Error(data.error || 'Broadcast failed');
       }
 
-      studioToast.success('Broadcast published successfully!', {
+      studioToast.success('Draft ready', {
+        title: 'Studio',
         platforms: platformsToUse,
       });
 
       const results = (data as any)?.results;
       if (results) {
         for (const [platform, result] of Object.entries(results)) {
-          if ((result as any).success) {
-            studioToast.success(`${platform}: Published`, { platforms: [platform] });
-          } else {
+          if (!(result as any).success) {
             studioToast.error(`${platform}: Failed`, { description: (result as any).error, platforms: [platform] });
           }
         }
       }
 
+      const targetPostId = data?.postId || postId;
+
       emitSignalStrip({
-        postId: data.postId,
+        postId: targetPostId,
         content: quickContent,
         platforms: platformsToUse.map(platform => ({
           platform,
@@ -1900,6 +1922,11 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
       setQuickContent('');
       setInstagramFirstComment('');
+      setAttachedBrandSlug(null);
+      setAttachedBrandUrl(null);
+
+      const redirectQuery = targetPostId ? `&postId=${encodeURIComponent(String(targetPostId))}` : '';
+      router.push(`/dashboard/signal?view=content${redirectQuery}`);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Broadcast failed';
       studioToast.error(errorMsg);
@@ -2000,9 +2027,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             const cfg = PLATFORM_CONFIG[platform] || { name: platform, icon: PlatformSVGs[platform] || Linkedin, maxChars: 3000, color: 'bg-blue-600' };
             const isSelected = selectedConnectionIds.includes(account.id);
             const limit = getPlatformLimit(platform);
-            const accountHandle = account.username
-              ? (account.username.startsWith('@') ? account.username : `@${account.username}`)
-              : account.displayName || 'Connected';
+            const accountHandle =
+              platform === 'discord'
+                ? account.channelName
+                  ? `#${account.channelName}${account.guildName ? ` · ${account.guildName}` : ''}`
+                  : account.username || account.displayName || 'Discord channel'
+                : account.username
+                  ? account.username.startsWith('@')
+                    ? account.username
+                    : `@${account.username}`
+                  : account.displayName || 'Connected';
             
             let warningMsg: string | null = null;
             for (const m of media) {
@@ -2038,15 +2072,33 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                     </p>
                   </div>
                 </div>
-                <div
-                  className={cn(
-                    "w-4 h-4 rounded border flex items-center justify-center transition-all shrink-0",
-                    isSelected
-                      ? "bg-[#231C16] border-[#231C16] text-white"
-                      : "border-[#C5B8A5] bg-white"
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {platform === 'discord' && (
+                    <button
+                      type="button"
+                      aria-label="Label Discord channel"
+                      title="Name this Discord channel"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingDiscordAccount(account);
+                        setDiscordChannelNameInput(account.channelName || '');
+                        setDiscordServerNameInput(account.guildName || '');
+                      }}
+                      className="w-6 h-6 rounded-md flex items-center justify-center text-[#7A6B5D] hover:text-[#231C16] hover:bg-[#EFE7DA] transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                    </button>
                   )}
-                >
-                  {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                  <div
+                    className={cn(
+                      "w-4 h-4 rounded border flex items-center justify-center transition-all shrink-0",
+                      isSelected
+                        ? "bg-[#231C16] border-[#231C16] text-white"
+                        : "border-[#C5B8A5] bg-white"
+                    )}
+                  >
+                    {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                  </div>
                 </div>
                 {isSelected && (
                   <div className="absolute bottom-0 left-3 right-3 h-[2px] bg-[#22C55E] rounded-full" />
@@ -3507,6 +3559,130 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                   Schedule Post
                 </>
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Discord Channel Label Dialog */}
+      <Dialog
+        open={Boolean(editingDiscordAccount)}
+        onOpenChange={(o) => {
+          if (!o && !savingDiscordLabel) setEditingDiscordAccount(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[420px] bg-[#FFFDF9] border border-[#EDE7DD]">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-[#3D2B1F] flex items-center gap-2">
+              <PlatformBrandLogo platform="discord" size={20} />
+              <span>Label Discord Channel</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          {editingDiscordAccount && (
+            <div className="space-y-3 py-2">
+              <p className="text-xs text-[#6E5A48] leading-relaxed">
+                Discord webhook sign-in doesn&apos;t return the channel name automatically. Give this connection a clear label so you can tell your channels apart.
+              </p>
+
+              {editingDiscordAccount.channelUrl && (
+                <a
+                  href={editingDiscordAccount.channelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5865F2] hover:underline"
+                >
+                  <span>Open channel in Discord</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-[#3D2B1F] mb-1">
+                  Channel Name
+                </label>
+                <input
+                  type="text"
+                  value={discordChannelNameInput}
+                  onChange={(e) => setDiscordChannelNameInput(e.target.value)}
+                  placeholder="e.g. announcements, general, videos"
+                  maxLength={60}
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4D9C8] bg-white text-sm text-[#231C16] focus:outline-none focus:border-[#5865F2]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#3D2B1F] mb-1">
+                  Server Name <span className="font-normal text-[#8B7355]">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={discordServerNameInput}
+                  onChange={(e) => setDiscordServerNameInput(e.target.value)}
+                  placeholder="e.g. Usha's server"
+                  maxLength={80}
+                  className="w-full h-10 px-3 rounded-xl border border-[#E4D9C8] bg-white text-sm text-[#231C16] focus:outline-none focus:border-[#5865F2]"
+                />
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="flex items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setEditingDiscordAccount(null)}
+              disabled={savingDiscordLabel}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={savingDiscordLabel || !discordChannelNameInput.trim() || !editingDiscordAccount}
+              onClick={async () => {
+                if (!editingDiscordAccount) return;
+                setSavingDiscordLabel(true);
+                try {
+                  const res = await fetch('/api/platform/connections', {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({
+                      connectionId: editingDiscordAccount.id,
+                      channelName: discordChannelNameInput.trim(),
+                      serverName: discordServerNameInput.trim(),
+                    }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) {
+                    studioToast.error(data?.error || 'Failed to save Discord channel label');
+                    return;
+                  }
+                  const updatedAccounts = connectedAccounts.map((acc) =>
+                    acc.id === editingDiscordAccount.id
+                      ? {
+                          ...acc,
+                          username: data.username || acc.username,
+                          displayName: data.displayName || acc.displayName,
+                          channelName: data.channelName || acc.channelName,
+                          guildName: data.guildName || acc.guildName,
+                          channelUrl: data.channelUrl || acc.channelUrl,
+                        }
+                      : acc
+                  );
+                  memoryComposerAccounts = updatedAccounts;
+                  setConnectedAccounts(updatedAccounts);
+                  setEditingDiscordAccount(null);
+                  studioToast.success(`Labeled as ${data.username || `#${discordChannelNameInput.trim()}`}`);
+                } catch {
+                  studioToast.error('Network error while saving channel label');
+                } finally {
+                  setSavingDiscordLabel(false);
+                }
+              }}
+              className="bg-[#231C16] hover:bg-black text-white"
+            >
+              {savingDiscordLabel ? 'Saving…' : 'Save'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -247,5 +247,187 @@ describe('Admin User Insights API', () => {
         instagram: 1,
       });
     });
+
+    it('returns live automationStats with emails, Instagram IDs, and Post Context / Campaigns / Icebreakers counts', async () => {
+      vi.mocked(requireAdmin).mockResolvedValue({
+        admin: { userId: 'admin-1', email: 'admin@unool.co' },
+      } as any);
+
+      vi.mocked(adminRepository.getUserPlanDistribution).mockResolvedValue({
+        total: 3,
+        newUsersLast30Days: 1,
+        byPlan: { free: 2, pro: 1 },
+        planDetails: [],
+        registrationsLast30Days: [],
+        recentUsers: [],
+      });
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'workspaces') {
+          return {
+            select: vi.fn().mockResolvedValue({
+              data: [
+                { id: 'ws-1', owner_id: 'u-active' },
+                { id: 'ws-2', owner_id: 'u-inactive' },
+                { id: 'ws-3', owner_id: 'u-deleted' },
+              ],
+              error: null,
+            }),
+          };
+        }
+        if (table === 'workspace_members') {
+          return {
+            select: vi.fn().mockResolvedValue({
+              data: [
+                { workspace_id: 'ws-1', user_id: 'u-active' },
+                { workspace_id: 'ws-2', user_id: 'u-inactive' },
+                { workspace_id: 'ws-3', user_id: 'u-deleted' },
+              ],
+              error: null,
+            }),
+          };
+        }
+        if (table === 'platform_connections') {
+          return {
+            select: vi.fn().mockResolvedValue({
+              data: [
+                {
+                  workspace_id: 'ws-1',
+                  platform: 'instagram',
+                  platform_user_id: '29123211830708412',
+                  username: 'dino_saur2926',
+                  display_name: 'Dino',
+                  status: 'connected',
+                },
+                {
+                  workspace_id: 'ws-1',
+                  platform: 'threads',
+                  platform_user_id: 'th-1',
+                  username: 'dino_threads',
+                  status: 'connected',
+                },
+              ],
+              error: null,
+            }),
+          };
+        }
+        if (table === 'instagram_automation_config') {
+          return {
+            select: vi.fn().mockResolvedValue({
+              data: [
+                {
+                  workspace_id: 'ws-1',
+                  enabled: true,
+                  dm_auto_reply_enabled: true,
+                  ice_breakers: [
+                    { question: 'What services do you offer?', payload: 'services' },
+                    { question: 'How can I book?', payload: 'book' },
+                  ],
+                  updated_at: '2026-12-30T04:00:00Z',
+                },
+                {
+                  workspace_id: 'ws-2',
+                  enabled: false,
+                  dm_auto_reply_enabled: false,
+                  ice_breakers: [],
+                  updated_at: '2026-12-20T00:00:00Z',
+                },
+                {
+                  workspace_id: 'ws-3',
+                  enabled: true,
+                  dm_auto_reply_enabled: true,
+                  ice_breakers: [{ question: 'Deleted user ib', payload: 'del' }],
+                  updated_at: '2026-12-30T04:00:00Z',
+                },
+              ],
+              error: null,
+            }),
+          };
+        }
+        if (table === 'instagram_post_automation_contexts') {
+          return {
+            select: vi.fn().mockResolvedValue({
+              data: [
+                {
+                  workspace_id: 'ws-1',
+                  user_id: 'u-active',
+                  post_context: 'Black linen shirt priced at 1499',
+                  automation_enabled: true,
+                  updated_at: '2026-12-30T04:05:00Z',
+                },
+                {
+                  workspace_id: 'ws-2',
+                  user_id: 'u-inactive',
+                  post_context: 'Draft disabled context',
+                  automation_enabled: false,
+                  updated_at: '2026-12-29T00:00:00Z',
+                },
+              ],
+              error: null,
+            }),
+          };
+        }
+        if (table === 'instagram_campaigns') {
+          return {
+            select: vi.fn().mockResolvedValue({
+              data: [
+                { workspace_id: 'ws-1', is_active: true, updated_at: '2026-12-30T04:10:00Z' },
+                { workspace_id: 'ws-1', is_active: false, updated_at: '2026-12-29T00:00:00Z' },
+                { workspace_id: 'ws-2', is_active: false, updated_at: '2026-12-29T00:00:00Z' },
+              ],
+              error: null,
+            }),
+          };
+        }
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+          })),
+        };
+      });
+
+      mockListUsers.mockResolvedValue({
+        data: {
+          users: [
+            { id: 'u-active', email: 'creator@pixenox.com', user_metadata: {} },
+            { id: 'u-inactive', email: 'idle@pixenox.com', user_metadata: {} },
+            { id: 'u-deleted', email: 'gone@pixenox.com', user_metadata: { is_deleted: true } },
+          ],
+        },
+        error: null,
+      });
+
+      const req = new NextRequest('http://localhost:3000/api/admin/user-insights');
+      const res = await GET(req);
+      const data = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(data.automationStats).toBeDefined();
+      expect(data.automationStats.activeAutomationUsersCount).toBe(1);
+      expect(data.automationStats.usingPostContextCount).toBe(1);
+      expect(data.automationStats.totalActivePostContexts).toBe(1);
+      expect(data.automationStats.usingCampaignsCount).toBe(1);
+      expect(data.automationStats.totalActiveCampaigns).toBe(1);
+      expect(data.automationStats.usingIcebreakersCount).toBe(1);
+      expect(data.automationStats.totalIcebreakersConfigured).toBe(2);
+      expect(data.automationStats.activeUsers).toHaveLength(1);
+
+      const u = data.automationStats.activeUsers[0];
+      expect(u.email).toBe('creator@pixenox.com');
+      expect(u.commentsAutoEnabled).toBe(true);
+      expect(u.dmAutoEnabled).toBe(true);
+      expect(u.usingPostContext).toBe(true);
+      expect(u.usingCampaigns).toBe(true);
+      expect(u.usingIcebreakers).toBe(true);
+      expect(u.icebreakersCount).toBe(2);
+      expect(u.instagramAccounts).toEqual([
+        {
+          platformUserId: '29123211830708412',
+          username: 'dino_saur2926',
+          displayName: 'Dino',
+          status: 'connected',
+        },
+      ]);
+    });
   });
 });

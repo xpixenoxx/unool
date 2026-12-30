@@ -14,6 +14,9 @@ const {
   mockCanReply,
   mockRecordReply,
   mockReceiverVerify,
+  mockUpsertWorkspaceContact,
+  mockGetContactAutomationStatus,
+  mockDispatchWorkspaceWebhooks,
   supabaseCalls,
   jobControlState,
 } = vi.hoisted(() => {
@@ -29,6 +32,14 @@ const {
   const mockCanReply = vi.fn();
   const mockRecordReply = vi.fn();
   const mockReceiverVerify = vi.fn();
+  const mockUpsertWorkspaceContact = vi.fn().mockResolvedValue(null);
+  const mockGetContactAutomationStatus = vi.fn().mockResolvedValue({
+    contact: null,
+    optedOut: false,
+    aiPaused: false,
+    aiPausedUntil: null,
+  });
+  const mockDispatchWorkspaceWebhooks = vi.fn().mockResolvedValue({ delivered: 0, failed: 0 });
   const supabaseCalls: Array<{ table: string; op: string; data?: unknown }> = [];
 
   const jobControlState = {
@@ -43,6 +54,11 @@ const {
     requireFollowForDm: false,
     dmAutoReplyEnabled: true,
     configuredLinkUrl: 'https://unool.co/link' as string | null,
+    threadChainingEnabled: true,
+    flagSpam: true,
+    autoHideSpam: false,
+    brandPersona: null as string | null,
+    customInstructions: null as string | null,
     profiles: [] as any[],
     brandPages: [] as any[],
   };
@@ -60,10 +76,22 @@ const {
     mockCanReply,
     mockRecordReply,
     mockReceiverVerify,
+    mockUpsertWorkspaceContact,
+    mockGetContactAutomationStatus,
+    mockDispatchWorkspaceWebhooks,
     supabaseCalls,
     jobControlState,
   };
 });
+
+vi.mock('@/lib/services/automation/leadCapture', () => ({
+  upsertWorkspaceContact: (...args: unknown[]) => mockUpsertWorkspaceContact(...args),
+  getContactAutomationStatus: (...args: unknown[]) => mockGetContactAutomationStatus(...args),
+}));
+
+vi.mock('@/lib/services/automation/leadSync', () => ({
+  dispatchWorkspaceWebhooks: (...args: unknown[]) => mockDispatchWorkspaceWebhooks(...args),
+}));
 
 vi.mock('@upstash/qstash', () => ({
   Receiver: vi.fn().mockImplementation(() => ({
@@ -208,7 +236,30 @@ vi.mock('@supabase/supabase-js', () => ({
             dm_escalation_enabled: jobControlState.dmEscalationEnabled,
             dm_max_replies_per_hour: 20,
             require_follow_for_dm: jobControlState.requireFollowForDm,
+            thread_chaining_enabled: jobControlState.threadChainingEnabled,
+            flag_spam: jobControlState.flagSpam,
+            auto_hide_spam: jobControlState.autoHideSpam,
+            brand_persona: jobControlState.brandPersona,
+            custom_instructions: jobControlState.customInstructions,
             link_url: jobControlState.configuredLinkUrl,
+          },
+          error: null,
+        });
+      }
+
+      if (table === 'instagram_post_automation_contexts') {
+        return makeChain({
+          data: {
+            id: 'ctx_1',
+            workspace_id: 'ws_1',
+            user_id: 'user_1',
+            social_account_id: 'conn_1',
+            platform: 'instagram',
+            platform_media_id: 'media_1',
+            post_context: 'This Reel showcases our creator automation guide and resource link.',
+            automation_enabled: true,
+            created_at: '2026-12-26T00:00:00Z',
+            updated_at: '2026-12-26T00:00:00Z',
           },
           error: null,
         });
@@ -295,6 +346,11 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     jobControlState.requireFollowForDm = false;
     jobControlState.dmAutoReplyEnabled = true;
     jobControlState.configuredLinkUrl = 'https://unool.co/link';
+    jobControlState.threadChainingEnabled = true;
+    jobControlState.flagSpam = true;
+    jobControlState.autoHideSpam = false;
+    jobControlState.brandPersona = null;
+    jobControlState.customInstructions = null;
     jobControlState.profiles = [];
     jobControlState.brandPages = [];
 
@@ -302,6 +358,14 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     mockCanReply.mockResolvedValue(true);
     mockRecordReply.mockResolvedValue(undefined);
     mockProcessDmFollowGate.mockResolvedValue({ handled: false, isFollowing: true });
+    mockUpsertWorkspaceContact.mockResolvedValue(null);
+    mockGetContactAutomationStatus.mockResolvedValue({
+      contact: null,
+      optedOut: false,
+      aiPaused: false,
+      aiPausedUntil: null,
+    });
+    mockDispatchWorkspaceWebhooks.mockResolvedValue({ delivered: 0, failed: 0 });
 
     const { lexicalEntropyGuard } = await import('@/lib/services/automation/lexical');
     vi.mocked(lexicalEntropyGuard.getRecentReplies).mockResolvedValue([]);
@@ -352,6 +416,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_new_1',
+      mediaId: 'media_1',
       commentText: 'How much does it cost?',
       commenterUsername: 'customer_1',
     }));
@@ -363,7 +428,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
 
     expect(mockPostPublicReply).toHaveBeenCalledWith(
       'IGqx_VALID_TOKEN',
-      '',
+      'media_1',
       'cmt_new_1',
       'Thanks for reaching out!',
       'customer_1'
@@ -418,6 +483,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_token_expired',
+      mediaId: 'media_1',
       commentText: 'Hello',
     }));
 
@@ -447,6 +513,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_transient',
+      mediaId: 'media_1',
       commentText: 'Need support',
     }));
 
@@ -467,6 +534,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
       commentId: 'cmt_exhausted',
+      mediaId: 'media_1',
       commentText: 'Final retry',
     }));
 
@@ -571,6 +639,35 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       true
     );
     expect(mockSendPrivateMessage).toHaveBeenCalledTimes(1);
+    const flagged = supabaseCalls.filter(c => c.table === 'instagram_flagged_dms');
+    expect(flagged.length).toBeGreaterThan(0);
+  });
+
+  it('does NOT send handoff DM when requiresHumanReview is true and routes directly to flagged inbox', async () => {
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'question',
+      confidence: 0.95,
+      suggestedReply: "I'm in my tiny Mumbai studio!",
+      leadScore: 0,
+      shouldAutoReply: false,
+      shouldEscalate: true,
+      requiresHumanReview: true,
+      infoFoundInContext: false,
+      reasoning: 'Personal creator question routed to Triage',
+    });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_personal_triage',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_personal_triage',
+      senderId: 'sender_personal',
+      dmText: 'Where are u',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockSendPrivateMessage).not.toHaveBeenCalled();
     const flagged = supabaseCalls.filter(c => c.table === 'instagram_flagged_dms');
     expect(flagged.length).toBeGreaterThan(0);
   });
@@ -986,6 +1083,246 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(json.reason).not.toBe('turn_limit_reached');
     expect(mockClassifyAndReplyDM).toHaveBeenCalledTimes(1);
     expect(mockSendPrivateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes brandPersona and customInstructions into classifyAndReplyDM on dm_reply jobs', async () => {
+    jobControlState.brandPersona = 'Warm, direct founder voice';
+    jobControlState.customInstructions = 'Keep replies under 2 sentences';
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'question',
+      confidence: 0.92,
+      suggestedReply: 'Happy to help!',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldEscalate: false,
+      reasoning: 'Product query',
+    });
+    mockSendPrivateMessage.mockResolvedValueOnce('ig_msg_persona_1');
+
+    const res = await POST(makeRequest({
+      jobId: 'job_dm_persona_1',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'msg_dm_persona_1',
+      senderId: 'sender_persona_1',
+      dmText: 'What is included?',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockClassifyAndReplyDM).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'msg_dm_persona_1' }),
+      expect.objectContaining({
+        brandPersona: 'Warm, direct founder voice',
+        customInstructions: 'Keep replies under 2 sentences',
+      }),
+      expect.any(Array),
+      expect.any(Number),
+      expect.any(String),
+      true
+    );
+  });
+
+  it('skips queued nested comment replies when thread_chaining_enabled is false', async () => {
+    jobControlState.threadChainingEnabled = false;
+    const res = await POST(makeRequest({
+      jobId: 'job_nested_skip_1',
+      jobType: 'comment_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      commentId: 'cmt_nested_1',
+      mediaId: 'media_1',
+      parentId: 'cmt_parent_0',
+      commentText: 'Thanks for replying!',
+      commenterUsername: 'viewer1',
+    }));
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.action).toBe('skipped_thread_chaining_disabled');
+    expect(mockClassifyAndGenerateReply).not.toHaveBeenCalled();
+    expect(mockPostPublicReply).not.toHaveBeenCalled();
+  });
+
+  it('hides spam comments via Graph API when flag_spam and auto_hide_spam are true, and skips hiding when flag_spam is false', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ success: true }), { status: 200 }));
+    try {
+      jobControlState.flagSpam = true;
+      jobControlState.autoHideSpam = true;
+      mockClassifyAndGenerateReply.mockResolvedValueOnce({
+        classification: 'spam',
+        confidence: 0.99,
+        suggestedReply: 'SKIP',
+        shouldAutoReply: false,
+        shouldFlagForReview: true,
+        reasoning: 'Crypto bot spam',
+      });
+
+      const resHide = await POST(makeRequest({
+        jobId: 'job_spam_hide_1',
+        jobType: 'comment_reply',
+        workspaceId: 'ws_test_1',
+        connectionId: 'conn_test_1',
+        commentId: 'cmt_spam_99',
+        mediaId: 'media_1',
+        commentText: 'Free crypto 100x!',
+        commenterUsername: 'spambot',
+      }));
+      expect(resHide.status).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/cmt_spam_99'),
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('hide=true'),
+        })
+      );
+
+      fetchSpy.mockClear();
+      jobControlState.flagSpam = false;
+      jobControlState.autoHideSpam = true;
+      mockClassifyAndGenerateReply.mockResolvedValueOnce({
+        classification: 'spam',
+        confidence: 0.99,
+        suggestedReply: 'SKIP',
+        shouldAutoReply: false,
+        shouldFlagForReview: false,
+        reasoning: 'Crypto bot spam',
+      });
+
+      const resNoHide = await POST(makeRequest({
+        jobId: 'job_spam_nohide_2',
+        jobType: 'comment_reply',
+        workspaceId: 'ws_test_1',
+        connectionId: 'conn_test_1',
+        commentId: 'cmt_spam_100',
+        mediaId: 'media_1',
+        commentText: 'Free crypto 100x!',
+        commenterUsername: 'spambot2',
+      }));
+      expect(resNoHide.status).toBe(200);
+      expect(fetchSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('/cmt_spam_100'),
+        expect.anything()
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('skips queued dm_reply when contact is AI-paused in Audience Vault', async () => {
+    mockGetContactAutomationStatus.mockResolvedValueOnce({
+      contact: { id: 'c_paused', platform_user_id: 'sender_paused' },
+      optedOut: false,
+      aiPaused: true,
+      aiPausedUntil: new Date(Date.now() + 3600_000).toISOString(),
+    });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_dm_paused_1',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'mid_paused_1',
+      senderId: 'sender_paused',
+      dmText: 'Hey price?',
+    }));
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.action).toBe('contact_paused_or_opted_out');
+    expect(mockSendPrivateMessage).not.toHaveBeenCalled();
+  });
+
+  it('upserts Audience Vault contact and fires dm.replied webhook when QStash dm_reply succeeds', async () => {
+    mockGetContactAutomationStatus.mockResolvedValueOnce({
+      contact: null,
+      optedOut: false,
+      aiPaused: false,
+      aiPausedUntil: null,
+    });
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'purchase_intent',
+      confidence: 0.94,
+      suggestedReply: 'Yes, it is available for ₹999!',
+      leadScore: 3,
+      shouldAutoReply: true,
+      shouldEscalate: false,
+      reasoning: 'Pricing question',
+    });
+    mockSendPrivateMessage.mockResolvedValueOnce({ messageId: 'sent_crm_1' });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_dm_crm_1',
+      jobType: 'dm_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      messageId: 'mid_crm_1',
+      senderId: 'sender_crm_1',
+      senderUsername: 'buyer_fan',
+      dmText: 'How much is the price?',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockUpsertWorkspaceContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'ws_test_1',
+        platform: 'instagram',
+        platformUserId: 'sender_crm_1',
+        username: 'buyer_fan',
+        incrementDms: true,
+      })
+    );
+    expect(mockDispatchWorkspaceWebhooks).toHaveBeenCalledWith(
+      'ws_test_1',
+      'dm.replied',
+      expect.objectContaining({
+        messageId: 'mid_crm_1',
+        senderId: 'sender_crm_1',
+        username: 'buyer_fan',
+      })
+    );
+  });
+
+  it('upserts Audience Vault contact when QStash comment_reply succeeds', async () => {
+    mockGetContactAutomationStatus.mockResolvedValueOnce({
+      contact: null,
+      optedOut: false,
+      aiPaused: false,
+      aiPausedUntil: null,
+    });
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.95,
+      suggestedReply: 'Glad you liked it!',
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldFlagForReview: false,
+      reasoning: 'Positive comment',
+    });
+    mockPostPublicReply.mockResolvedValueOnce({ replyId: 'reply_crm_1' });
+
+    const res = await POST(makeRequest({
+      jobId: 'job_cmt_crm_1',
+      jobType: 'comment_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      commentId: 'cmt_crm_1',
+      mediaId: 'media_1',
+      commentText: 'Love this post!',
+      commenterUsername: 'comment_fan',
+      commenterId: 'igsid_cmt_1',
+    }));
+
+    expect(res.status).toBe(200);
+    expect(mockUpsertWorkspaceContact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: 'ws_test_1',
+        platform: 'instagram',
+        platformUserId: 'igsid_cmt_1',
+        username: 'comment_fan',
+        incrementComments: true,
+      })
+    );
   });
 });
 

@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import { TEMPLATE_REGISTRY } from '@/components/profile/templates/registry';
 import type { TemplateMeta } from '@/components/profile/templates/types';
+import { filterEnabledTemplates, getTemplateVisibilityConfig } from '@/lib/profile/templateVisibility';
 import { TemplatesGalleryClient } from './TemplatesGalleryClient';
 
+export const dynamic = 'force-dynamic';
 const TEMPLATE_COUNT = TEMPLATE_REGISTRY.length;
 
 export const metadata: Metadata = {
@@ -25,8 +27,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function TemplatesPage() {
-  // TEMPLATE_REGISTRY is fully serializable — pass directly
-  const templates: TemplateMeta[] = TEMPLATE_REGISTRY;
+export default async function TemplatesPage() {
+  const visibility = await getTemplateVisibilityConfig();
+  const templates: TemplateMeta[] = filterEnabledTemplates(TEMPLATE_REGISTRY, visibility);
   return <TemplatesGalleryClient templates={templates} />;
 }

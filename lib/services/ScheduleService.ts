@@ -46,6 +46,7 @@ export interface SchedulePostInput {
     schedulingOffsetMinutes?: number;  // For cascading: offset from base time
     pinterestOptions?: PinterestPublishOptions;
     videoCover?: VideoCoverOptions;
+    brandMaterialsSlug?: string;
     youtubeOptions?: YouTubePublishOptions;
     redditOptions?: RedditPublishOptions;
   }>;
@@ -235,6 +236,12 @@ export class ScheduleService {
           platformInput.platform === 'instagram' || platformInput.platform === 'facebook'
             ? sanitizeVideoCoverOptions(platformInput.videoCover)
             : undefined;
+        const brandMaterialsSlug =
+          (platformInput.platform === 'instagram' || platformInput.platform === 'facebook') &&
+          typeof platformInput.brandMaterialsSlug === 'string' &&
+          platformInput.brandMaterialsSlug.trim()
+            ? platformInput.brandMaterialsSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
+            : undefined;
         const youtubeOptions =
           platformInput.platform === 'youtube'
             ? sanitizeYouTubeOptions(platformInput.youtubeOptions)
@@ -246,6 +253,7 @@ export class ScheduleService {
         const platformMetadata: Record<string, unknown> = {
           ...(pinterestOptions ? { pinterest: pinterestOptions } : {}),
           ...(videoCover ? { videoCover } : {}),
+          ...(brandMaterialsSlug ? { brandMaterialsSlug } : {}),
           ...(youtubeOptions ? { youtube: youtubeOptions } : {}),
           ...(redditOptions ? { reddit: redditOptions } : {}),
         };

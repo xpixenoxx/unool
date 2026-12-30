@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 
 export interface StoryActivityEvent {
   id: string;
@@ -75,6 +76,11 @@ export function StoryReactionsPanel({
   const [loading, setLoading] = useState<boolean>(true);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [lastSyncErrors, setLastSyncErrors] = useState<Array<{ username: string | null; error: string }>>([]);
+  const storyReactionsHint = useFeatureHint(
+    workspaceId,
+    'story_reactions',
+    !loading && Boolean(data && data.events.length > 0)
+  );
 
   const loadActivity = useCallback(
     async (opts?: { checkWebhooks?: boolean }) => {
@@ -118,6 +124,7 @@ export function StoryReactionsPanel({
 
   const handleSyncStories = async () => {
     if (!workspaceId) return;
+    storyReactionsHint.complete();
     setSyncing(true);
     setLastSyncErrors([]);
     try {
@@ -187,6 +194,7 @@ export function StoryReactionsPanel({
       <div className="un-card" style={{ marginBottom: 20 }}>
         <div
           style={{
+            position: 'relative',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -231,6 +239,16 @@ export function StoryReactionsPanel({
               Signal Analytics
             </Link>
           </div>
+          <FeatureDiscoveryCallout
+            visible={!loading && storyReactionsHint.visible}
+            testId="hint-story-reactions"
+            icon="flame"
+            eyebrow="Catch Story Sparks"
+            message="Every emoji tap & Story reply lands here — turn them into live DMs."
+            pointer="top-right"
+            placement="below-right"
+            onDismiss={storyReactionsHint.dismiss}
+          />
         </div>
 
         {/* Connected Account Webhook Status Pills */}
@@ -388,7 +406,10 @@ export function StoryReactionsPanel({
             data-testid={`story-activity-filter-${pill.id}`}
             className={`un-btn ${filter === pill.id ? 'un-btn-primary' : 'un-btn-ghost'}`}
             style={{ fontSize: 12, padding: '6px 12px' }}
-            onClick={() => setFilter(pill.id)}
+            onClick={() => {
+              storyReactionsHint.complete();
+              setFilter(pill.id);
+            }}
           >
             {pill.label}
           </button>

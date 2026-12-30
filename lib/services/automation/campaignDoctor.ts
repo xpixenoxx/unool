@@ -8,6 +8,7 @@ export interface CampaignFunnelMetrics {
   followVerified: number;
   leadsCaptured: number;
   linkClicks: number;
+  totalLinkClicks?: number;
   variantASends: number;
   variantAClicks: number;
   variantBSends: number;
@@ -114,7 +115,7 @@ export function diagnoseCampaigns(
 
     // 4. Low click-through rate on delivered DMs
     if (camp.dm_cta_url && m.dmSent >= 15) {
-      const ctr = Math.round((m.linkClicks / Math.max(1, m.dmSent)) * 100);
+      const ctr = Math.min(100, Math.round((m.linkClicks / Math.max(1, m.dmSent)) * 100));
       if (ctr < 15) {
         diagnostics.push({
           campaignId: camp.id,
@@ -130,8 +131,8 @@ export function diagnoseCampaigns(
 
     // 5. Statistically meaningful A/B Winner ready
     if (camp.ab_variant_b_dm && m.variantASends >= 10 && m.variantBSends >= 10) {
-      const ctrA = m.variantAClicks / m.variantASends;
-      const ctrB = m.variantBClicks / m.variantBSends;
+      const ctrA = Math.min(1, m.variantAClicks / m.variantASends);
+      const ctrB = Math.min(1, m.variantBClicks / m.variantBSends);
       const deltaPct = Math.round(Math.abs(ctrA - ctrB) * 100);
       if (deltaPct >= 10) {
         const winner = ctrB > ctrA ? 'Variant B' : 'Variant A';

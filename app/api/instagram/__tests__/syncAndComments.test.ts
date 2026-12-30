@@ -25,6 +25,18 @@ const {
     upsertedCommentLogs: [] as Array<Record<string, any>>,
     updatedCommentLogs: [] as Array<{ payload: Record<string, any>; commentId?: string }>,
     existingByCommentId: {} as Record<string, Array<Record<string, any>>>,
+    postContextRecord: {
+      id: 'ctx_sync_1',
+      workspace_id: 'ws_1',
+      user_id: 'user_1',
+      social_account_id: 'conn_1',
+      platform: 'instagram',
+      platform_media_id: 'media_1',
+      post_context: 'This post highlights our latest product launch.',
+      automation_enabled: true,
+      created_at: '2026-12-26T00:00:00Z',
+      updated_at: '2026-12-26T00:00:00Z',
+    } as Record<string, any> | null,
     automationConfig: {
       enabled: true,
       auto_reply_positive: true,
@@ -87,6 +99,8 @@ vi.mock('@/lib/services/automation/lexical', () => ({
 
 vi.mock('@/lib/services/automation/linkResolver', () => ({
   resolveCreatorDeliveryLink: async () => 'https://unool.co/test',
+  resolveWorkspaceSubdomainUrl: async () => undefined,
+  isValidUnoolSubdomainUrl: () => false,
 }));
 
 vi.mock('@/lib/ai/ContentGuard', () => ({
@@ -160,6 +174,15 @@ vi.mock('@/lib/supabase/admin', () => ({
           }
           return Promise.resolve({ data: null, error: null });
         },
+        maybeSingle: () => {
+          if (table === 'instagram_post_automation_contexts') {
+            return Promise.resolve({
+              data: supabaseState.postContextRecord,
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: null, error: null });
+        },
         upsert: (payload: Record<string, any>) => {
           if (table === 'instagram_comment_logs') {
             supabaseState.upsertedCommentLogs.push(payload);
@@ -226,6 +249,18 @@ describe('Dispatch Ledger: /api/instagram/comments & /api/instagram/sync', () =>
     supabaseState.updatedCommentLogs = [];
     supabaseState.existingByCommentId = {};
     supabaseState.automationConfig.require_follow_for_dm = false;
+    supabaseState.postContextRecord = {
+      id: 'ctx_sync_1',
+      workspace_id: 'ws_1',
+      user_id: 'user_1',
+      social_account_id: 'conn_1',
+      platform: 'instagram',
+      platform_media_id: 'media_1',
+      post_context: 'This post highlights our latest product launch.',
+      automation_enabled: true,
+      created_at: '2026-12-26T00:00:00Z',
+      updated_at: '2026-12-26T00:00:00Z',
+    };
 
     mockGetUser.mockResolvedValue({ data: { user: { id: 'user_1' } } });
     mockVerifyWorkspaceAccess.mockResolvedValue(true);
@@ -409,6 +444,143 @@ describe('Dispatch Ledger: /api/instagram/comments & /api/instagram/sync', () =>
     expect(res.status).toBe(200);
     expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
     expect(mockSendDmForComment).not.toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
+  });
+
+  it('POST /api/instagram/sync retries previously skipped missing-context comments once post context is enabled', async () => {
+    supabaseState.existingByCommentId = {
+      cmt_skipped_ctx: [
+        {
+          id: 'log_skipped_1',
+          workspace_id: 'ws_1',
+          auto_replied: false,
+          classification: 'unrelated',
+          delivery_status: 'skipped',
+        },
+      ],
+    };
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/me?fields=')) {
+        return new Response(
+          JSON.stringify({ id: 'ig_brand_1', username: 'avadika_senakkay', account_type: 'BUSINESS' }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/subscribed_apps')) {
+        return new Response(JSON.stringify({ data: [{ subscribed_fields: ['comments', 'messages'] }] }), {
+          status: 200,
+        });
+      }
+      if (url.includes('/me/media')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'media_1',
+                caption: 'checkout this video',
+                comments_count: 1,
+                comments: {
+                  data: [
+                    {
+                      id: 'cmt_skipped_ctx',
+                      text: 'What is this video about?',
+                      from: { id: 'u_swiha', username: 'swiha_sri' },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new NextRequest('https://unool.co/api/instagram/sync', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws_1' }),
+    });
+    const res = await syncComments(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.newCommentsProcessed).toBe(1);
+    expect(json.repliesPosted).toBe(1);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledTimes(1);
+    expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+    expect(
+      supabaseState.updatedCommentLogs.some(
+        (u) => u.commentId === 'cmt_skipped_ctx' && u.payload.auto_replied === true
+      )
+    ).toBe(true);
+
+    vi.unstubAllGlobals();
+  });
+
+  it('POST /api/instagram/sync processes and replies normally on a post with NO post context saved', async () => {
+    supabaseState.postContextRecord = null;
+    const { clearPostContextCache } = await import('@/lib/services/automation/postContextService');
+    clearPostContextCache();
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/me?fields=')) {
+        return new Response(
+          JSON.stringify({ id: 'ig_brand_1', username: 'avadika_senakkay', account_type: 'BUSINESS' }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/subscribed_apps')) {
+        return new Response(JSON.stringify({ data: [{ subscribed_fields: ['comments', 'messages'] }] }), {
+          status: 200,
+        });
+      }
+      if (url.includes('/me/media')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'media_no_context_saved',
+                caption: 'casual update',
+                comments_count: 1,
+                comments: {
+                  data: [
+                    {
+                      id: 'cmt_no_ctx_1',
+                      text: 'Love this!',
+                      from: { id: 'u_swiha', username: 'swiha_sri' },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const req = new NextRequest('https://unool.co/api/instagram/sync', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws_1' }),
+    });
+    const res = await syncComments(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.newCommentsProcessed).toBe(1);
+    expect(json.repliesPosted).toBe(1);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledTimes(1);
+    const passedCfg = mockClassifyAndGenerateReply.mock.calls[0][2];
+    expect(passedCfg.requirePostContext).toBe(false);
+    expect(passedCfg.postContext).toBeUndefined();
 
     vi.unstubAllGlobals();
   });

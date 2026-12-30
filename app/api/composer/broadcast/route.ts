@@ -36,7 +36,11 @@ export async function POST(request: NextRequest) {
       const { userId, workspaceId } = auth;
 
       const body = await request.json();
-      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
+      const { content, profileId, mediaItems, selectedPlatforms, selectedTargets, studioProfile: clientStudioProfile, postId: incomingPostId, automationRule, brandMaterialsSlug, pinterestOptions, videoCover, youtubeOptions, redditOptions, instagramFirstComment } = body;
+      const sanitizedBrandMaterialsSlug =
+        typeof brandMaterialsSlug === 'string' && brandMaterialsSlug.trim()
+          ? brandMaterialsSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
+          : undefined;
       const sanitizedPinterestOptions = sanitizePinterestOptions(pinterestOptions);
       const sanitizedVideoCover = sanitizeVideoCoverOptions(videoCover);
       const sanitizedYouTubeOptions = sanitizeYouTubeOptions(youtubeOptions);
@@ -191,6 +195,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Create identical variants for each selected target account with 'publishing' status
+      const publishingVariantIds: string[] = [];
       for (const target of activeTargets) {
         const { platform, platformConnectionId } = target;
         // Normalize mediaItems to PostMedia objects with {url, type}
@@ -228,7 +233,17 @@ export async function POST(request: NextRequest) {
         
         const finalMedia = await optimizeMediaForPlatform(normalizedMedia, platform);
 
-        await postRepository.createVariant({
+        const variantMetadata: Record<string, unknown> = {
+          ...(platform === 'pinterest' && sanitizedPinterestOptions ? { pinterest: sanitizedPinterestOptions } : {}),
+          ...((platform === 'instagram' || platform === 'facebook') && sanitizedVideoCover ? { videoCover: sanitizedVideoCover } : {}),
+          ...((platform === 'instagram' || platform === 'facebook') && sanitizedBrandMaterialsSlug
+            ? { brandMaterialsSlug: sanitizedBrandMaterialsSlug }
+            : {}),
+          ...(platform === 'youtube' && sanitizedYouTubeOptions ? { youtube: sanitizedYouTubeOptions } : {}),
+          ...(platform === 'reddit' && sanitizedRedditOptions ? { reddit: sanitizedRedditOptions } : {}),
+        };
+
+        const createdVariant = await postRepository.createVariant({
           postId: post.id,
           platform,
           platformConnectionId: platformConnectionId ?? null,
@@ -240,16 +255,11 @@ export async function POST(request: NextRequest) {
           autoFirstComment: platform === 'instagram' ? (sanitizedIgFirstComment ?? null) : null,
           status,
           error: errorObj,
-          ...(platform === 'pinterest' && sanitizedPinterestOptions
-            ? { platformMetadata: { pinterest: sanitizedPinterestOptions } }
-            : (platform === 'instagram' || platform === 'facebook') && sanitizedVideoCover
-              ? { platformMetadata: { videoCover: sanitizedVideoCover } }
-              : platform === 'youtube' && sanitizedYouTubeOptions
-                ? { platformMetadata: { youtube: sanitizedYouTubeOptions } }
-                : platform === 'reddit' && sanitizedRedditOptions
-                  ? { platformMetadata: { reddit: sanitizedRedditOptions } }
-                  : {}),
+          ...(Object.keys(variantMetadata).length > 0 ? { platformMetadata: variantMetadata } : {}),
         });
+        if (status === 'publishing' && createdVariant?.id) {
+          publishingVariantIds.push(createdVariant.id);
+        }
       }
 
       logger.info('Broadcast variants created, triggering publish', {
@@ -257,14 +267,25 @@ export async function POST(request: NextRequest) {
         postId: post.id,
       });
 
-      // Enqueue a background job in QStash if configured, otherwise use direct background publish
+      // Fan out one isolated QStash job per publishing channel variant
       let enqueued = false;
       if (config.QSTASH_TOKEN) {
         try {
           const { queueService } = await import('@/lib/services/QueueService');
-          const messageId = await queueService.enqueuePublishTask(post.id, workspaceId);
-          if (messageId) {
-            enqueued = true;
+          if (publishingVariantIds.length > 0) {
+            const batch = await queueService.enqueuePublishVariantsBatch(
+              post.id,
+              workspaceId,
+              publishingVariantIds
+            );
+            if (batch.enqueuedIds.length > 0 && batch.failedVariantIds.length === 0) {
+              enqueued = true;
+            }
+          } else {
+            const messageId = await queueService.enqueuePublishTask(post.id, workspaceId);
+            if (messageId) {
+              enqueued = true;
+            }
           }
         } catch (queueErr) {
           logger.warn('Failed to enqueue broadcast task to QStash, using fallback', { postId: post.id, error: queueErr });

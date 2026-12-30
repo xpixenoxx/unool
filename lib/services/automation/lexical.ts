@@ -169,9 +169,46 @@ export class LexicalEntropyGuard {
   /**
    * Check if a reply is too similar to recent replies.
    * Returns true if the reply should be rejected for being too repetitive.
+   *
+   * When `options.isFactualAnswer` is true, shared verified facts (store address,
+   * phone number, email, prices from `allowedSharedFactsText`) and URLs do not
+   * trigger false-positive repetition blocks — only near-identical full replies
+   * (Jaccard >= 0.85 or exact normalized match) are rejected.
    */
-  isTooSimilar(reply: string, recentReplies: string[]): boolean {
+  isTooSimilar(
+    reply: string,
+    recentReplies: string[],
+    options?: { allowedSharedFactsText?: string; isFactualAnswer?: boolean }
+  ): boolean {
     if (recentReplies.length === 0) return false;
+
+    if (options?.isFactualAnswer) {
+      const stripFacts = (text: string): string => {
+        const cleaned = text.replace(/https?:\/\/\S+/g, ' ').replace(/\s*→\s*/g, ' ');
+        const factTokens = new Set(this.tokenize(options.allowedSharedFactsText || ''));
+        if (factTokens.size === 0) return cleaned;
+        return this.tokenize(cleaned)
+          .filter((tok) => !factTokens.has(tok))
+          .join(' ');
+      };
+
+      const fullNormReply = this.tokenize(reply).join(' ');
+      const replyNoFactsTokens = this.tokenize(stripFacts(reply));
+      for (const recent of recentReplies) {
+        const fullNormRecent = this.tokenize(recent).join(' ');
+        if (fullNormReply && fullNormReply === fullNormRecent) {
+          return true;
+        }
+        const recentNoFactsTokens = this.tokenize(stripFacts(recent));
+        if (replyNoFactsTokens.length === 0 || recentNoFactsTokens.length === 0) {
+          continue;
+        }
+        if (this.jaccardSimilarity(reply, recent) >= 0.85) {
+          return true;
+        }
+      }
+      return false;
+    }
 
     const replyOpening = this.getOpening(reply);
     const replyWords = this.tokenize(reply);

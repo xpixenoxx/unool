@@ -9,6 +9,8 @@ import {
   PublishResult,
   AccountInsightsResult,
   NativeMediaPost,
+  MediaProcessingPendingError,
+  type PendingMediaState,
 } from './adapter';
 import { isValidHttpUrl } from './pinterest/options';
 import { platformFetch, fetchWithRetry, TokenExpiredError } from '@/lib/utils/retry';
@@ -18,6 +20,7 @@ const VIDEO_URL_PATTERN = /\.(mp4|mov|m4v|webm)(\?|$)/i;
 const MAX_CAROUSEL_IMAGES = 5;
 const DEFAULT_VIDEO_POLL_INTERVAL_MS = 2000;
 const DEFAULT_VIDEO_MAX_POLL_ATTEMPTS = 30;
+const DEFAULT_VIDEO_POLL_DELAYS_MS = [2000, 3000, 4000, 5000, 6000, 8000];
 
 export type PinterestBoardPrivacy = 'PUBLIC' | 'PROTECTED' | 'SECRET';
 
@@ -44,6 +47,7 @@ export interface PinterestPin {
 export interface PinterestAdapterOptions {
   videoPollIntervalMs?: number;
   videoMaxPollAttempts?: number;
+  videoPollDelaysMs?: number[];
 }
 
 interface NormalizedMediaItem {
@@ -107,12 +111,21 @@ function sleep(ms: number): Promise<void> {
 
 export class PinterestAdapter implements PlatformAdapter {
   readonly platform = 'pinterest' as const;
-  private readonly videoPollIntervalMs: number;
-  private readonly videoMaxPollAttempts: number;
+  private readonly videoPollDelaysMs: number[];
 
   constructor(options: PinterestAdapterOptions = {}) {
-    this.videoPollIntervalMs = options.videoPollIntervalMs ?? DEFAULT_VIDEO_POLL_INTERVAL_MS;
-    this.videoMaxPollAttempts = options.videoMaxPollAttempts ?? DEFAULT_VIDEO_MAX_POLL_ATTEMPTS;
+    if (options.videoPollDelaysMs && options.videoPollDelaysMs.length > 0) {
+      this.videoPollDelaysMs = options.videoPollDelaysMs;
+    } else if (
+      options.videoPollIntervalMs !== undefined ||
+      options.videoMaxPollAttempts !== undefined
+    ) {
+      const intervalMs = options.videoPollIntervalMs ?? DEFAULT_VIDEO_POLL_INTERVAL_MS;
+      const maxAttempts = options.videoMaxPollAttempts ?? DEFAULT_VIDEO_MAX_POLL_ATTEMPTS;
+      this.videoPollDelaysMs = Array.from({ length: maxAttempts }, () => intervalMs);
+    } else {
+      this.videoPollDelaysMs = DEFAULT_VIDEO_POLL_DELAYS_MS;
+    }
   }
 
   private get apiBase(): string {
@@ -477,7 +490,7 @@ export class PinterestAdapter implements PlatformAdapter {
     });
   }
 
-  private async uploadVideoMedia(accessToken: string, videoUrl: string): Promise<string> {
+  private async registerAndUploadVideoMedia(accessToken: string, videoUrl: string): Promise<string> {
     // Step 1: Register media upload intent with Pinterest
     const registerRes = await fetchWithRetry(`${this.apiBase}/media`, {
       method: 'POST',
@@ -532,8 +545,20 @@ export class PinterestAdapter implements PlatformAdapter {
       throw new Error(`Pinterest video upload failed (${uploadRes.status}): ${uploadErr}`);
     }
 
-    // Step 3: Poll GET /v5/media/{media_id} until status is 'succeeded'
-    for (let attempt = 0; attempt < this.videoMaxPollAttempts; attempt++) {
+    return mediaId;
+  }
+
+  private async pollVideoMediaReady(
+    accessToken: string,
+    mediaId: string,
+    context: { boardId?: string; pendingMedia?: PendingMediaState; skipInitialDelay?: boolean } = {}
+  ): Promise<string> {
+    const delays = this.videoPollDelaysMs;
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (!(context.skipInitialDelay && attempt === 0) && delays[attempt] > 0) {
+        await sleep(delays[attempt]);
+      }
+
       const statusRes = await fetchWithRetry(`${this.apiBase}/media/${encodeURIComponent(mediaId)}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
@@ -542,6 +567,9 @@ export class PinterestAdapter implements PlatformAdapter {
         const errorText = await statusRes.text();
         if (statusRes.status === 401) {
           throw new TokenExpiredError('Pinterest access token expired or invalid', 'pinterest');
+        }
+        if (statusRes.status === 404) {
+          throw new Error(`Pinterest media ${mediaId} expired or not found`);
         }
         throw new Error(`Pinterest video status check failed (${statusRes.status}): ${this.parseErrorMessage(errorText)}`);
       }
@@ -553,13 +581,19 @@ export class PinterestAdapter implements PlatformAdapter {
       if (statusData.status === 'failed') {
         throw new Error(`Pinterest video processing failed for media ${mediaId}`);
       }
-
-      if (attempt < this.videoMaxPollAttempts - 1) {
-        await sleep(this.videoPollIntervalMs);
-      }
     }
 
-    throw new Error(`Pinterest video processing timed out for media ${mediaId}`);
+    throw new MediaProcessingPendingError(
+      `Pinterest video processing timed out for media ${mediaId}`,
+      {
+        mediaId,
+        platform: 'pinterest',
+        ...(context.boardId ? { boardId: context.boardId } : {}),
+        attempt: (context.pendingMedia?.attempt ?? 0) + 1,
+        createdAt: context.pendingMedia?.createdAt ?? new Date().toISOString(),
+      },
+      20
+    );
   }
 
   async publish(accessToken: string, input: PublishInput): Promise<PublishResult> {
@@ -570,7 +604,10 @@ export class PinterestAdapter implements PlatformAdapter {
       }
 
       const opts = input.pinterestOptions;
-      let boardId = opts?.boardId?.trim() || undefined;
+      let boardId =
+        opts?.boardId?.trim() ||
+        (input.pendingMedia?.platform === 'pinterest' ? input.pendingMedia.boardId?.trim() : undefined) ||
+        undefined;
 
       // If no boardId was explicitly selected, fetch user boards and pick the first (or auto-create "Unool")
       if (!boardId) {
@@ -639,7 +676,20 @@ export class PinterestAdapter implements PlatformAdapter {
 
       let mediaSource: Record<string, unknown>;
       if (videoItem) {
-        const mediaId = await this.uploadVideoMedia(accessToken, videoItem.url);
+        let mediaId: string;
+        if (input.pendingMedia?.platform === 'pinterest' && input.pendingMedia.mediaId) {
+          mediaId = await this.pollVideoMediaReady(accessToken, input.pendingMedia.mediaId, {
+            boardId,
+            pendingMedia: input.pendingMedia,
+            skipInitialDelay: true,
+          });
+        } else {
+          const uploadedMediaId = await this.registerAndUploadVideoMedia(accessToken, videoItem.url);
+          mediaId = await this.pollVideoMediaReady(accessToken, uploadedMediaId, {
+            boardId,
+            skipInitialDelay: false,
+          });
+        }
         const coverUrl =
           opts?.coverImageUrl?.trim() && isValidHttpUrl(opts.coverImageUrl.trim())
             ? opts.coverImageUrl.trim()

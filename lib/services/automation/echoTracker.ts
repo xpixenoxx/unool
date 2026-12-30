@@ -64,6 +64,21 @@ export function isAutomatedTemplateSignature(text: string): boolean {
     return true;
   }
   if (
+    clean.includes('Before we unlock the good stuff') &&
+    clean.includes('Are you following @')
+  ) {
+    return true;
+  }
+  if (clean.includes("We couldn't spot your follow just yet")) {
+    return true;
+  }
+  if (
+    clean.includes("You're officially part of the crew") &&
+    clean.includes('Your follow is verified')
+  ) {
+    return true;
+  }
+  if (
     clean.includes('To unlock this, make sure to follow @') &&
     clean.includes("Tap the button below once you've followed")
   ) {

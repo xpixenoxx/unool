@@ -212,6 +212,19 @@ function roundTo(value: number, decimals = 2): number {
   return Math.round(value * factor) / factor;
 }
 
+export function resolveYouTubeWatchTimeMinutes(
+  estimatedMinutesWatched: unknown,
+  views: number,
+  averageViewDurationSec: number | null | undefined
+): number {
+  const raw = Math.max(0, toFiniteNumber(estimatedMinutesWatched, 0));
+  if (raw > 0) return roundTo(raw, 2);
+  if (views > 0 && averageViewDurationSec && averageViewDurationSec > 0) {
+    return roundTo((views * averageViewDurationSec) / 60, 2);
+  }
+  return 0;
+}
+
 export function buildYouTubeReconnectUrl(workspaceId: string, connectionId: string): string {
   const params = new URLSearchParams({
     platform: 'youtube',
@@ -616,6 +629,14 @@ function buildVideoMetricFromMeta(
     : `https://www.youtube.com/watch?v=${videoId}`;
 
   if (analyticsRow) {
+    const resolvedViews = Math.max(
+      0,
+      Math.round(toFiniteNumber(analyticsRow.views, toFiniteNumber(stats.viewCount, 0)))
+    );
+    const resolvedAvgDur =
+      analyticsRow.averageViewDuration !== undefined
+        ? Math.max(0, Math.round(toFiniteNumber(analyticsRow.averageViewDuration, 0)))
+        : null;
     return {
       videoId,
       title,
@@ -624,15 +645,16 @@ function buildVideoMetricFromMeta(
       durationSec,
       isShort,
       url,
-      views: Math.max(0, Math.round(toFiniteNumber(analyticsRow.views, toFiniteNumber(stats.viewCount, 0)))),
+      views: resolvedViews,
       watchTimeMinutes:
         analyticsRow.estimatedMinutesWatched !== undefined
-          ? roundTo(Math.max(0, toFiniteNumber(analyticsRow.estimatedMinutesWatched, 0)), 1)
+          ? resolveYouTubeWatchTimeMinutes(
+              analyticsRow.estimatedMinutesWatched,
+              resolvedViews,
+              resolvedAvgDur
+            )
           : null,
-      averageViewDurationSec:
-        analyticsRow.averageViewDuration !== undefined
-          ? Math.max(0, Math.round(toFiniteNumber(analyticsRow.averageViewDuration, 0)))
-          : null,
+      averageViewDurationSec: resolvedAvgDur,
       averageViewPercentage:
         analyticsRow.averageViewPercentage !== undefined
           ? roundTo(Math.max(0, toFiniteNumber(analyticsRow.averageViewPercentage, 0)), 1)
@@ -1036,8 +1058,12 @@ export async function loadWorkspaceYouTubeAnalytics(
 
         for (const row of rows) {
           const dayViews = Math.max(0, Math.round(toFiniteNumber(row.views, 0)));
-          const dayWatch = roundTo(Math.max(0, toFiniteNumber(row.estimatedMinutesWatched, 0)), 1);
           const dayAvgDur = Math.max(0, Math.round(toFiniteNumber(row.averageViewDuration, 0)));
+          const dayWatch = resolveYouTubeWatchTimeMinutes(
+            row.estimatedMinutesWatched,
+            dayViews,
+            dayAvgDur
+          );
           const dayAvgPct = roundTo(Math.max(0, toFiniteNumber(row.averageViewPercentage, 0)), 1);
           const dayLikes = Math.max(0, Math.round(toFiniteNumber(row.likes, 0)));
           const dayDislikes = Math.max(0, Math.round(toFiniteNumber(row.dislikes, 0)));
@@ -1088,13 +1114,18 @@ export async function loadWorkspaceYouTubeAnalytics(
               ? roundTo(weightedPctSum / views, 1)
               : roundTo(pctSum / rows.length, 1);
 
+        const totalWatchMinutes =
+          watchTimeMinutes > 0
+            ? roundTo(watchTimeMinutes, 2)
+            : resolveYouTubeWatchTimeMinutes(0, views, avgDurationSec);
+
         overview = {
           subscribers: selectedChannel.subscribers,
           subscribersGained,
           subscribersLost,
           netSubscribers: subscribersGained - subscribersLost,
           views,
-          watchTimeMinutes: roundTo(watchTimeMinutes, 1),
+          watchTimeMinutes: totalWatchMinutes,
           averageViewDurationSec: avgDurationSec,
           averageViewPercentage: avgViewPct,
           likes,
@@ -1203,17 +1234,23 @@ export async function loadWorkspaceYouTubeAnalytics(
               stillPendingUploads.push(upload);
               continue;
             }
+            const hydratedViews = Math.max(upload.views, Math.round(toFiniteNumber(row.views, upload.views)));
+            const hydratedAvgDur =
+              row.averageViewDuration !== undefined
+                ? Math.max(0, Math.round(toFiniteNumber(row.averageViewDuration, 0)))
+                : null;
             lifetimeHydrated.push({
               ...upload,
-              views: Math.max(upload.views, Math.round(toFiniteNumber(row.views, upload.views))),
+              views: hydratedViews,
               watchTimeMinutes:
                 row.estimatedMinutesWatched !== undefined
-                  ? roundTo(Math.max(0, toFiniteNumber(row.estimatedMinutesWatched, 0)), 1)
+                  ? resolveYouTubeWatchTimeMinutes(
+                      row.estimatedMinutesWatched,
+                      hydratedViews,
+                      hydratedAvgDur
+                    )
                   : null,
-              averageViewDurationSec:
-                row.averageViewDuration !== undefined
-                  ? Math.max(0, Math.round(toFiniteNumber(row.averageViewDuration, 0)))
-                  : null,
+              averageViewDurationSec: hydratedAvgDur,
               averageViewPercentage:
                 row.averageViewPercentage !== undefined
                   ? roundTo(Math.max(0, toFiniteNumber(row.averageViewPercentage, 0)), 1)

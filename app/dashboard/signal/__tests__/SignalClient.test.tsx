@@ -6,6 +6,21 @@ import type { SignalAnalyticsPayload } from '@/lib/analytics/signalEngine';
 import { getPlatformCapability } from '@/lib/analytics/platformCapabilities';
 import { clearAllClientCaches } from '@/lib/utils/clientCache';
 
+const navMockState = vi.hoisted(() => ({
+  searchParams: new URLSearchParams(),
+}));
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+    prefetch: vi.fn(),
+    back: vi.fn(),
+  }),
+  usePathname: () => '/dashboard/signal',
+  useSearchParams: () => navMockState.searchParams,
+}));
+
 vi.mock('@/lib/hooks/use-user-context', () => ({
   useUserContext: () => ({
     user: { id: 'u1', email: 'alex@unool.co' },
@@ -370,6 +385,7 @@ describe('SignalClient UI, Drill-Down, Multi-Account & Edge States', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearAllClientCaches();
+    navMockState.searchParams = new URLSearchParams();
   });
 
   it('renders honest error card with Retry button when initial analytics request fails (never silent zeroing)', async () => {
@@ -556,5 +572,36 @@ describe('SignalClient UI, Drill-Down, Multi-Account & Edge States', () => {
       expect(calledUrls.some(u => u.includes('/api/signal/analytics') && u.includes('sync=auto'))).toBe(true);
       expect(screen.getAllByText('942').length).toBeGreaterThanOrEqual(1);
     });
+  });
+
+  it('opens Content tab, highlights, and scrolls to deep-linked ?view=content&postId=post-1', async () => {
+    navMockState.searchParams = new URLSearchParams('view=content&postId=post-1');
+    const scrollIntoViewMock = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      vi.mocked(global.fetch).mockImplementation(async url => {
+        const u = String(url);
+        if (u.includes('/api/signal/analytics')) {
+          return new Response(JSON.stringify(buildMockPayload()), { status: 200 });
+        }
+        if (u.includes('/api/profile')) {
+          return new Response(JSON.stringify({ profile: { subdomain: 'alex' } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      });
+
+      const { container } = render(<SignalClient />);
+
+      await waitFor(() => {
+        const card = container.querySelector('[data-signal-post-id="post-1"]');
+        expect(card).toBeTruthy();
+        expect(card?.className).toContain('ring-2');
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+      });
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 });

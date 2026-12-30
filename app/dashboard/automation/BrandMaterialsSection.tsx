@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 import {
   ExternalLink,
   Copy,
@@ -158,6 +159,11 @@ export default function BrandMaterialsSection({
   const [isInstagramConnected, setIsInstagramConnected] = useState<boolean>(false);
   const [instagramUsername, setInstagramUsername] = useState<string>('');
   const [linkedPostIds, setLinkedPostIds] = useState<string[]>([]);
+  const brandMaterialsHint = useFeatureHint(
+    workspaceId,
+    'brand_materials',
+    !loading && (pages.length > 0 || materials.length > 0)
+  );
   const [postSearchQuery, setPostSearchQuery] = useState<string>('');
   const [manualPostUrl, setManualPostUrl] = useState<string>('');
   const [savingPostLinks, setSavingPostLinks] = useState<boolean>(false);
@@ -789,6 +795,7 @@ export default function BrandMaterialsSection({
 
   // Add material item to local state
   const handleAddMaterial = () => {
+    brandMaterialsHint.complete();
     let effectiveTitle = matTitle.trim();
     if (!effectiveTitle) {
       if (matType === 'text' && matContent.trim()) {
@@ -826,6 +833,7 @@ export default function BrandMaterialsSection({
 
   // Save all & publish page
   const handleSavePage = async () => {
+    brandMaterialsHint.complete();
     await persistBrandPage('full');
   };
 
@@ -1030,14 +1038,27 @@ export default function BrandMaterialsSection({
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-          <div className="un-field" style={{ marginBottom: 0 }}>
+          <div className="un-field" style={{ position: 'relative', marginBottom: 0 }}>
+            <FeatureDiscoveryCallout
+              visible={!loading && brandMaterialsHint.visible}
+              testId="hint-brand-materials"
+              icon="layers"
+              eyebrow="One Page Per Post"
+              message="Bundle links or PDFs here — Unool auto-DMs each post's exact page."
+              pointer="bottom-left"
+              placement="above-left"
+              onDismiss={brandMaterialsHint.dismiss}
+            />
             <label className="un-label">Brand / Product Showcase Title</label>
             <input
               type="text"
               className="un-input"
               placeholder="e.g. Aura Skincare &amp; Daily Essentials"
               value={title}
-              onChange={e => setTitle(e.target.value)}
+              onChange={e => {
+                if (e.target.value.trim()) brandMaterialsHint.complete();
+                setTitle(e.target.value);
+              }}
             />
           </div>
 

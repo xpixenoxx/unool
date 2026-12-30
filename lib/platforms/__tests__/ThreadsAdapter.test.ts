@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { threadsAdapter } from '../ThreadsAdapter';
+import { ThreadsAdapter, threadsAdapter } from '../ThreadsAdapter';
+import { MediaProcessingPendingError } from '../adapter';
 import { TokenExpiredError, AuthenticationError } from '@/lib/utils/retry';
 
 describe('ThreadsAdapter - getEngagement', () => {
@@ -255,5 +256,95 @@ describe('ThreadsAdapter - getMediaContext', () => {
 
     const ctx = await threadsAdapter.getMediaContext('mock_token', 'private_post_1');
     expect(ctx).toBeNull();
+  });
+
+  it('throws MediaProcessingPendingError when Threads video container stays IN_PROGRESS', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/me/threads')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'th_cont_1' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/th_cont_1?fields=status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'IN_PROGRESS' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new ThreadsAdapter({ videoPollDelaysMs: [0, 0] });
+    let caught: unknown;
+    try {
+      await adapter.publish('th_tok', {
+        content: 'Threads video',
+        mediaUrls: ['https://cdn.unool.co/clip.mp4'],
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(MediaProcessingPendingError);
+    expect((caught as MediaProcessingPendingError).pendingMedia).toMatchObject({
+      mediaId: 'th_cont_1',
+      platform: 'threads',
+      attempt: 1,
+    });
+  });
+
+  it('resumes pending Threads video container without creating a duplicate container', async () => {
+    const calledUrls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calledUrls.push(url);
+      if (url.includes('/th_cont_resume?fields=status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'FINISHED' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.endsWith('/me/threads_publish')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'th_post_resumed' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/th_post_resumed?fields=permalink')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ permalink: 'https://www.threads.net/@u/post/xyz' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new ThreadsAdapter({ videoPollDelaysMs: [0, 0] });
+    const res = await adapter.publish('th_tok', {
+      content: 'Threads video',
+      mediaUrls: ['https://cdn.unool.co/clip.mp4'],
+      pendingMedia: {
+        mediaId: 'th_cont_resume',
+        platform: 'threads',
+        attempt: 1,
+        createdAt: new Date().toISOString(),
+      },
+    });
+
+    expect(res.platformPostId).toBe('th_post_resumed');
+    expect(res.platformUrl).toBe('https://www.threads.net/@u/post/xyz');
+    expect(calledUrls.some((u) => u.endsWith('/me/threads'))).toBe(false);
   });
 });
