@@ -44,6 +44,54 @@ export interface IStoryRenderer {
   ): Promise<RenderedSlideOutput>;
 }
 
+export interface SlideTransitionState {
+  active: boolean;
+  opacity: number;
+  translateXPct: number;
+  scale: number;
+}
+
+/**
+ * Computes slide entrance transition values at a given elapsed time (seconds).
+ * Cubic ease-out produces crisp Fade, Slide, and Zoom transitions across both
+ * live DOM preview and Canvas2D video export.
+ */
+export function computeSlideTransitionState(
+  transition: StorySlide['transition'] | undefined,
+  elapsedSec: number
+): SlideTransitionState {
+  if (!transition || transition.type === 'none') {
+    return { active: false, opacity: 1, translateXPct: 0, scale: 1 };
+  }
+  const durSec = Math.max(0.15, Math.min(2, (transition.durationMs || 550) / 1000));
+  if (elapsedSec >= durSec) {
+    return { active: false, opacity: 1, translateXPct: 0, scale: 1 };
+  }
+  const raw = Math.max(0, Math.min(1, elapsedSec / durSec));
+  const t = 1 - Math.pow(1 - raw, 3);
+
+  switch (transition.type) {
+    case 'fade':
+      return { active: true, opacity: t, translateXPct: 0, scale: 1 };
+    case 'slide_left':
+      return {
+        active: true,
+        opacity: Math.min(1, 0.25 + t * 0.75),
+        translateXPct: (1 - t) * 100,
+        scale: 1,
+      };
+    case 'zoom':
+      return {
+        active: true,
+        opacity: Math.min(1, 0.15 + t * 0.85),
+        translateXPct: 0,
+        scale: 1.18 - t * 0.18,
+      };
+    default:
+      return { active: false, opacity: 1, translateXPct: 0, scale: 1 };
+  }
+}
+
 /**
  * Determines whether a slide MUST be rendered to a video file (instead of a static image).
  * Enforces Spec Section 8.1: static images cannot carry a separate audio track through
@@ -52,6 +100,7 @@ export interface IStoryRenderer {
 export function needsVideoRender(slide: StorySlide): boolean {
   if (slide.sourceMediaType === 'video') return true;
   if (slide.audioConfig !== null && slide.audioConfig !== undefined) return true;
+  if (slide.transition && slide.transition.type !== 'none') return true;
   const hasLayerAnimation = slide.layers.some(
     (l) => l.visible && l.animation && l.animation.type !== 'none'
   );
@@ -65,12 +114,15 @@ export function needsVideoRender(slide: StorySlide): boolean {
 export function getRenderRequirements(slide: StorySlide): RenderRequirements {
   const isVideo = needsVideoRender(slide);
   const hasAudioMix = Boolean(slide.audioConfig);
-  const hasAnimations = slide.layers.some(
-    (l) =>
-      l.visible &&
-      ((l.animation && l.animation.type !== 'none') ||
-        (l.type === 'sticker' && l.animatedPreset !== 'none'))
-  );
+  const hasTransition = Boolean(slide.transition && slide.transition.type !== 'none');
+  const hasAnimations =
+    hasTransition ||
+    slide.layers.some(
+      (l) =>
+        l.visible &&
+        ((l.animation && l.animation.type !== 'none') ||
+          (l.type === 'sticker' && l.animatedPreset !== 'none'))
+    );
   const trimStart = slide.mediaTransform?.trimStartSec ?? 0;
   const trimEnd = slide.mediaTransform?.trimEndSec;
   const hasTrim =

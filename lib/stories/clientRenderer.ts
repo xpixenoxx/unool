@@ -15,6 +15,7 @@ import type {
 } from './schemas';
 import { buildCssMediaFilter, drawCanvasVignetteAndFrame } from './mediaFilters';
 import {
+  computeSlideTransitionState,
   getRenderRequirements,
   selectBestVideoRecorderMimeType,
   type IStoryRenderer,
@@ -849,6 +850,24 @@ export class ClientCanvasStoryRenderer implements IStoryRenderer {
         const elapsedMs = performance.now() - startedAt;
         const elapsedSec = elapsedMs / 1000;
 
+        const tr = computeSlideTransitionState(slide.transition, elapsedSec);
+
+        // Clean backdrop so fade/slide transitions never leave trails from prior frames
+        ctx.fillStyle = '#0B0908';
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.save();
+        if (tr.active) {
+          ctx.globalAlpha = tr.opacity;
+          if (tr.translateXPct !== 0) {
+            ctx.translate((tr.translateXPct / 100) * width, 0);
+          }
+          if (tr.scale !== 1) {
+            ctx.translate(width / 2, height / 2);
+            ctx.scale(tr.scale, tr.scale);
+            ctx.translate(-width / 2, -height / 2);
+          }
+        }
         drawBackground(ctx, slide, width, height);
         if (sourceVideo) {
           drawMediaElement(ctx, sourceVideo, sourceVideo.videoWidth, sourceVideo.videoHeight, slide, width, height);
@@ -856,6 +875,7 @@ export class ClientCanvasStoryRenderer implements IStoryRenderer {
           drawMediaElement(ctx, sourceImg, sourceImg.naturalWidth, sourceImg.naturalHeight, slide, width, height);
         }
         drawLayersAtTime(ctx, slide.layers, assets, elapsedSec);
+        ctx.restore();
 
         const pct = Math.min(96, Math.round((elapsedMs / durationMs) * 90) + 5);
         options?.onProgress?.(pct, `Rendering video… ${Math.min(durationSeconds, elapsedSec).toFixed(1)}s / ${durationSeconds}s`);

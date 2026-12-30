@@ -21,6 +21,7 @@ import {
   getEffectiveVignette,
   getMediaTintOverlay,
 } from '@/lib/stories/mediaFilters';
+import { computeSlideTransitionState } from '@/lib/stories/renderer';
 
 export interface StoryDrawingToolConfig {
   active: boolean;
@@ -288,6 +289,7 @@ export function StoryCanvas({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [showFullscreen, setShowFullscreen] = useState(false);
   const [fullscreenSlideIdx, setFullscreenSlideIdx] = useState(0);
+  const [fullscreenElapsedSec, setFullscreenElapsedSec] = useState(0);
 
   const orderedLayers = useMemo(
     () => [...slide.layers].filter((l) => l.visible).sort((a, b) => a.zIndex - b.zIndex),
@@ -362,6 +364,28 @@ export function StoryCanvas({
       v.pause();
     }
   }, [isPlaying, slide.sourceMediaType, slide.mediaTransform?.trimStartSec, slide.mediaTransform?.trimEndSec]);
+
+  // Per-slide elapsed timer in Full Preview so transitions & layer animations play live
+  useEffect(() => {
+    if (!showFullscreen) {
+      setFullscreenElapsedSec(0);
+      return;
+    }
+    const start = performance.now();
+    let raf = 0;
+    const active = (allSlides && allSlides[fullscreenSlideIdx]) || slide;
+    const maxSec = Math.max(active?.durationSeconds || 5, 1.5);
+    const loop = () => {
+      const e = (performance.now() - start) / 1000;
+      setFullscreenElapsedSec(Math.min(e, maxSec));
+      if (e < maxSec) {
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    setFullscreenElapsedSec(0);
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [showFullscreen, fullscreenSlideIdx, allSlides, slide]);
 
   // Sequence playback in fullscreen modal
   useEffect(() => {
@@ -795,167 +819,186 @@ export function StoryCanvas({
       {/* Sculpted Obsidian Device Bezel */}
       <div className="rounded-[40px] p-[9px] bg-gradient-to-b from-[#332B25] via-[#1C1714] to-[#26201B] shadow-[0_24px_60px_-14px_rgba(26,22,18,0.42),0_0_0_1px_rgba(255,255,255,0.08)_inset]">
         {/* 9:16 Interactive Frame */}
-        <div
-          ref={frameRef}
-          onPointerDown={() => {
-            if (drawingConfig?.active) return;
-            onSelectLayer(null);
-            setEditingTextId(null);
-          }}
-          className="relative isolate rounded-[31px] overflow-hidden select-none"
-          style={{
-            width: '306px',
-            height: '544px',
-            ...renderBackgroundStyle(slide),
-          }}
-        >
-          {/* Decorative Dynamic Island pill (never exported) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 w-[78px] h-[18px] rounded-full bg-black/80 z-40"
-          />
-
-          {/* Live Playback Progress Track (never exported) */}
-          {isPlaying && (
-            <div className="pointer-events-none absolute top-1 left-3 right-3 h-[2.5px] rounded-full bg-white/25 overflow-hidden z-40">
-              <div
-                className="h-full rounded-full bg-[#D96B43]"
-                style={{ width: `${playPct}%` }}
-              />
-            </div>
-          )}
-
-          {renderMediaLayer(slide, true)}
-
-          {/* Editable Layers */}
-          {orderedLayers.map((layer) => {
-            const isSelected = layer.id === selectedLayerId;
-            const animStyle = getPreviewAnimStyle(layer, isPlaying, elapsedSec);
-
-            return (
-              <div
-                key={layer.id}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onSelectLayer(layer.id);
-                  if (layer.locked || isPlaying) return;
-                  setDragging({
-                    id: layer.id,
-                    mode: 'move',
-                    startX: e.clientX,
-                    startY: e.clientY,
-                    origX: layer.x,
-                    origY: layer.y,
-                    origW: layer.width,
-                    origH: layer.height,
-                  });
-                }}
-                onDoubleClick={(e) => {
-                  if (layer.type === 'text' && !layer.locked) {
-                    e.stopPropagation();
-                    setEditingTextId(layer.id);
-                  }
-                }}
-                style={{
-                  position: 'absolute',
-                  left: `${(layer.x / STORY_CANVAS_WIDTH) * 100}%`,
-                  top: `${(layer.y / STORY_CANVAS_HEIGHT) * 100}%`,
-                  width: `${(layer.width / STORY_CANVAS_WIDTH) * 100}%`,
-                  height: `${(layer.height / STORY_CANVAS_HEIGHT) * 100}%`,
-                  zIndex: layer.zIndex,
-                  opacity: layer.opacity,
-                  transform: `rotate(${layer.rotation || 0}deg)`,
-                  cursor: layer.locked ? 'not-allowed' : 'move',
-                  ...animStyle,
-                }}
-                className={isSelected ? 'ring-2 ring-[#C8613D] ring-offset-2 ring-offset-transparent rounded-sm' : ''}
-              >
-                {renderLayerContent(layer, DOM_SCALE, true)}
-
-                {/* Resize handle */}
-                {isSelected && !layer.locked && !isPlaying && (
-                  <div
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      setDragging({
-                        id: layer.id,
-                        mode: 'resize',
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        origX: layer.x,
-                        origY: layer.y,
-                        origW: layer.width,
-                        origH: layer.height,
-                      });
-                    }}
-                    title="Drag to resize"
-                    className="absolute -bottom-2 -right-2 w-4.5 h-4.5 w-[18px] h-[18px] rounded-full bg-[#C8613D] border-2 border-white cursor-nwse-resize shadow-md"
-                  />
-                )}
-              </div>
-            );
-          })}
-
-          {/* Freehand Drawing Capture Overlay */}
-          {drawingConfig?.active && (
+        {(() => {
+          const slideTr = isPlaying
+            ? computeSlideTransitionState(slide.transition, elapsedSec)
+            : { active: false, opacity: 1, translateXPct: 0, scale: 1 };
+          return (
             <div
-              onPointerDown={handleDrawPointerDown}
-              onPointerMove={handleDrawPointerMove}
-              onPointerUp={handleDrawPointerUp}
-              onPointerCancel={handleDrawPointerUp}
-              className="absolute inset-0 z-20 cursor-crosshair touch-none"
-              aria-label="Freehand drawing canvas"
+              ref={frameRef}
+              onPointerDown={() => {
+                if (drawingConfig?.active) return;
+                onSelectLayer(null);
+                setEditingTextId(null);
+              }}
+              className="relative isolate rounded-[31px] overflow-hidden select-none"
+              style={{
+                width: '306px',
+                height: '544px',
+                backgroundColor: slideTr.active ? '#0B0908' : undefined,
+              }}
             >
-              {liveStroke && liveStroke.length >= 2 && (
-                <svg
-                  className="w-full h-full pointer-events-none"
-                  viewBox={`0 0 ${STORY_CANVAS_WIDTH} ${STORY_CANVAS_HEIGHT}`}
-                  preserveAspectRatio="none"
-                >
-                  <path
-                    d={buildSmoothPathFromPoints(liveStroke)}
-                    fill="none"
-                    stroke={drawingConfig.color}
-                    strokeWidth={Math.max(2, drawingConfig.strokeWidth)}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    opacity={drawingConfig.brushMode === 'highlighter' ? 0.42 : 1}
+              {/* Decorative Dynamic Island pill (never exported) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 w-[78px] h-[18px] rounded-full bg-black/80 z-40"
+              />
+
+              {/* Live Playback Progress Track (never exported) */}
+              {isPlaying && (
+                <div className="pointer-events-none absolute top-1 left-3 right-3 h-[2.5px] rounded-full bg-white/25 overflow-hidden z-40">
+                  <div
+                    className="h-full rounded-full bg-[#D96B43]"
+                    style={{ width: `${playPct}%` }}
                   />
-                </svg>
+                </div>
+              )}
+
+              <div
+                className="absolute inset-0"
+                style={{
+                  ...renderBackgroundStyle(slide),
+                  opacity: slideTr.opacity,
+                  transform: slideTr.active
+                    ? `translateX(${slideTr.translateXPct}%) scale(${slideTr.scale})`
+                    : undefined,
+                  willChange: slideTr.active ? 'transform, opacity' : undefined,
+                }}
+              >
+                {renderMediaLayer(slide, true)}
+
+                {/* Editable Layers */}
+                {orderedLayers.map((layer) => {
+                  const isSelected = layer.id === selectedLayerId;
+                  const animStyle = getPreviewAnimStyle(layer, isPlaying, elapsedSec);
+
+                  return (
+                    <div
+                      key={layer.id}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onSelectLayer(layer.id);
+                        if (layer.locked || isPlaying) return;
+                        setDragging({
+                          id: layer.id,
+                          mode: 'move',
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          origX: layer.x,
+                          origY: layer.y,
+                          origW: layer.width,
+                          origH: layer.height,
+                        });
+                      }}
+                      onDoubleClick={(e) => {
+                        if (layer.type === 'text' && !layer.locked) {
+                          e.stopPropagation();
+                          setEditingTextId(layer.id);
+                        }
+                      }}
+                      style={{
+                        position: 'absolute',
+                        left: `${(layer.x / STORY_CANVAS_WIDTH) * 100}%`,
+                        top: `${(layer.y / STORY_CANVAS_HEIGHT) * 100}%`,
+                        width: `${(layer.width / STORY_CANVAS_WIDTH) * 100}%`,
+                        height: `${(layer.height / STORY_CANVAS_HEIGHT) * 100}%`,
+                        zIndex: layer.zIndex,
+                        opacity: layer.opacity,
+                        transform: `rotate(${layer.rotation || 0}deg)`,
+                        cursor: layer.locked ? 'not-allowed' : 'move',
+                        ...animStyle,
+                      }}
+                      className={isSelected ? 'ring-2 ring-[#C8613D] ring-offset-2 ring-offset-transparent rounded-sm' : ''}
+                    >
+                      {renderLayerContent(layer, DOM_SCALE, true)}
+
+                      {/* Resize handle */}
+                      {isSelected && !layer.locked && !isPlaying && (
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            setDragging({
+                              id: layer.id,
+                              mode: 'resize',
+                              startX: e.clientX,
+                              startY: e.clientY,
+                              origX: layer.x,
+                              origY: layer.y,
+                              origW: layer.width,
+                              origH: layer.height,
+                            });
+                          }}
+                          title="Drag to resize"
+                          className="absolute -bottom-2 -right-2 w-4.5 h-4.5 w-[18px] h-[18px] rounded-full bg-[#C8613D] border-2 border-white cursor-nwse-resize shadow-md"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Freehand Drawing Capture Overlay */}
+              {drawingConfig?.active && (
+                <div
+                  onPointerDown={handleDrawPointerDown}
+                  onPointerMove={handleDrawPointerMove}
+                  onPointerUp={handleDrawPointerUp}
+                  onPointerCancel={handleDrawPointerUp}
+                  className="absolute inset-0 z-20 cursor-crosshair touch-none"
+                  aria-label="Freehand drawing canvas"
+                >
+                  {liveStroke && liveStroke.length >= 2 && (
+                    <svg
+                      className="w-full h-full pointer-events-none"
+                      viewBox={`0 0 ${STORY_CANVAS_WIDTH} ${STORY_CANVAS_HEIGHT}`}
+                      preserveAspectRatio="none"
+                    >
+                      <path
+                        d={buildSmoothPathFromPoints(liveStroke)}
+                        fill="none"
+                        stroke={drawingConfig.color}
+                        strokeWidth={Math.max(2, drawingConfig.strokeWidth)}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={drawingConfig.brushMode === 'highlighter' ? 0.42 : 1}
+                      />
+                    </svg>
+                  )}
+                </div>
+              )}
+
+              {/* Safe-zone guides (NEVER burned into exported media) */}
+              {showSafeZones && (
+                <div className="absolute inset-0 pointer-events-none z-30">
+                  <div
+                    className="absolute top-0 left-0 right-0 bg-amber-400/10 border-b border-dashed border-amber-200/75 flex items-end justify-center pb-1.5"
+                    style={{ height: `${zoneTopPct}%` }}
+                  >
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-amber-50 bg-black/45 backdrop-blur-sm px-2 py-0.5 rounded-full">
+                      Header Safe Zone
+                    </span>
+                  </div>
+                  <div
+                    className="absolute bottom-0 left-0 right-0 bg-amber-400/10 border-t border-dashed border-amber-200/75 flex items-start justify-center pt-1.5"
+                    style={{ height: `${zoneBottomPct}%` }}
+                  >
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-amber-50 bg-black/45 backdrop-blur-sm px-2 py-0.5 rounded-full">
+                      Reply / Controls Zone
+                    </span>
+                  </div>
+                  <div
+                    className="absolute top-0 bottom-0 left-0 border-r border-dashed border-amber-200/35"
+                    style={{ width: `${zoneSidePct}%` }}
+                  />
+                  <div
+                    className="absolute top-0 bottom-0 right-0 border-l border-dashed border-amber-200/35"
+                    style={{ width: `${zoneSidePct}%` }}
+                  />
+                </div>
               )}
             </div>
-          )}
-
-          {/* Safe-zone guides (NEVER burned into exported media) */}
-          {showSafeZones && (
-            <div className="absolute inset-0 pointer-events-none z-30">
-              <div
-                className="absolute top-0 left-0 right-0 bg-amber-400/10 border-b border-dashed border-amber-200/75 flex items-end justify-center pb-1.5"
-                style={{ height: `${zoneTopPct}%` }}
-              >
-                <span className="text-[8.5px] font-bold uppercase tracking-wider text-amber-50 bg-black/45 backdrop-blur-sm px-2 py-0.5 rounded-full">
-                  Header Safe Zone
-                </span>
-              </div>
-              <div
-                className="absolute bottom-0 left-0 right-0 bg-amber-400/10 border-t border-dashed border-amber-200/75 flex items-start justify-center pt-1.5"
-                style={{ height: `${zoneBottomPct}%` }}
-              >
-                <span className="text-[8.5px] font-bold uppercase tracking-wider text-amber-50 bg-black/45 backdrop-blur-sm px-2 py-0.5 rounded-full">
-                  Reply / Controls Zone
-                </span>
-              </div>
-              <div
-                className="absolute top-0 bottom-0 left-0 border-r border-dashed border-amber-200/35"
-                style={{ width: `${zoneSidePct}%` }}
-              />
-              <div
-                className="absolute top-0 bottom-0 right-0 border-l border-dashed border-amber-200/35"
-                style={{ width: `${zoneSidePct}%` }}
-              />
-            </div>
-          )}
-        </div>
+          );
+        })()}
       </div>
 
       {/* Flattened Overlay Transparency Indicator */}
@@ -1005,32 +1048,49 @@ export function StoryCanvas({
           {(() => {
             const previewSlide = (allSlides && allSlides[fullscreenSlideIdx]) || slide;
             const fsScale = 342 / STORY_CANVAS_WIDTH;
+            const fsTr = computeSlideTransitionState(previewSlide.transition, fullscreenElapsedSec);
             return (
               <div
-                className="relative rounded-3xl overflow-hidden shadow-2xl border border-white/20"
-                style={{ width: '342px', height: '608px', ...renderBackgroundStyle(previewSlide) }}
+                className="relative rounded-3xl overflow-hidden shadow-2xl border border-white/20 bg-[#0B0908]"
+                style={{ width: '342px', height: '608px' }}
               >
-                {renderMediaLayer(previewSlide)}
-                {[...previewSlide.layers]
-                  .filter((l) => l.visible)
-                  .sort((a, b) => a.zIndex - b.zIndex)
-                  .map((layer) => (
-                    <div
-                      key={layer.id}
-                      style={{
-                        position: 'absolute',
-                        left: `${(layer.x / STORY_CANVAS_WIDTH) * 100}%`,
-                        top: `${(layer.y / STORY_CANVAS_HEIGHT) * 100}%`,
-                        width: `${(layer.width / STORY_CANVAS_WIDTH) * 100}%`,
-                        height: `${(layer.height / STORY_CANVAS_HEIGHT) * 100}%`,
-                        zIndex: layer.zIndex,
-                        opacity: layer.opacity,
-                        transform: `rotate(${layer.rotation || 0}deg)`,
-                      }}
-                    >
-                      {renderLayerContent(layer, fsScale, false)}
-                    </div>
-                  ))}
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    ...renderBackgroundStyle(previewSlide),
+                    opacity: fsTr.opacity,
+                    transform: fsTr.active
+                      ? `translateX(${fsTr.translateXPct}%) scale(${fsTr.scale})`
+                      : undefined,
+                    willChange: fsTr.active ? 'transform, opacity' : undefined,
+                  }}
+                >
+                  {renderMediaLayer(previewSlide)}
+                  {[...previewSlide.layers]
+                    .filter((l) => l.visible)
+                    .sort((a, b) => a.zIndex - b.zIndex)
+                    .map((layer) => {
+                      const animStyle = getPreviewAnimStyle(layer, true, fullscreenElapsedSec);
+                      return (
+                        <div
+                          key={layer.id}
+                          style={{
+                            position: 'absolute',
+                            left: `${(layer.x / STORY_CANVAS_WIDTH) * 100}%`,
+                            top: `${(layer.y / STORY_CANVAS_HEIGHT) * 100}%`,
+                            width: `${(layer.width / STORY_CANVAS_WIDTH) * 100}%`,
+                            height: `${(layer.height / STORY_CANVAS_HEIGHT) * 100}%`,
+                            zIndex: layer.zIndex,
+                            opacity: layer.opacity,
+                            transform: `rotate(${layer.rotation || 0}deg)`,
+                            ...animStyle,
+                          }}
+                        >
+                          {renderLayerContent(layer, fsScale, false)}
+                        </div>
+                      );
+                    })}
+                </div>
               </div>
             );
           })()}

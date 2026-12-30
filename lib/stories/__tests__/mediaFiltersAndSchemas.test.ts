@@ -12,7 +12,7 @@ import {
   hasActiveMediaLook,
   splitVideoSlide,
 } from '../mediaFilters';
-import { getRenderRequirements } from '../renderer';
+import { computeSlideTransitionState, getRenderRequirements, needsVideoRender } from '../renderer';
 
 describe('Story Media Transform backward compatibility & new layers', () => {
   it('parses legacy StoryMediaTransform without new fields using safe defaults', () => {
@@ -215,5 +215,48 @@ describe('Video trim & split helpers', () => {
     const req = getRenderRequirements(slide);
     expect(req.outputFormat).toBe('video');
     expect(req.durationSeconds).toBe(5.5);
+  });
+});
+
+describe('Slide entrance transitions', () => {
+  it('triggers video rendering when transition is non-none', () => {
+    const slide = createEmptyStorySlide(0);
+    slide.sourceMediaType = 'image';
+    slide.sourceMediaUrl = 'https://cdn.example.com/photo.jpg';
+    slide.transition = { type: 'none', durationMs: 300 };
+    expect(needsVideoRender(slide)).toBe(false);
+
+    for (const type of ['fade', 'slide_left', 'zoom'] as const) {
+      slide.transition = { type, durationMs: 550 };
+      expect(needsVideoRender(slide)).toBe(true);
+      expect(getRenderRequirements(slide).hasAnimations).toBe(true);
+    }
+  });
+
+  it('computes start, mid, and settled transition states accurately', () => {
+    expect(computeSlideTransitionState({ type: 'none', durationMs: 300 }, 0)).toEqual({
+      active: false,
+      opacity: 1,
+      translateXPct: 0,
+      scale: 1,
+    });
+
+    const fadeStart = computeSlideTransitionState({ type: 'fade', durationMs: 500 }, 0);
+    expect(fadeStart.active).toBe(true);
+    expect(fadeStart.opacity).toBe(0);
+    const fadeMid = computeSlideTransitionState({ type: 'fade', durationMs: 500 }, 0.25);
+    expect(fadeMid.active).toBe(true);
+    expect(fadeMid.opacity).toBeGreaterThan(0.5);
+    expect(computeSlideTransitionState({ type: 'fade', durationMs: 500 }, 0.6).active).toBe(false);
+
+    const slideStart = computeSlideTransitionState({ type: 'slide_left', durationMs: 500 }, 0);
+    expect(slideStart.active).toBe(true);
+    expect(slideStart.translateXPct).toBe(100);
+    expect(computeSlideTransitionState({ type: 'slide_left', durationMs: 500 }, 0.5).active).toBe(false);
+
+    const zoomStart = computeSlideTransitionState({ type: 'zoom', durationMs: 500 }, 0);
+    expect(zoomStart.active).toBe(true);
+    expect(zoomStart.scale).toBeCloseTo(1.18, 2);
+    expect(computeSlideTransitionState({ type: 'zoom', durationMs: 500 }, 0.5).scale).toBe(1);
   });
 });

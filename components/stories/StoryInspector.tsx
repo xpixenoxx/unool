@@ -1150,14 +1150,15 @@ export function StoryInspector({
                   Transition
                   <select
                     value={slide.transition?.type || 'none'}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextType = e.target.value as 'none' | 'fade' | 'slide_left' | 'zoom';
                       onUpdateSlide({
                         transition: {
-                          type: e.target.value as 'none' | 'fade' | 'slide_left' | 'zoom',
-                          durationMs: 300,
+                          type: nextType,
+                          durationMs: nextType === 'none' ? 300 : 550,
                         },
-                      })
-                    }
+                      });
+                    }}
                     className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF6F0]/50 px-2.5 py-1.5 text-xs font-semibold text-[#231C16] focus:outline-none focus:border-[#C8613D]"
                   >
                     <option value="none">Cut</option>
@@ -1167,6 +1168,11 @@ export function StoryInspector({
                   </select>
                 </label>
               </div>
+              {slide.transition?.type && slide.transition.type !== 'none' && (
+                <p className="text-[10px] text-[#7A6B60] leading-snug">
+                  Entrance transition plays in Animate, Full Preview &amp; exported video.
+                </p>
+              )}
 
               <div className="space-y-1.5 pt-1 border-t border-[#F0E9DC]">
                 <div className="flex items-center justify-between gap-2">
