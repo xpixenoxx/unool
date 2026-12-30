@@ -404,15 +404,28 @@ export function StoryCanvas({
   };
 
   const DOM_SCALE = 306 / STORY_CANVAS_WIDTH;
+  const playPct = isPlaying
+    ? Math.min(100, (elapsedSec / Math.max(slide.durationSeconds || 5, 1)) * 100)
+    : 0;
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-center gap-1.5">
+    <div
+      className="w-full rounded-[28px] border border-[#E6DDD0] bg-[#F5EFE6]/70 px-3 sm:px-5 py-5 flex flex-col items-center gap-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)]"
+      style={{
+        backgroundImage: 'radial-gradient(#D8CCBC 1px, transparent 1px)',
+        backgroundSize: '18px 18px',
+      }}
+    >
+      {/* Floating Frosted Studio Control Pill */}
+      <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full bg-[#FFFDF9]/95 backdrop-blur-md border border-[#E4DACB] p-1 shadow-[0_4px_16px_rgba(35,28,22,0.06)]">
         <button
           type="button"
           onClick={onToggleSafeZones}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-[#DDD2C0] bg-[#FFFDF9] text-[#3D2B1F] hover:bg-[#F3ECE2] cursor-pointer"
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+            showSafeZones
+              ? 'bg-[#FCEEE8] text-[#B24B29]'
+              : 'text-[#3D2B1F] hover:bg-[#F3ECE2]'
+          }`}
         >
           {showSafeZones ? <Eye className="w-3.5 h-3.5 text-[#C8613D]" /> : <EyeOff className="w-3.5 h-3.5" />}
           <span>Safe Zones</span>
@@ -422,7 +435,7 @@ export function StoryCanvas({
           <select
             value={safeZoneDestination}
             onChange={(e) => onChangeSafeZoneDest(e.target.value as StoryDestination)}
-            className="rounded-lg border border-[#DDD2C0] bg-[#FFFDF9] px-2 py-1 text-[11px] font-semibold text-[#3D2B1F]"
+            className="rounded-full border border-[#E2D8C8] bg-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold text-[#3D2B1F] outline-none cursor-pointer"
             aria-label="Safe zone platform"
           >
             <option value="instagram_story">Instagram 9:16</option>
@@ -430,13 +443,19 @@ export function StoryCanvas({
           </select>
         )}
 
+        <span className="h-4 w-px bg-[#E6DDD0] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+
         <button
           type="button"
           onClick={() => setIsPlaying((p) => !p)}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-[#DDD2C0] bg-[#FFFDF9] text-[#3D2B1F] hover:bg-[#F3ECE2] cursor-pointer"
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+            isPlaying
+              ? 'bg-[#231C16] text-white'
+              : 'text-[#3D2B1F] hover:bg-[#F3ECE2]'
+          }`}
         >
-          {isPlaying ? <Pause className="w-3.5 h-3.5 text-[#C8613D]" /> : <Play className="w-3.5 h-3.5 text-[#C8613D]" />}
-          <span>{isPlaying ? 'Stop' : 'Animate'}</span>
+          {isPlaying ? <Pause className="w-3.5 h-3.5 text-amber-300" /> : <Play className="w-3.5 h-3.5 text-[#C8613D]" />}
+          <span>{isPlaying ? `${elapsedSec.toFixed(1)}s / ${slide.durationSeconds}s` : 'Animate'}</span>
         </button>
 
         <button
@@ -445,142 +464,161 @@ export function StoryCanvas({
             setFullscreenSlideIdx(0);
             setShowFullscreen(true);
           }}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-[#DDD2C0] bg-[#FFFDF9] text-[#3D2B1F] hover:bg-[#F3ECE2] cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold text-[#3D2B1F] hover:bg-[#F3ECE2] transition-colors cursor-pointer"
         >
           <Maximize2 className="w-3.5 h-3.5" />
           <span>Full Preview</span>
         </button>
       </div>
 
-      {/* 9:16 Interactive Frame */}
-      <div
-        ref={frameRef}
-        onPointerDown={() => {
-          onSelectLayer(null);
-          setEditingTextId(null);
-        }}
-        className="relative rounded-[28px] overflow-hidden shadow-2xl border-[6px] border-[#231C16] select-none"
-        style={{
-          width: '306px',
-          height: '544px',
-          ...renderBackgroundStyle(slide),
-        }}
-      >
-        {renderMediaLayer(slide)}
+      {/* Sculpted Obsidian Device Bezel */}
+      <div className="rounded-[40px] p-[9px] bg-gradient-to-b from-[#332B25] via-[#1C1714] to-[#26201B] shadow-[0_24px_60px_-14px_rgba(26,22,18,0.42),0_0_0_1px_rgba(255,255,255,0.08)_inset]">
+        {/* 9:16 Interactive Frame */}
+        <div
+          ref={frameRef}
+          onPointerDown={() => {
+            onSelectLayer(null);
+            setEditingTextId(null);
+          }}
+          className="relative rounded-[31px] overflow-hidden select-none"
+          style={{
+            width: '306px',
+            height: '544px',
+            ...renderBackgroundStyle(slide),
+          }}
+        >
+          {/* Decorative Dynamic Island pill (never exported) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 w-[78px] h-[18px] rounded-full bg-black/80 z-[1000]"
+          />
 
-        {/* Editable Layers */}
-        {orderedLayers.map((layer) => {
-          const isSelected = layer.id === selectedLayerId;
-          const animStyle = getPreviewAnimStyle(layer, isPlaying, elapsedSec);
+          {/* Live Playback Progress Track (never exported) */}
+          {isPlaying && (
+            <div className="pointer-events-none absolute top-1 left-3 right-3 h-[2.5px] rounded-full bg-white/25 overflow-hidden z-[1001]">
+              <div
+                className="h-full rounded-full bg-[#D96B43]"
+                style={{ width: `${playPct}%` }}
+              />
+            </div>
+          )}
 
-          return (
-            <div
-              key={layer.id}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onSelectLayer(layer.id);
-                if (layer.locked || isPlaying) return;
-                setDragging({
-                  id: layer.id,
-                  mode: 'move',
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  origX: layer.x,
-                  origY: layer.y,
-                  origW: layer.width,
-                  origH: layer.height,
-                });
-              }}
-              onDoubleClick={(e) => {
-                if (layer.type === 'text' && !layer.locked) {
+          {renderMediaLayer(slide)}
+
+          {/* Editable Layers */}
+          {orderedLayers.map((layer) => {
+            const isSelected = layer.id === selectedLayerId;
+            const animStyle = getPreviewAnimStyle(layer, isPlaying, elapsedSec);
+
+            return (
+              <div
+                key={layer.id}
+                onPointerDown={(e) => {
                   e.stopPropagation();
-                  setEditingTextId(layer.id);
-                }
-              }}
-              style={{
-                position: 'absolute',
-                left: `${(layer.x / STORY_CANVAS_WIDTH) * 100}%`,
-                top: `${(layer.y / STORY_CANVAS_HEIGHT) * 100}%`,
-                width: `${(layer.width / STORY_CANVAS_WIDTH) * 100}%`,
-                height: `${(layer.height / STORY_CANVAS_HEIGHT) * 100}%`,
-                zIndex: layer.zIndex,
-                opacity: layer.opacity,
-                transform: `rotate(${layer.rotation || 0}deg)`,
-                cursor: layer.locked ? 'not-allowed' : 'move',
-                ...animStyle,
-              }}
-              className={isSelected ? 'ring-2 ring-[#C8613D] ring-offset-1 ring-offset-transparent' : ''}
-            >
-              {renderLayerContent(layer, DOM_SCALE, true)}
-
-              {/* Resize handle */}
-              {isSelected && !layer.locked && !isPlaying && (
-                <div
-                  onPointerDown={(e) => {
+                  onSelectLayer(layer.id);
+                  if (layer.locked || isPlaying) return;
+                  setDragging({
+                    id: layer.id,
+                    mode: 'move',
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: layer.x,
+                    origY: layer.y,
+                    origW: layer.width,
+                    origH: layer.height,
+                  });
+                }}
+                onDoubleClick={(e) => {
+                  if (layer.type === 'text' && !layer.locked) {
                     e.stopPropagation();
-                    setDragging({
-                      id: layer.id,
-                      mode: 'resize',
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      origX: layer.x,
-                      origY: layer.y,
-                      origW: layer.width,
-                      origH: layer.height,
-                    });
-                  }}
-                  title="Drag to resize"
-                  className="absolute -bottom-2 -right-2 w-4 h-4 rounded-full bg-[#C8613D] border-2 border-white cursor-nwse-resize shadow"
-                />
-              )}
-            </div>
-          );
-        })}
+                    setEditingTextId(layer.id);
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${(layer.x / STORY_CANVAS_WIDTH) * 100}%`,
+                  top: `${(layer.y / STORY_CANVAS_HEIGHT) * 100}%`,
+                  width: `${(layer.width / STORY_CANVAS_WIDTH) * 100}%`,
+                  height: `${(layer.height / STORY_CANVAS_HEIGHT) * 100}%`,
+                  zIndex: layer.zIndex,
+                  opacity: layer.opacity,
+                  transform: `rotate(${layer.rotation || 0}deg)`,
+                  cursor: layer.locked ? 'not-allowed' : 'move',
+                  ...animStyle,
+                }}
+                className={isSelected ? 'ring-2 ring-[#C8613D] ring-offset-2 ring-offset-transparent rounded-sm' : ''}
+              >
+                {renderLayerContent(layer, DOM_SCALE, true)}
 
-        {/* Safe-zone guides (NEVER burned into exported media) */}
-        {showSafeZones && (
-          <div className="absolute inset-0 pointer-events-none z-[999]">
-            <div
-              className="absolute top-0 left-0 right-0 bg-amber-500/15 border-b border-dashed border-amber-300/80 flex items-end justify-center pb-1"
-              style={{ height: `${zoneTopPct}%` }}
-            >
-              <span className="text-[9px] font-bold uppercase tracking-wider text-amber-100 bg-black/50 px-1.5 py-0.5 rounded">
-                Header Safe Zone
-              </span>
+                {/* Resize handle */}
+                {isSelected && !layer.locked && !isPlaying && (
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setDragging({
+                        id: layer.id,
+                        mode: 'resize',
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origX: layer.x,
+                        origY: layer.y,
+                        origW: layer.width,
+                        origH: layer.height,
+                      });
+                    }}
+                    title="Drag to resize"
+                    className="absolute -bottom-2 -right-2 w-4.5 h-4.5 w-[18px] h-[18px] rounded-full bg-[#C8613D] border-2 border-white cursor-nwse-resize shadow-md"
+                  />
+                )}
+              </div>
+            );
+          })}
+
+          {/* Safe-zone guides (NEVER burned into exported media) */}
+          {showSafeZones && (
+            <div className="absolute inset-0 pointer-events-none z-[999]">
+              <div
+                className="absolute top-0 left-0 right-0 bg-amber-400/10 border-b border-dashed border-amber-200/75 flex items-end justify-center pb-1.5"
+                style={{ height: `${zoneTopPct}%` }}
+              >
+                <span className="text-[8.5px] font-bold uppercase tracking-wider text-amber-50 bg-black/45 backdrop-blur-sm px-2 py-0.5 rounded-full">
+                  Header Safe Zone
+                </span>
+              </div>
+              <div
+                className="absolute bottom-0 left-0 right-0 bg-amber-400/10 border-t border-dashed border-amber-200/75 flex items-start justify-center pt-1.5"
+                style={{ height: `${zoneBottomPct}%` }}
+              >
+                <span className="text-[8.5px] font-bold uppercase tracking-wider text-amber-50 bg-black/45 backdrop-blur-sm px-2 py-0.5 rounded-full">
+                  Reply / Controls Zone
+                </span>
+              </div>
+              <div
+                className="absolute top-0 bottom-0 left-0 border-r border-dashed border-amber-200/35"
+                style={{ width: `${zoneSidePct}%` }}
+              />
+              <div
+                className="absolute top-0 bottom-0 right-0 border-l border-dashed border-amber-200/35"
+                style={{ width: `${zoneSidePct}%` }}
+              />
             </div>
-            <div
-              className="absolute bottom-0 left-0 right-0 bg-amber-500/15 border-t border-dashed border-amber-300/80 flex items-start justify-center pt-1"
-              style={{ height: `${zoneBottomPct}%` }}
-            >
-              <span className="text-[9px] font-bold uppercase tracking-wider text-amber-100 bg-black/50 px-1.5 py-0.5 rounded">
-                Reply / Controls Zone
-              </span>
-            </div>
-            <div
-              className="absolute top-0 bottom-0 left-0 border-r border-dashed border-amber-300/40"
-              style={{ width: `${zoneSidePct}%` }}
-            />
-            <div
-              className="absolute top-0 bottom-0 right-0 border-l border-dashed border-amber-300/40"
-              style={{ width: `${zoneSidePct}%` }}
-            />
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Flattened Overlay Transparency Indicator */}
-      <div className="flex flex-col items-center gap-1 text-center max-w-[306px]">
-        <p className="text-[10px] text-[#6E5A48]">
-          1080×1920 (9:16) · Drag to move · Double-click text to edit · Safe zones are not exported
+      <div className="flex flex-col items-center gap-1.5 text-center max-w-[324px]">
+        <p className="text-[10.5px] font-medium text-[#6E5A48] bg-[#FFFDF9]/90 border border-[#E6DDD0] rounded-full px-3 py-1">
+          1080×1920 (9:16) · Drag to move · Double-click text to edit
         </p>
         {hasDecorativeOverlays && (
-          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] text-amber-900">
-            <ShieldAlert className="w-3 h-3 shrink-0" />
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50/95 border border-amber-200 text-[10px] text-amber-900">
+            <ShieldAlert className="w-3 h-3 shrink-0 text-amber-700" />
             <span>Overlays flatten into final media (not native interactive stickers)</span>
           </div>
         )}
         {slide.renderStatus === 'ready' && slide.renderedUrl && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
             Rendered ({slide.renderedMimeType?.includes('video') ? 'Video' : 'JPEG'}) ready to publish
           </span>
         )}

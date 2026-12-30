@@ -763,15 +763,15 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
   const statusMeta = STATUS_BADGE_MAP[activeDraft?.status || 'draft'];
 
   return (
-    <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 space-y-4">
+    <div className="max-w-[1480px] mx-auto px-3 sm:px-6 py-4 space-y-4">
       {/* Top Studio Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5DFD5] bg-[#FFFDF9] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E6DDD0] bg-[#FFFDF9]/95 backdrop-blur-md px-4 py-3 shadow-[0_2px_14px_rgba(35,28,22,0.04)]">
         <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className="w-9 h-9 rounded-xl bg-[#C8613D] text-white flex items-center justify-center shrink-0">
-            <Clapperboard className="w-4 h-4" />
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#D96B43] to-[#B24A27] text-white flex items-center justify-center shrink-0 shadow-sm shadow-[#C8613D]/25">
+            <Clapperboard className="w-4.5 h-4.5" />
           </div>
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5DFD5] bg-[#FAF7F2]/80 hover:border-[#C8613D]/60 focus-within:border-[#C8613D] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#C8613D]/15 px-2.5 py-1 transition-colors w-full max-w-sm">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-transparent hover:border-[#E6DDD0] hover:bg-[#FAF7F2]/80 focus-within:border-[#C8613D] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#C8613D]/15 px-2.5 py-0.5 -ml-2.5 transition-all w-full max-w-sm">
               <input
                 ref={titleInputRef}
                 value={title}
@@ -803,7 +803,7 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
                 maxLength={160}
                 placeholder="Add a story title..."
                 data-testid="story-title-input"
-                className="text-sm sm:text-base font-bold text-[#231C16] placeholder:text-[#9A8C7E] placeholder:font-medium bg-transparent outline-none truncate flex-1 min-w-0"
+                className="text-sm sm:text-[17px] font-bold tracking-tight text-[#231C16] placeholder:text-[#9A8C7E] placeholder:font-medium bg-transparent outline-none truncate flex-1 min-w-0"
                 aria-label="Story title"
               />
               <button
@@ -814,109 +814,165 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
                 }}
                 title="Edit story title"
                 aria-label="Edit story title"
-                className="p-0.5 rounded text-[#7A6B60] hover:text-[#C8613D] cursor-pointer shrink-0"
+                className="p-1 rounded-lg text-[#9A8C7E] hover:text-[#C8613D] hover:bg-[#F5EFE6] transition-colors cursor-pointer shrink-0"
               >
                 <Pencil className="w-3.5 h-3.5" />
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusMeta.cls}`}>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase ${statusMeta.cls}`}>
                 {statusMeta.label}
               </span>
               <Link
                 href="/dashboard/signal?view=stories"
                 data-testid="story-history-signal-link"
-                className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#C8613D] hover:underline"
+                className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0] border border-[#E6DDD0] px-2 py-0.5 text-[10px] font-semibold text-[#C8613D] hover:bg-[#FCEEE8] hover:border-[#C8613D]/40 transition-colors"
               >
                 <BarChart3 className="w-3 h-3" />
                 <span>History in Signal</span>
               </Link>
-              {saving && <span className="text-[10px] text-[#7A6B60]">Autosaving…</span>}
+              {saving && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#7A6B60]">
+                  <Loader2 className="w-2.5 h-2.5 animate-spin text-[#C8613D]" />
+                  Autosaving…
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Draft switcher */}
-          <select
-            value={activeDraft?.id || ''}
-            onChange={(e) => {
-              const found = drafts.find((d) => d.id === e.target.value);
-              if (found) loadDraftIntoEditor(found);
-            }}
-            className="rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2 py-1.5 text-xs font-semibold text-[#3D2B1F] max-w-[160px]"
-            aria-label="Switch Story draft"
-          >
-            {drafts.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.isTemplate ? '★ ' : ''}
-                {d.title}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Group 1: Draft switcher + New */}
+          <div className="flex items-center gap-1.5">
+            <select
+              value={activeDraft?.id || ''}
+              onChange={(e) => {
+                const found = drafts.find((d) => d.id === e.target.value);
+                if (found) loadDraftIntoEditor(found);
+              }}
+              className="rounded-xl border border-[#E2D8C8] bg-[#FAF6F0] hover:border-[#C8B7A6] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] max-w-[164px] outline-none focus:border-[#C8613D] transition-colors cursor-pointer"
+              aria-label="Switch Story draft"
+            >
+              {drafts.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.isTemplate ? '★ ' : ''}
+                  {d.title}
+                </option>
+              ))}
+            </select>
 
-          <button type="button" onClick={handleCreateNewDraft} className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F3EAD9] cursor-pointer">
-            <FilePlus2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">New</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleCreateNewDraft}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#E2D8C8] bg-[#FAF6F0] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F1E8DA] transition-colors cursor-pointer"
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">New</span>
+            </button>
+          </div>
 
-          <button type="button" onClick={handleUndo} disabled={historyPast.length === 0} title="Undo" className="p-1.5 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] text-[#3D2B1F] disabled:opacity-40 cursor-pointer">
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" onClick={handleRedo} disabled={historyFuture.length === 0} title="Redo" className="p-1.5 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] text-[#3D2B1F] disabled:opacity-40 cursor-pointer">
-            <Redo2 className="w-3.5 h-3.5" />
-          </button>
+          <span className="h-5 w-px bg-[#E6DDD0] hidden xl:block" aria-hidden="true" />
 
-          <button type="button" onClick={() => handleDuplicateOrTemplate(true)} title="Save as template" className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F3EAD9] cursor-pointer">
-            <Copy className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Template</span>
-          </button>
+          {/* Group 2: Segmented Undo | Redo */}
+          <div className="inline-flex rounded-xl border border-[#E2D8C8] bg-[#FAF6F0] divide-x divide-[#E2D8C8] overflow-hidden">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={historyPast.length === 0}
+              title="Undo"
+              aria-label="Undo"
+              className="p-1.5 text-[#3D2B1F] hover:bg-[#F1E8DA] disabled:opacity-35 transition-colors cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={historyFuture.length === 0}
+              title="Redo"
+              aria-label="Redo"
+              className="p-1.5 text-[#3D2B1F] hover:bg-[#F1E8DA] disabled:opacity-35 transition-colors cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-          <button type="button" onClick={() => handleSaveDraft(false)} disabled={saving} className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F3EAD9] cursor-pointer">
-            <Save className="w-3.5 h-3.5" />
-            <span>Save</span>
-          </button>
+          <span className="h-5 w-px bg-[#E6DDD0] hidden xl:block" aria-hidden="true" />
 
-          <button
-            type="button"
-            onClick={() => handleRenderAllSlides()}
-            disabled={rendering}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#3D2B1F] hover:bg-black px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
-          >
-            {rendering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>{rendering ? 'Rendering…' : 'Render Slides'}</span>
-          </button>
+          {/* Group 3: Template & Save */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleDuplicateOrTemplate(true)}
+              title="Save as template"
+              className="inline-flex items-center gap-1 rounded-xl border border-[#E2D8C8] bg-[#FAF6F0] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F1E8DA] transition-colors cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Template</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setShowScheduleModal(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#C8613D] text-[#C8613D] hover:bg-[#FAF7F2] px-3 py-1.5 text-xs font-bold cursor-pointer"
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            <span>Schedule</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleSaveDraft(false)}
+              disabled={saving}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#E2D8C8] bg-[#FAF6F0] px-2.5 py-1.5 text-xs font-semibold text-[#3D2B1F] hover:bg-[#F1E8DA] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Save</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => handlePublish()}
-            disabled={publishing || selectedDestinations.length === 0}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#C8613D] hover:bg-[#B25332] px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
-          >
-            {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-            <span>Publish</span>
-          </button>
+          <span className="h-5 w-px bg-[#E6DDD0] hidden xl:block" aria-hidden="true" />
+
+          {/* Group 4: Primary Publish Cluster */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleRenderAllSlides()}
+              disabled={rendering}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#231C16] hover:bg-black px-3 py-1.5 text-xs font-bold text-white shadow-sm disabled:opacity-60 transition-all cursor-pointer"
+            >
+              {rendering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-amber-300" />}
+              <span>{rendering ? 'Rendering…' : 'Render Slides'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowScheduleModal(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#C8613D]/60 bg-white text-[#C8613D] hover:bg-[#FCEEE8] px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Schedule</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handlePublish()}
+              disabled={publishing || selectedDestinations.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#C8613D] to-[#B24B29] hover:from-[#BA5734] hover:to-[#9F4121] px-4 py-1.5 text-xs font-bold text-white shadow-sm shadow-[#C8613D]/25 disabled:opacity-50 transition-all cursor-pointer"
+            >
+              {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span>Publish</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Render Progress Banner */}
       {renderProgress && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 space-y-1">
-          <div className="flex justify-between text-xs font-semibold text-amber-900">
-            <span>{renderProgress.stage}</span>
-            <span>{renderProgress.pct}%</span>
+        <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-r from-amber-50 to-[#FFF7EC] px-4 py-2.5 space-y-1.5 shadow-xs">
+          <div className="flex items-center justify-between text-xs font-semibold text-amber-950">
+            <span className="inline-flex items-center gap-1.5">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C8613D]" />
+              {renderProgress.stage}
+            </span>
+            <span className="font-mono tabular-nums">{renderProgress.pct}%</span>
           </div>
-          <div className="w-full h-1.5 rounded-full bg-amber-200 overflow-hidden">
-            <div className="h-full bg-[#C8613D] transition-all" style={{ width: `${renderProgress.pct}%` }} />
+          <div className="w-full h-2 rounded-full bg-amber-200/70 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#D96B43] to-[#B24A27] transition-all duration-300"
+              style={{ width: `${renderProgress.pct}%` }}
+            />
           </div>
         </div>
       )}
@@ -938,65 +994,77 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
 
           {/* Per-destination / per-slide job outcome tracker (right under Destinations for visibility) */}
           {activeDraft && activeDraft.publishJobs && activeDraft.publishJobs.length > 0 && (
-            <div className="rounded-2xl border border-[#E5DFD5] bg-[#FFFDF9] p-3.5 space-y-2">
-              <h4 className="text-xs font-bold text-[#231C16]">Publishing Status</h4>
-              {[...activeDraft.publishJobs]
-                .sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt))
-                .slice(0, 4)
-                .map((job) => {
-                  const meta = job.responseMetadata || {};
-                  const publishedUsername =
-                    typeof meta.publishedUsername === 'string' ? meta.publishedUsername : null;
-                  const verifiedOnPlatform = meta.verifiedOnPlatform === true;
-                  return (
-                    <div key={job.id} className="rounded-lg border border-[#E8E0D4] bg-white p-2.5 text-[10px] space-y-1">
-                      <div className="flex items-center justify-between gap-2 font-bold">
-                        <span className="truncate">
-                          {job.destination === 'instagram_story' ? 'Instagram Story' : 'Facebook Story'}
-                          {publishedUsername ? ` · @${publishedUsername}` : ''}
-                        </span>
-                        <span
-                          className={
-                            job.status === 'published'
-                              ? 'text-emerald-700 shrink-0'
-                              : job.status === 'failed'
-                                ? 'text-red-700 shrink-0'
-                                : 'text-amber-700 shrink-0'
-                          }
-                        >
-                          {job.status}
-                        </span>
-                      </div>
-                      {job.errorMessage && <p className="text-red-700 leading-snug">{job.errorMessage}</p>}
-                      {job.status === 'published' && (
-                        <div className="space-y-0.5 text-emerald-800">
-                          <p className="inline-flex items-center gap-1 font-semibold">
-                            <CheckCircle2 className="w-3 h-3" />
-                            {verifiedOnPlatform ? 'Verified on Instagram' : 'Published'}
-                            {job.publishedAt
-                              ? ` · ${new Date(job.publishedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                              : ''}
-                          </p>
-                          {job.platformMediaId && (
-                            <p className="text-[9px] text-[#7A6B60] font-mono truncate">
-                              ID: {job.platformMediaId}
-                            </p>
-                          )}
-                          {job.platformPermalink && (
-                            <a
-                              href={job.platformPermalink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-block font-bold text-[#C8613D] hover:underline"
-                            >
-                              Open Story ↗
-                            </a>
-                          )}
+            <div className="rounded-2xl border border-[#E6DDD0] bg-[#FFFDF9] p-4 space-y-2.5 shadow-[0_2px_10px_rgba(35,28,22,0.03)]">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="block text-[9px] font-bold uppercase tracking-wider text-[#9A8C7E]">
+                    Delivery
+                  </span>
+                  <h4 className="text-sm font-bold text-[#231C16] leading-tight">Publishing Status</h4>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-[#FAF6F0] border border-[#E6DDD0] text-[10px] font-bold text-[#6E5A48] tabular-nums">
+                  {activeDraft.publishJobs.length} job{activeDraft.publishJobs.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {[...activeDraft.publishJobs]
+                  .sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt))
+                  .slice(0, 4)
+                  .map((job) => {
+                    const meta = job.responseMetadata || {};
+                    const publishedUsername =
+                      typeof meta.publishedUsername === 'string' ? meta.publishedUsername : null;
+                    const verifiedOnPlatform = meta.verifiedOnPlatform === true;
+                    return (
+                      <div key={job.id} className="rounded-xl border border-[#E8E0D4] bg-white p-3 text-[11px] space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 font-bold">
+                          <span className="truncate text-[#231C16]">
+                            {job.destination === 'instagram_story' ? 'Instagram Story' : 'Facebook Story'}
+                            {publishedUsername ? ` · @${publishedUsername}` : ''}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide shrink-0 ${
+                              job.status === 'published'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : job.status === 'failed'
+                                  ? 'bg-red-50 text-red-700 border border-red-200'
+                                  : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            }`}
+                          >
+                            {job.status}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
+                        {job.errorMessage && <p className="text-[10px] text-red-700 leading-snug">{job.errorMessage}</p>}
+                        {job.status === 'published' && (
+                          <div className="space-y-1.5 pt-0.5">
+                            <p className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {verifiedOnPlatform ? 'Verified on Instagram' : 'Published'}
+                              {job.publishedAt
+                                ? ` · ${new Date(job.publishedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                                : ''}
+                            </p>
+                            {job.platformMediaId && (
+                              <p className="text-[9.5px] text-[#7A6B60] font-mono bg-[#FAF7F2] rounded-md px-2 py-0.5 truncate border border-[#EFE8DC]">
+                                ID: {job.platformMediaId}
+                              </p>
+                            )}
+                            {job.platformPermalink && (
+                              <a
+                                href={job.platformPermalink}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#FCEEE8] text-[#C8613D] hover:bg-[#F9DED3] px-2.5 py-1 text-[10px] font-bold transition-colors"
+                              >
+                                Open Story ↗
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
             </div>
           )}
 
@@ -1105,11 +1173,20 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
 
       {/* Schedule Modal */}
       {showScheduleModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border border-[#E5DFD5] p-5 space-y-4 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-[#1A1612]/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-[#FFFDF9] border border-[#E6DDD0] p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#231C16]">Schedule Story</h3>
-              <button type="button" onClick={() => setShowScheduleModal(false)} className="p-1 text-[#7A6B60] cursor-pointer"><X className="w-4 h-4" /></button>
+              <div>
+                <span className="block text-[9px] font-bold uppercase tracking-wider text-[#9A8C7E]">Timing</span>
+                <h3 className="text-base font-bold text-[#231C16]">Schedule Story</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScheduleModal(false)}
+                className="p-1.5 rounded-lg text-[#7A6B60] hover:bg-[#F5EFE6] hover:text-[#231C16] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <label className="block text-xs font-semibold text-[#3D2B1F]">
               Publish date &amp; time
@@ -1117,15 +1194,15 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
                 type="datetime-local"
                 value={scheduleInput}
                 onChange={(e) => setScheduleInput(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-[#DDD2C0] bg-white px-3 py-2 text-xs"
+                className="mt-1.5 w-full rounded-xl border border-[#DDD2C0] bg-white px-3 py-2 text-xs focus:outline-none focus:border-[#C8613D] focus:ring-2 focus:ring-[#C8613D]/15"
               />
             </label>
-            <p className="text-[11px] text-[#7A6B60]">
+            <p className="text-[11px] text-[#7A6B60] leading-relaxed">
               Uses Unool&apos;s QStash scheduler with destination re-validation and idempotent retries.
             </p>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setShowScheduleModal(false)} className="rounded-lg border border-[#DDD2C0] px-3 py-1.5 text-xs font-semibold cursor-pointer">Cancel</button>
-              <button type="button" onClick={handleSchedule} className="rounded-lg bg-[#C8613D] text-white px-4 py-1.5 text-xs font-bold hover:bg-[#B25332] cursor-pointer">Confirm Schedule</button>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setShowScheduleModal(false)} className="rounded-xl border border-[#DDD2C0] px-3.5 py-2 text-xs font-semibold text-[#3D2B1F] hover:bg-[#FAF6F0] cursor-pointer">Cancel</button>
+              <button type="button" onClick={handleSchedule} className="rounded-xl bg-gradient-to-r from-[#C8613D] to-[#B24B29] text-white px-4 py-2 text-xs font-bold shadow-sm shadow-[#C8613D]/25 cursor-pointer">Confirm Schedule</button>
             </div>
           </div>
         </div>
@@ -1133,26 +1210,40 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
 
       {/* Manual Publishing Kit Modal */}
       {showManualKit && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E5DFD5] p-5 space-y-3 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-[#1A1612]/55 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#FFFDF9] border border-[#E6DDD0] p-5 space-y-3.5 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#231C16]">Manual Publishing Kit</h3>
-              <button type="button" onClick={() => setShowManualKit(false)} className="p-1 text-[#7A6B60] cursor-pointer"><X className="w-4 h-4" /></button>
+              <div>
+                <span className="block text-[9px] font-bold uppercase tracking-wider text-[#9A8C7E]">Export</span>
+                <h3 className="text-base font-bold text-[#231C16]">Manual Publishing Kit</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowManualKit(false)}
+                className="p-1.5 rounded-lg text-[#7A6B60] hover:bg-[#F5EFE6] hover:text-[#231C16] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <p className="text-xs text-[#6E5A48]">
+            <p className="text-xs text-[#6E5A48] leading-relaxed">
               Use this when adding native Instagram/Facebook interactive stickers (polls, quizzes, link stickers, music stickers, or AR effects) that Meta does not expose through the publishing API.
             </p>
-            <div className="space-y-2 max-h-60 overflow-y-auto">
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
               {slides.map((s, idx) => (
-                <div key={s.id} className="flex items-center justify-between rounded-lg border border-[#E8E0D4] bg-white px-3 py-2 text-xs">
-                  <span>Slide {idx + 1} ({s.renderStatus === 'ready' ? 'Rendered' : 'Not rendered'})</span>
+                <div key={s.id} className="flex items-center justify-between rounded-xl border border-[#E8E0D4] bg-white px-3 py-2.5 text-xs">
+                  <span className="font-semibold text-[#231C16]">
+                    Slide {idx + 1}{' '}
+                    <span className={`font-normal ${s.renderStatus === 'ready' ? 'text-emerald-700' : 'text-[#7A6B60]'}`}>
+                      ({s.renderStatus === 'ready' ? 'Rendered' : 'Not rendered'})
+                    </span>
+                  </span>
                   {s.renderedUrl ? (
                     <a
                       href={s.renderedUrl}
                       download={`unool-story-slide-${idx + 1}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-bold text-[#C8613D] hover:underline"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#FCEEE8] px-2.5 py-1 text-[11px] font-bold text-[#C8613D] hover:bg-[#F9DED3] transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Download

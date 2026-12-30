@@ -12,14 +12,17 @@ import {
   Layers,
   Loader2,
   Lock,
+  Music,
   Plus,
   RotateCcw,
   ShieldAlert,
+  Smile,
   Sparkles,
   Trash2,
   Type,
   Unlock,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -516,9 +519,9 @@ export function StoryInspector({
   const tabs: Array<{ id: InspectorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'media', label: 'Media', icon: ImageIcon },
     { id: 'text', label: 'Text', icon: Type },
-    { id: 'graphics', label: 'Decor', icon: Sparkles },
-    { id: 'ai', label: 'AI 3×', icon: Sparkles },
-    { id: 'audio', label: 'Audio', icon: Plus },
+    { id: 'graphics', label: 'Decor', icon: Smile },
+    { id: 'ai', label: 'AI 3×', icon: Wand2 },
+    { id: 'audio', label: 'Audio', icon: Music },
     { id: 'layers', label: 'Layers', icon: Layers },
   ];
 
@@ -527,9 +530,9 @@ export function StoryInspector({
   );
 
   return (
-    <div className="rounded-2xl border border-[#E5DFD5] bg-[#FFFDF9] overflow-hidden flex flex-col">
-      {/* Tab Bar */}
-      <div className="grid grid-cols-6 border-b border-[#E5DFD5] bg-[#FAF7F2]">
+    <div className="rounded-2xl border border-[#E6DDD0] bg-[#FFFDF9] overflow-hidden flex flex-col shadow-[0_2px_12px_rgba(35,28,22,0.03)]">
+      {/* Segmented Pill Tab Bar */}
+      <div className="grid grid-cols-6 gap-1 p-1.5 border-b border-[#E6DDD0] bg-[#F4EDE2]">
         {tabs.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -541,8 +544,10 @@ export function StoryInspector({
                 setTab(t.id);
                 if (t.id === 'media') onLoadMediaLibrary();
               }}
-              className={`py-2.5 px-1 text-[10px] font-bold flex flex-col items-center gap-0.5 transition-colors cursor-pointer ${
-                active ? 'bg-white text-[#C8613D] border-b-2 border-[#C8613D]' : 'text-[#6E5A48] hover:text-[#231C16]'
+              className={`py-2 px-1 rounded-xl text-[10px] font-bold flex flex-col items-center gap-0.5 transition-all cursor-pointer ${
+                active
+                  ? 'bg-white text-[#C8613D] shadow-xs ring-1 ring-[#E4DACB]'
+                  : 'text-[#6E5A48] hover:text-[#231C16] hover:bg-white/50'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -552,18 +557,29 @@ export function StoryInspector({
         })}
       </div>
 
-      <div className="p-3.5 max-h-[560px] overflow-y-auto space-y-3">
+      <div className="p-4 max-h-[600px] overflow-y-auto space-y-3.5">
         {/* MEDIA TAB */}
         {tab === 'media' && (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             <button
               type="button"
               onClick={() => mediaInputRef.current?.click()}
               disabled={uploadingMedia}
-              className="w-full flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#D6C7B4] bg-[#FAF7F2] hover:border-[#C8613D] py-3 text-xs font-bold text-[#3D2B1F] cursor-pointer"
+              className="w-full flex flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[#D6C7B4] bg-[#FAF6F0]/80 hover:border-[#C8613D] hover:bg-[#FCEEE8]/45 py-4 px-3 transition-colors cursor-pointer"
             >
-              {uploadingMedia ? <Loader2 className="w-4 h-4 animate-spin text-[#C8613D]" /> : <Upload className="w-4 h-4 text-[#C8613D]" />}
-              <span>{slide.sourceMediaUrl ? 'Replace Image / Video' : 'Upload Image or Video'}</span>
+              <span className="w-8 h-8 rounded-xl bg-white border border-[#E6DDD0] flex items-center justify-center shadow-xs">
+                {uploadingMedia ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#C8613D]" />
+                ) : (
+                  <Upload className="w-4 h-4 text-[#C8613D]" />
+                )}
+              </span>
+              <span className="text-xs font-bold text-[#231C16]">
+                {slide.sourceMediaUrl ? 'Replace Image / Video' : 'Upload Image or Video'}
+              </span>
+              <span className="text-[10px] text-[#8B7355]">
+                JPG, PNG, WEBP, MP4, MOV · Best at 9:16
+              </span>
             </button>
             <input
               ref={mediaInputRef}
@@ -578,27 +594,45 @@ export function StoryInspector({
             />
 
             {slide.sourceMediaUrl && (
-              <div className="rounded-xl border border-[#E5DFD5] bg-white p-2.5 space-y-2">
+              <div className="rounded-xl border border-[#E6DDD0] bg-white p-3 space-y-3">
                 <div className="flex items-center justify-between text-[11px] font-bold text-[#231C16]">
-                  <span>Media Framing ({slide.sourceMediaType})</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateSlide({
-                        sourceMediaUrl: null,
-                        sourceMediaAssetId: null,
-                        sourceMediaType: 'none',
-                        renderedUrl: null,
-                        renderStatus: 'idle',
-                      })
-                    }
-                    className="text-red-600 hover:underline text-[10px] cursor-pointer"
-                  >
-                    Remove
-                  </button>
+                  <span className="capitalize">Media Framing ({slide.sourceMediaType})</span>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSlide({
+                          mediaTransform: {
+                            ...slide.mediaTransform,
+                            scale: 1,
+                            offsetX: 0,
+                            offsetY: 0,
+                          },
+                        })
+                      }
+                      className="text-[#7A6B60] hover:text-[#231C16] text-[10px] font-semibold cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSlide({
+                          sourceMediaUrl: null,
+                          sourceMediaAssetId: null,
+                          sourceMediaType: 'none',
+                          renderedUrl: null,
+                          renderStatus: 'idle',
+                        })
+                      }
+                      className="text-red-600 hover:underline text-[10px] cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F4EDE2]">
                   {(['cover', 'contain', 'fill'] as const).map((fit) => (
                     <button
                       key={fit}
@@ -606,10 +640,10 @@ export function StoryInspector({
                       onClick={() =>
                         onUpdateSlide({ mediaTransform: { ...slide.mediaTransform, fit } })
                       }
-                      className={`py-1 rounded-lg text-[10px] font-semibold border capitalize cursor-pointer ${
+                      className={`py-1.5 rounded-lg text-[10.5px] font-bold capitalize transition-all cursor-pointer ${
                         slide.mediaTransform.fit === fit
-                          ? 'bg-[#C8613D] text-white border-[#C8613D]'
-                          : 'bg-[#FAF7F2] text-[#3D2B1F] border-[#DDD2C0]'
+                          ? 'bg-white text-[#C8613D] shadow-xs ring-1 ring-[#E4DACB]'
+                          : 'text-[#6E5A48] hover:text-[#231C16]'
                       }`}
                     >
                       {fit}
@@ -617,8 +651,13 @@ export function StoryInspector({
                   ))}
                 </div>
 
-                <label className="block text-[10px] font-semibold text-[#6E5A48]">
-                  Zoom: {(slide.mediaTransform.scale || 1).toFixed(2)}×
+                <label className="block space-y-1">
+                  <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                    <span>Zoom</span>
+                    <span className="font-mono tabular-nums text-[#231C16] bg-[#FAF6F0] px-1.5 py-0.5 rounded border border-[#ECE4D8]">
+                      {(slide.mediaTransform.scale || 1).toFixed(2)}×
+                    </span>
+                  </span>
                   <input
                     type="range"
                     min={0.5}
@@ -634,9 +673,14 @@ export function StoryInspector({
                   />
                 </label>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="text-[10px] font-semibold text-[#6E5A48]">
-                    Offset X
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="space-y-1">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                      <span>Offset X</span>
+                      <span className="font-mono tabular-nums text-[#231C16]">
+                        {slide.mediaTransform.offsetX || 0}
+                      </span>
+                    </span>
                     <input
                       type="range"
                       min={-400}
@@ -650,8 +694,13 @@ export function StoryInspector({
                       className="w-full accent-[#C8613D]"
                     />
                   </label>
-                  <label className="text-[10px] font-semibold text-[#6E5A48]">
-                    Offset Y
+                  <label className="space-y-1">
+                    <span className="flex items-center justify-between text-[10px] font-semibold text-[#6E5A48]">
+                      <span>Offset Y</span>
+                      <span className="font-mono tabular-nums text-[#231C16]">
+                        {slide.mediaTransform.offsetY || 0}
+                      </span>
+                    </span>
                     <input
                       type="range"
                       min={-400}
@@ -670,8 +719,8 @@ export function StoryInspector({
             )}
 
             {/* Slide duration & background */}
-            <div className="rounded-xl border border-[#E5DFD5] bg-white p-2.5 space-y-2">
-              <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-[#E6DDD0] bg-white p-3 space-y-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 <label className="text-[10px] font-semibold text-[#6E5A48]">
                   Duration (s)
                   <input
@@ -682,7 +731,7 @@ export function StoryInspector({
                     onChange={(e) =>
                       onUpdateSlide({ durationSeconds: Math.min(60, Math.max(3, Number(e.target.value) || 5)) })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#DDD2C0] px-2 py-1 text-xs text-[#231C16]"
+                    className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF6F0]/50 px-2.5 py-1.5 text-xs font-semibold text-[#231C16] focus:outline-none focus:border-[#C8613D]"
                   />
                 </label>
                 <label className="text-[10px] font-semibold text-[#6E5A48]">
@@ -697,7 +746,7 @@ export function StoryInspector({
                         },
                       })
                     }
-                    className="mt-1 w-full rounded-lg border border-[#DDD2C0] px-2 py-1 text-xs text-[#231C16]"
+                    className="mt-1 w-full rounded-lg border border-[#E2D8C8] bg-[#FAF6F0]/50 px-2.5 py-1.5 text-xs font-semibold text-[#231C16] focus:outline-none focus:border-[#C8613D]"
                   >
                     <option value="none">Cut</option>
                     <option value="fade">Fade</option>
@@ -707,19 +756,42 @@ export function StoryInspector({
                 </label>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="text-[10px] font-semibold text-[#6E5A48]">Background Color</span>
-                <input
-                  type="color"
-                  value={slide.backgroundColor}
-                  onChange={(e) =>
-                    onUpdateSlide({
-                      backgroundColor: e.target.value,
-                      backgroundTreatment: { mode: 'solid' },
-                    })
-                  }
-                  className="w-8 h-6 rounded border border-[#DDD2C0] cursor-pointer"
-                />
+              <div className="space-y-1.5 pt-1 border-t border-[#F0E9DC]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold text-[#6E5A48]">Background Color</span>
+                  <input
+                    type="color"
+                    value={slide.backgroundColor}
+                    onChange={(e) =>
+                      onUpdateSlide({
+                        backgroundColor: e.target.value,
+                        backgroundTreatment: { mode: 'solid' },
+                      })
+                    }
+                    className="w-8 h-6 rounded-md border border-[#E2D8C8] bg-white p-0.5 cursor-pointer"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {QUICK_COLOR_SWATCHES.map((swatch) => (
+                    <button
+                      key={swatch}
+                      type="button"
+                      title={`Set background ${swatch}`}
+                      onClick={() =>
+                        onUpdateSlide({
+                          backgroundColor: swatch,
+                          backgroundTreatment: { mode: 'solid' },
+                        })
+                      }
+                      className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 cursor-pointer ${
+                        slide.backgroundColor?.toUpperCase() === swatch
+                          ? 'ring-2 ring-[#C8613D] ring-offset-1 border-white'
+                          : 'border-[#D5C7B5]'
+                      }`}
+                      style={{ backgroundColor: swatch }}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
 
