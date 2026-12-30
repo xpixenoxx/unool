@@ -139,9 +139,11 @@ import { InstagramFirstCommentCard } from '@/components/composer/InstagramFirstC
 import { ScheduleDateTimePicker } from '@/components/composer/ScheduleDateTimePicker';
 import { validateInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 import {
+  MAX_SCHEDULE_DAYS_AHEAD,
   clampToFutureSchedule,
   formatLocalDateTimeValue,
   getDefaultScheduleDate,
+  getLatestValidScheduleDate,
   parseLocalDateTimeValue,
 } from '@/lib/composer/scheduleTime';
 import {
@@ -1992,8 +1994,14 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     setIsSchedulingPost(true);
     try {
       const scheduledDateObj = parseLocalDateTimeValue(scheduleDate);
-      if (!scheduledDateObj || scheduledDateObj.getTime() <= Date.now()) {
+      const now = new Date();
+      if (!scheduledDateObj || scheduledDateObj.getTime() <= now.getTime()) {
         studioToast.error('Please choose a time in the future');
+        setIsSchedulingPost(false);
+        return;
+      }
+      if (scheduledDateObj.getTime() > getLatestValidScheduleDate(now).getTime()) {
+        studioToast.error(`Posts can only be scheduled within the next ${MAX_SCHEDULE_DAYS_AHEAD} days.`);
         setIsSchedulingPost(false);
         return;
       }
@@ -2011,7 +2019,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           posts: [{
             postId: postId || undefined,
             scheduledAt: scheduledDateObj.toISOString(),
-            strategy: scheduleStrategy,
+            strategy: targetsToSchedule.length > 1 ? scheduleStrategy : 'simultaneous',
             ...(attachedBrandSlug ? { brandMaterialsSlug: attachedBrandSlug } : {}),
             platforms: targetsToSchedule.map(d => ({
               platform: d.platform,
@@ -3777,13 +3785,17 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
       {/* Schedule Dialog */}
       <Dialog open={scheduleDialogOpen} onOpenChange={setScheduleDialogOpen}>
-        <DialogContent className="sm:max-w-[680px] max-h-[92vh] overflow-y-auto bg-[#FFFDF9] border border-[#EADBBD] rounded-3xl p-5 sm:p-6 shadow-[0_24px_64px_rgba(28,22,17,0.18)]">
-          <DialogHeader className="pr-8 space-y-1 text-left">
-            <div className="flex items-center gap-3">
-              <span className="w-9 h-9 rounded-2xl bg-[#FAF2E1] border border-[#E5D2AE] flex items-center justify-center shrink-0">
-                <Clock className="w-4.5 h-4.5 text-[#A67C32]" />
-              </span>
-              <div className="min-w-0">
+        {(() => {
+          const scheduleTargetCount = mode === 'quick' ? selectedAccounts.length : readyCount;
+          const nowForScheduleCheck = new Date();
+          const isScheduleOutOfWindow =
+            !parsedScheduleDate ||
+            parsedScheduleDate.getTime() <= nowForScheduleCheck.getTime() ||
+            parsedScheduleDate.getTime() > getLatestValidScheduleDate(nowForScheduleCheck).getTime();
+
+          return (
+            <DialogContent className="sm:max-w-[680px] max-h-[92vh] overflow-y-auto bg-[#FFFDF9] border border-[#EADBBD] rounded-3xl p-5 sm:p-6 shadow-[0_24px_64px_rgba(28,22,17,0.18)]">
+              <DialogHeader className="pr-8 space-y-1 text-left">
                 <DialogTitle className="text-lg font-bold tracking-tight text-[#1C1611]">
                   Schedule Broadcast
                 </DialogTitle>
@@ -3794,103 +3806,96 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                       : 'Select at least one account to schedule'
                     : `${readyCount} platform draft${readyCount === 1 ? '' : 's'} ready to schedule`}
                 </p>
-              </div>
-            </div>
-          </DialogHeader>
+              </DialogHeader>
 
-          <div className="space-y-4 py-1">
-            {/* Inline Bespoke Calendar & Precision Future-Only Time Picker */}
-            <ScheduleDateTimePicker value={scheduleDate} onChange={setScheduleDate} />
+              <div className="space-y-4 py-1">
+                {/* Inline Bespoke Calendar & Precision Future-Only Time Picker (Next 14 days) */}
+                <ScheduleDateTimePicker value={scheduleDate} onChange={setScheduleDate} />
 
-            {/* Publishing Strategy */}
-            <div className="space-y-2">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#6B5744]">
-                Publishing Strategy
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setScheduleStrategy('cascading')}
-                  className={cn(
-                    'p-3 rounded-2xl border text-left transition-all cursor-pointer',
-                    scheduleStrategy === 'cascading'
-                      ? 'border-[#C4A265] bg-[#FAF3E4] shadow-2xs ring-1 ring-inset ring-[#C4A265]/40'
-                      : 'border-[#E8DEC8] bg-white hover:bg-[#FAF6EE]'
-                  )}
-                >
-                  <p className="text-xs font-bold text-[#1C1611] flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-[#B08A48]" />
-                    <span>Cascading</span>
-                    <span className="ml-auto text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[#1C1611] text-[#FAF6EE]">
-                      Recommended
-                    </span>
-                  </p>
-                  <p className="text-[11px] text-[#6B5744] mt-1 leading-snug">
-                    Stagger platforms by 5–15m for natural reach
-                  </p>
-                </button>
+                {/* Publishing Strategy — only relevant when scheduling to 2+ accounts/drafts */}
+                {scheduleTargetCount > 1 && (
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-[#6B5744]">
+                      Publishing Strategy
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setScheduleStrategy('cascading')}
+                        className={cn(
+                          'p-3 rounded-2xl border text-left transition-all cursor-pointer',
+                          scheduleStrategy === 'cascading'
+                            ? 'border-[#C4A265] bg-[#FAF3E4] shadow-2xs ring-1 ring-inset ring-[#C4A265]/40'
+                            : 'border-[#E8DEC8] bg-white hover:bg-[#FAF6EE]'
+                        )}
+                      >
+                        <p className="text-xs font-bold text-[#1C1611] flex items-center gap-1.5">
+                          <span>Cascading</span>
+                          <span className="ml-auto text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-[#1C1611] text-[#FAF6EE]">
+                            Recommended
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#6B5744] mt-1 leading-snug">
+                          Stagger platforms by 5–15m for natural reach
+                        </p>
+                      </button>
 
-                <button
-                  type="button"
-                  onClick={() => setScheduleStrategy('simultaneous')}
-                  className={cn(
-                    'p-3 rounded-2xl border text-left transition-all cursor-pointer',
-                    scheduleStrategy === 'simultaneous'
-                      ? 'border-[#C4A265] bg-[#FAF3E4] shadow-2xs ring-1 ring-inset ring-[#C4A265]/40'
-                      : 'border-[#E8DEC8] bg-white hover:bg-[#FAF6EE]'
-                  )}
-                >
-                  <p className="text-xs font-bold text-[#1C1611] flex items-center gap-1.5">
-                    <Send className="w-3.5 h-3.5 text-[#7A6B5D]" />
-                    <span>Simultaneous</span>
-                  </p>
-                  <p className="text-[11px] text-[#6B5744] mt-1 leading-snug">
-                    Publish all selected platforms at the exact same minute
-                  </p>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-[#EFE6D6]">
-            <p className="text-[11px] text-[#8B7355] text-center sm:text-left">
-              Queued via Unool Flight Engine · Automatic QStash delivery
-            </p>
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setScheduleDialogOpen(false)}
-                disabled={isSchedulingPost}
-                className="rounded-xl text-[#5C4938] hover:text-[#1C1611] hover:bg-[#FAF6EE]"
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                onClick={handleScheduleSubmit}
-                disabled={
-                  isSchedulingPost ||
-                  !parsedScheduleDate ||
-                  parsedScheduleDate.getTime() <= Date.now()
-                }
-                className="h-9 px-4 rounded-xl bg-[#1C1611] hover:bg-[#2D2319] text-white font-bold shadow-sm disabled:opacity-50"
-              >
-                {isSchedulingPost ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                    Scheduling…
-                  </>
-                ) : (
-                  <>
-                    <Send className="w-3.5 h-3.5 mr-1.5" />
-                    Schedule Post
-                  </>
+                      <button
+                        type="button"
+                        onClick={() => setScheduleStrategy('simultaneous')}
+                        className={cn(
+                          'p-3 rounded-2xl border text-left transition-all cursor-pointer',
+                          scheduleStrategy === 'simultaneous'
+                            ? 'border-[#C4A265] bg-[#FAF3E4] shadow-2xs ring-1 ring-inset ring-[#C4A265]/40'
+                            : 'border-[#E8DEC8] bg-white hover:bg-[#FAF6EE]'
+                        )}
+                      >
+                        <p className="text-xs font-bold text-[#1C1611]">
+                          Simultaneous
+                        </p>
+                        <p className="text-[11px] text-[#6B5744] mt-1 leading-snug">
+                          Publish all selected platforms at the exact same minute
+                        </p>
+                      </button>
+                    </div>
+                  </div>
                 )}
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
+              </div>
+
+              <DialogFooter className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-[#EFE6D6]">
+                <p className="text-[11px] text-[#8B7355] text-center sm:text-left">
+                  Queued via Unool Flight Engine · Automatic QStash delivery
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setScheduleDialogOpen(false)}
+                    disabled={isSchedulingPost}
+                    className="rounded-xl text-[#5C4938] hover:text-[#1C1611] hover:bg-[#FAF6EE]"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={handleScheduleSubmit}
+                    disabled={isSchedulingPost || isScheduleOutOfWindow}
+                    className="h-9 px-4 rounded-xl bg-[#1C1611] hover:bg-[#2D2319] text-white font-bold shadow-sm disabled:opacity-50"
+                  >
+                    {isSchedulingPost ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
+                        Scheduling…
+                      </>
+                    ) : (
+                      'Schedule Post'
+                    )}
+                  </Button>
+                </div>
+              </DialogFooter>
+            </DialogContent>
+          );
+        })()}
       </Dialog>
 
       {/* Discord Channel Label Dialog */}

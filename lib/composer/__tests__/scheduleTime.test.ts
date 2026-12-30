@@ -1,14 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
+  MAX_SCHEDULE_DAYS_AHEAD,
   clampToFutureSchedule,
   formatLocalDateTimeValue,
   formatRelativeCountdown,
   getDefaultScheduleDate,
   getEarliestValidScheduleDate,
+  getLatestValidScheduleDate,
   getQuickSchedulePresets,
   isDateSelectable,
   isHourSelectable,
   isMinuteSelectable,
+  isMonthAfterLatest,
   isMonthBeforeEarliest,
   isPeriodSelectable,
   parseLocalDateTimeValue,
@@ -130,11 +133,31 @@ describe('scheduleTime helpers', () => {
     expect(sunPresets.some(p => p.label === 'In 3 days · 9:00 AM')).toBe(true);
   });
 
+  it('enforces the 14-day (2-week) maximum scheduling window', () => {
+    expect(MAX_SCHEDULE_DAYS_AHEAD).toBe(14);
+    const now = new Date(2026, 11, 30, 12, 43, 8, 0);
+    const latest = getLatestValidScheduleDate(now);
+    expect(formatLocalDateTimeValue(latest)).toBe('2027-01-13T23:59');
+
+    // Day +14 selectable, Day +15 blocked
+    expect(isDateSelectable(new Date(2027, 0, 13), now)).toBe(true);
+    expect(isDateSelectable(new Date(2027, 0, 14), now)).toBe(false);
+
+    // Month upper-bound navigation checks
+    expect(isMonthAfterLatest(new Date(2026, 11, 1), now)).toBe(false); // Dec 2026 -> can view Jan 2027
+    expect(isMonthAfterLatest(new Date(2027, 0, 1), now)).toBe(true);   // Jan 2027 -> cannot view Feb 2027
+    expect(isMonthAfterLatest(new Date(2027, 0, 1), new Date(2027, 0, 1, 9, 0, 0))).toBe(true);
+
+    // Clamping dates past +14 days clamps back to latest valid slot
+    const tooFar = new Date(2027, 0, 20, 10, 0, 0);
+    expect(formatLocalDateTimeValue(clampToFutureSchedule(tooFar, now))).toBe('2027-01-13T23:59');
+  });
+
   it('formats relative countdown strings clearly', () => {
     const now = new Date(2026, 11, 30, 12, 43, 8, 0);
-    expect(formatRelativeCountdown(new Date(2026, 11, 30, 12, 43, 40, 0), now)).toBe('in 32s');
-    expect(formatRelativeCountdown(new Date(2026, 11, 30, 12, 58, 0, 0), now)).toBe('in 14m 52s');
-    expect(formatRelativeCountdown(new Date(2026, 11, 30, 15, 0, 0, 0), now)).toBe('in 2h 16m');
-    expect(formatRelativeCountdown(new Date(2027, 0, 1, 14, 0, 0, 0), now)).toBe('in 2d 1h');
+    expect(formatRelativeCountdown(new Date(2026, 11, 30, 12, 43, 40, 0), now)).toBe('In 32s');
+    expect(formatRelativeCountdown(new Date(2026, 11, 30, 12, 58, 0, 0), now)).toBe('In 14m 52s');
+    expect(formatRelativeCountdown(new Date(2026, 11, 30, 15, 0, 0, 0), now)).toBe('In 2h 16m');
+    expect(formatRelativeCountdown(new Date(2027, 0, 1, 14, 0, 0, 0), now)).toBe('In 2d 1h');
   });
 });

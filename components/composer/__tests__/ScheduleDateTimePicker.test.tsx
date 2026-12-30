@@ -89,4 +89,30 @@ describe('ScheduleDateTimePicker', () => {
     expect(screen.getByRole('option', { name: 'Hour 00' })).toBeDefined();
     expect(screen.getByRole('option', { name: 'Hour 23' })).toBeDefined();
   });
+
+  it('locks dates beyond the next 14 days and disables Next month past the window', () => {
+    const onChange = vi.fn();
+    render(
+      <ScheduleDateTimePicker value="2026-12-31T09:00" onChange={onChange} now={fixedNow} />
+    );
+
+    const nextMonthBtn = screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement;
+    expect(nextMonthBtn.disabled).toBe(false);
+
+    // Move to January 2027 (contains Jan 1–13 within the 14-day window)
+    fireEvent.click(nextMonthBtn);
+    expect(screen.getByText('January 2027')).toBeDefined();
+
+    // Cannot navigate further into February 2027
+    expect((screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Jan 13 is selectable; Jan 14 is disabled and does not call onChange
+    const jan13 = screen.getByRole('button', { name: /January 13, 2027/i }) as HTMLButtonElement;
+    const jan14 = screen.getByRole('button', { name: /January 14, 2027/i }) as HTMLButtonElement;
+    expect(jan13.disabled).toBe(false);
+    expect(jan14.disabled).toBe(true);
+
+    fireEvent.click(jan14);
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });

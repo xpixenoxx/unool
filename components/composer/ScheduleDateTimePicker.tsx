@@ -12,9 +12,10 @@ import {
   startOfMonth,
   startOfWeek,
 } from 'date-fns';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Clock, Globe } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
+  MAX_SCHEDULE_DAYS_AHEAD,
   clampToFutureSchedule,
   formatLocalDateTimeValue,
   formatRelativeCountdown,
@@ -23,6 +24,7 @@ import {
   isDateSelectable,
   isHourSelectable,
   isMinuteSelectable,
+  isMonthAfterLatest,
   isMonthBeforeEarliest,
   isPeriodSelectable,
   parseLocalDateTimeValue,
@@ -32,6 +34,8 @@ import {
 export interface ScheduleDateTimePickerProps {
   value: string;
   onChange: (nextValue: string) => void;
+  /** Maximum number of days ahead allowed for scheduling (defaults to 14 days / 2 weeks). */
+  maxDaysAhead?: number;
   /** Optional fixed clock reference (primarily for deterministic testing). */
   now?: Date;
 }
@@ -59,6 +63,7 @@ function pad2(n: number): string {
 export function ScheduleDateTimePicker({
   value,
   onChange,
+  maxDaysAhead = MAX_SCHEDULE_DAYS_AHEAD,
   now: controlledNow,
 }: ScheduleDateTimePickerProps) {
   const [liveNow, setLiveNow] = useState<Date>(() => controlledNow ?? new Date());
@@ -76,8 +81,8 @@ export function ScheduleDateTimePicker({
 
   const parsedValue = useMemo(() => parseLocalDateTimeValue(value), [value]);
   const selectedDate = useMemo(
-    () => clampToFutureSchedule(parsedValue, effectiveNow),
-    [parsedValue, effectiveNow]
+    () => clampToFutureSchedule(parsedValue, effectiveNow, maxDaysAhead),
+    [parsedValue, effectiveNow, maxDaysAhead]
   );
 
   // Auto-clamp invalid or past values forward immediately so a past timestamp never sits in state
@@ -98,13 +103,13 @@ export function ScheduleDateTimePicker({
   const selectedMinute = selectedDate.getMinutes();
   const { hour12: selectedHour12, period: selectedPeriod } = toHour12(selectedHour24);
 
-  // Keep selected hour/minute gently scrolled into view
+  // Keep selected hour/minute gently centered in view
   useEffect(() => {
-    activeHourRef.current?.scrollIntoView?.({ block: 'nearest' });
+    activeHourRef.current?.scrollIntoView?.({ block: 'center' });
   }, [selectedHour24, clockFormat]);
 
   useEffect(() => {
-    activeMinuteRef.current?.scrollIntoView?.({ block: 'nearest' });
+    activeMinuteRef.current?.scrollIntoView?.({ block: 'center' });
   }, [selectedMinute]);
 
   const tz = useMemo(() => getLocalTimezoneDisplay(effectiveNow), [effectiveNow]);
@@ -123,13 +128,14 @@ export function ScheduleDateTimePicker({
   }, [viewMonth]);
 
   const prevMonthDisabled = isMonthBeforeEarliest(viewMonth, effectiveNow);
+  const nextMonthDisabled = isMonthAfterLatest(viewMonth, effectiveNow, maxDaysAhead);
   const isViewingCurrentMonth = isSameMonth(viewMonth, effectiveNow);
 
-  const amSelectable = isPeriodSelectable(selectedDate, 'AM', effectiveNow);
-  const pmSelectable = isPeriodSelectable(selectedDate, 'PM', effectiveNow);
+  const amSelectable = isPeriodSelectable(selectedDate, 'AM', effectiveNow, maxDaysAhead);
+  const pmSelectable = isPeriodSelectable(selectedDate, 'PM', effectiveNow, maxDaysAhead);
 
   const commitDate = (next: Date) => {
-    const clamped = clampToFutureSchedule(next, effectiveNow);
+    const clamped = clampToFutureSchedule(next, effectiveNow, maxDaysAhead);
     onChange(formatLocalDateTimeValue(clamped));
     if (!isSameMonth(clamped, viewMonth)) {
       setViewMonth(startOfMonth(clamped));
@@ -137,33 +143,33 @@ export function ScheduleDateTimePicker({
   };
 
   const handleSelectDay = (day: Date) => {
-    if (!isDateSelectable(day, effectiveNow)) return;
-    const next = snapTimeForDay(day, selectedHour24, selectedMinute, effectiveNow);
+    if (!isDateSelectable(day, effectiveNow, maxDaysAhead)) return;
+    const next = snapTimeForDay(day, selectedHour24, selectedMinute, effectiveNow, maxDaysAhead);
     commitDate(next);
   };
 
   const handleSelectPeriod = (nextPeriod: 'AM' | 'PM') => {
-    if (!isPeriodSelectable(selectedDate, nextPeriod, effectiveNow)) return;
+    if (!isPeriodSelectable(selectedDate, nextPeriod, effectiveNow, maxDaysAhead)) return;
     let candidateHour24 = toHour24(selectedHour12, nextPeriod);
-    // If that exact hour is in the past (e.g. switching to PM when only later PM hours remain), pick first valid hour in period
-    if (!isHourSelectable(selectedDate, candidateHour24, effectiveNow)) {
+    // If that exact hour is out of range, pick first valid hour in period
+    if (!isHourSelectable(selectedDate, candidateHour24, effectiveNow, maxDaysAhead)) {
       const hoursInPeriod = nextPeriod === 'AM' ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] : [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
-      const firstValid = hoursInPeriod.find(h => isHourSelectable(selectedDate, h, effectiveNow));
+      const firstValid = hoursInPeriod.find(h => isHourSelectable(selectedDate, h, effectiveNow, maxDaysAhead));
       if (firstValid === undefined) return;
       candidateHour24 = firstValid;
     }
-    const next = snapTimeForDay(selectedDate, candidateHour24, selectedMinute, effectiveNow);
+    const next = snapTimeForDay(selectedDate, candidateHour24, selectedMinute, effectiveNow, maxDaysAhead);
     commitDate(next);
   };
 
   const handleSelectHour24 = (hour24: number) => {
-    if (!isHourSelectable(selectedDate, hour24, effectiveNow)) return;
-    const next = snapTimeForDay(selectedDate, hour24, selectedMinute, effectiveNow);
+    if (!isHourSelectable(selectedDate, hour24, effectiveNow, maxDaysAhead)) return;
+    const next = snapTimeForDay(selectedDate, hour24, selectedMinute, effectiveNow, maxDaysAhead);
     commitDate(next);
   };
 
   const handleSelectMinute = (minute: number) => {
-    if (!isMinuteSelectable(selectedDate, selectedHour24, minute, effectiveNow)) return;
+    if (!isMinuteSelectable(selectedDate, selectedHour24, minute, effectiveNow, maxDaysAhead)) return;
     const next = new Date(
       selectedDate.getFullYear(),
       selectedDate.getMonth(),
@@ -191,23 +197,18 @@ export function ScheduleDateTimePicker({
       {/* Top Selected Summary & Live Local Clock Banner */}
       <div className="rounded-2xl border border-[#EADBBD] bg-gradient-to-br from-[#FAF6EE] to-[#FFFDF9] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-2 text-sm font-bold text-[#1C1611] tabular-nums">
-            <CalendarIcon className="w-4 h-4 text-[#B08A48] shrink-0" />
-            <span className="truncate">{formattedSelectionHeadline}</span>
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#7A6B5D] tabular-nums">
-            <Globe className="w-3 h-3 text-[#B08A48] shrink-0" />
-            <span className="truncate">
-              {tz.iana} ({tz.shortName}) · Now {formattedLiveNow}
-            </span>
-          </div>
+          <p className="text-sm font-bold text-[#1C1611] tabular-nums truncate">
+            {formattedSelectionHeadline}
+          </p>
+          <p className="text-[11px] font-medium text-[#7A6B5D] tabular-nums truncate">
+            {tz.iana} ({tz.shortName}) · Now {formattedLiveNow}
+          </p>
         </div>
         <span
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1C1611] text-[#FAF6EE] text-[11px] font-semibold tabular-nums shrink-0 shadow-2xs"
+          className="inline-flex items-center px-3 py-1 rounded-full bg-[#1C1611] text-[#FAF6EE] text-[11px] font-semibold tabular-nums shrink-0 shadow-2xs"
           aria-live="polite"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#E5B869]" />
-          <span>{countdown}</span>
+          {countdown}
         </span>
       </div>
 
@@ -270,8 +271,14 @@ export function ScheduleDateTimePicker({
                 <button
                   type="button"
                   aria-label="Next month"
-                  onClick={() => setViewMonth(prev => addMonths(prev, 1))}
-                  className="w-7 h-7 rounded-lg border border-[#E8DEC8] text-[#231C16] bg-white hover:bg-[#FAF6EE] hover:border-[#C4A265] flex items-center justify-center transition-colors cursor-pointer"
+                  disabled={nextMonthDisabled}
+                  onClick={() => !nextMonthDisabled && setViewMonth(prev => addMonths(prev, 1))}
+                  className={cn(
+                    'w-7 h-7 rounded-lg border flex items-center justify-center transition-colors',
+                    nextMonthDisabled
+                      ? 'border-[#F0E9DC] text-[#CFC4B2] bg-[#FAF8F5] cursor-not-allowed'
+                      : 'border-[#E8DEC8] text-[#231C16] bg-white hover:bg-[#FAF6EE] hover:border-[#C4A265] cursor-pointer'
+                  )}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -294,7 +301,7 @@ export function ScheduleDateTimePicker({
             <div className="grid grid-cols-7 gap-1" role="grid" aria-label={format(viewMonth, 'MMMM yyyy')}>
               {calendarDays.map((day) => {
                 const inCurrentMonth = isSameMonth(day, viewMonth);
-                const selectable = isDateSelectable(day, effectiveNow);
+                const selectable = isDateSelectable(day, effectiveNow, maxDaysAhead);
                 const isSelected = isSameDay(day, selectedDate);
                 const isToday = isSameDay(day, effectiveNow);
 
@@ -334,7 +341,7 @@ export function ScheduleDateTimePicker({
           </div>
 
           <p className="text-[10px] text-[#8E7D6B] mt-2.5 pt-2 border-t border-[#F2EADE] flex items-center justify-between">
-            <span>Past dates &amp; seconds are locked</span>
+            <span>Next {maxDaysAhead} days · Past locked</span>
             <span className="font-semibold text-[#6B5744]">Local time</span>
           </p>
         </div>
@@ -343,10 +350,9 @@ export function ScheduleDateTimePicker({
         <div className="rounded-2xl border border-[#EADBBD] bg-[#FAF6EE]/65 p-3.5 flex flex-col">
           {/* Header + 12h/24h Toggle */}
           <div className="flex items-center justify-between gap-2 mb-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[#1C1611]">
-              <Clock className="w-3.5 h-3.5 text-[#B08A48]" />
-              <span>Select Time</span>
-            </div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B5744]">
+              Select Time
+            </span>
             <div
               className="inline-flex rounded-lg border border-[#E3D5BC] bg-white p-0.5"
               role="group"
@@ -416,7 +422,7 @@ export function ScheduleDateTimePicker({
               </span>
               <div
                 className={cn(
-                  'overflow-y-auto rounded-xl border border-[#E8DEC8] bg-white p-1 space-y-0.5',
+                  'overflow-y-auto rounded-xl border border-[#E8DEC8] bg-white px-1.5 py-1 space-y-0.5',
                   clockFormat === '12h' ? 'max-h-[168px]' : 'max-h-[208px]'
                 )}
                 role="listbox"
@@ -424,7 +430,7 @@ export function ScheduleDateTimePicker({
               >
                 {(clockFormat === '12h' ? HOURS_12 : HOURS_24).map((h) => {
                   const hour24 = clockFormat === '12h' ? toHour24(h, selectedPeriod) : h;
-                  const selectable = isHourSelectable(selectedDate, hour24, effectiveNow);
+                  const selectable = isHourSelectable(selectedDate, hour24, effectiveNow, maxDaysAhead);
                   const isActive = hour24 === selectedHour24;
                   const label = clockFormat === '12h' ? String(h) : pad2(h);
                   const ariaLabel =
@@ -464,14 +470,14 @@ export function ScheduleDateTimePicker({
               </span>
               <div
                 className={cn(
-                  'overflow-y-auto rounded-xl border border-[#E8DEC8] bg-white p-1 space-y-0.5',
+                  'overflow-y-auto rounded-xl border border-[#E8DEC8] bg-white px-1.5 py-1 space-y-0.5',
                   clockFormat === '12h' ? 'max-h-[168px]' : 'max-h-[208px]'
                 )}
                 role="listbox"
                 aria-label="Minute"
               >
                 {MINUTES_60.map((m) => {
-                  const selectable = isMinuteSelectable(selectedDate, selectedHour24, m, effectiveNow);
+                  const selectable = isMinuteSelectable(selectedDate, selectedHour24, m, effectiveNow, maxDaysAhead);
                   const isActive = m === selectedMinute;
                   const isQuarter = m % 15 === 0;
                   const label = pad2(m);

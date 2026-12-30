@@ -445,5 +445,63 @@ describe('ComposerClient platform connection filtering', () => {
     });
 
     expect(document.querySelector('input[type="datetime-local"]')).toBeNull();
+    // Single selected account should NOT display multi-platform Publishing Strategy
+    expect(screen.queryByText('Publishing Strategy')).toBeNull();
+    expect(screen.queryByText('Cascading')).toBeNull();
+    expect(screen.queryByText('Simultaneous')).toBeNull();
+  });
+
+  it('shows Publishing Strategy in Schedule Broadcast when 2 or more accounts are selected', async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/platform/connections')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            accounts: [
+              { id: 'conn-fb', platform: 'facebook', username: 'fbuser', status: 'connected' },
+              { id: 'conn-ig', platform: 'instagram', username: 'iguser', status: 'connected' },
+            ],
+          }),
+        });
+      }
+      if (url.includes('/api/profile')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            profile: { id: 'p1', name: 'Chetna', headline: 'Professional' },
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({}),
+      });
+    });
+
+    render(<ComposerClient userId="u1" workspaceId="w1" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Select all/i })).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Select all/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quick Broadcast/i }));
+
+    const quickTextarea = screen.getByPlaceholderText(/What do you want to share/i);
+    fireEvent.change(quickTextarea, { target: { value: 'Hello multi-platform!' } });
+
+    const scheduleBtn = screen.getByRole('button', { name: /^Schedule$/i });
+    await waitFor(() => {
+      expect((scheduleBtn as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    fireEvent.click(scheduleBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Schedule Broadcast')).toBeDefined();
+      expect(screen.getByText('Publishing Strategy')).toBeDefined();
+      expect(screen.getByText('Cascading')).toBeDefined();
+      expect(screen.getByText('Simultaneous')).toBeDefined();
+    });
   });
 });

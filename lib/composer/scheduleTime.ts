@@ -7,6 +7,9 @@
 
 const LOCAL_DT_REGEX = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
+/** Maximum scheduling horizon: next 2 weeks (14 days ahead from today). */
+export const MAX_SCHEDULE_DAYS_AHEAD = 14;
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -93,10 +96,42 @@ export function getEarliestValidScheduleDate(now: Date): Date {
 }
 
 /**
- * Returns true iff `day` contains at least one selectable future minute.
+ * Latest valid whole-minute schedule slot allowed (`today + maxDaysAhead` at 23:59 local time).
  */
-export function isDateSelectable(day: Date, now: Date): boolean {
+export function getLatestValidScheduleDate(
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
+): Date {
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + maxDaysAhead,
+    23,
+    59,
+    0,
+    0
+  );
+}
+
+/**
+ * Returns true iff `day` contains at least one selectable future minute within the allowed window.
+ */
+export function isDateSelectable(
+  day: Date,
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
+): boolean {
   const earliest = getEarliestValidScheduleDate(now);
+  const latest = getLatestValidScheduleDate(now, maxDaysAhead);
+  const startOfDay = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    0,
+    0,
+    0,
+    0
+  );
   const endOfDay = new Date(
     day.getFullYear(),
     day.getMonth(),
@@ -106,7 +141,7 @@ export function isDateSelectable(day: Date, now: Date): boolean {
     0,
     0
   );
-  return endOfDay.getTime() >= earliest.getTime();
+  return endOfDay.getTime() >= earliest.getTime() && startOfDay.getTime() <= latest.getTime();
 }
 
 /**
@@ -126,11 +161,47 @@ export function isMonthBeforeEarliest(viewMonth: Date, now: Date): boolean {
 }
 
 /**
+ * Returns true iff the month strictly after `viewMonth` is completely beyond the max scheduling window.
+ */
+export function isMonthAfterLatest(
+  viewMonth: Date,
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
+): boolean {
+  const firstDayOfNextMonth = new Date(
+    viewMonth.getFullYear(),
+    viewMonth.getMonth() + 1,
+    1,
+    0,
+    0,
+    0,
+    0
+  );
+  return firstDayOfNextMonth.getTime() > getLatestValidScheduleDate(now, maxDaysAhead).getTime();
+}
+
+/**
  * Returns true iff the given AM/PM period on `day` contains at least one selectable minute.
  */
-export function isPeriodSelectable(day: Date, period: 'AM' | 'PM', now: Date): boolean {
+export function isPeriodSelectable(
+  day: Date,
+  period: 'AM' | 'PM',
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
+): boolean {
   const earliest = getEarliestValidScheduleDate(now);
+  const latest = getLatestValidScheduleDate(now, maxDaysAhead);
+  const startHour = period === 'AM' ? 0 : 12;
   const endHour = period === 'AM' ? 11 : 23;
+  const startOfPeriod = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    startHour,
+    0,
+    0,
+    0
+  );
   const endOfPeriod = new Date(
     day.getFullYear(),
     day.getMonth(),
@@ -140,14 +211,29 @@ export function isPeriodSelectable(day: Date, period: 'AM' | 'PM', now: Date): b
     0,
     0
   );
-  return endOfPeriod.getTime() >= earliest.getTime();
+  return endOfPeriod.getTime() >= earliest.getTime() && startOfPeriod.getTime() <= latest.getTime();
 }
 
 /**
  * Returns true iff `hour24` (0..23) on `day` contains at least one selectable minute.
  */
-export function isHourSelectable(day: Date, hour24: number, now: Date): boolean {
+export function isHourSelectable(
+  day: Date,
+  hour24: number,
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
+): boolean {
   const earliest = getEarliestValidScheduleDate(now);
+  const latest = getLatestValidScheduleDate(now, maxDaysAhead);
+  const startOfHour = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    hour24,
+    0,
+    0,
+    0
+  );
   const endOfHour = new Date(
     day.getFullYear(),
     day.getMonth(),
@@ -157,19 +243,21 @@ export function isHourSelectable(day: Date, hour24: number, now: Date): boolean 
     0,
     0
   );
-  return endOfHour.getTime() >= earliest.getTime();
+  return endOfHour.getTime() >= earliest.getTime() && startOfHour.getTime() <= latest.getTime();
 }
 
 /**
- * Returns true iff `day` at `hour24:minute:00` is strictly >= earliest valid slot.
+ * Returns true iff `day` at `hour24:minute:00` is within `[earliestValid, latestValid]`.
  */
 export function isMinuteSelectable(
   day: Date,
   hour24: number,
   minute: number,
-  now: Date
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
 ): boolean {
   const earliest = getEarliestValidScheduleDate(now);
+  const latest = getLatestValidScheduleDate(now, maxDaysAhead);
   const candidate = new Date(
     day.getFullYear(),
     day.getMonth(),
@@ -179,14 +267,19 @@ export function isMinuteSelectable(
     0,
     0
   );
-  return candidate.getTime() >= earliest.getTime();
+  return candidate.getTime() >= earliest.getTime() && candidate.getTime() <= latest.getTime();
 }
 
 /**
- * Clamps any null, invalid, or past candidate forward to `getEarliestValidScheduleDate(now)`.
+ * Clamps any null, invalid, past, or beyond-horizon candidate into `[earliestValid, latestValid]`.
  */
-export function clampToFutureSchedule(candidate: Date | null, now: Date): Date {
+export function clampToFutureSchedule(
+  candidate: Date | null,
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
+): Date {
   const earliest = getEarliestValidScheduleDate(now);
+  const latest = getLatestValidScheduleDate(now, maxDaysAhead);
   if (!candidate || isNaN(candidate.getTime())) {
     return earliest;
   }
@@ -199,18 +292,20 @@ export function clampToFutureSchedule(candidate: Date | null, now: Date): Date {
     0,
     0
   );
-  return normalized.getTime() < earliest.getTime() ? earliest : normalized;
+  if (normalized.getTime() < earliest.getTime()) return earliest;
+  if (normalized.getTime() > latest.getTime()) return latest;
+  return normalized;
 }
 
 /**
- * Combines `day` with a preferred hour/minute and snaps forward to the earliest
- * valid slot if that combination has already passed.
+ * Combines `day` with a preferred hour/minute and clamps it into the allowed scheduling window.
  */
 export function snapTimeForDay(
   day: Date,
   preferredHour24: number,
   preferredMinute: number,
-  now: Date
+  now: Date,
+  maxDaysAhead: number = MAX_SCHEDULE_DAYS_AHEAD
 ): Date {
   const candidate = new Date(
     day.getFullYear(),
@@ -221,7 +316,7 @@ export function snapTimeForDay(
     0,
     0
   );
-  return clampToFutureSchedule(candidate, now);
+  return clampToFutureSchedule(candidate, now, maxDaysAhead);
 }
 
 /**
@@ -290,26 +385,26 @@ export function getQuickSchedulePresets(now: Date): QuickSchedulePreset[] {
 
 /**
  * Formats the countdown from `now` to `target` as a concise human string:
- * `in Xs`, `in Xm Ys`, `in Xh Ym`, or `in Xd Yh`.
+ * `In Xs`, `In Xm Ys`, `In Xh Ym`, or `In Xd Yh`.
  */
 export function formatRelativeCountdown(target: Date, now: Date): string {
   const diffSec = Math.max(0, Math.ceil((target.getTime() - now.getTime()) / 1000));
   if (diffSec < 60) {
-    return `in ${diffSec}s`;
+    return `In ${diffSec}s`;
   }
   const totalMinutes = Math.floor(diffSec / 60);
   const seconds = diffSec % 60;
   if (totalMinutes < 60) {
-    return `in ${totalMinutes}m ${seconds}s`;
+    return `In ${totalMinutes}m ${seconds}s`;
   }
   const totalHours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (totalHours < 24) {
-    return `in ${totalHours}h ${minutes}m`;
+    return `In ${totalHours}h ${minutes}m`;
   }
   const days = Math.floor(totalHours / 24);
   const hours = totalHours % 24;
-  return `in ${days}d ${hours}h`;
+  return `In ${days}d ${hours}h`;
 }
 
 /**
