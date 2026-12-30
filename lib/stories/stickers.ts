@@ -112,19 +112,6 @@ export const BUILTIN_STORY_STICKERS: BuiltinStickerAsset[] = [
     isNativePlatformSticker: false,
   },
   {
-    id: 'unool-accent-sparkles',
-    label: 'Editorial Sparkles',
-    category: 'accents',
-    svgMarkup:
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><path d="M80 12 L94 66 L148 80 L94 94 L80 148 L66 94 L12 80 L66 66 Z" fill="#F5EFE2"/><path d="M128 18 L133 35 L150 40 L133 45 L128 62 L123 45 L106 40 L123 35 Z" fill="#C8613D"/></svg>',
-    defaultWidth: 140,
-    defaultHeight: 140,
-    animatedPreset: 'float',
-    license: 'First-party Unool vector (MIT)',
-    attribution: 'Unool Design Library',
-    isNativePlatformSticker: false,
-  },
-  {
     id: 'unool-accent-underline',
     label: 'Brush Underline',
     category: 'accents',

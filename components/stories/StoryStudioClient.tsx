@@ -15,7 +15,6 @@ import {
   Redo2,
   Save,
   Send,
-  Sparkles,
   Undo2,
   X,
 } from 'lucide-react';
@@ -979,7 +978,7 @@ export function StoryStudioClient({ workspaceId, initialStoryId }: StoryStudioCl
               disabled={rendering}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#231C16] hover:bg-black px-3 py-1.5 text-xs font-bold text-white shadow-sm disabled:opacity-60 transition-all cursor-pointer"
             >
-              {rendering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5 text-amber-300" />}
+              {rendering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
               <span>{rendering ? 'Rendering…' : 'Render Slides'}</span>
             </button>
 

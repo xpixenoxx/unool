@@ -135,11 +135,6 @@ const SvgMail = () => (
     <path d="M1 4l7 5 7-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
   </svg>
 );
-const SvgSparkle = () => (
-  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-    <path d="M8 1l1.8 4.2L14 7l-4.2 1.8L8 13l-1.8-4.2L2 7l4.2-1.8L8 1z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-  </svg>
-);
 
 // ─── Capsule Toggle ───────────────────────────────────────────────────────────
 function CapsuleToggle({
@@ -486,7 +481,7 @@ export default function FacebookAutomationClient({
           <div className="un-tabs-bar">
             {[
               { id: 'control', label: 'Engine Controls', icon: <SvgGrid /> },
-              { id: 'materials', label: 'Brand & Materials', icon: <SvgSparkle /> },
+              { id: 'materials', label: 'Brand & Materials' },
               { id: 'simulator', label: 'Intent Lab', icon: <SvgPlay /> },
               { id: 'feed', label: 'Dispatch Ledger', icon: <SvgLedger />, badge: commentStats?.total },
               { id: 'triage', label: 'Triage Queue', icon: <SvgTriage />, badge: flaggedCount || undefined },

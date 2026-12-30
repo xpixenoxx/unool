@@ -10,7 +10,7 @@ import {
   Loader2,
   AlertCircle, Unlink2, Lock, Globe2,
   ArrowRight, Wifi, WifiOff, RefreshCw, Plus, X,
-  Search, Users, Sparkles, ChevronDown, ChevronUp, ExternalLink, Pencil
+  Search, Users, ChevronDown, ChevronUp, ExternalLink, Pencil
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -1739,8 +1739,7 @@ export function PlatformConnections({
           {/* Opt-in Creator Labs toggle */}
           {categoryFilter === 'all' && !searchQuery.trim() && hiddenLabsCount > 0 && (
             <div className="mt-4 pt-3 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Sparkles className="h-3.5 w-3.5 text-primary/70" />
+              <div className="text-xs text-muted-foreground">
                 <span>
                   Creator Labs includes {hiddenLabsCount} additional beta publishing channels (Bluesky, Telegram, Reddit, Mastodon, Hashnode, Dev.to).
                 </span>

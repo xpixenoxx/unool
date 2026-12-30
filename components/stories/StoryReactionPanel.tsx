@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AlertTriangle, Heart, MessageCircle, Plus, Sparkles } from 'lucide-react';
+import { AlertTriangle, Heart, MessageCircle, Plus } from 'lucide-react';
 import {
   STORY_REACTION_PRESETS,
   type StoryEngagementConfig,
@@ -177,8 +177,7 @@ export function StoryReactionPanel({
             className="mt-0.5 h-3.5 w-3.5 accent-[#C8613D] rounded cursor-pointer"
           />
           <span className="text-[11px] text-[#231C16] leading-snug">
-            <span className="font-semibold inline-flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-[#C8613D]" />
+            <span className="font-semibold">
               Context-aware AI Story replies
             </span>
             <span className="block text-[10px] text-[#7A6B60] mt-0.5">

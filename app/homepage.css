@@ -288,17 +288,6 @@ html {
   border-color: rgba(255, 255, 255, 0.35);
 }
 
-.unool-home-page .hero-pill-sparkle {
-  color: #ffc53a;
-  font-size: 13.5px;
-  animation: sparkle-pulse 2s ease-in-out infinite;
-}
-
-@keyframes sparkle-pulse {
-  0%, 100% { opacity: 0.8; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.15); }
-}
-
 .unool-home-page .hero-pill-tag {
   font: 700 13px 'DM Sans', sans-serif;
   color: #fff;
@@ -644,7 +633,7 @@ html {
 }
 
 .unool-home-page .bd span:after {
-  content: "✦";
+  content: "·";
   margin-left: 52px;
   opacity: .5;
   font-size: .7em;

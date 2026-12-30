@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowRight, Palette, Sparkles } from 'lucide-react';
+import { ArrowRight, Palette } from 'lucide-react';
 import { ProfilePreview } from '@/components/profile/ProfilePreview';
 import { getTemplateById } from '@/components/profile/templates/registry';
 import { normalizeTemplateId } from '@/lib/profile/templateNormalization';
@@ -56,10 +56,7 @@ export function TemplatesTab({
         <PCardBody>
           <div className="space-y-4">
           <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="h-9 w-9 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 flex items-center justify-center shrink-0">
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-              </div>
+            <div className="flex items-start">
               <div>
                 <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                   {templateMeta?.name || canonicalId}

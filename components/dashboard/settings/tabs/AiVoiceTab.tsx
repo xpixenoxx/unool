@@ -3,8 +3,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import {
-  Sparkles,
-  Wand2,
   AlertTriangle,
   RefreshCw,
   ArrowUpRight,
@@ -338,7 +336,6 @@ export function AiVoiceTab({
   return (
     <div className="space-y-6">
       <SectionHeading
-        icon={Sparkles}
         title="AI & Brand Voice"
         subtitle={`Calibrate creator persona, writing cadence, audience focus, and AI context controls for ${workspaceName}.`}
         badge={
@@ -579,9 +576,8 @@ export function AiVoiceTab({
                 size="sm"
                 variant="outline"
                 onClick={() => setWizardOpen(true)}
-                className="min-h-[36px] border-[#C4A265]/50 text-[#5C4315] dark:text-[#C4A265] cursor-pointer gap-1.5"
+                className="min-h-[36px] border-[#C4A265]/50 text-[#5C4315] dark:text-[#C4A265] cursor-pointer"
               >
-                <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Guided wizard
               </Button>
             )

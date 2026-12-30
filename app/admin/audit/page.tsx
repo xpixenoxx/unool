@@ -13,7 +13,6 @@ import {
   RefreshCw,
   ShieldAlert,
   CheckCircle2,
-  Sparkles,
   ArrowRight,
   Info,
 } from 'lucide-react';
@@ -236,8 +235,7 @@ function renderAuditChange(log: AdminAuditLog) {
       const monthlyInr = meta.customMonthlyInr ? `₹${meta.customMonthlyInr}/mo` : null;
       const planId = (meta.planId || '') as string;
       return (
-        <div className="mt-1 flex items-center gap-1.5 text-xs text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-900/50 rounded px-2 py-0.5 w-fit">
-          <Sparkles className="h-3 w-3 flex-shrink-0" />
+        <div className="mt-1 flex items-center text-xs text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-900/50 rounded px-2 py-0.5 w-fit">
           <span>
             Custom override: <strong>{monthlyInr || 'Custom pricing'}</strong>
             {planId ? ` for ${planId}` : ''}

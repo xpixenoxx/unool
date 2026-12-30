@@ -6,7 +6,6 @@ import {
   BarChart3,
   Clock,
   Info,
-  Sparkles,
   Table2,
   TrendingUp,
   ArrowUpRight,
@@ -547,8 +546,7 @@ export function WordCountEffortPanel({
   return (
     <div className="bg-white border border-[#E8E0D4] rounded-2xl p-4 sm:p-5 space-y-4">
       <div>
-        <h3 className="text-sm font-semibold text-[#1A1612] flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[#C8613D]" />
+        <h3 className="text-sm font-semibold text-[#1A1612]">
           <span>Length & Effort Attribution</span>
         </h3>
         <p className="text-xs text-[#78716C] mt-0.5">

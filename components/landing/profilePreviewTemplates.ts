@@ -50,7 +50,7 @@ export const PROFILE_PREVIEW_TEMPLATES: ProfilePreviewTemplate[] = [
     appBarColor: '#1c0b09',
     avatarBg: 'linear-gradient(135deg, #521f13, #c84b31)',
     avatarText: 'P',
-    badge: { text: '✦ Signature Story', bg: 'rgba(200, 75, 49, 0.1)', color: '#c84b31', border: '1px solid rgba(200, 75, 49, 0.2)' },
+    badge: { text: 'Signature Story', bg: 'rgba(200, 75, 49, 0.1)', color: '#c84b31', border: '1px solid rgba(200, 75, 49, 0.2)' },
     role: 'AI Design Systems • San Francisco',
     bio: '“Automated storytelling across every network you use.”',
     proofs: [
@@ -272,7 +272,7 @@ export const PROFILE_PREVIEW_TEMPLATES: ProfilePreviewTemplate[] = [
     appBarColor: '#1f1a17',
     avatarBg: 'linear-gradient(135deg, #c4a49a, #8c6a60)',
     avatarText: 'P',
-    badge: { text: '✦ Selected Work', bg: 'rgba(216, 185, 176, 0.35)', color: '#4a3b35', border: '1px solid rgba(74, 59, 53, 0.15)' },
+    badge: { text: 'Selected Work', bg: 'rgba(216, 185, 176, 0.35)', color: '#4a3b35', border: '1px solid rgba(74, 59, 53, 0.15)' },
     role: 'Systems Designer & Typographer',
     bio: '“Simplicity is clarity made visible.”',
     proofs: [

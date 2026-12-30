@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Sparkles, Sliders, Loader2, CheckCircle2, XCircle } from 'lucide-react';
+import { Sliders, Loader2, CheckCircle2, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -150,7 +150,6 @@ export function StudioTab({ userId, onProfileUpdate }: StudioTabProps) {
     return (
       <div className="space-y-5">
         <SectionHeading
-          icon={Sparkles}
           title="Studio AI"
           subtitle="Your voice signature powers all AI-generated content across every platform."
         />
@@ -166,14 +165,12 @@ export function StudioTab({ userId, onProfileUpdate }: StudioTabProps) {
   return (
     <div className="space-y-5">
       <SectionHeading
-        icon={Sparkles}
         title="Studio AI"
         subtitle="Your voice signature powers all AI-generated content across every platform."
       />
 
       {/* Status card */}
       <SectionCard
-        icon={Sparkles}
         title={onboardingCompleted ? 'Voice Calibrated' : 'Calibration Pending'}
         description={
           onboardingCompleted
@@ -533,10 +530,7 @@ export function StudioTab({ userId, onProfileUpdate }: StudioTabProps) {
                   Saving...
                 </>
               ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  Save Calibrations
-                </>
+                <>Save Calibrations</>
               )}
             </Button>
           </div>

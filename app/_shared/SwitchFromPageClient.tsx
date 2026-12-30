@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowRight, Check, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Check, X } from 'lucide-react';
 import Link from 'next/link';
 import { LEGAL_ENTITY_DUAL } from '@/lib/config/legal';
 import './switch-from.css';
@@ -56,7 +56,6 @@ export function SwitchFromPageClient(props: SwitchFromProps) {
       {/* Hero */}
       <section className="sf-hero">
         <div className="sf-hero-badge">
-          <Sparkles className="h-3.5 w-3.5" />
           Switching from {fromDisplayName}? Upgrade without paying more than {fromMonthlyPrice}/mo.
         </div>
         <h1 className="sf-hero-title">{headline}</h1>

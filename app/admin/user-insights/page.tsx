@@ -27,7 +27,6 @@ import {
   ListOrdered,
   Search,
   Instagram,
-  Sparkles,
   FileText,
   Megaphone,
 } from 'lucide-react';
@@ -1353,7 +1352,6 @@ function UserInsightsDashboard({
             >
               <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
                 <span className="font-medium">Using Icebreakers</span>
-                <Sparkles className="h-4 w-4 text-pink-500" />
               </div>
               <div className="text-2xl font-bold text-pink-600 dark:text-pink-400">
                 {automationStats?.usingIcebreakersCount ?? 0}

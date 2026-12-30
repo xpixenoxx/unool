@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Eye, Lock, Monitor, Search, Smartphone, Sparkles, X } from 'lucide-react';
+import { Check, Eye, Lock, Monitor, Search, Smartphone, X } from 'lucide-react';
 import type { PublicProfile, TemplateMeta } from '@/components/profile/templates/types';
 import { SPARK_FREE_TEMPLATE_IDS, TEMPLATE_REGISTRY } from '@/components/profile/templates/registry';
 import { ProfilePreview } from '@/components/profile/ProfilePreview';
@@ -231,7 +231,6 @@ export function UnifiedTemplatePicker({
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider"
                         style={{ backgroundColor: swatch.accent, color: '#FFFFFF' }}
                       >
-                        <Sparkles className="w-2.5 h-2.5" aria-hidden="true" />
                         {meta.preset}
                       </span>
                       {isLocked ? (

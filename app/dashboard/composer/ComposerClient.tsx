@@ -81,7 +81,6 @@ import {
   Share2,
   Lightbulb,
   Radio,
-  Sparkles,
   PenTool,
   Edit3,
   ArrowLeft,
@@ -2499,10 +2498,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
               exit={{ opacity: 0, y: -8 }}
               className="w-full flex items-center justify-between px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#FAF6EE] via-[#FFFDF9] to-[#F5EFE4] border border-[#E0D5BE] shadow-[0_4px_20px_rgba(61,43,31,0.05)] flex-wrap gap-3"
             >
-              <div className="flex items-start gap-3 min-w-0 flex-1">
-                <div className="w-8 h-8 rounded-xl bg-[#F3EAD9] border border-[#DFC9B4] flex items-center justify-center shrink-0 mt-0.5">
-                  <Sparkles className="w-4 h-4 text-[#C8613D]" />
-                </div>
+              <div className="flex items-start min-w-0 flex-1">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-bold text-[#231C16]">
@@ -2623,9 +2619,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                         profile.studioProfile.voiceFingerprint.voiceSummary ||
                         'Your writing voice is cloned from your historical posts'
                       }
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#EEF7F1] hover:bg-[#E2F2E8] text-[#236B42] border border-[#B8DEC6] transition-colors"
+                      className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#EEF7F1] hover:bg-[#E2F2E8] text-[#236B42] border border-[#B8DEC6] transition-colors"
                     >
-                      <Sparkles className="w-3 h-3" />
                       <span>
                         Voice DNA Active
                         {profile.studioProfile.voiceFingerprint.postsAnalyzed > 0

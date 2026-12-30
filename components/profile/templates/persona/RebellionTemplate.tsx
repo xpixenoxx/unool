@@ -330,16 +330,6 @@ export function RebellionTemplate({ profile, accentColor }: any) {
     }
     @keyframes reb-float-crown { 0%,100%{transform:translateY(0) scale(1)} 50%{transform:translateY(-14px) scale(1.05)} }
 
-    /* Floating sparkle star — left mid */
-    .reb-sparkle {
-      position: absolute;
-      animation: reb-twinkle 2.5s ease-in-out infinite;
-      font-style: normal;
-    }
-    .reb-sparkle-1 { top: 15%; left: 46%; font-size: 1.1rem; color: var(--gold); animation-delay: 0s; }
-    .reb-sparkle-2 { bottom: 18%; left: 48%; font-size: 0.75rem; color: var(--crimson); opacity: 0.6; animation-delay: 1.2s; }
-    @keyframes reb-twinkle { 0%,100%{opacity:0.3; transform:scale(0.7) rotate(0deg)} 50%{opacity:1; transform:scale(1.2) rotate(15deg)} }
-
     /* Floating orb small — top left corner */
     .reb-float-orb {
       position: absolute; border-radius: 50%;
@@ -571,7 +561,7 @@ export function RebellionTemplate({ profile, accentColor }: any) {
       .reb-hero-left { padding-right: 0; margin-bottom: 24px; display: flex; flex-direction: column; align-items: center; order: 2; transform: none; }
       .reb-bio { text-align: center; margin: 0 auto; }
       .reb-card-3d-wrap { max-width: 380px; margin: 0 auto; width: 100%; order: 1; }
-      .reb-float-crown, .reb-sparkle, .reb-float-orb { display: none; }
+      .reb-float-crown, .reb-float-orb { display: none; }
     }
     @media (max-width: 640px) {
       .reb-wrap { padding: 36px 16px; }
@@ -629,9 +619,6 @@ export function RebellionTemplate({ profile, accentColor }: any) {
           <div className="reb-deco-container" aria-hidden="true">
             {/* Floating crown above arch */}
             <div className="reb-float-crown">♛</div>
-            {/* Sparkle stars */}
-            <span className="reb-sparkle reb-sparkle-1">✦</span>
-            <span className="reb-sparkle reb-sparkle-2">✦</span>
             {/* Ambient orbs */}
             <div className="reb-float-orb reb-float-orb-a" />
             <div className="reb-float-orb reb-float-orb-b" />
@@ -707,16 +694,16 @@ export function RebellionTemplate({ profile, accentColor }: any) {
         <div className="reb-ribbon-wrap">
           <div className="reb-ribbon">
             <div className="reb-ribbon-track">
-              <span>Crowned in Defiance</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>Architects of the New Reign</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>Forging Empires from Echoes</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>Sovereignty in Motion</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>The Throne of Innovation</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>Crowned in Defiance</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>Architects of the New Reign</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>Forging Empires from Echoes</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>Sovereignty in Motion</span><span className="reb-ribbon-sep"> ✦ </span>
-              <span>The Throne of Innovation</span><span className="reb-ribbon-sep"> ✦ </span>
+              <span>Crowned in Defiance</span><span className="reb-ribbon-sep"> · </span>
+              <span>Architects of the New Reign</span><span className="reb-ribbon-sep"> · </span>
+              <span>Forging Empires from Echoes</span><span className="reb-ribbon-sep"> · </span>
+              <span>Sovereignty in Motion</span><span className="reb-ribbon-sep"> · </span>
+              <span>The Throne of Innovation</span><span className="reb-ribbon-sep"> · </span>
+              <span>Crowned in Defiance</span><span className="reb-ribbon-sep"> · </span>
+              <span>Architects of the New Reign</span><span className="reb-ribbon-sep"> · </span>
+              <span>Forging Empires from Echoes</span><span className="reb-ribbon-sep"> · </span>
+              <span>Sovereignty in Motion</span><span className="reb-ribbon-sep"> · </span>
+              <span>The Throne of Innovation</span><span className="reb-ribbon-sep"> · </span>
             </div>
           </div>
         </div>

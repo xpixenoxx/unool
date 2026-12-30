@@ -11,7 +11,6 @@ import {
   MessageSquareText,
   RefreshCw,
   Send,
-  Sparkles,
   TrendingDown,
   TrendingUp,
   UserMinus,
@@ -157,8 +156,7 @@ export function ExploreInsightsPanel({
         <div className="relative flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
           <div className="space-y-2 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#C8613D]/20 text-[#F7B69B] border border-[#C8613D]/40">
-                <Sparkles className="w-3 h-3" />
+              <span className="inline-flex items-center text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#C8613D]/20 text-[#F7B69B] border border-[#C8613D]/40">
                 <span>Explore Insights</span>
               </span>
               <span className="text-[11px] text-[#C7BEB2]">
@@ -436,9 +434,8 @@ export function ExploreInsightsPanel({
                     )}
                     <Link
                       href={`/dashboard/studio?mode=ai&seed=${encodeURIComponent(w.remixPrompt.slice(0, 140))}`}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C8613D] hover:underline"
+                      className="inline-flex items-center text-[11px] font-semibold text-[#C8613D] hover:underline"
                     >
-                      <Sparkles className="w-3 h-3" />
                       <span>Remix in Studio</span>
                     </Link>
                   </div>

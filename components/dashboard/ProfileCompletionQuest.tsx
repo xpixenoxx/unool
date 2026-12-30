@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   User,
   AtSign,
-  Sparkles,
   Link2,
   Award,
   PenTool,
@@ -61,7 +60,7 @@ export interface QuestStep {
   completed: boolean;
   href: string;
   actionText: string;
-  icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  icon?: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
 }
 
 export function getQuestSteps(
@@ -106,7 +105,6 @@ export function getQuestSteps(
       completed: Boolean(profile?.headline && profile.headline.trim().length > 0),
       href: '/dashboard/profile?tab=profile&focus=headline',
       actionText: 'Add Headline',
-      icon: Sparkles,
     },
     {
       id: 'links',
@@ -317,7 +315,7 @@ export function ProfileCompletionQuest({
                   className="p-1 rounded-md flex-shrink-0"
                   style={{ backgroundColor: B.accentBg, color: B.accentDark }}
                 >
-                  <nextIncompleteStep.icon className="h-3.5 w-3.5" />
+                  {nextIncompleteStep.icon && <nextIncompleteStep.icon className="h-3.5 w-3.5" />}
                 </span>
                 <div className="truncate">
                   <span className="font-medium mr-1.5" style={{ color: B.text }}>
@@ -529,9 +527,9 @@ export function ProfileCompletionQuest({
                         >
                           {step.completed ? (
                             <CheckCircle2 className="w-5 h-5" />
-                          ) : (
+                          ) : Icon ? (
                             <Icon className="w-5 h-5" />
-                          )}
+                          ) : null}
                         </div>
 
                         <div className="space-y-1 min-w-0">

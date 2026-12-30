@@ -3,7 +3,7 @@
 import * as React from 'react';
 import {
   MoreVertical, Edit, Trash2, Plus, Loader2, DollarSign,
-  UserPlus, X, Search, IndianRupee, Layers, Sliders, Sparkles, Check, Eye,
+  UserPlus, X, Search, IndianRupee, Layers, Sliders, Check, Eye,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {

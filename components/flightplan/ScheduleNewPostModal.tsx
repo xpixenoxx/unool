@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   X, Clock, Send, AlertTriangle,
-  Check, Layers, Loader2, Hash, Sparkles, ImagePlus
+  Check, Layers, Loader2, Hash, ImagePlus
 } from 'lucide-react';
 import { format, isToday, startOfWeek, endOfWeek, addWeeks } from 'date-fns';
 import { studioToast } from '@/components/dashboard/StudioToast';
@@ -555,10 +555,7 @@ export function ScheduleNewPostModal({
                         <span>Generating copy…</span>
                       </>
                     ) : (
-                      <>
-                        <Sparkles className="w-3.5 h-3.5 text-[#E3D6C9]" />
-                        <span>Generate from idea</span>
-                      </>
+                      <span>Generate from idea</span>
                     )}
                   </button>
                   <span className={`text-[11px] font-mono ${isOverCharLimit ? 'text-red-600 font-bold' : 'text-stone-400'}`}>

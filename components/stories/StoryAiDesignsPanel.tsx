@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Loader2, RefreshCw, Sparkles, Wand2 } from 'lucide-react';
+import { Check, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   STORY_CANVAS_HEIGHT,
@@ -119,7 +119,7 @@ export function StoryAiDesignsPanel({ slide, onApplyVariation }: StoryAiDesignsP
             disabled={suggestingCopy}
             className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#C8613D] hover:underline cursor-pointer"
           >
-            {suggestingCopy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wand2 className="w-3 h-3" />}
+            {suggestingCopy ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
             <span>AI suggest copy</span>
           </button>
         </div>
@@ -177,7 +177,7 @@ export function StoryAiDesignsPanel({ slide, onApplyVariation }: StoryAiDesignsP
         disabled={generating}
         className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#231C16] hover:bg-black px-3 py-2 text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
       >
-        {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+        {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
         <span>{variations.length > 0 ? 'Regenerate 3 designs' : 'Generate 3 designs'}</span>
       </button>
 

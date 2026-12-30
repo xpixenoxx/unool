@@ -716,11 +716,6 @@ export default function AutomationClient({
       <path d="M2.5 8.5l4 4 7-8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
-  const SvgSparkle = () => (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-      <path d="M8 1v14M1 8h14M3 3l10 10M3 13L13 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
 
   if (!featureFlags.automationEnabled) {
     return null;
@@ -869,12 +864,12 @@ export default function AutomationClient({
                       { id: 'control' as const, label: 'Engine Controls', icon: <SvgGrid /> },
                       { id: 'campaigns' as const, label: 'Campaigns', icon: <SvgSignal /> },
                       { id: 'leads' as const, label: 'Leads CRM', icon: <SvgStar /> },
-                      { id: 'materials' as const, label: 'Brand & Materials', icon: <SvgSparkle /> },
+                      { id: 'materials' as const, label: 'Brand & Materials' },
                       { id: 'simulator' as const, label: 'Intent Lab', icon: <SvgPlay /> },
                       { id: 'feed' as const, label: 'Dispatch Ledger', icon: <SvgMessage />, badge: commentStats?.total },
                       { id: 'inbox' as const, label: 'Triage Queue', icon: <SvgStar />, badge: pendingCount || undefined },
                       { id: 'dms' as const, label: 'DM Concierge', icon: <SvgMail />, badge: dmStats?.total },
-                      { id: 'stories' as const, label: 'Story Reactions', icon: <SvgSparkle />, badge: storyEventCount || undefined },
+                      { id: 'stories' as const, label: 'Story Reactions', badge: storyEventCount || undefined },
                     ].map(tab => (
                       <button
                         key={tab.id}
@@ -1108,7 +1103,6 @@ export default function AutomationClient({
                         <div className="un-card">
                           <div className="un-card-header">
                             <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#F5F3FF', color: '#6D28D9' }}><SvgSparkle /></div>
                               <span>Intelligent Adaptive AI &amp; Quality-Stop Gate</span>
                             </div>
                             <span style={{ fontSize: 11, fontWeight: 700, color: '#6D28D9', background: '#F5F3FF', padding: '2px 8px', borderRadius: 6 }}>Zero AI Slop</span>
@@ -1753,7 +1747,7 @@ export default function AutomationClient({
                                 <label className="un-label">Unlocked Details Message (Sent once follow is verified — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;, &#123;link&#125;)</label>
                                 <textarea
                                   className="un-input un-textarea"
-                                  placeholder={"Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, @{username}! Your follow is verified, and the good stuff is officially unlocked. 🔓✨\n\n{link}"}
+                                  placeholder={"Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, @{username}! Your follow is verified, and the good stuff is officially unlocked. 🔓\n\n{link}"}
                                   value={config.followVerifiedMessage || ''}
                                   onChange={e => updateConfig({ followVerifiedMessage: e.target.value || null })}
                                 />

@@ -13,7 +13,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -626,8 +625,7 @@ export function YouTubePublishOptionsCard({
 
             {/* AI / Altered or Synthetic Content Disclosure */}
             <div className="rounded-lg border border-[#E8E0D4] bg-[#FAF6F0] p-2.5 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#231C16]">
-                <Sparkles className="w-3.5 h-3.5 text-[#C8613D]" />
+              <div className="text-[11px] font-semibold text-[#231C16]">
                 <span>Does this video contain realistic altered or synthetic content?</span>
               </div>
               <p className="text-[10px] text-[#6E5A48] leading-snug">

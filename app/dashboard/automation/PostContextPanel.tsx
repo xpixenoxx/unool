@@ -582,7 +582,6 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
             <FeatureDiscoveryCallout
               visible={!suppressHint && !loading && posts.length > 0 && postContextHint.visible}
               testId="hint-post-context"
-              icon="sparkle"
               eyebrow="Make AI Sound Like You"
               message="Add prices, links & FAQs for this post so replies read like you wrote them."
               pointer="bottom-left"

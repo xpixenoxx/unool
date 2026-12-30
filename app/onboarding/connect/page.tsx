@@ -2,7 +2,7 @@
 
 import { Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Plus, MoreVertical, Loader2, CheckCircle2, AlertCircle, Sparkles, ArrowRight } from 'lucide-react';
+import { Plus, MoreVertical, Loader2, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
 import { PlatformBrandLogo, getPlatformConfig } from '@/components/dashboard/PlatformLogos';
 import type { StudioProfile } from '@/lib/config/studioOnboarding';
 import { trackFunnelEvent } from '@/lib/analytics/posthog';
@@ -526,8 +526,7 @@ function ConnectPageContent() {
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#EEF7F1] text-[#236B42] border border-[#B8DEC6]">
-                        <Sparkles className="w-3 h-3" />
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#EEF7F1] text-[#236B42] border border-[#B8DEC6]">
                         Voice Fingerprint Ready
                       </span>
                       <span className="text-[11.5px] text-zinc-500">

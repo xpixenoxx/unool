@@ -358,7 +358,7 @@ export function StudioIdeaGenerator({
               className="px-4 py-2 rounded-xl bg-[#C4A265] hover:bg-[#B39155] text-white text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Lightbulb className="w-3.5 h-3.5" />
-              <span>Generate 3 Ideas ✨</span>
+              <span>Generate 3 Ideas</span>
             </button>
           </div>
         )}

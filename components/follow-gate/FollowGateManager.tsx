@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Lock, Plus, Trash2, ExternalLink,
   Instagram, Link2, FileDown, Tag, MessageSquare, Video, Eye, Unlock, X,
-  ChevronDown, ChevronUp, Copy, Check, Send, Sparkles,
+  ChevronDown, ChevronUp, Copy, Check, Send,
   ShieldCheck, TrendingUp, Layers, Search, MessageCircle, HelpCircle
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -165,7 +165,6 @@ export function FollowGateManager({ workspaceId }: { workspaceId: string }) {
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fgm-toast-banner" role="status">
-          <Sparkles className="h-4 w-4 text-amber-500" />
           <span>{toastMessage}</span>
         </div>
       )}
@@ -352,7 +351,7 @@ function GateCard({
   // Direct clean public gate URL (no more raw API URL!)
   const publicUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/gate/${gate.id}`;
 
-  const dmTextTemplate = `Hey! Here is your exclusive access link: ${publicUrl} — Just follow @${gate.igUsername} on Instagram to unlock it right away! ✨`;
+  const dmTextTemplate = `Hey! Here is your exclusive access link: ${publicUrl} — Just follow @${gate.igUsername} on Instagram to unlock it right away!`;
 
   const handleCopyLink = async () => {
     try {
@@ -674,9 +673,6 @@ function CreateGateModal({
         {/* Header */}
         <div className="fgm-modal-header">
           <div className="fgm-modal-header-left">
-            <div className="fgm-modal-icon-badge">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
             <div>
               <h2 className="fgm-modal-title">Create Follow-to-Unlock Gate</h2>
               <p className="fgm-modal-subtitle">
@@ -925,7 +921,7 @@ function CreateGateModal({
                 <span>Automated DM Flow Preview:</span>
               </div>
               <p className="fgm-dm-preview-text">
-                &ldquo;Hey! Here is the exclusive link: <strong>https://unool.co/gate/[id]</strong> — Follow @{selectedConn?.username || 'your_handle'} on Instagram to unlock it right away! ✨&rdquo;
+                &ldquo;Hey! Here is the exclusive link: <strong>https://unool.co/gate/[id]</strong> — Follow @{selectedConn?.username || 'your_handle'} on Instagram to unlock it right away!&rdquo;
               </p>
             </div>
           </div>

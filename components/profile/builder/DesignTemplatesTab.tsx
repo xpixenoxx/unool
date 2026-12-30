@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Moon, Palette, ShieldCheck, Sparkles, Sun, Type } from 'lucide-react';
+import { Moon, Palette, ShieldCheck, Sun, Type } from 'lucide-react';
 import { contrastRatio, normalizeHex } from '@/lib/profile/contrast';
 import { UnifiedTemplatePicker } from './UnifiedTemplatePicker';
 import { TEMPLATE_REGISTRY } from '@/components/profile/templates/registry';
@@ -33,8 +33,8 @@ const ACCENT_SWATCHES = [
   '#B89B5E', // Studio Gold
 ];
 
-const COLOR_MODES: Array<{ id: ColorModeOption; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'auto', label: 'Template Default', icon: Sparkles },
+const COLOR_MODES: Array<{ id: ColorModeOption; label: string; icon?: React.ComponentType<{ className?: string }> }> = [
+  { id: 'auto', label: 'Template Default' },
   { id: 'light', label: 'Light Mode', icon: Sun },
   { id: 'dark', label: 'Dark Mode', icon: Moon },
 ];
@@ -168,13 +168,13 @@ export function DesignTemplatesTab({
                         theme: { ...prev.theme, colorMode: m.id },
                       }))
                     }
-                    className={`px-2.5 py-2 rounded-xl border text-xs font-medium flex flex-col items-center gap-1 transition-colors ${
+                    className={`px-2.5 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors ${
                       active
                         ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
                         : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-900'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    {Icon && <Icon className="w-3.5 h-3.5" aria-hidden="true" />}
                     <span className="text-[11px] truncate max-w-full">{m.label.split(' ')[0]}</span>
                   </button>
                 );

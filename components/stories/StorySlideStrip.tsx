@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Copy, GripVertical, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, GripVertical, Plus, Trash2 } from 'lucide-react';
 import type { StoryJobStatus, StorySlide } from '@/lib/stories/schemas';
 
 interface StorySlideStripProps {
@@ -46,7 +46,6 @@ export function StorySlideStrip({
           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold border border-[#E2D8C8] bg-[#FAF6F0] text-[#3D2B1F] hover:bg-[#F1E8DA] transition-colors cursor-pointer"
           title="Copy current slide background & font style to all slides"
         >
-          <Sparkles className="w-3 h-3 text-[#C8613D]" />
           <span>Apply style to all</span>
         </button>
       </div>

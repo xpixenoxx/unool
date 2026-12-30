@@ -22,7 +22,7 @@ import type { ReadinessItem, SettingsSectionId } from '../types';
 /* ─── Shared Warm Biscuit WCAG 2.2 AA Primitives for Settings ─── */
 
 export interface SectionHeadingProps {
-  icon: React.ElementType;
+  icon?: React.ElementType;
   title: string;
   subtitle: string;
   badge?: ReactNode;
@@ -31,9 +31,11 @@ export interface SectionHeadingProps {
 export function SectionHeading({ icon: Icon, title, subtitle, badge }: SectionHeadingProps) {
   return (
     <div className="flex items-start gap-3.5 mb-6">
-      <div className="h-10 w-10 rounded-xl bg-[#F5EFE2] dark:bg-[#2D2419] border border-[#E4D9C8] dark:border-[#382F27] flex items-center justify-center shrink-0 mt-0.5">
-        <Icon className="h-4.5 w-4.5 text-[#5C4315] dark:text-[#C4A265]" aria-hidden="true" />
-      </div>
+      {Icon && (
+        <div className="h-10 w-10 rounded-xl bg-[#F5EFE2] dark:bg-[#2D2419] border border-[#E4D9C8] dark:border-[#382F27] flex items-center justify-center shrink-0 mt-0.5">
+          <Icon className="h-4.5 w-4.5 text-[#5C4315] dark:text-[#C4A265]" aria-hidden="true" />
+        </div>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[18px] leading-[26px] font-semibold tracking-[-0.015em] text-[#3D2B1F] dark:text-[#F5EFE6]">
@@ -129,7 +131,7 @@ export function PCardBody({ children, className = '' }: PCardBodyProps) {
 }
 
 export interface SectionCardProps {
-  icon: React.ElementType;
+  icon?: React.ElementType;
   title: string;
   description: string | ReactNode;
   children?: ReactNode;
@@ -140,9 +142,11 @@ export function SectionCard({ icon: Icon, title, description, children, action }
   return (
     <PCard>
       <div className="px-6 py-4 border-b border-[#E4D9C8]/80 dark:border-[#382F27] bg-[#F4EFE6]/70 dark:bg-[#28211C] flex items-start gap-3">
-        <div className="h-9 w-9 rounded-lg bg-[#F5EFE2] dark:bg-[#2D2419] border border-[#E4D9C8] dark:border-[#382F27] flex items-center justify-center shrink-0">
-          <Icon className="h-4 w-4 text-[#5C4315] dark:text-[#C4A265]" aria-hidden="true" />
-        </div>
+        {Icon && (
+          <div className="h-9 w-9 rounded-lg bg-[#F5EFE2] dark:bg-[#2D2419] border border-[#E4D9C8] dark:border-[#382F27] flex items-center justify-center shrink-0">
+            <Icon className="h-4 w-4 text-[#5C4315] dark:text-[#C4A265]" aria-hidden="true" />
+          </div>
+        )}
         <div className="flex-1 min-w-0">
           <h3 className="text-[14px] leading-[20px] font-semibold tracking-[-0.01em] text-[#3D2B1F] dark:text-[#F5EFE6]">
             {title}

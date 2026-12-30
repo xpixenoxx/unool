@@ -1106,10 +1106,10 @@ export default function BrandMaterialsSection({
               onChange={e => setSelectedTemplate(e.target.value)}
               style={{ fontSize: 13, background: '#FFFDF9', cursor: 'pointer', height: 40 }}
             >
-              <option value="auto">✨ Auto (Matches Your Live Profile — {liveTemplateName || 'The Voice'})</option>
+              <option value="auto">Auto (Matches Your Live Profile — {liveTemplateName || 'The Voice'})</option>
               <optgroup label="Influencer">
                 <option value="the-voice">✍️ The Voice (Editorial &amp; Storyteller)</option>
-                <option value="the-aesthete">✦ The Aesthete (Luxury Curated Magazine)</option>
+                <option value="the-aesthete">The Aesthete (Luxury Curated Magazine)</option>
                 <option value="the-creator">🎬 The Creator (Vibrant Motion &amp; Video)</option>
               </optgroup>
               <optgroup label="Individual">

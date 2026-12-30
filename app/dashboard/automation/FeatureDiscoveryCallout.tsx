@@ -18,7 +18,6 @@ export type FeatureHintStatus = 'dismissed' | 'completed';
 
 export type FeatureHintIcon =
   | 'bolt'
-  | 'sparkle'
   | 'lock'
   | 'book'
   | 'target'
@@ -274,13 +273,8 @@ function HintIconGlyph({ icon }: { icon: FeatureHintIcon }) {
           <path d="M8.4 1.8c.4 2.3-1.4 3.4-1.4 5.2a1.6 1.6 0 003.2.2c0-1.1-.4-1.9-.4-2.8 1.9 1.2 3 3 3 5.1A4.8 4.8 0 013.2 9.5c0-2.6 2.1-4.8 5.2-7.7z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
         </svg>
       );
-    case 'sparkle':
     default:
-      return (
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-          <path d="M8 1.8l1.3 4 4 1.3-4 1.3L8 12.4l-1.3-4-4-1.3 4-1.3L8 1.8z" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
-        </svg>
-      );
+      return null;
   }
 }
 
@@ -304,7 +298,7 @@ export function FeatureDiscoveryCallout({
   eyebrow,
   title,
   message,
-  icon = 'sparkle',
+  icon,
   pointer = 'none',
   placement = 'below-right',
   onDismiss,
@@ -455,10 +449,12 @@ export function FeatureDiscoveryCallout({
       {pointer !== 'none' && (
         <span aria-hidden="true" className={`un-hint-tail un-hint-tail-${pointer}`} />
       )}
-      <div aria-hidden="true" className="un-hint-medallion">
-        <HintIconGlyph icon={icon} />
-        <span className="un-hint-live-dot" />
-      </div>
+      {icon && (
+        <div aria-hidden="true" className="un-hint-medallion">
+          <HintIconGlyph icon={icon} />
+          <span className="un-hint-live-dot" />
+        </div>
+      )}
       <div className="un-hint-copy">
         <div className="un-hint-eyebrow">{eyebrow}</div>
         {title && <div className="un-hint-title">{title}</div>}

@@ -904,7 +904,6 @@ export default function HomePage() {
         <section id="overview">
           <div className="hero-content">
             <div className="hero-pill-badge">
-              <span className="hero-pill-sparkle">✦</span>
               <span className="hero-pill-tag">Anti-&ldquo;Check DM 🚀&rdquo; Human Engine</span>
               <span className="hero-pill-sep">·</span>
               <span className="hero-pill-text">Core 4 + Creator Labs</span>
