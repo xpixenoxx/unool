@@ -188,7 +188,7 @@ export function SignalClient() {
   });
   const [range, setRange] = useState<SignalRange>(() => {
     const r = urlParams?.get('range');
-    if (r === '7d' || r === '14d' || r === '30d' || r === '90d' || r === '365d' || r === 'all') return r;
+    if (r === '7d' || r === '14d' || r === '30d' || r === '90d' || r === 'all') return r;
     return '30d';
   });
   const [platform, setPlatform] = useState<string>(() => urlParams?.get('platform') || 'all');
@@ -1289,7 +1289,7 @@ export function SignalClient() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Date Range Pills */}
           <div className="inline-flex flex-wrap rounded-xl bg-[#FAF7F2] p-1 border border-[#E8E0D4]" role="group" aria-label="Date range">
-            {(['7d', '14d', '30d', '90d', '365d', 'all'] as SignalRange[]).map(r => (
+            {(['7d', '14d', '30d', '90d', 'all'] as SignalRange[]).map(r => (
               <button
                 key={r}
                 type="button"

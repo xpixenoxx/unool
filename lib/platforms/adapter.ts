@@ -66,6 +66,8 @@ export class MediaProcessingPendingError extends Error {
 
 export interface PublishInput {
   content: string;
+  /** Normalized hashtags from the post variant's hashtagStrategy (e.g. ['#launch', '#saas']) */
+  hashtags?: string[];
   mediaUrls?: string[];
   mediaItems?: Array<{ url: string; type: 'image' | 'video'; alt?: string }>;
   firstComment?: string;

@@ -146,7 +146,7 @@ const CONTENT_PUBLISHING_TOOL_REGEX =
   /\b(?:content\s+publish(?:ing|er)?|auto[- ]?post(?:s|ing)?|cross[- ]?post(?:s|ing)?|multi[- ]?platform\s+(?:post|publish)(?:ing|er)?|social\s+media\s+(?:management|scheduler|scheduling|publishing|tool|platform)|(?:post|reel|video|short|content)s?\s+schedul(?:e|er|ing)|schedul(?:e|ing)\s+(?:my\s+|your\s+)?(?:posts?|reels?|videos?|shorts?|content)|link[- ]?in[- ]?bio\s+(?:tool|platform|app|site|page)|bio[- ]?link\s+(?:tool|platform|app|site|page))\b|\b(?:is\s+this|using|use|what\s+is|try|about)\s+unool(?:\.co)?\b|\bunool\.co\b/i;
 
 const CASUAL_AI_BOT_CALLOUT_REGEX =
-  /\b(?:is\s+this|this\s+is|are\s+you|r\s+u|it'?s|thats|that'?s)\s+(?:an?\s+)?(?:ai|bot|automated)\b|\b(?:ai|bot)\s+(?:right|reply|replies|dm|dms|bot|automation|tool|powered|hai\s+kya|kya|aa|na)\b|^\s*(?:ai|bot|automated)\s*[?!.]+\s*$/i;
+  /\b(?:is\s+this|this\s+is|are\s+you|r\s+u|it'?s|thats|that'?s)\s+(?:an?\s+)?(?:ai|bot|automated)\b|\b(?:is|are)\s+(?:there\s+)?(?:any\s+|an?\s+)?(?:ai|bot)\s+(?:talking|chatting|replying|texting|messaging|answering|here)\b|\b(?:talking|chatting|speaking|texting|messaging)\s+(?:to|with)\s+(?:an?\s+)?(?:ai|bot)\b|\b(?:thought|thinking|guessing|assumed?)\s+(?:(?:it(?:'s|'?d|\s+was|\s+is)?|this(?:\s+was|\s+is)?|you(?:'re|\s+were|\s+are)?)\s+)?(?:an?\s+)?(?:ai|bot|automated)\b|\b(?:sound|sounds|feel|feels|seem|seems|look|looks)\s+like\s+(?:an?\s+)?(?:ai|bot|automated)\b|\b(?:(?:human|real)\s+or\s+(?:an?\s+)?(?:ai|bot)|(?:ai|bot)\s+or\s+(?:a\s+)?(?:human|real))\b|\b(?:ai|bot)\s+(?:right|reply|replies|replying|talking|chatting|texting|dm|dms|bot|automation|tool|powered|hai\s+kya|kya|aa|na)\b|^\s*(?:ai|bot|automated)\s*[?!.]+\s*$/i;
 
 /**
  * Single source of truth detecting questions or callouts specifically about

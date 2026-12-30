@@ -111,6 +111,7 @@ import {
 } from '@/components/dashboard/previews/PlatformMobilePreview';
 import { PlatformSVGs } from '@/components/dashboard/PlatformLogos';
 import { HashtagEditor } from '@/components/dashboard/HashtagEditor';
+import { mergeHashtagsIntoContent, normalizeHashtags } from '@/lib/platforms/hashtags';
 import { StudioIdeaGenerator } from '@/components/dashboard/StudioIdeaGenerator';
 import PostBrandMaterialsCard from '@/components/dashboard/PostBrandMaterialsCard';
 import {
@@ -583,7 +584,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
             accountDisplayName: v.accountDisplayName ?? null,
             content: v.adaptedContent || '',
             characterCount: typeof v.characterCount === 'number' ? v.characterCount : (v.adaptedContent || '').length,
-            hashtags: Array.isArray(v.hashtagStrategy) ? v.hashtagStrategy : [],
+            hashtags: normalizeHashtags(Array.isArray(v.hashtagStrategy) ? v.hashtagStrategy : [], { includeHash: true }),
             firstCommentHint: v.firstCommentHint || undefined,
             status: (
               v.status === 'failed'
@@ -948,7 +949,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
     ? drafts.find(d => getDraftKey(d) === activeTab) || drafts.find(d => d.platform === previewPlatform && d.status === 'ready')
     : undefined;
   const liveContent = mode === 'ai'
-    ? (activeDraftForPreview?.status === 'ready' ? activeDraftForPreview.content : sourceContent)
+    ? (activeDraftForPreview?.status === 'ready'
+        ? mergeHashtagsIntoContent(activeDraftForPreview.content, activeDraftForPreview.hashtags, {
+            platform: activeDraftForPreview.platform,
+            hasMedia: media.length > 0,
+            excludeTexts:
+              activeDraftForPreview.platform === 'instagram' && instagramFirstComment.trim()
+                ? [instagramFirstComment]
+                : undefined,
+          }).content
+        : sourceContent)
     : quickContent;
 
   const loadConnections = useCallback(async () => {
@@ -1571,7 +1581,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
           accountDisplayName: acct.displayName || null,
           content: finalDraftContent,
           characterCount: finalDraftContent.length,
-          hashtags: result?.hashtags ?? [],
+          hashtags: normalizeHashtags(result?.hashtags ?? [], { includeHash: true }),
           firstCommentHint: result?.firstCommentHint,
           status: 'ready' as const,
         };
@@ -1667,7 +1677,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
         ...d,
         content: finalRetryContent,
         characterCount: finalRetryContent.length,
-        hashtags: v.hashtags ?? [],
+        hashtags: normalizeHashtags(v.hashtags ?? [], { includeHash: true }),
         firstCommentHint: v.firstCommentHint,
         status: 'ready' as const,
       } : d));
@@ -1695,23 +1705,16 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   };
 
   const addHashtag = (draftKey: string, rawTag: string) => {
-    const tagsToAdd = rawTag
-      .split(/[\s,]+/)
-      .map(t => t.trim().replace(/^#+/, ''))
-      .filter(Boolean)
-      .map(t => `#${t}`);
-
+    const tagsToAdd = normalizeHashtags([rawTag], { includeHash: true });
     if (tagsToAdd.length === 0) return;
 
     setDrafts(prev => prev.map(item => {
       if (getDraftKey(item) !== draftKey) return item;
-      const current = item.hashtags || [];
-      const lowerExisting = new Set(current.map(t => t.toLowerCase()));
-      const uniqueNew = tagsToAdd.filter(t => !lowerExisting.has(t.toLowerCase()));
-      if (uniqueNew.length === 0) return item;
+      const merged = normalizeHashtags([...(item.hashtags || []), ...tagsToAdd], { includeHash: true });
+      if (merged.length === (item.hashtags || []).length) return item;
       return {
         ...item,
-        hashtags: [...current, ...uniqueNew],
+        hashtags: merged,
       };
     }));
   };

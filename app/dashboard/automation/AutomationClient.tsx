@@ -2835,62 +2835,74 @@ export default function AutomationClient({
                                   </div>
                                 )}
 
-                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                  {item.suggested_reply && item.suggested_reply !== 'SKIP' && (
-                                    <button
-                                      className="un-btn un-btn-success"
-                                      style={{ fontSize: 12, padding: '6px 14px' }}
-                                      onClick={() => flaggedAction(item.id, 'approve')}
-                                    >
-                                      {item.item_type === 'dm' || item.item_type === 'story' ? 'Approve & Send DM' : 'Approve & Post Reply'}
-                                    </button>
-                                  )}
-                                  <button
-                                    className="un-btn un-btn-secondary"
-                                    style={{ fontSize: 12, padding: '6px 14px' }}
-                                    onClick={() => setEditMode(prev => ({ ...prev, [item.id]: !prev[item.id] }))}
-                                  >
-                                    {isEdit
-                                      ? 'Cancel'
-                                      : item.suggested_reply && item.suggested_reply !== 'SKIP'
-                                        ? 'Edit Custom Draft'
-                                        : 'Write Reply'}
-                                  </button>
-                                  {isEdit && (
-                                    <button
-                                      className="un-btn un-btn-primary"
-                                      style={{ fontSize: 12, padding: '6px 14px' }}
-                                      disabled={
-                                        !(
-                                          editReplies[item.id] ??
-                                          (item.suggested_reply && item.suggested_reply !== 'SKIP'
-                                            ? item.suggested_reply
-                                            : '')
-                                        ).trim()
-                                      }
-                                      onClick={() => {
-                                        const draft = (
-                                          editReplies[item.id] ??
-                                          (item.suggested_reply && item.suggested_reply !== 'SKIP'
-                                            ? item.suggested_reply
-                                            : '')
-                                        ).trim();
-                                        if (!draft) return;
-                                        flaggedAction(item.id, 'reply', draft);
-                                        setEditMode(prev => ({ ...prev, [item.id]: false }));
-                                      }}
-                                    >
-                                      Dispatch Custom Reply
-                                    </button>
-                                  )}
-                                  <button
-                                    className="un-btn un-btn-danger"
-                                    style={{ fontSize: 12, padding: '6px 14px' }}
-                                    onClick={() => flaggedAction(item.id, 'reject')}
-                                  >
-                                    Dismiss Item
-                                  </button>
-                                </div>
+                                {(() => {
+                                  const hasSuggestedDraft = Boolean(item.suggested_reply && item.suggested_reply !== 'SKIP');
+                                  const originalSuggested = hasSuggestedDraft ? (item.suggested_reply || '').trim() : '';
+                                  const currentDraft = (
+                                    editReplies[item.id] ?? (hasSuggestedDraft ? item.suggested_reply : '') ?? ''
+                                  ).trim();
+                                  const isCustomEdited = hasSuggestedDraft ? currentDraft !== originalSuggested : true;
+                                  const isDmOrStory = item.item_type === 'dm' || item.item_type === 'story';
+                                  const canSend = hasSuggestedDraft || isEdit;
+
+                                  return (
+                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                      {canSend && (
+                                        <button
+                                          className={`un-btn ${isCustomEdited ? 'un-btn-primary' : 'un-btn-success'}`}
+                                          style={{ fontSize: 12, padding: '6px 14px' }}
+                                          disabled={!currentDraft}
+                                          onClick={() => {
+                                            if (!currentDraft) return;
+                                            if (hasSuggestedDraft && !isCustomEdited) {
+                                              flaggedAction(item.id, 'approve');
+                                            } else {
+                                              flaggedAction(item.id, 'reply', currentDraft);
+                                            }
+                                            if (isEdit) {
+                                              setEditMode(prev => ({ ...prev, [item.id]: false }));
+                                            }
+                                          }}
+                                        >
+                                          {isCustomEdited
+                                            ? isDmOrStory
+                                              ? 'Send Custom DM'
+                                              : 'Send Custom Reply'
+                                            : isDmOrStory
+                                              ? 'Approve & Send DM'
+                                              : 'Approve & Post Reply'}
+                                        </button>
+                                      )}
+                                      <button
+                                        className="un-btn un-btn-secondary"
+                                        style={{ fontSize: 12, padding: '6px 14px' }}
+                                        onClick={() => {
+                                          if (isEdit) {
+                                            setEditReplies(prev => {
+                                              const next = { ...prev };
+                                              delete next[item.id];
+                                              return next;
+                                            });
+                                          }
+                                          setEditMode(prev => ({ ...prev, [item.id]: !prev[item.id] }));
+                                        }}
+                                      >
+                                        {isEdit
+                                          ? 'Cancel'
+                                          : hasSuggestedDraft
+                                            ? 'Edit Custom Draft'
+                                            : 'Write Reply'}
+                                      </button>
+                                      <button
+                                        className="un-btn un-btn-danger"
+                                        style={{ fontSize: 12, padding: '6px 14px' }}
+                                        onClick={() => flaggedAction(item.id, 'reject')}
+                                      >
+                                        Dismiss Item
+                                      </button>
+                                    </div>
+                                  );
+                                })()}
                               </>
                             )}
 

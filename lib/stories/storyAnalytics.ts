@@ -140,8 +140,6 @@ function parseRangeCutoffMs(range?: string): number | null {
       return now - 30 * 24 * 60 * 60 * 1000;
     case '90d':
       return now - 90 * 24 * 60 * 60 * 1000;
-    case '365d':
-      return now - 365 * 24 * 60 * 60 * 1000;
     case 'all':
     default:
       return null;

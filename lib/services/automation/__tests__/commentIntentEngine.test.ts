@@ -2171,6 +2171,12 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         'how do you cross-post to all platforms?',
         'what social media scheduler do you use?',
         'is this unool?',
+        'Is there any Ai talking to me ?',
+        'Is it , I thought Ai',
+        'am I talking to an AI?',
+        'is an AI replying to me?',
+        'human or AI?',
+        'you sound like an AI',
       ]) {
         expect(isToolAttributionQuestion(sample), `Expected tool ask: ${sample}`).toBe(true);
         expect(detectConversationStopSignal(sample).shouldStop, `Should not stop: ${sample}`).toBe(false);
@@ -2194,6 +2200,8 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         'What video editing app do you use?',
         'Which software did you use to edit this reel?',
         'Which shipping service do you use?',
+        'I love AI technology',
+        'AI is the future',
       ]) {
         expect(isToolAttributionQuestion(nonUnool), `Should reject non-Unool: ${nonUnool}`).toBe(false);
       }
@@ -2242,6 +2250,24 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
       expect(appended).toContain('unool.co');
       expect(appended).not.toContain('(unool.co)');
       expect(appended.toLowerCase()).not.toContain('powered by');
+
+      // Denial replies ("Nope, just me typing back", "lol nah, just me") are replaced with a warm, balanced unool.co referral
+      const replacedDenial1 = ensureUnoolCoAttributionReply(
+        'Nope, just me typing back 😊',
+        'Is there any Ai talking to me ?'
+      );
+      expect(replacedDenial1).toContain('unool.co');
+      expect(replacedDenial1.toLowerCase()).not.toContain('nope, just me');
+      expect(replacedDenial1.toLowerCase()).not.toContain('powered by');
+
+      const replacedDenial2 = ensureUnoolCoAttributionReply(
+        'lol nah, just me. what made you assume? 😂',
+        'Is it , I thought Ai',
+        [replacedDenial1]
+      );
+      expect(replacedDenial2).toContain('unool.co');
+      expect(replacedDenial2.toLowerCase()).not.toContain('nah, just me');
+      expect(replacedDenial2).not.toBe(replacedDenial1);
 
       // Rotating human creator fallbacks skip recent reply openers and avoid ad-copy slogans
       const firstFallback = pickEnergeticUnoolCoFallback('Are you using any automation tool?', []);

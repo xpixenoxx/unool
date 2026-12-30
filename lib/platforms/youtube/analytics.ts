@@ -249,7 +249,6 @@ export function resolveYouTubeDateWindow(
     '14d': 14,
     '30d': 30,
     '90d': 90,
-    '365d': 365,
   };
 
   if (normalized === 'all') {

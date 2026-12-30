@@ -250,23 +250,34 @@ export class HashnodeAdapter implements PlatformAdapter {
       title = title.substring(0, 247) + '...';
     }
 
-    // Extract hashtags from content for Hashnode tags, or provide default
-    const hashMatches = input.content.match(/#([a-zA-Z0-9_-]+)/g);
-    let tags = [{ name: 'Technology', slug: 'technology' }];
+    // Collect Hashnode tags from input.hashtags first, then inline hashtags in content (max 5)
+    const parsedTags: Array<{ name: string; slug: string }> = [];
+    const seenSlugs = new Set<string>();
+    const pushHashnodeTag = (raw: string) => {
+      const clean = raw.replace(/^#+/, '').trim();
+      const slug = clean.toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^-+|-+$/g, '');
+      if (clean && slug && !seenSlugs.has(slug)) {
+        seenSlugs.add(slug);
+        parsedTags.push({ name: clean, slug });
+      }
+    };
 
-    if (hashMatches && hashMatches.length > 0) {
-      const parsedTags = hashMatches.slice(0, 5).map((h) => {
-        const clean = h.replace(/^#/, '');
-        return {
-          name: clean,
-          slug: clean.toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
-        };
-      }).filter((t) => t.slug.length > 0);
-
-      if (parsedTags.length > 0) {
-        tags = parsedTags;
+    if (Array.isArray(input.hashtags)) {
+      for (const raw of input.hashtags) {
+        if (typeof raw === 'string') pushHashnodeTag(raw);
       }
     }
+
+    const hashMatches = input.content.match(/#([a-zA-Z0-9_-]+)/g);
+    if (hashMatches && hashMatches.length > 0) {
+      for (const h of hashMatches) {
+        pushHashnodeTag(h);
+      }
+    }
+
+    const tags = parsedTags.length > 0
+      ? parsedTags.slice(0, 5)
+      : [{ name: 'Technology', slug: 'technology' }];
 
     const mutationInput: Record<string, unknown> = {
       publicationId,

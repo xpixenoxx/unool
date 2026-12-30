@@ -12,6 +12,7 @@ import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
 import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
+import { normalizeHashtags } from '@/lib/platforms/hashtags';
 
 const profileRepository = new SupabaseProfileRepository();
 
@@ -184,7 +185,7 @@ export async function POST(request: NextRequest) {
               platform: pf.platform as PlatformType,
               platformConnectionId: pf.platformConnectionId,
               content: sanitized,
-              hashtags: ContentGuard.filterHashtags(pf.hashtags ?? []),
+              hashtags: normalizeHashtags(pf.hashtags ?? [], { includeHash: true }),
               firstCommentHint: pf.firstCommentHint,
               autoFirstComment:
                 pf.platform === 'instagram'
@@ -295,7 +296,7 @@ export async function POST(request: NextRequest) {
           platform: p.platform as PlatformType,
           platformConnectionId: p.platformConnectionId,
           content: sanitized,
-          hashtags: ContentGuard.filterHashtags(p.hashtags ?? []),
+          hashtags: normalizeHashtags(p.hashtags ?? [], { includeHash: true }),
           firstCommentHint: p.firstCommentHint,
           autoFirstComment:
             p.platform === 'instagram'

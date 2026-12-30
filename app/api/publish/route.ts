@@ -12,6 +12,7 @@ import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
 import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
+import { normalizeHashtags } from '@/lib/platforms/hashtags';
 
 export const maxDuration = 300; // 5 minutes (max allowed on Vercel Pro/Hobby for long-running publish tasks)
 
@@ -216,7 +217,10 @@ export async function POST(request: NextRequest) {
               platformConnectionId: d.platformConnectionId ?? targetVariant.platformConnectionId ?? null,
               adaptedContent: d.content,
               characterCount: d.content.length,
-              hashtagStrategy: d.hashtags || targetVariant.hashtagStrategy,
+              hashtagStrategy:
+                d.hashtags !== undefined
+                  ? normalizeHashtags(d.hashtags, { includeHash: true })
+                  : targetVariant.hashtagStrategy,
               ...(draftIgAutoFirstComment !== undefined ? { autoFirstComment: draftIgAutoFirstComment } : {}),
               ...(mergedMetadata ? { platformMetadata: mergedMetadata } : {}),
             });
@@ -236,7 +240,7 @@ export async function POST(request: NextRequest) {
               adaptedContent: d.content,
               mediaUrls: templateVariant?.mediaUrls || [],
               characterCount: d.content.length,
-              hashtagStrategy: d.hashtags || templateVariant?.hashtagStrategy || [],
+              hashtagStrategy: normalizeHashtags(d.hashtags ?? templateVariant?.hashtagStrategy ?? [], { includeHash: true }),
               firstCommentHint: d.firstCommentHint || templateVariant?.firstCommentHint || undefined,
               autoFirstComment:
                 d.platform === 'instagram'

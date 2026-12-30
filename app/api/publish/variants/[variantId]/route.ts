@@ -4,6 +4,7 @@ import { SupabasePostRepository } from '@/lib/repositories/supabase/SupabasePost
 import { logger } from '@/lib/logger';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { PlatformType, PLATFORM_SPECS } from '@/lib/ai/PostAdapter';
+import { normalizeHashtags } from '@/lib/platforms/hashtags';
 
 const postRepository = new SupabasePostRepository();
 
@@ -59,7 +60,7 @@ export async function PATCH(
       updateData.characterCount = sanitized.length;
     }
     if (hashtags !== undefined) {
-      updateData.hashtagStrategy = ContentGuard.filterHashtags(Array.isArray(hashtags) ? hashtags : []);
+      updateData.hashtagStrategy = normalizeHashtags(hashtags, { includeHash: true });
     }
     if (body.mediaUrls !== undefined) {
       updateData.mediaUrls = body.mediaUrls;

@@ -35,7 +35,7 @@ export interface LoadedSignalWorkspace {
   rawVariantsByPost: Record<string, any[]>;
 }
 
-const VALID_RANGES = new Set<string>(['7d', '14d', '30d', '90d', '365d', 'all']);
+const VALID_RANGES = new Set<string>(['7d', '14d', '30d', '90d', 'all']);
 const VALID_SORTS = new Set<string>(['newest', 'top_engagement', 'top_views', 'top_eng_rate', 'most_discussed']);
 const VALID_ORIGINS = new Set<string>(['all', 'flightplan', 'studio', 'native']);
 

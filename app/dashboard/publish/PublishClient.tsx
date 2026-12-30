@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { PlatformPreview, type Platform } from './PlatformPreview';
 import { HashtagEditor } from '@/components/dashboard/HashtagEditor';
+import { mergeHashtagsIntoContent, normalizeHashtags } from '@/lib/platforms/hashtags';
 import { BroadcastCelebrationModal } from '@/components/dashboard/BroadcastCelebrationModal';
 import { PlatformBrandLogo, type SupportedPlatformType } from '@/components/dashboard/previews/PlatformMobilePreview';
 import { PLATFORM_CONFIG } from '@/lib/config/platformConfig';
@@ -149,7 +150,7 @@ export function PublishClientInner({ userId, workspaceId }: PublishClientProps) 
         content: v.adaptedContent || '',
         characterCount: typeof v.characterCount === 'number' ? v.characterCount : (v.adaptedContent || '').length,
         maxChars: PLATFORM_CONFIG[v.platform]?.maxChars ?? 10000,
-        hashtags: Array.isArray(v.hashtagStrategy) ? v.hashtagStrategy : [],
+        hashtags: normalizeHashtags(Array.isArray(v.hashtagStrategy) ? v.hashtagStrategy : [], { includeHash: true }),
         mediaUrls: Array.isArray(v.mediaUrls) ? v.mediaUrls : [],
         status: v.status || 'draft',
         error: v.error?.message,
@@ -200,23 +201,16 @@ export function PublishClientInner({ userId, workspaceId }: PublishClientProps) 
   };
 
   const addHashtag = (variantId: string, rawTag: string) => {
-    const tagsToAdd = rawTag
-      .split(/[\s,]+/)
-      .map(t => t.trim().replace(/^#+/, ''))
-      .filter(Boolean)
-      .map(t => `#${t}`);
-
+    const tagsToAdd = normalizeHashtags([rawTag], { includeHash: true });
     if (tagsToAdd.length === 0) return;
 
     setDrafts(prev => prev.map(item => {
       if (item.variantId !== variantId) return item;
-      const current = item.hashtags || [];
-      const lowerExisting = new Set(current.map(t => t.toLowerCase()));
-      const uniqueNew = tagsToAdd.filter(t => !lowerExisting.has(t.toLowerCase()));
-      if (uniqueNew.length === 0) return item;
+      const merged = normalizeHashtags([...(item.hashtags || []), ...tagsToAdd], { includeHash: true });
+      if (merged.length === (item.hashtags || []).length) return item;
       return {
         ...item,
-        hashtags: [...current, ...uniqueNew],
+        hashtags: merged,
       };
     }));
     setDirtyDrafts(prev => ({ ...prev, [variantId]: true }));
@@ -734,7 +728,10 @@ export function PublishClientInner({ userId, workspaceId }: PublishClientProps) 
                     {isPublished ? (
                       <PlatformPreview
                         platform={draft.platform}
-                        content={draft.content}
+                        content={mergeHashtagsIntoContent(draft.content, draft.hashtags, {
+                          platform: draft.platform,
+                          hasMedia: (draft.mediaUrls?.length || 0) > 0,
+                        }).content}
                         mediaUrls={draft.mediaUrls}
                       />
                     ) : (
@@ -762,7 +759,10 @@ export function PublishClientInner({ userId, workspaceId }: PublishClientProps) 
                         {previewMode[draftKey] ? (
                           <PlatformPreview
                             platform={draft.platform}
-                            content={draft.content}
+                            content={mergeHashtagsIntoContent(draft.content, draft.hashtags, {
+                              platform: draft.platform,
+                              hasMedia: (draft.mediaUrls?.length || 0) > 0,
+                            }).content}
                             mediaUrls={draft.mediaUrls}
                           />
                         ) : (

@@ -111,15 +111,25 @@ export class DevtoAdapter implements PlatformAdapter {
       }
     }
 
-    // 2. Extract and format tags (max 4 tags, lowercase, alphanumeric only)
-    const hashtagRegex = /#([a-zA-Z0-9_]+)/g;
+    // 2. Collect native tags from input.hashtags first, then inline hashtags in content (max 4, lowercase alphanumeric)
     const extractedTags: string[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = hashtagRegex.exec(input.content)) !== null) {
-      const tag = match[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+    const pushCleanTag = (raw: string) => {
+      const tag = raw.replace(/^#+/, '').toLowerCase().replace(/[^a-z0-9]/g, '');
       if (tag && !extractedTags.includes(tag)) {
         extractedTags.push(tag);
       }
+    };
+
+    if (Array.isArray(input.hashtags)) {
+      for (const raw of input.hashtags) {
+        if (typeof raw === 'string') pushCleanTag(raw);
+      }
+    }
+
+    const hashtagRegex = /#([a-zA-Z0-9_]+)/g;
+    let match: RegExpExecArray | null;
+    while ((match = hashtagRegex.exec(input.content)) !== null) {
+      pushCleanTag(match[1]);
     }
 
     // Ensure we have up to 4 clean tags

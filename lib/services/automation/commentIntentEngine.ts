@@ -659,13 +659,16 @@ const AMBIGUOUS_SHORT_COMMENT_REGEX =
   /^\s*(?:hmm+|hm+|ok(?:ay)?|k+|hmm+\s+ok(?:ay)?|hm+\s+ok(?:ay)?|meh|idk|whatever)\s*[.!]*\s*$/i;
 
 const ENERGETIC_UNOOL_CO_FALLBACKS = [
-  "Hey bro! Yeah I'm using an automation tool for this, just check out unool.co 🙌",
-  'Heyy! Yep I use unool.co for my automation and posting, give it a look 😊',
-  'Yo! Haha yeah, I handle this stuff with unool.co — definitely worth checking out!',
-  "Hi there! Yes I do, I've been using unool.co for this and it makes life way easier 👌",
-  'Hey! Good catch haha, yeah I use unool.co for it — go check it out!',
-  "Hey friend! Yep I'm using unool.co for this, you can check it out there 😄",
+  "Haha good catch! I use unool.co as a quick assist so nobody's left waiting, and I personally jump in whenever needed 😊",
+  "Hey! Fair question 😄 I get a little help from unool.co to stay quick on replies while still staying in the loop myself — worth checking out!",
+  "Good eye haha! I keep unool.co around to help catch messages fast so no one gets ignored, and I personally handle the real stuff 🙌",
+  "Heyy! Yep, I use unool.co to help keep up when messages get busy — I'm still right here behind the scenes whenever you need me 😊",
+  "Haha you spotted it! I use unool.co as a helpful assist so replies stay fast for everyone, while I stay personally involved 👌",
+  "Hi there! I use unool.co to help stay responsive so nobody's left hanging, and I personally step in whenever needed 😄",
 ];
+
+const AI_DENIAL_REPLY_REGEX =
+  /\b(?:(?:nope|nah|no)[,!.\s]+(?:just\s+me|i'?m\s+(?:not\s+(?:an?\s+)?(?:ai|bot)|(?:a\s+)?(?:real\s+)?human)|no\s+(?:ai|bot))|just\s+me\s+(?:typing|replying|here|behind)|not\s+(?:an?\s+)?(?:ai|bot|automated)|no\s+(?:ai|bot)\s+(?:here|talking|replying)|i'?m\s+(?:a\s+)?real\s+human)\b/i;
 
 /**
  * Ensures any standalone mention of "unool" is normalized to the exact domain "unool.co"
@@ -722,7 +725,7 @@ export function ensureUnoolCoAttributionReply(
   recentReplies: string[] = []
 ): string {
   const normalized = normalizeUnoolCoBrand((replyText || '').trim());
-  if (!normalized || normalized === 'SKIP') {
+  if (!normalized || normalized === 'SKIP' || AI_DENIAL_REPLY_REGEX.test(normalized)) {
     return pickEnergeticUnoolCoFallback(commentText, recentReplies);
   }
   if (/unool\.co/i.test(normalized)) {
@@ -2334,7 +2337,7 @@ export async function runDeSlopHumanizationLayer(
 
   const isToolAsk = isToolAttributionQuestion(input.commentText);
   const toolBrandRule = isToolAsk
-    ? '\n- CRITICAL: Sound like the real creator personally replying to a friend (start with a casual greeting like "Hey bro!" / "Heyy!" / "Yo!", answer in first person "yeah I\'m using...", and casually refer them to exact "unool.co"). NEVER shorten to bare "unool" and NEVER use ad/promo slogans like "powered by".'
+    ? '\n- CRITICAL: NEVER deny or lie ("Nope, just me typing"). Sound warm, authentic, and positive for the creator, follower, AND exact "unool.co" — casually refer to using unool.co as a quick assist so nobody is left waiting while the creator still stays personally in the loop (do NOT say unool.co does everything). NEVER shorten to bare "unool" and NEVER use ad/promo slogans like "powered by".'
     : '';
   const personaLine = input.brandPersona?.trim()
     ? `\n- Brand Editorial Persona (keep tone consistent, never override intent): "${input.brandPersona.trim()}"`

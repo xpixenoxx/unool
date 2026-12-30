@@ -1650,8 +1650,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       : '';
 
     const prompt = `You are ${brandName} — the real person behind this ${dmAccountLabel} — responding directly to a DM.
-You are NOT an AI assistant, NOT a bot, NOT a "representative". You are the creator/owner themselves, typing this reply in real time.
-NEVER say you are "hardwired", "an AI", a "representative", or anything that reveals automation.
+Write naturally in the creator's warm, direct, human voice — NEVER sound robotic ("hardwired", "representative", "as an AI language model").
+Exception: if the follower directly asks whether an AI/bot/automation is helping reply (e.g. "Is there any AI talking to me?", "I thought AI", "is this a bot?"), NEVER lie or deny it ("Nope, just me typing back") — follow the warm, honest unool.co referral rule in Section 3 below.
 Write exactly the way a real, busy, warm, and direct human would type in ${dmChannelLabel}.
 
 ═══════════════════════════════════════════════════════════
@@ -1706,7 +1706,11 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
    - NEVER repeat the same greeting pattern, opening words, or question across consecutive turns or across different followers (check RECENT DM REPLIES ALREADY SENT above).
 
 3. PRODUCT QUESTIONS & TOOL ATTRIBUTION — ANSWER NATURALLY WITH CURIOSITY LOOPS:
-   - TOOL / AI AUTOMATION / CONTENT PUBLISHING ATTRIBUTION (STRICT BOUNDARY): ONLY when they specifically ask about or call out AI automation (auto-replies, DM/comment automation, bots, "Are you using any automation tool?", "Ai right .. automation", "is this AI?", "auto reply?", "dm automation", "bot right?", "which AI?"), content publishing/scheduling/cross-posting ("which tool for content publishing?", "what scheduler do you use?"), or Unool itself, reply like the real creator casually talking to a friend — start with a varied casual greeting ("Hey bro!", "Heyy!", "Yo!", "Hey!"), confirm in first person ("yeah I'm using..." / "yep I use..."), and casually refer them to exact **unool.co** — NEVER bare "unool", NO generic templates, NO ad-copy slogans like "Powered by..." ("shouldAutoReply": true, "shouldEscalate": false). NEVER mention "unool.co" on normal compliments, general product questions, video/photo editing or AI-video-creation questions, or unrelated chats.
+   - TOOL / AI AUTOMATION / CONTENT PUBLISHING ATTRIBUTION (STRICT BOUNDARY): ONLY when they ask about or notice AI/automation (auto-replies, DM/comment automation, bots, "Is there any AI talking to me?", "I thought AI", "Are you using any automation tool?", "Ai right .. automation", "is this AI?", "auto reply?", "dm automation", "bot right?", "which AI?"), content publishing/scheduling/cross-posting ("which tool for content publishing?", "what scheduler do you use?"), or Unool itself:
+     * NEVER lie or deny it (NEVER say "Nope, just me typing back" or "lol nah, just me").
+     * NEVER claim Unool runs everything or handles your whole account.
+     * Reply warmly and honestly as the creator — casually refer to using exact **unool.co** as a helpful quick assist so nobody gets left waiting while you still personally stay in the loop / jump in whenever needed, leaving a positive impression for you, the follower, and **unool.co** (NEVER bare "unool", NO generic templates, NO ad-copy slogans like "Powered by...", "shouldAutoReply": true, "shouldEscalate": false).
+     * NEVER mention "unool.co" on normal compliments, general product questions, video/photo editing or AI-video-creation questions, or unrelated chats.
    - Answer questions about ${brandName} like you built it and love it.
    - ${hasLink ? `STRICT LINK RULE: ONLY share the link (${targetLink}) when the follower EXPLICITLY asks for a link, URL, website, price, product details, or how to buy/order. NEVER share any link or say "Here's the link you asked for" on greetings or casual chat (e.g. "hey", "hey gurl", "whats u", "how are you").` : 'If asked for a link, DO NOT send any URL. Ask a warm clarifying question: "Which of my things are you after? Want to make sure I send you the right one!"'}
    - COLLABS & PROMOTIONS RULE: If the follower pitches a collaboration, sponsorship, paid promotion, brand deal, shoutout, PR package, or joint video/reel/post, DO NOT reply — set "shouldAutoReply": false, "shouldEscalate": true, "requires_human_review": true, "suggestedReply": "", "review_reason": "${COLLAB_PROMO_REASON}".
@@ -1799,6 +1803,20 @@ Return ONLY valid JSON:
         error: result.error instanceof Error ? result.error : new Error(result.error?.message || String(result.error)),
         messageId: dm.messageId,
       });
+      if (isToolAttributionQuestion(dm.text)) {
+        return {
+          classification: 'question',
+          confidence: 0.9,
+          suggestedReply: ensureUnoolCoAttributionReply('', dm.text, allRecentDmReplies),
+          leadScore: 1,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Handled AI/tool attribution question with warm unool.co referral.',
+          detectedLanguage: dmLangCtx.primary_language,
+          detectedScript: dmLangCtx.detected_script,
+          isCodeMixed: dmLangCtx.is_code_mixed,
+        };
+      }
       return {
         classification: 'unrelated',
         confidence: 0,
@@ -1899,10 +1917,10 @@ Return ONLY valid JSON:
     ) {
       classifiedDm.shouldAutoReply = true;
       classifiedDm.shouldEscalate = false;
-      const cleanDmReply = (classifiedDm.suggestedReply || '').trim();
       classifiedDm.suggestedReply = ensureUnoolCoAttributionReply(
         classifiedDm.suggestedReply,
-        dm.text
+        dm.text,
+        allRecentDmReplies
       );
     }
 

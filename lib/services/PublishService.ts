@@ -19,9 +19,16 @@ import { getPlanContext } from '@/lib/middleware/plan-enforcement-middleware';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import {
+  getPlatformMaxHashtags,
+  mergeHashtagsIntoContent,
+  mergeHashtagsIntoYouTubeTags,
+  normalizeHashtags,
+} from '@/lib/platforms/hashtags';
+import {
   sanitizeYouTubeOptions,
   createInitialYouTubeExecution,
   type YouTubeExecutionState,
+  type YouTubePublishOptions,
 } from '@/lib/platforms/youtube/options';
 import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { runYouTubePostUploadTasks } from '@/lib/platforms/youtube/postUploadOrchestrator';
@@ -105,6 +112,87 @@ export function withoutPendingMedia(
   const next = { ...(platformMetadata || {}) };
   delete next.pendingMedia;
   return next;
+}
+
+export interface PreparedPublishContent {
+  content: string;
+  hashtags: string[];
+  appendedHashtags: string[];
+  youtubeOptions?: YouTubePublishOptions;
+}
+
+/**
+ * Merges a variant's `hashtagStrategy` into the platform-ready publish payload
+ * without mutating the stored variant content.
+ * - YouTube merges hashtags into description + snippet.tags while keeping title clean.
+ * - Dev.to / Hashnode receive native tags via `hashtags` without Markdown footer clutter.
+ * - All other platforms append missing hashtags within platform character/tag limits.
+ */
+export function buildPublishContentAndMetadata(params: {
+  platform: Platform;
+  adaptedContent: string;
+  hashtagStrategy: unknown;
+  hasMedia?: boolean;
+  autoFirstComment?: string | null;
+  youtubeOptions?: YouTubePublishOptions;
+}): PreparedPublishContent {
+  const { platform, adaptedContent, hashtagStrategy, hasMedia, autoFirstComment, youtubeOptions } = params;
+  const baseContent = adaptedContent || '';
+  const normalizedHashtags = normalizeHashtags(hashtagStrategy, {
+    maxCount: getPlatformMaxHashtags(platform),
+    includeHash: true,
+  });
+
+  if (platform === 'youtube') {
+    if (normalizedHashtags.length === 0) {
+      return {
+        content: baseContent,
+        hashtags: [],
+        appendedHashtags: [],
+        ...(youtubeOptions ? { youtubeOptions } : {}),
+      };
+    }
+
+    const baseDescription =
+      youtubeOptions?.description !== undefined ? youtubeOptions.description : baseContent;
+    const mergedDescription = mergeHashtagsIntoContent(baseDescription, normalizedHashtags, {
+      platform: 'youtube',
+    });
+    const mergedTags = mergeHashtagsIntoYouTubeTags(youtubeOptions?.tags, normalizedHashtags);
+    const hasExplicitTitle = Boolean(youtubeOptions?.title?.trim());
+    const fallbackTitle = baseContent
+      .split('\n')
+      .map((line) => line.trim())
+      .find(Boolean);
+
+    const effectiveYoutubeOptions: YouTubePublishOptions = {
+      ...(youtubeOptions || {}),
+      ...(!hasExplicitTitle && fallbackTitle ? { title: fallbackTitle } : {}),
+      description: mergedDescription.content,
+      ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
+    };
+
+    return {
+      content: baseContent,
+      hashtags: normalizedHashtags,
+      appendedHashtags: mergedDescription.appendedHashtags,
+      youtubeOptions: effectiveYoutubeOptions,
+    };
+  }
+
+  const merged = mergeHashtagsIntoContent(baseContent, normalizedHashtags, {
+    platform,
+    hasMedia,
+    excludeTexts:
+      platform === 'instagram' && autoFirstComment ? [autoFirstComment] : undefined,
+  });
+
+  return {
+    content: merged.content,
+    hashtags: normalizedHashtags,
+    appendedHashtags: merged.appendedHashtags,
+    ...(youtubeOptions ? { youtubeOptions } : {}),
+  };
 }
 
 export interface PublishJobResult {
@@ -294,8 +382,18 @@ export class PublishService {
       input.platform
     );
 
+    const preparedContent = buildPublishContentAndMetadata({
+      platform: input.platform,
+      adaptedContent: variant.adaptedContent,
+      hashtagStrategy: variant.hashtagStrategy,
+      hasMedia: mediaUrls.length > 0,
+      autoFirstComment: variant.autoFirstComment,
+      youtubeOptions,
+    });
+
     const publishInput: PublishInput = {
-      content: variant.adaptedContent,
+      content: preparedContent.content,
+      ...(preparedContent.hashtags.length > 0 ? { hashtags: preparedContent.hashtags } : {}),
       mediaUrls,
       mediaItems,
       // Only pass firstComment into adapters that handle it inline (X / Threads) when not deferred to QStash.
@@ -308,7 +406,7 @@ export class PublishService {
       username: connection.username || undefined,
       ...(pinterestOptions ? { pinterestOptions } : {}),
       ...(videoCover ? { videoCover } : {}),
-      ...(youtubeOptions ? { youtubeOptions } : {}),
+      ...(preparedContent.youtubeOptions ? { youtubeOptions: preparedContent.youtubeOptions } : {}),
       ...(redditOptions ? { redditOptions } : {}),
       ...(pendingMedia ? { pendingMedia } : {}),
     };
@@ -317,6 +415,8 @@ export class PublishService {
       platform: input.platform,
       mediaCount: mediaUrls.length,
       mediaUrls: mediaUrls.map(u => u.substring(0, 80)),
+      hashtagCount: preparedContent.hashtags.length,
+      appendedHashtagCount: preparedContent.appendedHashtags.length,
     });
 
     const limit = getPlatformLimit(input.platform);

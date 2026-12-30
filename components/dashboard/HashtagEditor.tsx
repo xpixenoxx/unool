@@ -68,30 +68,33 @@ export function HashtagEditor({
 
   return (
     <div className={cn('flex flex-wrap items-center gap-1.5 pt-1', className)}>
-      {hashtags.map(tag => (
-        <Badge
-          key={tag}
-          variant="outline"
-          className="text-xs group inline-flex items-center gap-1 pl-2.5 pr-1.5 py-0.5 rounded-full border-border bg-background hover:bg-muted/50 transition-colors shadow-xs"
-        >
-          <span className="font-mono text-[11px] font-medium text-foreground">{tag}</span>
-          {editable && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onRemove(tag);
-              }}
-              className="h-3.5 w-3.5 ml-0.5 rounded-full inline-flex items-center justify-center text-muted-foreground/70 hover:text-destructive hover:bg-destructive/15 transition-all cursor-pointer focus:outline-none focus:ring-1 focus:ring-destructive"
-              title={`Remove ${tag}`}
-              aria-label={`Remove ${tag}`}
-            >
-              <X className="h-2.5 w-2.5" />
-            </button>
-          )}
-        </Badge>
-      ))}
+      {hashtags.map(tag => {
+        const displayTag = tag.startsWith('#') ? tag : `#${tag}`;
+        return (
+          <Badge
+            key={tag}
+            variant="outline"
+            className="text-xs group inline-flex items-center gap-1 pl-2.5 pr-1.5 py-0.5 rounded-full border-border bg-background hover:bg-muted/50 transition-colors shadow-xs"
+          >
+            <span className="font-mono text-[11px] font-medium text-foreground">{displayTag}</span>
+            {editable && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onRemove(tag);
+                }}
+                className="h-3.5 w-3.5 ml-0.5 rounded-full inline-flex items-center justify-center text-muted-foreground/70 hover:text-destructive hover:bg-destructive/15 transition-all cursor-pointer focus:outline-none focus:ring-1 focus:ring-destructive"
+                title={`Remove ${displayTag}`}
+                aria-label={`Remove ${displayTag}`}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            )}
+          </Badge>
+        );
+      })}
 
       {editable && (
         isAdding ? (

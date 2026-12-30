@@ -21,7 +21,7 @@ import {
   type WordCountBracket,
 } from '@/lib/analytics/postTelemetry';
 
-export type SignalRange = '7d' | '14d' | '30d' | '90d' | '365d' | 'all';
+export type SignalRange = '7d' | '14d' | '30d' | '90d' | 'all';
 export type SignalSort = 'newest' | 'top_engagement' | 'top_views' | 'top_eng_rate' | 'most_discussed';
 export type SignalOriginFilter = 'all' | 'flightplan' | 'studio' | 'native';
 export type SampleConfidence = 'low' | 'directional' | 'established';
@@ -675,8 +675,6 @@ export function rangeToDays(range: SignalRange): number {
       return 30;
     case '90d':
       return 90;
-    case '365d':
-      return 365;
     case 'all':
     default:
       return 3650;
@@ -706,7 +704,6 @@ export function clampRangeToRetention(
   let effectiveRange: SignalRange = requestedRange;
   if (retentionDays <= 30) effectiveRange = '30d';
   else if (retentionDays <= 90) effectiveRange = '90d';
-  else if (retentionDays <= 365) effectiveRange = '365d';
 
   return {
     requestedRange,

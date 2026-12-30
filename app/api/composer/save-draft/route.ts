@@ -11,6 +11,7 @@ import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
 import { sanitizePinterestOptions } from '@/lib/platforms/pinterest/options';
 import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
+import { normalizeHashtags } from '@/lib/platforms/hashtags';
 import { sanitizeStudioDraftSnapshot } from '@/lib/composer/studioDraftState';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
@@ -136,7 +137,10 @@ export async function POST(request: NextRequest) {
               platformConnectionId: d.platformConnectionId ?? targetVariant.platformConnectionId ?? null,
               adaptedContent: d.content ?? targetVariant.adaptedContent,
               characterCount: (d.content ?? targetVariant.adaptedContent).length,
-              hashtagStrategy: d.hashtags || targetVariant.hashtagStrategy,
+              hashtagStrategy:
+                d.hashtags !== undefined
+                  ? normalizeHashtags(d.hashtags, { includeHash: true })
+                  : targetVariant.hashtagStrategy,
               firstCommentHint: d.firstCommentHint || targetVariant.firstCommentHint,
               ...(draftAutoFirstComment !== undefined ? { autoFirstComment: draftAutoFirstComment } : {}),
               mediaUrls: platformMedia.length > 0 ? platformMedia : targetVariant.mediaUrls,
@@ -158,7 +162,7 @@ export async function POST(request: NextRequest) {
               platformConnectionId: d.platformConnectionId ?? null,
               adaptedContent: d.content || trimmedContent,
               characterCount: (d.content || trimmedContent).length,
-              hashtagStrategy: d.hashtags || [],
+              hashtagStrategy: normalizeHashtags(d.hashtags ?? [], { includeHash: true }),
               firstCommentHint: d.firstCommentHint || undefined,
               autoFirstComment: draftAutoFirstComment,
               mediaUrls: platformMedia,
@@ -278,7 +282,7 @@ export async function POST(request: NextRequest) {
             platformConnectionId: d.platformConnectionId ?? null,
             adaptedContent: d.content || trimmedContent,
             characterCount: (d.content || trimmedContent).length,
-            hashtagStrategy: d.hashtags || [],
+            hashtagStrategy: normalizeHashtags(d.hashtags ?? [], { includeHash: true }),
             firstCommentHint: d.firstCommentHint || undefined,
             autoFirstComment:
               d.platform === 'instagram'
