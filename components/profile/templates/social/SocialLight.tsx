@@ -86,10 +86,7 @@ export function SocialLightTemplate({ profile, accentColor, isPreview }: Templat
         <ParallaxSocialElement x={90} y={15} size={28} color={secondaryAccent} delay={0.3} icon="★" reducedMotion={reducedMotion} />
         <ParallaxSocialElement x={6} y={80} size={24} color={accent} delay={0.6} icon="◆" reducedMotion={reducedMotion} />
         <ParallaxSocialElement x={94} y={85} size={28} color={secondaryAccent} delay={0.9} icon="★" reducedMotion={reducedMotion} />
-        <ParallaxSocialElement x={48} y={8} size={24} color={tertiaryAccent} delay={0.1} icon="✦" reducedMotion={reducedMotion} />
-        <ParallaxSocialElement x={95} y={48} size={24} color={accent} delay={0.4} icon="★" reducedMotion={reducedMotion} />
         <ParallaxSocialElement x={18} y={50} size={24} color={secondaryAccent} delay={0.7} icon="◆" reducedMotion={reducedMotion} />
-        <ParallaxSocialElement x={82} y={30} size={24} color={tertiaryAccent} delay={1} icon="✦" reducedMotion={reducedMotion} />
       </ParallaxLayers>
 
       <Stack space={8} className="relative max-w-[560px] mx-auto px-4 py-16" style={{ fontFamily: 'var(--font-geist)' }}>

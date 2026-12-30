@@ -478,7 +478,7 @@ export function StoryIntake({
             disabled={isGenerating || !story.trim()}
             onClick={handleGenerateClick}
           >
-            {isGenerating ? 'Generating…' : 'Generate flight plan ✦'}
+            {isGenerating ? 'Generating…' : 'Generate flight plan'}
           </button>
           {onCancel && (
             <button

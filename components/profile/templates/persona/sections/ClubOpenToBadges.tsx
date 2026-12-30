@@ -3,7 +3,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { useClubMotion, useScrollReveal } from '../hooks/useClubMotion';
-import { Handshake, Mic, Compass, Sparkles, Briefcase, Megaphone, Lightbulb, Users } from 'lucide-react';
+import { Handshake, Mic, Compass, Briefcase, Megaphone, Lightbulb, Users } from 'lucide-react';
 
 interface ClubOpenToItem {
   id: string;
@@ -25,7 +25,6 @@ const ICON_MAP: Record<string, React.ComponentType<{ size?: number; strokeWidth?
   Handshake,
   Mic,
   Compass,
-  Sparkles,
   Briefcase,
   Megaphone,
   Lightbulb,
@@ -145,7 +144,7 @@ export function ClubOpenToBadges({ openTo }: ClubOpenToBadgesProps) {
 
         <motion.div className="club-badges-wrap" variants={staggerContainer('fast')}>
           {openTo.map((item, i) => {
-            const Icon = ICON_MAP[item.icon] || Sparkles;
+            const Icon = ICON_MAP[item.icon];
             const variantClass = `club-badge-${item.variant || 'default'}`;
             return (
               <motion.span
@@ -156,9 +155,11 @@ export function ClubOpenToBadges({ openTo }: ClubOpenToBadgesProps) {
                 role="listitem"
                 aria-label={item.label}
               >
-                <span className={`club-badge-icon ${item.variant ? `club-badge-${item.variant}` : ''}`} aria-hidden="true">
-                  <Icon size={16} strokeWidth={2} aria-hidden="true" />
-                </span>
+                {Icon && (
+                  <span className={`club-badge-icon ${item.variant ? `club-badge-${item.variant}` : ''}`} aria-hidden="true">
+                    <Icon size={16} strokeWidth={2} aria-hidden="true" />
+                  </span>
+                )}
                 {item.label}
               </motion.span>
             );

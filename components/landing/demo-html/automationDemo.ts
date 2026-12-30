@@ -303,20 +303,20 @@ function typ(s,p){var a=Array.from(s);return a.slice(0,Math.round(a.length*p)).j
 var K=['igc','lic','igd','lid'];
 function nm(it){return it.n.replace(/^@/,'').split(' · ')[0]}
 function hlt(it){return it.n.split(' · ').slice(1).join(' · ')}
-function ub(d,it){return '<span class="ub">✦ '+(d?'Unool is typing…':it.hb?'Approved by you · sent by Unool':'Auto-reply by Unool')+'</span>'}
+function ub(d,it){return '<span class="ub">'+(d?'Unool is typing…':it.hb?'Approved by you · sent by Unool':'Auto-reply by Unool')+'</span>'}
 var ico=function(p){return '<svg class="ic" viewBox="0 0 24 24">'+p+'</svg>'},INF=ico('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>'),VID=ico('<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M22 8l-6 4 6 4z"/>'),SND=ico('<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>'),use=function(i){return '<svg class="ic"><use href="#'+i+'"/></svg>'};
 function art(h){return '<div class="art" style="height:'+h+'px">'+(DRESS_PHOTO?'<img alt="Linen Wrap Dress" src="'+DRESS_PHOTO+'">':'<svg viewBox="0 0 200 300"><use href="#ua-dress"/></svg>')+'</div>'}
 function left(k,lk,cm){var ig=k[0]=='i';
  if(k[2]=='d'){var R=ig?[['aanya.s','Hi! Does the wrap dress come in M? 👋 · now','#4F8A5B'],['nisha.r','Sent a reel · 2h','#8A6BBE'],['the.loomco','Thanks so much! · 1d','#3E6C94'],['kavya.m','😍 · 3d','#B9812A']]:[['Rohan Mehta','We run a boutique in Pune… · now','#B9812A'],['Priya Menon','Thank you for the reply · 1d','#3E6C94'],['Ishaan Rao','Sounds great, let’s connect · 3d','#4F8A5B'],['Meera Shah','Congrats on the launch! · 1w','#8A6BBE']];
   return '<div class="lh"><b>'+(ig?'saanvi.studio ⌄':'Messaging')+'</b><span>'+(ig?'Messages':'Focused ⌄')+'</span></div>'+R.map(function(r,i){return '<div class="rw'+(i?'':' on')+'"><span class="av" style="background:'+r[2]+';width:40px;height:40px;font-size:15px">'+r[0].charAt(0).toUpperCase()+'</span><div><b>'+r[0]+'</b><small>'+r[1]+'</small></div></div>'}).join('')}
- if(ig)return '<div class="ph0"><span class="bav ring">S</span><b>saanvi.studio</b><span class="dots">•••</span></div>'+art(150)+'<div class="acts">'+use('ic-heart')+use('ic-cmt')+use('ic-send')+'<span style="margin-left:auto">'+use('ic-bm')+'</span></div><div class="pt"><b><span class="vl"></span> likes</b><p><b>saanvi.studio</b> Meet the Linen Wrap Dress 🌿✨ Hand-woven terracotta, made for warm days.</p><small>View all <span class="vm"></span> comments</small><small class="up">2 HOURS AGO</small></div>';
+ if(ig)return '<div class="ph0"><span class="bav ring">S</span><b>saanvi.studio</b><span class="dots">•••</span></div>'+art(150)+'<div class="acts">'+use('ic-heart')+use('ic-cmt')+use('ic-send')+'<span style="margin-left:auto">'+use('ic-bm')+'</span></div><div class="pt"><b><span class="vl"></span> likes</b><p><b>saanvi.studio</b> Meet the Linen Wrap Dress 🌿 Hand-woven terracotta, made for warm days.</p><small>View all <span class="vm"></span> comments</small><small class="up">2 HOURS AGO</small></div>';
  return '<div class="ph0"><span class="bav sq" style="width:38px;height:38px">S</span><div><b>Saanvi Studio</b><small>1,248 followers</small><small>2h · 🌐</small></div><span class="fo">+ Follow</span></div><p class="lt">Introducing the Linen Wrap Dress. Woven by artisan partners for warm days. Sizes XS–XL.</p>'+art(104)+'<div class="rx2"><span>👍❤️ <span class="vr"></span></span><span><span class="vm"></span> comments · 2 reposts</span></div><div class="acts2"><span>'+use('ic-like')+'Like</span><span>'+use('ic-cm2')+'Comment</span><span>'+use('ic-rep')+'Repost</span><span>'+use('ic-send')+'Send</span></div>'}
 function hdr(k){var av=function(c,l){return '<span class="av" style="background:'+c+'">'+l+'</span>'};
  return k=='igc'?'<div class="nh c"><b>Comments</b>'+SND+'</div>'
  :k=='lic'?'<div class="nh"><span class="bav sq" style="width:32px;height:32px;font-size:18px">S</span><div class="lin">Add a comment…</div></div><div class="srt">Most relevant ▸</div>'
  :k=='igd'?'<div class="nh"><span class="bk">‹</span>'+av('#4F8A5B','A')+'<div><b>aanya.s</b><small>Active now</small></div>'+VID+INF+'</div>'
  :'<div class="nh">'+av('#B9812A','R')+'<div><b>Rohan Mehta</b><small>Boutique owner · Pune</small></div><span style="margin-left:auto">•••</span></div>'}
-function cap(k){return k=='igc'?'<div class="r cap" style="padding-top:2px"><span class="bav ring">S</span><div class="rx"><p><b>saanvi.studio</b> Meet the Linen Wrap Dress 🌿✨ Hand-woven terracotta, made for warm days.</p><small>2h</small></div></div>':k=='igd'?'<div class="ds">Today 9:52 AM</div>':k=='lid'?'<div class="ds">TODAY</div>':''}
+function cap(k){return k=='igc'?'<div class="r cap" style="padding-top:2px"><span class="bav ring">S</span><div class="rx"><p><b>saanvi.studio</b> Meet the Linen Wrap Dress 🌿 Hand-woven terracotta, made for warm days.</p><small>2h</small></div></div>':k=='igd'?'<div class="ds">Today 9:52 AM</div>':k=='lid'?'<div class="ds">TODAY</div>':''}
 function ftr(k){return k=='igc'?'<div class="nf"><span class="bav ring" style="width:28px;height:28px;font-size:16px">S</span><span class="in">Add a comment…</span><span class="po">Post</span></div>':k=='igd'?'<div class="nf dm"><span class="in">Message…</span><span>🎙️</span><span>🖼️</span><span>♡</span></div>':k=='lid'?'<div class="nf lm"><div class="in">Write a message…</div><div class="sd"><span>Send</span></div></div>':''}
 function item(it,t,k){
  var hid=it.sp&&t>=it.sp,n=nm(it),c='<span class="av" style="background:'+it.c+'">'+n.charAt(0).toUpperCase()+'</span>',h,r='',tg='',d=t<it.te;
@@ -327,7 +327,7 @@ function item(it,t,k){
  if(hid)return h+'<div class="tg bad">⌫ Hidden by Unool · spam</div>';
  if(!it.rep)return h;
  if(it.ha&&t>=it.ha&&t<it.hb)return h+'<div class="tg hold">⏸ Held for your approval — sensitive lead</div>';
- if(t<it.tp)return h+'<div class="tg">✦ Unool is reading…</div>';
+ if(t<it.tp)return h+'<div class="tg">Unool is reading…</div>';
  var x=typh(it.rep,prog(t,it.tp,it.te));
  if(k=='igc')r='<div class="r rin"><span class="bav ring" style="width:28px;height:28px;font-size:16px">S</span><div class="rx"><p><b>saanvi.studio</b> '+x+'</p><small>now &nbsp; Reply</small>'+ub(d,it)+'</div><span class="hr">♡</span></div>';
  else if(k=='lic')r='<div class="r rin"><span class="bav sq" style="width:28px;height:28px;font-size:16px">S</span><div class="lb"><b>Saanvi Studio</b><i class="au">Author</i><span class="hl">1,248 followers</span><p>'+x+'</p></div></div><div class="la">Like &nbsp;|&nbsp; Reply &nbsp; '+ub(d,it)+'</div>';
@@ -369,7 +369,7 @@ function render(t){if(cfg.live&&LV.on){live(performance.now());return}
 
 /* ---- Try it live: viewer plays the customer ---- */
 var LV={on:0,m:[],ask:0},tr=$('try');
-if(cfg.live){tr.innerHTML='<b>✦ Try it live</b><span>Be the customer — tap a question or type your own in the DM box:</span>'+['Is it available in M?','How long is delivery?','What’s the return policy?','Can I buy wholesale?'].map(function(q){return '<button data-q="'+q+'">'+q+'</button>'}).join('');
+if(cfg.live){tr.innerHTML='<b>Try it live</b><span>Be the customer — tap a question or type your own in the DM box:</span>'+['Is it available in M?','How long is delivery?','What’s the return policy?','Can I buy wholesale?'].map(function(q){return '<button data-q="'+q+'">'+q+'</button>'}).join('');
 }else tr.remove();
 function esc(x){return x.replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
 function ans(q){var l=q.toLowerCase();

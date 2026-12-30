@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { ArrowUpRight, Clock, Mail, MapPin, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Clock, Mail, MapPin } from 'lucide-react';
 import { ProfileTemplateShell, useProfileShell } from '@/components/profile/ProfileTemplateShell';
 import { OpenToBadges } from '@/components/profile/OpenToBadges';
 import { RecentActivitySection } from '@/components/profile/RecentActivitySection';
@@ -88,7 +88,6 @@ function BentoContent({ onLinkClick }: { onLinkClick?: (link: ProfileLink) => vo
                     color: accessibleAccent,
                   }}
                 >
-                  <Sparkles className="w-3 h-3" aria-hidden="true" />
                   <span>{normalized.availabilityBadge}</span>
                 </span>
               )}

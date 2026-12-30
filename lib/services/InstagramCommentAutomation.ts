@@ -2670,7 +2670,7 @@ Return ONLY valid JSON:
       const targetLink = config.linkUrl?.trim() || '';
       const usernameMention = cleanSenderUsername ? `@${cleanSenderUsername}` : 'friend';
       const baseVerified =
-        `Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, ${usernameMention}! Your follow is verified, and the good stuff is officially unlocked. 🔓✨`;
+        `Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, ${usernameMention}! Your follow is verified, and the good stuff is officially unlocked. 🔓`;
       const defaultVerified = targetLink ? `${baseVerified}\n\n${targetLink}` : baseVerified;
 
       const customVerifiedTemplate = config.followVerifiedMessage?.trim();

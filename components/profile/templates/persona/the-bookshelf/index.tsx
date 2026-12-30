@@ -1022,7 +1022,6 @@ function BookshelfTemplateInner({
                 return (
                   <div key={proof.id || idx} className="bs-service-row">
                     <div className="bs-service-main">
-                      <span className="bs-service-mark" aria-hidden="true">✦</span>
                       <b>{displayTitle || 'Key Metric'}</b>
                     </div>
                     {displayValue && (

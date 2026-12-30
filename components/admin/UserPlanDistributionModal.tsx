@@ -27,7 +27,6 @@ import {
   BarChart3,
   RefreshCw,
   TrendingUp,
-  Sparkles,
   ShieldCheck,
   Search,
   Calendar,
@@ -46,7 +45,7 @@ interface UserPlanDistributionModalProps {
 
 const PLAN_META: Record<
   string,
-  { label: string; color: string; stroke: string; bg: string; border: string; text: string; icon: any; price: string }
+  { label: string; color: string; stroke: string; bg: string; border: string; text: string; icon?: any; price: string }
 > = {
   free: {
     label: 'Spark (Free)',
@@ -55,7 +54,6 @@ const PLAN_META: Record<
     bg: 'bg-emerald-50 dark:bg-emerald-950/40',
     border: 'border-emerald-200 dark:border-emerald-800',
     text: 'text-emerald-700 dark:text-emerald-300',
-    icon: Sparkles,
     price: '₹0/mo',
   },
   spark: {
@@ -65,7 +63,6 @@ const PLAN_META: Record<
     bg: 'bg-emerald-50 dark:bg-emerald-950/40',
     border: 'border-emerald-200 dark:border-emerald-800',
     text: 'text-emerald-700 dark:text-emerald-300',
-    icon: Sparkles,
     price: '₹0/mo',
   },
   creator: {

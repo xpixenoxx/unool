@@ -12,7 +12,6 @@ import {
   Trash2,
   Upload,
   Volume2,
-  Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { StoryAudioConfig } from '@/lib/stories/schemas';
@@ -433,7 +432,7 @@ export function ComposerVideoAudioCard({
                 disabled={mixing || !audio.rightsConfirmed}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#231C16] hover:bg-black px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer"
               >
-                {mixing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wand2 className="w-3 h-3" />}
+                {mixing ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
                 <span>{mixing ? 'Mixing…' : isMixed ? 'Re-mix Audio' : 'Mix Audio into Video'}</span>
               </button>
             </div>

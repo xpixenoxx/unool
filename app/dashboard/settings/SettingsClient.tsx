@@ -7,7 +7,6 @@ import {
   Shield,
   Bell,
   Share2,
-  Sparkles,
   Building2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -38,12 +37,11 @@ import {
 } from '@/components/dashboard/settings/types';
 import type { StudioProfile } from '@/lib/config/studioOnboarding';
 
-const SECTION_ICONS: Record<SettingsSectionId, React.ElementType> = {
+const SECTION_ICONS: Partial<Record<SettingsSectionId, React.ElementType>> = {
   account: User,
   security: Shield,
   notifications: Bell,
   channels: Share2,
-  'ai-voice': Sparkles,
   workspace: Building2,
 };
 
@@ -427,7 +425,7 @@ export default function SettingsClient({ initialData }: SettingsClientProps) {
                             : 'text-[#3D2B1F] dark:text-[#F5EFE6] hover:bg-[#F4EFE6] dark:hover:bg-[#28211C]'
                         }`}
                       >
-                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {Icon && <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
                         <span className="truncate">{sec.label}</span>
                       </button>
                     );
@@ -455,7 +453,7 @@ export default function SettingsClient({ initialData }: SettingsClientProps) {
                             : 'text-[#3D2B1F] dark:text-[#F5EFE6] hover:bg-[#F4EFE6] dark:hover:bg-[#28211C]'
                         }`}
                       >
-                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {Icon && <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />}
                         <span className="truncate">{sec.label}</span>
                       </button>
                     );

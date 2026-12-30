@@ -24,14 +24,12 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Smile,
-  Sparkles,
   Trash2,
   Type,
   Unlock,
   Upload,
   Volume2,
   VolumeX,
-  Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -547,11 +545,11 @@ export function StoryInspector({
     });
   };
 
-  const tabs: Array<{ id: InspectorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  const tabs: Array<{ id: InspectorTab; label: string; icon?: React.ComponentType<{ className?: string }> }> = [
     { id: 'media', label: 'Media', icon: ImageIcon },
     { id: 'text', label: 'Text', icon: Type },
     { id: 'graphics', label: 'Decor', icon: Smile },
-    { id: 'ai', label: 'AI 3×', icon: Wand2 },
+    { id: 'ai', label: 'AI 3×' },
     { id: 'audio', label: 'Audio', icon: Music },
     { id: 'layers', label: 'Layers', icon: Layers },
   ];
@@ -575,13 +573,13 @@ export function StoryInspector({
                 setTab(t.id);
                 if (t.id === 'media') onLoadMediaLibrary();
               }}
-              className={`py-2 px-1 rounded-xl text-[10px] font-bold flex flex-col items-center gap-0.5 transition-all cursor-pointer ${
+              className={`py-2 px-1 rounded-xl text-[10px] font-bold flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
                 active
                   ? 'bg-white text-[#C8613D] shadow-xs ring-1 ring-[#E4DACB]'
                   : 'text-[#6E5A48] hover:text-[#231C16] hover:bg-white/50'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              {Icon && <Icon className="w-3.5 h-3.5" />}
               <span>{t.label}</span>
             </button>
           );

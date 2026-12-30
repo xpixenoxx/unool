@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ShieldCheck, Lock, Check, Zap, Sparkles, AlertCircle } from 'lucide-react';
+import { ShieldCheck, Lock, Check, Zap, AlertCircle } from 'lucide-react';
 import { useFeatureFlags } from '@/lib/hooks/use-feature-flags';
 import type { CashfreeInstance } from '@cashfreepayments/cashfree-js';
 import './checkout.css';
@@ -274,7 +274,6 @@ export function UnoolCheckoutModal({
 
               {billingCycle === 'annual' && monthlyEquivalent && (
                 <div className="unool-savings-tag">
-                  <Sparkles className="w-3.5 h-3.5" />
                   <span>Effective {monthlyEquivalent}/mo (Save ~17%)</span>
                 </div>
               )}

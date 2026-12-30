@@ -19,7 +19,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import type { SignalStoriesPayload, SignalStoryItem } from '@/lib/stories/storyAnalytics';
@@ -225,7 +224,6 @@ export function SignalStoriesPanel({
         <div className="rounded-2xl border border-[#E8E0D4] bg-white p-4 space-y-1">
           <div className="flex items-center justify-between text-xs text-[#78716C]">
             <span className="font-medium">Story Reactions</span>
-            <Sparkles className="w-4 h-4 text-amber-600" />
           </div>
           <div
             className="text-2xl font-bold text-[#1A1612] tabular-nums"
@@ -528,7 +526,6 @@ export function SignalStoriesPanel({
                           <strong className="text-[#1A1612]">{story.metrics.replies}</strong> replies
                         </span>
                         <span className="inline-flex items-center gap-1" title="Emoji reactions">
-                          <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                           <strong className="text-[#1A1612]">{story.metrics.reactions}</strong> reactions
                         </span>
                         <span className="inline-flex items-center gap-1" title="Hearts & likes">

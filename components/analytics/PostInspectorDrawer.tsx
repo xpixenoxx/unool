@@ -16,7 +16,6 @@ import {
   Pin,
   RefreshCw,
   Share2,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -623,9 +622,8 @@ export function PostInspectorDrawer({
             {activePost.effectiveStatus === 'published' && (
               <Link
                 href={`/dashboard/studio?hookStyle=${encodeURIComponent(activePost.hookType)}&winningHook=${encodeURIComponent(extractLeadHook(activePost.content))}&followUpPostId=${encodeURIComponent(activePost.id)}`}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#C8613D] text-white text-xs font-semibold hover:bg-[#B25332]"
+                className="inline-flex items-center px-3 py-2 rounded-xl bg-[#C8613D] text-white text-xs font-semibold hover:bg-[#B25332]"
               >
-                <Sparkles className="w-3.5 h-3.5" />
                 <span>Remix Winning Hook</span>
               </Link>
             )}

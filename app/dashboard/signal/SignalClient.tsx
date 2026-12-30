@@ -33,7 +33,6 @@ import {
   RotateCcw,
   Search,
   Share2,
-  Sparkles,
   Table2,
   TrendingDown,
   TrendingUp,
@@ -1076,9 +1075,8 @@ export function SignalClient() {
 
           <Link
             href="/dashboard/composer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#332C25]"
+            className="inline-flex items-center px-3.5 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#332C25]"
           >
-            <Sparkles className="w-3.5 h-3.5" />
             <span>Create Post</span>
           </Link>
         </div>
@@ -1178,7 +1176,7 @@ export function SignalClient() {
           {(
             [
               { id: 'overview', label: 'Overview', icon: Activity, badge: null },
-              { id: 'explore', label: 'Explore Insights', icon: Sparkles, badge: 'AI' },
+              { id: 'explore', label: 'Explore Insights', icon: null, badge: 'AI' },
               {
                 id: 'audience',
                 label: 'Audience & Growth',
@@ -1231,7 +1229,7 @@ export function SignalClient() {
                     : 'text-[#78716C] hover:text-[#1A1612]'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#C8613D]' : ''}`} />
+                {Icon && <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#C8613D]' : ''}`} />}
                 <span>{t.label}</span>
                 {t.badge && (
                   <span
@@ -1427,9 +1425,8 @@ export function SignalClient() {
             </Link>
             <Link
               href="/dashboard/composer"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#332C25]"
+              className="inline-flex items-center px-4 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#332C25]"
             >
-              <Sparkles className="w-3.5 h-3.5" />
               <span>2. Draft First Post in Studio</span>
             </Link>
           </div>
@@ -1552,8 +1549,8 @@ export function SignalClient() {
           <section className="bg-[#1A1612] text-[#FAF9F6] rounded-2xl p-4 sm:p-5 border border-[#2F2821] flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div className="space-y-1.5 max-w-3xl">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#C8613D]/25 text-[#F7B69B] border border-[#C8613D]/40">
-                  <Sparkles className="w-3 h-3" /> Explore Insights · AI
+                <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-full bg-[#C8613D]/25 text-[#F7B69B] border border-[#C8613D]/40">
+                  Explore Insights · AI
                 </span>
                 {analytics.audienceGrowth?.hasSnapshotHistory && (
                   <span className="text-[11px] text-emerald-300 font-semibold tabular-nums">
@@ -1578,9 +1575,8 @@ export function SignalClient() {
               <button
                 type="button"
                 onClick={() => setView('explore')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C8613D] hover:bg-[#B25332] text-xs font-semibold text-white"
+                className="inline-flex items-center px-3.5 py-2 rounded-xl bg-[#C8613D] hover:bg-[#B25332] text-xs font-semibold text-white"
               >
-                <Sparkles className="w-3.5 h-3.5" />
                 <span>Open AI Analyst →</span>
               </button>
             </div>
@@ -1762,8 +1758,7 @@ export function SignalClient() {
           <section className="bg-white border border-[#E8E0D4] rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-[#1A1612] flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-[#C8613D]" />
+                <h2 className="text-sm font-semibold text-[#1A1612]">
                   <span>What Worked &amp; Recommended Next Moves</span>
                 </h2>
                 <p className="text-xs text-[#78716C]">
@@ -2256,9 +2251,8 @@ export function SignalClient() {
                             <Link
                               href={`/dashboard/studio?hookStyle=${encodeURIComponent(post.hookType)}&winningHook=${encodeURIComponent(extractLeadHook(post.content))}&followUpPostId=${encodeURIComponent(post.id)}`}
                               title="Write a fresh follow-up post in Studio using this winning hook structure"
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C8613D] hover:underline"
+                              className="inline-flex items-center text-[11px] font-semibold text-[#C8613D] hover:underline"
                             >
-                              <Sparkles className="w-3 h-3" />
                               <span>Follow-up</span>
                             </Link>
                           ) : null}
@@ -2399,8 +2393,7 @@ export function SignalClient() {
             <section className="bg-white border border-[#E8E0D4] rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-[#1A1612] flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#C8613D]" />
+                  <h2 className="text-sm font-semibold text-[#1A1612]">
                     <span>Full-Loop Conversion Funnel (Content → DMs → Leads)</span>
                   </h2>
                   <p className="text-xs text-[#78716C] mt-0.5">

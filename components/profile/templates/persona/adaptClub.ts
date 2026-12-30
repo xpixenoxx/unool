@@ -144,11 +144,11 @@ export function adaptPublicProfileToClub(profile: PublicProfile): ClubTemplateDa
   const openTo: ClubOpenToItem[] = Array.isArray(rawOpenTo)
     ? rawOpenTo.map((o: any, i: number) =>
         typeof o === 'string'
-          ? { id: `open-${i}`, label: o, icon: 'Sparkles', variant: 'default' }
+          ? { id: `open-${i}`, label: o, icon: '', variant: 'default' }
           : {
               id: o.id || `open-${i}`,
               label: o.label || String(o),
-              icon: o.icon || 'Sparkles',
+              icon: o.icon || '',
               variant: o.variant || 'default',
             }
       )

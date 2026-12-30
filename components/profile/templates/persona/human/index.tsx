@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, BadgeCheck, Mail, MapPin, Menu, Sparkles, X } from 'lucide-react';
+import { ArrowRight, BadgeCheck, Mail, MapPin, Menu, X } from 'lucide-react';
 import type { TemplateProps } from '../types';
 import { getSharedLinkIcon } from '../../utils/socialIcons';
 import { OpenToBadges } from '@/components/profile/OpenToBadges';
@@ -150,7 +150,6 @@ function HumanContent({ profile, isPreview, onLinkClick }: TemplateProps) {
                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
                     style={{ backgroundColor: rgbaFromHex(accent, 0.16), color: accent }}
                   >
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                     {normalized.availabilityBadge}
                   </span>
                 </div>

@@ -613,7 +613,7 @@ export function renderPhoneMockups(root: HTMLElement, rawText: string) {
       // Instagram caption & social proof
       '<div class="ig-post-info">' +
       '<div class="ig-likes-row">Liked by <b>clara.style</b> and <b>2,842 others</b></div>' +
-      '<div class="ig-caption"><b>pixenox.atelier</b> Meet the Linen Wrap Dress 🌿 Hand-woven terracotta linen, crafted for warm days. Sizes XS–XL.<br>First 50 orders get <b>20% off</b> this week only ✨</div>' +
+      '<div class="ig-caption"><b>pixenox.atelier</b> Meet the Linen Wrap Dress 🌿 Hand-woven terracotta linen, crafted for warm days. Sizes XS–XL.<br>First 50 orders get <b>20% off</b> this week only</div>' +
       '<div class="ig-tags">#sustainablefashion #slowfashion #linendress #atelier</div>' +
       '<div class="ig-comments-link">View all 64 comments</div>' +
       '<div class="ig-timestamp">2 HOURS AGO</div>' +
@@ -887,7 +887,7 @@ export function renderPhoneMockups(root: HTMLElement, rawText: string) {
       VB +
       ' <span class="g">now</span><span class="g r">···</span></div><p>okay so i wanted to share something we’ve been working on...</p><p>' +
       thText +
-      '</p><p>the biggest lesson? speed and consistency compound faster than anything else ✨</p><div class="tx">' +
+      '</p><p>the biggest lesson? speed and consistency compound faster than anything else</p><div class="tx">' +
       ic('heart', 20, 1.6) +
       ic('chat', 20, 1.6) +
       ic('rep', 20, 1.6) +

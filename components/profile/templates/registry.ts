@@ -203,7 +203,7 @@ export const TEMPLATE_REGISTRY: TemplateMeta[] = [
     category: 'influencer',
     intensity: 'light',
     preset: 'creative',
-    icon: '✦',
+    icon: '',
     tagline: 'My world is my canvas.',
     description: 'Fashion, beauty, lifestyle. Elegant, curated, premium. Editorial magazine aesthetic, sophisticated typography.',
     tags: ['elegant', 'curated', 'luxury', 'editorial'],

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { ArrowUpRight, Mail, MapPin, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Mail, MapPin } from 'lucide-react';
 import type { TemplateProps } from '../types';
 import { OpenToBadges } from '@/components/profile/OpenToBadges';
 import { RecentActivitySection } from '@/components/profile/RecentActivitySection';
@@ -83,7 +83,6 @@ function VisionaryContent({ profile, isPreview, onLinkClick }: TemplateProps) {
                   color: accent,
                 }}
               >
-                <Sparkles className="w-3 h-3" aria-hidden="true" />
                 {normalized.availabilityBadge}
               </span>
             )}

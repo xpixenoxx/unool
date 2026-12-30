@@ -70,7 +70,7 @@ const UNIQUE_REPLY_BODIES = [
   'peek at your messages for the link',
   'sent it over, take a look at your DMs',
 ];
-const UNIQUE_REPLY_CLOSERS = ['📩', '👀', '🙌', '✨', '💌', '🚀', ''];
+const UNIQUE_REPLY_CLOSERS = ['📩', '👀', '🙌', '💌', '🚀', ''];
 
 function normalizeForReplyCompare(text: string): string {
   return (text || '')

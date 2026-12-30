@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { TrendingUp, Sparkles, Calendar, Users } from 'lucide-react';
+import { TrendingUp, Calendar, Users } from 'lucide-react';
 import {
   Card,
   CardHeader,
@@ -278,7 +278,6 @@ export function InteractiveSignupChart({
                     : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20'
                 }`}
               >
-                <Sparkles className="h-3 w-3" />
                 <span>Peak: <strong>+{activeData[peakDayIndex].count}</strong> ({formatDateShort(activeData[peakDayIndex].date)})</span>
               </button>
             )}
