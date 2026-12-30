@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
-import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   ExternalLink,
   Copy,
@@ -1135,31 +1134,40 @@ export default function BrandMaterialsSection({
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10, alignItems: 'center' }}>
-            <UnoolSelect
-              value={selectedTemplate}
-              onValueChange={setSelectedTemplate}
+            <select
+              className="un-input"
               aria-label="Brand materials template style"
-              searchPlaceholder="Filter templates…"
-              size="md"
-              options={[
-                { value: 'auto', label: `Auto (Matches Live Profile — ${liveTemplateName || 'The Voice'})` },
-                { value: 'the-voice', label: 'The Voice', description: 'Editorial & Storyteller', group: 'Influencer' },
-                { value: 'the-aesthete', label: 'The Aesthete', description: 'Luxury Curated Magazine', group: 'Influencer' },
-                { value: 'the-creator', label: 'The Creator', description: 'Vibrant Motion & Video', group: 'Influencer' },
-                { value: 'lover', label: 'The Lover', description: 'Romantic, Emotional & Journal', group: 'Individual' },
-                { value: 'lone', label: 'The Lone', description: 'Quiet Cinematic Solitude', group: 'Individual' },
-                { value: 'energy', label: 'The Energy', description: 'Discipline & High Voltage', group: 'Individual' },
-                { value: 'rebellion', label: 'The Rebellion', description: 'Disruptive Crimson', group: 'Startup' },
-                { value: 'vision', label: 'The Vision', description: 'Cyber Blue Intelligence', group: 'Startup' },
-                { value: 'human', label: 'The Human', description: 'Warm Organic Terracotta', group: 'Startup' },
-                { value: 'the-studio', label: 'The Studio', description: 'High-End Design Editorial', group: 'Agency' },
-                { value: 'the-machine', label: 'The Machine', description: 'Data-Driven Performance', group: 'Agency' },
-                { value: 'the-club', label: 'The Club', description: 'Culture & Creator Lounge', group: 'Agency' },
-                { value: 'the-builder', label: 'The Builder', description: 'Productivity Blueprint', group: 'Entrepreneur' },
-                { value: 'the-visionary', label: 'The Visionary', description: 'Executive Champagne Gold', group: 'Entrepreneur' },
-                { value: 'the-hustler', label: 'The Hustler', description: 'High-Speed Hyper Rose', group: 'Entrepreneur' },
-              ]}
-            />
+              value={selectedTemplate}
+              onChange={e => setSelectedTemplate(e.target.value)}
+              style={{ fontSize: 13, background: '#FFFDF9', cursor: 'pointer', height: 40 }}
+            >
+              <option value="auto">Auto (Matches Your Live Profile — {liveTemplateName || 'The Voice'})</option>
+              <optgroup label="Influencer">
+                <option value="the-voice">✍️ The Voice (Editorial &amp; Storyteller)</option>
+                <option value="the-aesthete">The Aesthete (Luxury Curated Magazine)</option>
+                <option value="the-creator">🎬 The Creator (Vibrant Motion &amp; Video)</option>
+              </optgroup>
+              <optgroup label="Individual">
+                <option value="lover">❤️ The Lover (Romantic, Emotional &amp; Journal)</option>
+                <option value="lone">🌑 The Lone (Quiet Cinematic Solitude)</option>
+                <option value="energy">⚡ The Energy (Discipline &amp; High Voltage)</option>
+              </optgroup>
+              <optgroup label="Startup">
+                <option value="rebellion">🚨 The Rebellion (Disruptive Crimson)</option>
+                <option value="vision">🔮 The Vision (Cyber Blue Intelligence)</option>
+                <option value="human">🫶 The Human (Warm Organic Terracotta)</option>
+              </optgroup>
+              <optgroup label="Agency">
+                <option value="the-studio">🎨 The Studio (High-End Design Editorial)</option>
+                <option value="the-machine">📊 The Machine (Data-Driven Performance)</option>
+                <option value="the-club">🪩 The Club (Culture &amp; Creator Lounge)</option>
+              </optgroup>
+              <optgroup label="Entrepreneur">
+                <option value="the-builder">🔨 The Builder (Productivity Blueprint)</option>
+                <option value="the-visionary">🔭 The Visionary (Executive Champagne Gold)</option>
+                <option value="the-hustler">🔥 The Hustler (High-Speed Hyper Rose)</option>
+              </optgroup>
+            </select>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <a
