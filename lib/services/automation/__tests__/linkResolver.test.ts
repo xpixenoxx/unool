@@ -5,6 +5,8 @@ const { state } = vi.hoisted(() => ({
     profilesByWorkspace: [] as any[],
     profilesByUser: [] as any[],
     brandPages: [] as any[],
+    igCommentLogs: [] as any[],
+    fbCommentLogs: [] as any[],
     updatedPayloads: [] as Array<{ table: string; data: any }>,
   },
 }));
@@ -48,6 +50,10 @@ vi.mock('@supabase/supabase-js', () => ({
             data = filterCol === 'user_id' ? state.profilesByUser : state.profilesByWorkspace;
           } else if (table === 'brand_materials_pages') {
             data = state.brandPages;
+          } else if (table === 'instagram_comment_logs') {
+            data = state.igCommentLogs;
+          } else if (table === 'facebook_comment_logs') {
+            data = state.fbCommentLogs;
           }
           return Promise.resolve({ data, error: null }).then(resolve, reject);
         },
@@ -58,11 +64,14 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 import {
+  buildPostResourceDmMessage,
   buildPromotionalSubdomainUrl,
   buildSubdomainDeliveryUrl,
+  hasCommenterReceivedPostResourceDm,
   isValidUnoolSubdomainUrl,
   linkPublishedMediaToBrandMaterialsPage,
   resolveCreatorDeliveryLink,
+  resolvePostAttachedResource,
   resolveWorkspaceSubdomainUrl,
   rewriteStaleUnoolSubdomainUrl,
   rewriteStaleUnoolSubdomainsInText,
@@ -74,6 +83,8 @@ describe('linkResolver', () => {
     state.profilesByWorkspace = [];
     state.profilesByUser = [];
     state.brandPages = [];
+    state.igCommentLogs = [];
+    state.fbCommentLogs = [];
     state.updatedPayloads = [];
   });
 
@@ -264,6 +275,116 @@ describe('linkResolver', () => {
     });
     expect(okDup).toBe(true);
     expect(state.updatedPayloads).toHaveLength(1);
+  });
+
+  it('strictPostAttached returns attached page URL when matched and undefined when unattached', async () => {
+    state.profilesByWorkspace = [{ subdomain: 'usha', deleted_at: null }];
+    state.brandPages = [
+      {
+        slug: 'post-a-resource',
+        theme: { linked_posts: ['media_attached'] },
+        is_published: true,
+      },
+    ];
+
+    expect(
+      await resolveCreatorDeliveryLink('ws_1', {
+        configuredLinkUrl: 'https://usha.unool.co/global-fallback',
+        mediaId: 'media_attached',
+        strictPostAttached: true,
+      })
+    ).toBe('https://usha.unool.co/post-a-resource');
+
+    expect(
+      await resolveCreatorDeliveryLink('ws_1', {
+        configuredLinkUrl: 'https://usha.unool.co/global-fallback',
+        mediaId: 'media_unattached',
+        strictPostAttached: true,
+      })
+    ).toBeUndefined();
+
+    expect(
+      await resolveCreatorDeliveryLink('ws_1', {
+        configuredLinkUrl: 'https://usha.unool.co/global-fallback',
+        mediaId: null,
+        strictPostAttached: true,
+      })
+    ).toBeUndefined();
+  });
+
+  it('hasCommenterReceivedPostResourceDm detects prior DM delivery per commenter and post', async () => {
+    state.igCommentLogs = [];
+    expect(
+      await hasCommenterReceivedPostResourceDm({
+        workspaceId: 'ws_1',
+        platform: 'instagram',
+        mediaId: 'media_1',
+        commenterUsername: 'fan_1',
+      })
+    ).toBe(false);
+
+    state.igCommentLogs = [{ dm_sent: true }];
+    expect(
+      await hasCommenterReceivedPostResourceDm({
+        workspaceId: 'ws_1',
+        platform: 'instagram',
+        mediaId: 'media_1',
+        commenterUsername: 'fan_1',
+      })
+    ).toBe(true);
+
+    state.fbCommentLogs = [{ dm_sent: true }];
+    expect(
+      await hasCommenterReceivedPostResourceDm({
+        workspaceId: 'ws_1',
+        platform: 'facebook',
+        mediaId: 'post_1',
+        commenterId: 'fb_user_1',
+      })
+    ).toBe(true);
+
+    const dmMsg = buildPostResourceDmMessage({
+      url: 'https://usha.unool.co/kit',
+      commenterUsername: 'fan_1',
+      seed: 'cmt_1',
+    });
+    expect(dmMsg).toContain('https://usha.unool.co/kit');
+  });
+
+  it('resolvePostAttachedResource returns url, slug, title, and normalized funnel config when attached', async () => {
+    state.profilesByWorkspace = [{ subdomain: 'usha', deleted_at: null }];
+    state.brandPages = [
+      {
+        slug: 'my-kit',
+        title: 'My Growth Kit',
+        theme: {
+          linked_posts: ['media_funnel_1'],
+          funnel: {
+            capture_email: true,
+            send_email_delivery: true,
+            capture_prompt: 'Drop your email!',
+            require_follow: true,
+          },
+        },
+        is_published: true,
+      },
+    ];
+
+    const attached = await resolvePostAttachedResource('ws_1', { mediaId: 'media_funnel_1' });
+    expect(attached).toEqual({
+      url: 'https://usha.unool.co/my-kit',
+      slug: 'my-kit',
+      title: 'My Growth Kit',
+      funnel: expect.objectContaining({
+        capture_email: true,
+        send_email_delivery: true,
+        capture_prompt: 'Drop your email!',
+        require_follow: true,
+        capture_phone: false,
+      }),
+    });
+
+    expect(await resolvePostAttachedResource('ws_1', { mediaId: 'media_other' })).toBeNull();
   });
 });
 

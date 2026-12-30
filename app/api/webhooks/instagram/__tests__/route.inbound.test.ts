@@ -47,6 +47,7 @@ const {
     dmHistoryLogs: [] as unknown[],
     existingCommentLogs: [] as unknown[],
     commenterHourlyCount: 0,
+    contactRecord: null as any,
   };
 
   return {
@@ -371,6 +372,28 @@ vi.mock('@supabase/supabase-js', () => ({
 
       if (table === 'brand_materials_pages') {
         return buildChain({ data: controlState.brandPages, error: null });
+      }
+
+      if (table === 'workspace_contacts') {
+        const contactChain = buildChain({ data: controlState.contactRecord, error: null });
+        contactChain.maybeSingle = () => {
+          supabaseCalls.push({ table, op: 'maybeSingle' });
+          return Promise.resolve({ data: controlState.contactRecord, error: null });
+        };
+        contactChain.upsert = (data: unknown) => {
+          supabaseCalls.push({ table, op: 'upsert', data });
+          return Promise.resolve({ data: controlState.contactRecord, error: null });
+        };
+        return contactChain;
+      }
+
+      if (table === 'campaign_enrollments') {
+        const enrollChain = buildChain({ data: null, error: null });
+        enrollChain.maybeSingle = () => {
+          supabaseCalls.push({ table, op: 'maybeSingle' });
+          return Promise.resolve({ data: null, error: null });
+        };
+        return enrollChain;
       }
 
       return buildChain({ data: null, error: null });
@@ -1208,6 +1231,47 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     const ageHours = (now - Date.parse(cutoffIso!)) / hourMs;
     expect(ageHours).toBeGreaterThan(47.9);
     expect(ageHours).toBeLessThan(48.1);
+  });
+
+  it('captures email for brand_materials:* lead_capture_state without querying campaign_enrollments UUID column', async () => {
+    controlState.contactRecord = {
+      id: 'contact_bm_1',
+      workspace_id: 'ws_001',
+      platform: 'instagram',
+      platform_user_id: 'sender_bm_1',
+      username: 'lead_fan',
+      tags: [],
+      custom_fields: {},
+      total_comments: 1,
+      total_dms: 0,
+      total_clicks: 0,
+      intent_score: 40,
+      opted_out: false,
+      lead_capture_state: {
+        campaignId: 'brand_materials:my-kit',
+        awaiting: 'email',
+        deliveryMessage: 'Here is your kit!',
+        ctaUrl: 'https://usha.unool.co/my-kit',
+        sendEmailDelivery: false,
+        attempts: 0,
+        startedAt: new Date().toISOString(),
+      },
+    };
+    mockSendPrivateMessage.mockResolvedValueOnce({ messageId: 'msg_bm_delivered' });
+
+    const res = await POST(makeSignedRequest(makeDmPayload('msg_bm_email', 'lead@example.com', 'sender_bm_1')));
+    expect(res.status).toBe(200);
+    expect(mockSendPrivateMessage).toHaveBeenCalledWith(
+      expect.any(String),
+      'ig_account_111',
+      'sender_bm_1',
+      expect.stringContaining('https://usha.unool.co/my-kit')
+    );
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
+
+    const enrollmentCalls = supabaseCalls.filter((c) => c.table === 'campaign_enrollments');
+    expect(enrollmentCalls).toHaveLength(0);
+    controlState.contactRecord = null;
   });
 });
 

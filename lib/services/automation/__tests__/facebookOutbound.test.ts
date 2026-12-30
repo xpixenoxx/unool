@@ -10,6 +10,8 @@ const {
   mockClassifyAndGenerateReply,
   mockClassifyAndReplyDM,
   mockResolveCreatorDeliveryLink,
+  mockResolvePostAttachedResource,
+  mockHasCommenterReceivedPostResourceDm,
   mockIsAutomationEnabledServer,
   supabaseCalls,
   dbState,
@@ -49,6 +51,7 @@ const {
     dmHistory: [] as any[],
     velocityRow: null as any,
     recentReplies: [] as any[],
+    contactRecord: null as any,
   };
 
   return {
@@ -61,6 +64,8 @@ const {
     mockClassifyAndGenerateReply: vi.fn(),
     mockClassifyAndReplyDM: vi.fn(),
     mockResolveCreatorDeliveryLink: vi.fn(),
+    mockResolvePostAttachedResource: vi.fn().mockResolvedValue(null),
+    mockHasCommenterReceivedPostResourceDm: vi.fn().mockResolvedValue(false),
     mockIsAutomationEnabledServer: vi.fn(),
     supabaseCalls,
     dbState,
@@ -109,6 +114,10 @@ vi.mock('@/lib/services/InstagramCommentAutomation', () => ({
 
 vi.mock('@/lib/services/automation/linkResolver', () => ({
   resolveCreatorDeliveryLink: (...args: unknown[]) => mockResolveCreatorDeliveryLink(...args),
+  resolvePostAttachedResource: (...args: unknown[]) => mockResolvePostAttachedResource(...args),
+  hasCommenterReceivedPostResourceDm: (...args: unknown[]) => mockHasCommenterReceivedPostResourceDm(...args),
+  buildPostResourceDmMessage: ({ url, suggestedDM }: { url: string; suggestedDM?: string | null }) =>
+    suggestedDM && suggestedDM.trim() ? suggestedDM.trim() : `Here is the resource: ${url}`,
   resolveWorkspaceSubdomainUrl: async () => undefined,
   isValidUnoolSubdomainUrl: () => false,
 }));
@@ -165,6 +174,7 @@ vi.mock('@/lib/supabase/admin', () => ({
           if (table === 'workspaces') return Promise.resolve({ data: dbState.wsSettings ? { settings: dbState.wsSettings } : null, error: null });
           if (table === 'facebook_comment_logs') return Promise.resolve({ data: dbState.commentLog, error: null });
           if (table === 'facebook_dm_logs') return Promise.resolve({ data: dbState.dmLog, error: null });
+          if (table === 'workspace_contacts') return Promise.resolve({ data: dbState.contactRecord, error: null });
           return Promise.resolve({ data: null, error: null });
         },
         single: () => {
@@ -239,6 +249,9 @@ describe('Facebook automation fixes', () => {
     mockSendMessengerMessage.mockResolvedValue({ message_id: 'fb_msg_1' });
     mockHideComment.mockResolvedValue(undefined);
     mockResolveCreatorDeliveryLink.mockResolvedValue('https://creator.unool.co/kit');
+    mockResolvePostAttachedResource.mockResolvedValue(null);
+    mockHasCommenterReceivedPostResourceDm.mockResolvedValue(false);
+    dbState.contactRecord = null;
     mockClassifyAndGenerateReply.mockResolvedValue({
       classification: 'question',
       confidence: 0.95,
@@ -450,6 +463,7 @@ describe('Facebook automation fixes', () => {
   });
 
   it('falls back to core columns in facebook_comment_logs when optional dm_sent/updated_at columns are missing', async () => {
+    mockResolveCreatorDeliveryLink.mockResolvedValueOnce(undefined);
     dbState.upsertErrors = [
       {
         table: 'facebook_comment_logs',
@@ -615,5 +629,319 @@ describe('Facebook automation fixes', () => {
     const ageHours = (now - Date.parse(createdFilter.val)) / hourMs;
     expect(ageHours).toBeGreaterThan(47.9);
     expect(ageHours).toBeLessThan(48.1);
+  });
+
+  it('passes platform facebook and workspace recentReplies from facebook_dm_logs into classifyAndReplyDM', async () => {
+    const guard = new LexicalEntropyGuard();
+    await guard.getRecentReplies(`fb-dm:${WS_ID}`, 15);
+    const guardSelect = supabaseCalls.find((c) => c.table === 'facebook_dm_logs' && c.op === 'select');
+    expect(guardSelect).toBeDefined();
+
+    const res = await processFacebookOutboundJob({
+      jobId: 'job_fb_dm_unique',
+      jobType: 'messenger_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      messageId: 'mid_unique_1',
+      senderId: 'psid_unique_1',
+      dmText: 'Hlo',
+    });
+
+    expect(res.status).toBe(200);
+    expect(mockClassifyAndReplyDM).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'mid_unique_1' }),
+      expect.objectContaining({
+        platform: 'facebook',
+        recentReplies: expect.any(Array),
+      }),
+      expect.any(Array),
+      1,
+      expect.any(String),
+      true
+    );
+  });
+
+  it('skips duplicate in-flight processing Facebook outbound jobs within 45 seconds', async () => {
+    dbState.existingJob = {
+      status: 'processing',
+      updated_at: new Date(Date.now() - 5_000).toISOString(),
+      retry_count: 1,
+      max_retries: 3,
+    };
+
+    const res = await processFacebookOutboundJob({
+      jobId: 'job_inflight_dup',
+      jobType: 'messenger_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      messageId: 'mid_dup_1',
+      senderId: 'psid_dup_1',
+      dmText: 'Hey hi',
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.message).toBe('Already processing');
+    expect(mockSendMessengerMessage).not.toHaveBeenCalled();
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
+  });
+
+  it('auto-hides spam comments like "50 followers for 50 rs" without replying or sending a DM', async () => {
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'spam',
+      intent: 'SPAM',
+      confidence: 0.98,
+      suggestedReply: 'SKIP',
+      suggestedDM: null,
+      shouldAutoReply: false,
+      shouldSendDM: false,
+      shouldFlagForReview: true,
+      reasoning: 'Suspected fake engagement / follower-selling spam.',
+      leadScore: 0,
+    });
+
+    const res = await processFacebookOutboundJob({
+      jobId: 'job_fb_spam_hide',
+      jobType: 'comment_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      commentId: 'cmt_spam_followers',
+      postId: 'post_1',
+      commentText: '50 followers for 50 rs',
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.action).toBe('spam_hidden');
+    expect(mockHideComment).toHaveBeenCalledWith('fb_page_token', 'cmt_spam_followers', true);
+    expect(mockPostCommentReply).not.toHaveBeenCalled();
+    expect(mockSendPrivateReplyFromComment).not.toHaveBeenCalled();
+  });
+
+  it('auto-DMs post-attached resource on positive/general comments, deduplicates follow-up replies, and sends nothing when unattached', async () => {
+    // 1) Positive comment on a post WITH an attached resource -> unique public reply + auto-DM
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.96,
+      suggestedReply: 'Appreciate the energy — which frame stood out most?',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Positive comment',
+    });
+
+    const res1 = await processFacebookOutboundJob({
+      jobId: 'job_fb_pos_dm',
+      jobType: 'comment_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      commentId: 'cmt_pos_1',
+      postId: 'post_attached_1',
+      commenterId: 'fb_fan_1',
+      commenterName: 'Asha',
+      commentText: 'Love this post!',
+    });
+    expect(res1.status).toBe(200);
+    expect(mockResolveCreatorDeliveryLink).toHaveBeenCalledWith(
+      WS_ID,
+      expect.objectContaining({ mediaId: 'post_attached_1', strictPostAttached: true })
+    );
+    expect(mockPostCommentReply).toHaveBeenCalledWith(
+      'fb_page_token',
+      'cmt_pos_1',
+      'Appreciate the energy — which frame stood out most?'
+    );
+    expect(mockSendPrivateReplyFromComment).toHaveBeenCalledWith(
+      'fb_page_token',
+      'page_123',
+      'cmt_pos_1',
+      'Here is the resource: https://creator.unool.co/kit'
+    );
+
+    // 2) Follow-up comment (thread continuity) by SAME commenter on SAME post -> public reply ONLY, NO second DM
+    vi.clearAllMocks();
+    mockIsAutomationEnabledServer.mockResolvedValue(true);
+    mockDecryptToken.mockResolvedValue('fb_user_token');
+    mockGetPageAccessToken.mockResolvedValue('fb_page_token');
+    mockPostCommentReply.mockResolvedValue({ id: 'fb_reply_2' });
+    mockResolveCreatorDeliveryLink.mockResolvedValue('https://creator.unool.co/kit');
+    mockHasCommenterReceivedPostResourceDm.mockResolvedValueOnce(true);
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.94,
+      suggestedReply: 'That third shot was my favorite too!',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Follow-up reply',
+    });
+
+    await processFacebookOutboundJob({
+      jobId: 'job_fb_followup',
+      jobType: 'comment_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      commentId: 'cmt_pos_2',
+      postId: 'post_attached_1',
+      commenterId: 'fb_fan_1',
+      commenterName: 'Asha',
+      commentText: 'The third shot!',
+    });
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledWith(
+      expect.anything(),
+      '',
+      expect.objectContaining({ linkUrl: undefined, promotionalSubdomainUrl: null }),
+      expect.any(Array)
+    );
+    expect(mockPostCommentReply).toHaveBeenCalledTimes(1);
+    expect(mockSendPrivateReplyFromComment).not.toHaveBeenCalled();
+
+    // 3) Comment on a post with NO attached resource -> public reply ONLY, NO DM, NO promo link
+    vi.clearAllMocks();
+    mockIsAutomationEnabledServer.mockResolvedValue(true);
+    mockDecryptToken.mockResolvedValue('fb_user_token');
+    mockGetPageAccessToken.mockResolvedValue('fb_page_token');
+    mockPostCommentReply.mockResolvedValue({ id: 'fb_reply_3' });
+    mockResolveCreatorDeliveryLink.mockResolvedValue(undefined);
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.95,
+      suggestedReply: 'Glad it clicked for you!',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Unattached post comment',
+    });
+
+    await processFacebookOutboundJob({
+      jobId: 'job_fb_unattached',
+      jobType: 'comment_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      commentId: 'cmt_unatt_1',
+      postId: 'post_no_resource',
+      commenterId: 'fb_fan_2',
+      commentText: 'Super helpful!',
+    });
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledWith(
+      expect.anything(),
+      '',
+      expect.objectContaining({ linkUrl: undefined, promotionalSubdomainUrl: null }),
+      expect.any(Array)
+    );
+    expect(mockPostCommentReply).toHaveBeenCalledTimes(1);
+    expect(mockSendPrivateReplyFromComment).not.toHaveBeenCalled();
+  });
+
+  it('prompts for email on Facebook comment when Brand & Materials funnel enables capture_email, then captures email and delivers resource in Messenger', async () => {
+    mockResolvePostAttachedResource.mockResolvedValueOnce({
+      url: 'https://creator.unool.co/fb-kit',
+      slug: 'fb-kit',
+      title: 'FB Kit',
+      funnel: {
+        capture_email: true,
+        capture_prompt: 'Drop your email for the FB kit!',
+        send_email_delivery: false,
+      },
+    });
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.95,
+      suggestedReply: 'Awesome — check your inbox!',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Positive comment on lead-capture page',
+    });
+
+    const commentRes = await processFacebookOutboundJob({
+      jobId: 'job_fb_bm_capture_prompt',
+      jobType: 'comment_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      commentId: 'cmt_fb_cap_1',
+      postId: 'post_fb_cap_1',
+      commenterId: 'fb_lead_1',
+      commenterName: 'Meera',
+      commentText: 'Love this!',
+    });
+    expect(commentRes.status).toBe(200);
+    expect(mockSendPrivateReplyFromComment).toHaveBeenCalledWith(
+      'fb_page_token',
+      'page_123',
+      'cmt_fb_cap_1',
+      'Drop your email for the FB kit!'
+    );
+
+    // Follow-up Messenger reply with email -> captures lead & sends resource link
+    vi.clearAllMocks();
+    mockIsAutomationEnabledServer.mockResolvedValue(true);
+    mockDecryptToken.mockResolvedValue('fb_user_token');
+    mockGetPageAccessToken.mockResolvedValue('fb_page_token');
+    mockSendMessengerMessage.mockResolvedValue({ message_id: 'fb_cap_reply' });
+    dbState.contactRecord = {
+      id: 'contact_fb_1',
+      workspace_id: WS_ID,
+      platform: 'facebook',
+      platform_user_id: 'fb_lead_1',
+      full_name: 'Meera',
+      tags: [],
+      custom_fields: {},
+      total_comments: 1,
+      total_dms: 0,
+      total_clicks: 0,
+      intent_score: 40,
+      opted_out: false,
+      lead_capture_state: {
+        campaignId: 'brand_materials:fb-kit',
+        awaiting: 'email',
+        deliveryMessage: 'Here is your FB kit!',
+        ctaUrl: 'https://creator.unool.co/fb-kit',
+        sendEmailDelivery: false,
+        attempts: 0,
+        startedAt: new Date().toISOString(),
+      },
+    };
+
+    const dmRes = await processFacebookOutboundJob({
+      jobId: 'job_fb_bm_capture_dm',
+      jobType: 'messenger_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      messageId: 'mid_fb_email_1',
+      senderId: 'fb_lead_1',
+      senderName: 'Meera',
+      dmText: 'meera@example.com',
+    });
+    expect(dmRes.status).toBe(200);
+    const dmJson = await dmRes.json();
+    expect(dmJson.leadCaptured).toBe(true);
+    expect(mockSendMessengerMessage).toHaveBeenCalledWith(
+      'fb_page_token',
+      'page_123',
+      'fb_lead_1',
+      expect.stringContaining('https://creator.unool.co/fb-kit')
+    );
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
   });
 });

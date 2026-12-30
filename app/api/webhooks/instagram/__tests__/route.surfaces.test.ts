@@ -117,8 +117,11 @@ vi.mock('@/lib/services/automation/jitter', () => ({
 
 vi.mock('@/lib/services/automation/linkResolver', () => ({
   resolveCreatorDeliveryLink: async () => 'https://unool.co/link',
+  resolvePostAttachedResource: async () => null,
   resolveWorkspaceSubdomainUrl: async () => undefined,
   isValidUnoolSubdomainUrl: () => false,
+  hasCommenterReceivedPostResourceDm: async () => false,
+  buildPostResourceDmMessage: ({ url }: { url: string }) => `Here is your resource: ${url}`,
 }));
 
 vi.mock('@/lib/ai/ContentGuard', () => ({

@@ -47,6 +47,7 @@ const {
     retryCount: 0,
     maxRetries: 3,
     commentLogsAutoReplied: false,
+    commentLogsDmSent: false,
     commentLogsExist: true,
     dmLogsAutoReplied: false,
     dmHistoryLogs: [] as any[],
@@ -276,7 +277,7 @@ vi.mock('@supabase/supabase-js', () => ({
       if (table === 'instagram_comment_logs') {
         return makeChain({
           data: jobControlState.commentLogsExist
-            ? [{ auto_replied: jobControlState.commentLogsAutoReplied }]
+            ? [{ auto_replied: jobControlState.commentLogsAutoReplied, dm_sent: jobControlState.commentLogsDmSent }]
             : [],
           error: null,
         });
@@ -691,6 +692,10 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
 
   it('uses public comment reply for follow-gate in comment_reply job to preserve private reply slot', async () => {
     jobControlState.requireFollowForDm = true;
+    jobControlState.profiles = [{ subdomain: 'creatorhub', deleted_at: null }];
+    jobControlState.brandPages = [
+      { slug: 'fg-kit', theme: { linked_posts: [{ id: 'media_fg_1' }] }, is_published: true },
+    ];
     mockClassifyAndGenerateReply.mockResolvedValueOnce({
       classification: 'link_request',
       suggestedReply: 'Just dropped it!',
@@ -722,11 +727,15 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
 
   it('sends link DM and replies with natural inbox cue (no "Check your DM") when commenter IS a verified follower', async () => {
     jobControlState.requireFollowForDm = true;
+    jobControlState.profiles = [{ subdomain: 'creatorhub', deleted_at: null }];
+    jobControlState.brandPages = [
+      { slug: 'fg-kit', theme: { linked_posts: [{ id: 'media_fg_1' }] }, is_published: true },
+    ];
     mockCheckUserFollowStatus.mockResolvedValueOnce('following');
     mockClassifyAndGenerateReply.mockResolvedValueOnce({
       classification: 'link_request',
       suggestedReply: 'DM us "link" and we will send it!',
-      suggestedDM: 'Hey! Here is your link: https://unool.co/link',
+      suggestedDM: 'Hey! Here is your link: https://creatorhub.unool.co/fg-kit',
       shouldAutoReply: true,
       shouldSendDM: true,
       shouldFlagForReview: false,
@@ -759,7 +768,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       'ig_user_1',
       'cmt_follower_1',
       'igsid_loyal_1',
-      'Hey! Here is your link: https://unool.co/link'
+      'Hey! Here is your link: https://creatorhub.unool.co/fg-kit'
     );
   });
 
@@ -814,6 +823,130 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       expect.objectContaining({ linkUrl: 'https://creatorhub.unool.co/launch-kit' }),
       []
     );
+  });
+
+  it('auto-DMs post-attached resource on positive comments while keeping the unique public reply, deduplicates thread follow-ups, and skips unattached posts', async () => {
+    jobControlState.commentLogsDmSent = false;
+    jobControlState.configuredLinkUrl = 'https://creatorhub.unool.co/global';
+    jobControlState.profiles = [{ subdomain: 'creatorhub', deleted_at: null }];
+    jobControlState.brandPages = [
+      { slug: 'post-kit', theme: { linked_posts: ['media_with_res'] }, is_published: true },
+    ];
+
+    // 1) Positive comment on attached post -> unique reply untouched + auto-DM sent
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.96,
+      suggestedReply: 'Love the taste — what made that part click?',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Positive comment',
+    });
+    mockPostPublicReply.mockResolvedValueOnce({ replyId: 'ig_pub_pos_1' });
+    mockSendDmForComment.mockResolvedValueOnce({ messageId: 'ig_dm_pos_1' });
+
+    const res1 = await POST(makeRequest({
+      jobId: 'job_ig_pos_attach',
+      jobType: 'comment_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      commentId: 'cmt_ig_pos_1',
+      mediaId: 'media_with_res',
+      commentText: 'So good!',
+      commenterUsername: 'repeat_fan',
+    }));
+    expect(res1.status).toBe(200);
+    expect(mockPostPublicReply).toHaveBeenCalledWith(
+      'IGqx_VALID_TOKEN',
+      'media_with_res',
+      'cmt_ig_pos_1',
+      'Love the taste — what made that part click?',
+      'repeat_fan'
+    );
+    expect(mockSendDmForComment).toHaveBeenCalledTimes(1);
+    expect(mockSendDmForComment.mock.calls[0]?.[4]).toContain('https://creatorhub.unool.co/post-kit');
+
+    // 2) Follow-up comment (already has dm_sent = true) -> interactive reply ONLY, NO second DM
+    vi.clearAllMocks();
+    mockCanReply.mockResolvedValue(true);
+    mockDecryptToken.mockResolvedValue('IGqx_VALID_TOKEN');
+    jobControlState.commentLogsDmSent = true;
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.94,
+      suggestedReply: 'Totally agree — that breakdown saves hours!',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Follow-up thread reply',
+    });
+    mockPostPublicReply.mockResolvedValueOnce({ replyId: 'ig_pub_pos_2' });
+
+    const res2 = await POST(makeRequest({
+      jobId: 'job_ig_pos_dup',
+      jobType: 'comment_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      commentId: 'cmt_ig_pos_2',
+      mediaId: 'media_with_res',
+      commentText: 'Yeah the setup part!',
+      commenterUsername: 'repeat_fan',
+    }));
+    expect(res2.status).toBe(200);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledWith(
+      expect.anything(),
+      '',
+      expect.objectContaining({ linkUrl: undefined, promotionalSubdomainUrl: null }),
+      []
+    );
+    expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+    expect(mockSendDmForComment).not.toHaveBeenCalled();
+
+    // 3) Unattached post (even with global configuredLinkUrl) -> NO link, NO promo link, NO DM
+    vi.clearAllMocks();
+    mockCanReply.mockResolvedValue(true);
+    mockDecryptToken.mockResolvedValue('IGqx_VALID_TOKEN');
+    jobControlState.commentLogsDmSent = false;
+    mockClassifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.95,
+      suggestedReply: 'Glad it landed!',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 0,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Unattached post',
+    });
+    mockPostPublicReply.mockResolvedValueOnce({ replyId: 'ig_pub_unatt' });
+
+    const res3 = await POST(makeRequest({
+      jobId: 'job_ig_unattached',
+      jobType: 'comment_reply',
+      workspaceId: 'ws_test_1',
+      connectionId: 'conn_test_1',
+      commentId: 'cmt_ig_unatt_1',
+      mediaId: 'media_without_resource',
+      commentText: 'Nice post!',
+      commenterUsername: 'new_fan',
+    }));
+    expect(res3.status).toBe(200);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledWith(
+      expect.anything(),
+      '',
+      expect.objectContaining({ linkUrl: undefined, promotionalSubdomainUrl: null }),
+      []
+    );
+    expect(mockPostPublicReply).toHaveBeenCalledTimes(1);
+    expect(mockSendDmForComment).not.toHaveBeenCalled();
   });
 
   it('enforces processDmFollowGate inside QStash dm_reply for prompt_follow and follow_confirmed', async () => {

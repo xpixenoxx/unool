@@ -1521,5 +1521,79 @@ describe('InstagramCommentAutomation', () => {
       expect(toolRes.shouldAutoReply).toBe(true);
       expect(toolRes.suggestedReply).toContain('unool.co');
     });
+
+    it('uses platform-aware Messenger prompt without canned examples and rewrites generic greetings via De-Slop', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate
+        .mockResolvedValueOnce({
+          classification: 'greeting',
+          intent: 'GREETING',
+          confidence: 0.95,
+          suggestedReply: "Hey! Good to hear from you 😊 What's on your mind?",
+          leadScore: 0,
+          shouldAutoReply: true,
+          shouldEscalate: false,
+          reasoning: 'Simple greeting',
+        })
+        .mockResolvedValueOnce({
+          refinedReply: 'Yo, sliding in with the "Hey hi" double-tap! What are you up to today?',
+          preservedMeaning: true,
+        });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('Hey hi', 'psid_42'),
+        {
+          ...baseConfig,
+          platform: 'facebook',
+          dmAutoReplyEnabled: true,
+          recentReplies: ['Hey there! Catching up — what brought you here?'],
+        },
+        [],
+        1,
+        'Kaaka',
+        true
+      );
+
+      expect(mockClassifyAndGenerate).toHaveBeenCalledTimes(2);
+      const firstPrompt = String(mockClassifyAndGenerate.mock.calls[0][0]);
+      const firstOpts = mockClassifyAndGenerate.mock.calls[0][2] as { temperature?: number; skipCache?: boolean };
+      expect(firstPrompt).toContain('Facebook Messenger');
+      expect(firstPrompt).toContain('Hey there! Catching up — what brought you here?');
+      expect(firstPrompt).not.toContain('Examples of a human greeting response:');
+      expect(firstOpts?.temperature).toBeGreaterThanOrEqual(0.88);
+      expect(firstOpts?.skipCache).toBe(true);
+
+      const secondPrompt = String(mockClassifyAndGenerate.mock.calls[1][0]);
+      expect(secondPrompt).toContain('direct message (DM) reply');
+      expect(res.deSlopApplied).toBe(true);
+      expect(res.suggestedReply).toBe('Yo, sliding in with the "Hey hi" double-tap! What are you up to today?');
+    });
+
+    it('short-circuits fake follower/engagement spam in both comments and DMs with 0 Groq calls', async () => {
+      mockClassifyAndGenerate.mockClear();
+
+      const commentRes = await automation.classifyAndGenerateReply(
+        makeCommentEvent('50 followers for 50 rs'),
+        'Check out our new launch',
+        { ...baseConfig, promotionalSubdomainUrl: 'https://usha.unool.co' }
+      );
+      expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+      expect(commentRes.classification).toBe('spam');
+      expect(commentRes.intent).toBe('SPAM');
+      expect(commentRes.shouldAutoReply).toBe(false);
+      expect(commentRes.shouldSendDM).toBe(false);
+      expect(commentRes.promotionalLink?.shared).toBe(false);
+      expect(commentRes.promotionalLink?.exclusion_reason).toBe('unrelated_or_spam');
+
+      const dmRes = await automation.classifyAndReplyDM(
+        makeDmEvent('50 followers for 50 rs'),
+        { ...baseConfig, dmAutoReplyEnabled: true }
+      );
+      expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+      expect(dmRes.classification).toBe('spam');
+      expect(dmRes.intent).toBe('SPAM');
+      expect(dmRes.shouldAutoReply).toBe(false);
+      expect(dmRes.suggestedReply).toBe('SKIP');
+    });
   });
 });

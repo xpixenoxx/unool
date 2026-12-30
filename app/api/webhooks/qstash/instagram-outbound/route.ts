@@ -11,9 +11,13 @@ import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import {
+  buildPostResourceDmMessage,
+  hasCommenterReceivedPostResourceDm,
   resolveCreatorDeliveryLink,
+  resolvePostAttachedResource,
   resolveWorkspaceSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
+import { preparePostResourceDmDelivery } from '@/lib/services/automation/postResourceFunnel';
 import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
@@ -409,17 +413,39 @@ async function handleJob(params: InstagramOutboundJobParams) {
       const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId });
       const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
 
-      // Resolve canonical or post-linked subdomain/slug link AND promotional subdomain BEFORE classification
-      const [activeLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+      // Resolve STRICTLY post-attached resource URL (never fall back to global link_url or unrelated pages)
+      const [activeLinkUrl, attachedResource, promotionalSubdomainUrl] = await Promise.all([
         resolveCreatorDeliveryLink(workspaceId, {
           configuredLinkUrl: cfg?.link_url,
           brandUsername: connection.username,
           mediaId,
+          strictPostAttached: true,
         }),
+        typeof resolvePostAttachedResource === 'function'
+          ? resolvePostAttachedResource(workspaceId, {
+              brandUsername: connection.username,
+              mediaId,
+              userId: connection.user_id,
+            }).catch(() => null)
+          : Promise.resolve(null),
         resolveWorkspaceSubdomainUrl(workspaceId, {
           ownerUserId: connection.user_id,
         }),
       ]);
+
+      // Thread-continuity dedup: do not re-send the same post resource if already DM'd to this commenter on this post
+      const alreadySentResourceDm = activeLinkUrl
+        ? typeof hasCommenterReceivedPostResourceDm === 'function'
+          ? await hasCommenterReceivedPostResourceDm({
+              workspaceId,
+              platform: 'instagram',
+              mediaId,
+              commenterId,
+              commenterUsername,
+            })
+          : false
+        : false;
+      const deliverablePostLinkUrl = activeLinkUrl && !alreadySentResourceDm ? activeLinkUrl : undefined;
 
       // Optional Adaptive Creator Voice & Brand Materials Context
       let adaptiveCommentCtx: { combinedPromptBlock: string; allowedFactsText: string } | null = null;
@@ -488,8 +514,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
             autoReplyQuestions: cfg?.auto_reply_questions ?? true,
             autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
             autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-            linkUrl: activeLinkUrl,
-            promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+            linkUrl: deliverablePostLinkUrl,
+            promotionalSubdomainUrl: deliverablePostLinkUrl ? promotionalSubdomainUrl || null : null,
             brandName: connection.username || null,
             customInstructions: cfg?.custom_instructions || undefined,
             brandPersona: cfg?.brand_persona || undefined,
@@ -617,7 +643,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
       // B-05: Sanitize AI output before posting to Meta
       finalReply = ContentGuard.sanitizeOutput(finalReply);
 
-      const isLinkDelivery = Boolean(classified.shouldSendDM && (classified.suggestedDM || activeLinkUrl));
+      const isExplicitLinkRequest =
+        classified.classification === 'link_request' || Boolean(classified.shouldSendDM);
+      const shouldSendPostResourceDm = Boolean(
+        deliverablePostLinkUrl &&
+          classified.shouldAutoReply &&
+          classified.classification !== 'spam' &&
+          classified.classification !== 'negative' &&
+          classified.classification !== 'harmful'
+      );
 
       const isFactualAnswer =
         classified.classification === 'question' ||
@@ -632,7 +666,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
         .join('\n');
 
       if (
-        !isLinkDelivery &&
+        !(shouldSendPostResourceDm && isExplicitLinkRequest) &&
         lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
           allowedSharedFactsText,
           isFactualAnswer,
@@ -644,10 +678,13 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, flagged: true }, { status: 200 });
       }
 
-      // Check follower status BEFORE replying to a comment link request
+      // Check follower status BEFORE replying to a comment when a post resource will be DM'd
       const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
+      const requireFollowForPost = Boolean(
+        cfg?.require_follow_for_dm || attachedResource?.funnel?.require_follow
+      );
       let willPostFollowGate = false;
-      if (isLinkDelivery && cfg?.require_follow_for_dm) {
+      if (shouldSendPostResourceDm && requireFollowForPost) {
         const followCheck = await resolveCommenterFollowStatus({
           workspaceId,
           accessToken,
@@ -660,11 +697,11 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       const publicReplyToPost = willPostFollowGate
         ? formatFollowGatePublicAsk(cfg?.follow_ask_message, brandHandle)
-        : isLinkDelivery
+        : shouldSendPostResourceDm && isExplicitLinkRequest
           ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentText)
           : finalReply;
 
-      // Post exactly ONE public reply (either "Follow @author & DM link" OR "Check your DM" OR normal reply)
+      // Post exactly ONE public reply (either "Follow @author & DM link" OR "Check your DM" OR unique interactive reply)
       const replyResult = await automation.postPublicReply(
         accessToken,
         mediaId || '',
@@ -682,11 +719,39 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       let didSendDm = false;
       let sentDmText = '';
-      if (isLinkDelivery && !willPostFollowGate) {
+      if (shouldSendPostResourceDm && deliverablePostLinkUrl && !willPostFollowGate) {
         try {
-          const dmTextToSend =
-            classified.suggestedDM ||
-            `Hey ${commenterUsername ? `@${commenterUsername}` : 'there'}! Here's the link you asked for: ${activeLinkUrl}`;
+          let dmTextToSend: string;
+          const resourceForFunnel = attachedResource || { url: deliverablePostLinkUrl, funnel: null };
+          if (
+            (resourceForFunnel.funnel?.capture_email || resourceForFunnel.funnel?.capture_phone) &&
+            typeof preparePostResourceDmDelivery === 'function'
+          ) {
+            const prepared = await preparePostResourceDmDelivery({
+              workspaceId,
+              platform: 'instagram',
+              connectionId: connection.id,
+              brandUsername: connection.username,
+              mediaId,
+              commentId,
+              commenterId,
+              commenterUsername,
+              resource: resourceForFunnel,
+              suggestedDM: classified.suggestedDM,
+            });
+            dmTextToSend = prepared.dmText;
+          } else {
+            dmTextToSend =
+              typeof buildPostResourceDmMessage === 'function'
+                ? buildPostResourceDmMessage({
+                    url: deliverablePostLinkUrl,
+                    commenterUsername,
+                    suggestedDM: classified.suggestedDM,
+                    seed: commentId,
+                  })
+                : classified.suggestedDM ||
+                  `Hey ${commenterUsername ? `@${commenterUsername}` : 'there'}! Here's the link you asked for: ${deliverablePostLinkUrl}`;
+          }
           const dmRes = await automation.sendDmForComment(
             accessToken,
             connection.platform_user_id,
@@ -1176,9 +1241,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
           // Non-fatal: continue without Post Context snippets
         }
 
+        const recentDmReplies =
+          typeof lexicalEntropyGuard?.getRecentReplies === 'function'
+            ? await lexicalEntropyGuard.getRecentReplies(`ig-dm:${workspaceId}`, 15)
+            : [];
+
         classified = await automation.classifyAndReplyDM(
           dmEventObj,
           {
+            platform: 'instagram',
             enabled: cfg?.enabled ?? true,
             autoReplyPositive: cfg?.auto_reply_positive ?? true,
             autoReplyQuestions: cfg?.auto_reply_questions ?? true,
@@ -1211,6 +1282,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
             creatorVoiceContext: adaptiveDmCtx?.combinedPromptBlock || undefined,
             allowedFactsText: adaptiveDmCtx?.allowedFactsText || undefined,
             postContext: combinedPostContext,
+            recentReplies: recentDmReplies,
           },
           conversationHistory,
           priorTurnCount + 1,
@@ -1344,6 +1416,9 @@ async function handleJob(params: InstagramOutboundJobParams) {
         );
       }
       await markJobSent(workspaceId, jobType, targetId);
+      if (typeof lexicalEntropyGuard?.recordReply === 'function') {
+        lexicalEntropyGuard.recordReply(`ig-dm:${workspaceId}`, finalReply);
+      }
       await supabaseAdmin
         .from('instagram_dm_logs')
         .update({

@@ -15,6 +15,8 @@ import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
 import {
+  buildPostResourceDmMessage,
+  hasCommenterReceivedPostResourceDm,
   resolveCreatorDeliveryLink,
   resolveWorkspaceSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
@@ -602,10 +604,12 @@ export async function POST(request: NextRequest) {
         configuredLinkUrl: rawConfig?.link_url,
         brandUsername,
         mediaId: media.id,
+        strictPostAttached: true,
       });
       const effectiveMediaConfig: AutomationConfig = {
         ...automationConfig,
         linkUrl: mediaLinkUrl,
+        promotionalSubdomainUrl: mediaLinkUrl ? automationConfig.promotionalSubdomainUrl || null : null,
         postContext: optionalPostContext,
         requirePostContext: false,
         ...(adaptiveCtx?.combinedPromptBlock
@@ -719,10 +723,31 @@ export async function POST(request: NextRequest) {
           timestamp: item.timestamp || item.created_time || new Date().toISOString(),
         };
 
+        const alreadySentResourceDm = mediaLinkUrl
+          ? typeof hasCommenterReceivedPostResourceDm === 'function'
+            ? await hasCommenterReceivedPostResourceDm({
+                workspaceId,
+                platform: 'instagram',
+                mediaId: media.id,
+                commenterId: commenterIgScopedId,
+                commenterUsername: rawUsername || commenterUsername,
+              })
+            : false
+          : false;
+        const deliverablePostLinkUrl =
+          mediaLinkUrl && !alreadySentResourceDm ? mediaLinkUrl : undefined;
+        const commentConfig: AutomationConfig = {
+          ...effectiveMediaConfig,
+          linkUrl: deliverablePostLinkUrl,
+          promotionalSubdomainUrl: deliverablePostLinkUrl
+            ? effectiveMediaConfig.promotionalSubdomainUrl || null
+            : null,
+        };
+
         const result: ClassifiedComment = await automation.classifyAndGenerateReply(
           commentEvent,
           media.caption || '',
-          effectiveMediaConfig,
+          commentConfig,
           recentReplies
         );
         trackPromotionalCommentEvent({
@@ -754,11 +779,19 @@ export async function POST(request: NextRequest) {
           finalReply = ContentGuard.sanitizeOutput(finalReply);
         }
 
-        const activeLinkUrl = mediaLinkUrl;
-        const isLinkDelivery = Boolean(result.shouldSendDM && activeLinkUrl);
+        const activeLinkUrl = deliverablePostLinkUrl;
+        const isExplicitLinkRequest =
+          result.classification === 'link_request' || Boolean(result.shouldSendDM);
+        const shouldSendPostResourceDm = Boolean(
+          activeLinkUrl &&
+            result.shouldAutoReply &&
+            result.classification !== 'spam' &&
+            result.classification !== 'negative' &&
+            result.classification !== 'harmful'
+        );
         const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
         let willPostFollowGate = false;
-        if (isLinkDelivery && automationConfig.requireFollowForDm) {
+        if (shouldSendPostResourceDm && automationConfig.requireFollowForDm) {
           const followCheck = await resolveCommenterFollowStatus({
             workspaceId,
             accessToken,
@@ -771,7 +804,7 @@ export async function POST(request: NextRequest) {
         const followAskPublic = formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle);
         const plannedReplyText = willPostFollowGate
           ? followAskPublic
-          : isLinkDelivery
+          : shouldSendPostResourceDm && isExplicitLinkRequest
             ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentText)
             : finalReply;
 
@@ -786,7 +819,7 @@ export async function POST(request: NextRequest) {
           confidence: result.confidence,
           suggested_reply: plannedReplyText,
           auto_replied: false,
-          delivery_status: result.shouldAutoReply || willPostFollowGate || isLinkDelivery ? 'processing' : (result.shouldFlagForReview ? 'needs_review' : 'sent'),
+          delivery_status: result.shouldAutoReply || willPostFollowGate || shouldSendPostResourceDm ? 'processing' : (result.shouldFlagForReview ? 'needs_review' : 'sent'),
           flagged_for_review: result.shouldFlagForReview,
           reasoning: (result.reviewReason || result.reasoning) + ' (Live sync)',
           lead_score: result.leadScore,
@@ -799,8 +832,8 @@ export async function POST(request: NextRequest) {
         }
 
         let didReply = false;
-        // Post standard public reply (or "Check your DM" for verified followers) only when follow-gate is not taking over
-        if (!willPostFollowGate && (result.shouldAutoReply || isLinkDelivery) && plannedReplyText && plannedReplyText !== 'SKIP') {
+        // Post standard public reply (or "Check your DM" for explicit link requests) only when follow-gate is not taking over
+        if (!willPostFollowGate && (result.shouldAutoReply || shouldSendPostResourceDm) && plannedReplyText && plannedReplyText !== 'SKIP') {
           const replyResult = await automation.postPublicReply(
             accessToken,
             media.id,
@@ -863,8 +896,8 @@ export async function POST(request: NextRequest) {
           logger.warn('Failed to update comment log status in sync route', { commentId, error: statusUpdateErr.message });
         }
 
-        // Optional DM sending for link requests — uses Private Replies API (or single public follow-gate prompt)
-        if (result.shouldSendDM && activeLinkUrl) {
+        // Auto-DM post-attached resource once per commenter per post — uses Private Replies API (or single public follow-gate prompt)
+        if (shouldSendPostResourceDm && activeLinkUrl) {
           if (willPostFollowGate) {
             const pubGateRes = await automation.postPublicReply(
               accessToken,
@@ -887,11 +920,15 @@ export async function POST(request: NextRequest) {
                 .eq('comment_id', commentId);
             }
           } else {
-            const dmText = result.suggestedDM
-              ? (automationConfig.linkUrl && activeLinkUrl !== automationConfig.linkUrl
-                ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
-                : result.suggestedDM)
-              : `Hey @${commentEvent.username}! Here's the link: ${activeLinkUrl}`;
+            const dmText =
+              typeof buildPostResourceDmMessage === 'function'
+                ? buildPostResourceDmMessage({
+                    url: activeLinkUrl,
+                    commenterUsername: commentEvent.username,
+                    suggestedDM: result.suggestedDM,
+                    seed: commentId,
+                  })
+                : result.suggestedDM || `Hey @${commentEvent.username}! Here's the link: ${activeLinkUrl}`;
             const dmRes = await automation.sendDmForComment(
               accessToken,
               connection.platform_user_id,

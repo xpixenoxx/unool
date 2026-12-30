@@ -28,6 +28,7 @@ import {
   analyzeReplySlop,
   buildCommentAutomationTelemetry,
   classifyCommentRootCause,
+  detectSocialSpamSignal,
   ensureUnoolCoAttributionReply,
   isPersonalCreatorQuestion,
   isPlayfulNonsenseOrPunctuation,
@@ -2708,6 +2709,52 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         expect(res.requiresHumanReview, text).toBe(true);
         expect(res.infoFoundInContext, text).toBe(false);
         expect(res.suggestedReply, text).toBe('');
+      }
+    });
+
+    it('detects social-media spam deterministically without flagging legitimate comments', () => {
+      for (const spam of [
+        '50 followers for 50 rs',
+        '1k likes for ₹99',
+        '₹50 for 100 likes',
+        'buy followers cheap',
+        'earn $500 daily from home',
+        'f4f check my bio',
+        'dm me for forex signals',
+        'SMM panel instant growth',
+        'claim your free prize',
+      ]) {
+        const res = detectSocialSpamSignal(spam);
+        expect(res.isSpam, `Expected spam: ${spam}`).toBe(true);
+        expect(res.reason, `Expected reason for: ${spam}`).toBeTruthy();
+
+        const resolved = resolveCommentDecision({
+          commentText: spam,
+          legacyClassification: 'purchase_intent',
+          intent: 'PURCHASE_INTENT',
+          sentiment: 'POSITIVE',
+          confidence: 0.9,
+          suggestedReply: 'We offer that!',
+          shouldAutoReplyModel: true,
+          shouldFlagForReviewModel: false,
+          languageCode: 'en',
+          detectedScript: 'latin',
+          config: baseConfig,
+        });
+        expect(resolved.classification, spam).toBe('spam');
+        expect(resolved.intent, spam).toBe('SPAM');
+        expect(resolved.shouldAutoReply, spam).toBe(false);
+        expect(resolved.suggestedReply, spam).toBe('SKIP');
+      }
+
+      for (const legit of [
+        'congrats on 50k followers!',
+        'following your page, love this',
+        'is this shirt 500 rs?',
+        'what is the price?',
+        'Looking for a brand deal / sponsorship with your page',
+      ]) {
+        expect(detectSocialSpamSignal(legit).isSpam, `Expected legit: ${legit}`).toBe(false);
       }
     });
   });

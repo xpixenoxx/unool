@@ -38,9 +38,13 @@ import {
   processStoryReplyInbound,
 } from '@/lib/stories/storyEngagement';
 import {
+  buildPostResourceDmMessage,
+  hasCommenterReceivedPostResourceDm,
   resolveCreatorDeliveryLink,
+  resolvePostAttachedResource,
   resolveWorkspaceSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
+import { preparePostResourceDmDelivery } from '@/lib/services/automation/postResourceFunnel';
 import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import {
   formatFollowGatePublicAsk,
@@ -638,8 +642,17 @@ async function processCommentEvent(
     return;
   }
 
-  // ── Hybrid Deterministic Keyword Campaign Engine (Priority Waterfall) ─────
-  // Runs before QStash/AI fallback when the workspace has active matching campaigns.
+  // ── 3-Tier Precedence: Post-Specific Campaign > Post-Attached Brand & Materials > Global Campaign ──
+  const attachedResource =
+    typeof resolvePostAttachedResource === 'function'
+      ? await resolvePostAttachedResource(connection.workspace_id, {
+          mediaId: commentEvent.mediaId,
+          brandUsername: connection.username,
+          userId: connection.user_id,
+        }).catch(() => null)
+      : null;
+  const hasPostAttachedBrandMaterials = Boolean(attachedResource?.url || automationConfig.linkUrl);
+
   const activeCommentCampaigns = await loadActiveWorkspaceCampaigns(
     connection.workspace_id,
     triggerSurface
@@ -650,6 +663,7 @@ async function processCommentEvent(
       text: commentEvent.text,
       mediaId: commentEvent.mediaId,
       parentId: commentEvent.parentId,
+      hasPostAttachedBrandMaterials,
     });
     if (matched) {
       const recentCampaignReplies = await lexicalEntropyGuard.getRecentReplies(
@@ -1041,6 +1055,23 @@ async function processCommentEvent(
     return;
   }
 
+  // ── Thread-continuity dedup: clear post link before AI classification if already DM'd on this post ──
+  const alreadySentResourceDm = automationConfig.linkUrl
+    ? typeof hasCommenterReceivedPostResourceDm === 'function'
+      ? await hasCommenterReceivedPostResourceDm({
+          workspaceId: connection.workspace_id,
+          platform: 'instagram',
+          mediaId: commentEvent.mediaId,
+          commenterId: commenterFromId,
+          commenterUsername: commentEvent.username,
+        })
+      : false
+    : false;
+  if (alreadySentResourceDm) {
+    automationConfig.linkUrl = undefined;
+    automationConfig.promotionalSubdomainUrl = null;
+  }
+
   // ── Classify (with optional post-specific context) & persist log while holding reservation ──
   const automation = new InstagramCommentAutomation(groqApiKey);
   let result: ClassifiedComment;
@@ -1125,14 +1156,26 @@ async function processCommentEvent(
 
   // Act on the classification
   if (result.shouldAutoReply && result.suggestedReply && result.suggestedReply !== 'SKIP') {
-    // Post-linked page + subdomain/slug URL was already resolved in loadAutomationConfig
+    // Post-linked page URL was strictly resolved in loadAutomationConfig and cleared if already sent to this commenter on this post
     const activeLinkUrl = automationConfig.linkUrl;
-    const isLinkRequestWithUrl = Boolean(result.shouldSendDM && activeLinkUrl);
+    const isExplicitLinkRequest =
+      result.classification === 'link_request' || Boolean(result.shouldSendDM);
+    const shouldSendPostResourceDm = Boolean(
+      activeLinkUrl &&
+        !alreadySentResourceDm &&
+        result.shouldAutoReply &&
+        result.classification !== 'spam' &&
+        result.classification !== 'negative' &&
+        result.classification !== 'harmful'
+    );
     const commenterIgScopedId = (value.from as any)?.id as string | undefined;
     const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
 
+    const requireFollowForPost = Boolean(
+      automationConfig.requireFollowForDm || attachedResource?.funnel?.require_follow
+    );
     let shouldAskToFollow = false;
-    if (isLinkRequestWithUrl && automationConfig.requireFollowForDm) {
+    if (shouldSendPostResourceDm && requireFollowForPost) {
       const followCheck = await resolveCommenterFollowStatus({
         workspaceId: connection.workspace_id,
         accessToken,
@@ -1154,7 +1197,7 @@ async function processCommentEvent(
 
     const publicReplyToPost = shouldAskToFollow
       ? formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle)
-      : isLinkRequestWithUrl
+      : shouldSendPostResourceDm && isExplicitLinkRequest
         ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentEvent.text)
         : finalReply;
 
@@ -1172,7 +1215,7 @@ async function processCommentEvent(
       .join('\n');
     if (
       !shouldAskToFollow &&
-      !isLinkRequestWithUrl &&
+      !(shouldSendPostResourceDm && isExplicitLinkRequest) &&
       lexicalEntropyGuard.isTooSimilar(publicReplyToPost, recentReplies, {
         allowedSharedFactsText,
         isFactualAnswer,
@@ -1245,13 +1288,39 @@ async function processCommentEvent(
       }
     }
 
-    // ── Send link DM ONLY when not blocked by follow-gate ───────────────
-    if (isLinkRequestWithUrl && !shouldAskToFollow) {
-      const dmText = result.suggestedDM
-        ? (automationConfig.linkUrl && activeLinkUrl && activeLinkUrl !== automationConfig.linkUrl
-          ? result.suggestedDM.replace(automationConfig.linkUrl, activeLinkUrl)
-          : result.suggestedDM)
-        : `Hey @${commentEvent.username}! Here's the link you asked for: ${activeLinkUrl}`;
+    // ── Send post-attached resource DM once per commenter per post (unless blocked by follow-gate) ──
+    if (shouldSendPostResourceDm && activeLinkUrl && !shouldAskToFollow) {
+      let dmText: string;
+      const resourceForFunnel = attachedResource || { url: activeLinkUrl, funnel: null };
+      if (
+        (resourceForFunnel.funnel?.capture_email || resourceForFunnel.funnel?.capture_phone) &&
+        typeof preparePostResourceDmDelivery === 'function'
+      ) {
+        const prepared = await preparePostResourceDmDelivery({
+          workspaceId: connection.workspace_id,
+          platform: 'instagram',
+          connectionId: connection.id,
+          brandUsername: connection.username,
+          mediaId: commentEvent.mediaId,
+          commentId: commentEvent.commentId,
+          commenterId: commenterIgScopedId,
+          commenterUsername: commentEvent.username,
+          resource: resourceForFunnel,
+          suggestedDM: result.suggestedDM,
+        });
+        dmText = prepared.dmText;
+      } else {
+        dmText =
+          typeof buildPostResourceDmMessage === 'function'
+            ? buildPostResourceDmMessage({
+                url: activeLinkUrl,
+                commenterUsername: commentEvent.username,
+                suggestedDM: result.suggestedDM,
+                seed: commentEvent.commentId,
+              })
+            : result.suggestedDM ||
+              `Hey @${commentEvent.username}! Here's the link you asked for: ${activeLinkUrl}`;
+      }
       const dmRes = await automation.sendDmForComment(
         accessToken,
         connection.platform_user_id,
@@ -2073,33 +2142,39 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         );
 
         // Update campaign enrollment lead_captured & stage so funnel metrics stay accurate
+        // Skip campaign_enrollments UUID queries when capture originated from a Brand & Materials page.
+        const isBrandMaterialsCapture =
+          typeof captureState.campaignId === 'string' &&
+          captureState.campaignId.startsWith('brand_materials:');
         let resolvedEnrollmentId = captureState.enrollmentId || null;
-        try {
-          if (!resolvedEnrollmentId && captureState.campaignId) {
-            const { data: latestEnroll } = await supabaseAdmin
-              .from('campaign_enrollments')
-              .select('id')
-              .eq('workspace_id', connection.workspace_id)
-              .eq('campaign_id', captureState.campaignId)
-              .eq('platform_user_id', dmEvent.senderId)
-              .order('created_at', { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            resolvedEnrollmentId = latestEnroll?.id || null;
+        if (!isBrandMaterialsCapture) {
+          try {
+            if (!resolvedEnrollmentId && captureState.campaignId) {
+              const { data: latestEnroll } = await supabaseAdmin
+                .from('campaign_enrollments')
+                .select('id')
+                .eq('workspace_id', connection.workspace_id)
+                .eq('campaign_id', captureState.campaignId)
+                .eq('platform_user_id', dmEvent.senderId)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              resolvedEnrollmentId = latestEnroll?.id || null;
+            }
+            if (resolvedEnrollmentId) {
+              await supabaseAdmin
+                .from('campaign_enrollments')
+                .update({
+                  lead_captured: true,
+                  stage: 'delivered',
+                  dm_sent_at: capturedAt,
+                  updated_at: capturedAt,
+                })
+                .eq('id', resolvedEnrollmentId);
+            }
+          } catch {
+            // Non-fatal
           }
-          if (resolvedEnrollmentId) {
-            await supabaseAdmin
-              .from('campaign_enrollments')
-              .update({
-                lead_captured: true,
-                stage: 'delivered',
-                dm_sent_at: capturedAt,
-                updated_at: capturedAt,
-              })
-              .eq('id', resolvedEnrollmentId);
-          }
-        } catch {
-          // Non-fatal
         }
 
         // Schedule delayed unclicked nudge after post-capture link delivery
@@ -2841,6 +2916,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       // Non-fatal: continue without Post Context snippets
     }
 
+    const recentDmReplies =
+      typeof lexicalEntropyGuard?.getRecentReplies === 'function'
+        ? await lexicalEntropyGuard.getRecentReplies(`ig-dm:${connection.workspace_id}`, 15)
+        : [];
+    automationConfig.platform = 'instagram';
+    automationConfig.recentReplies = recentDmReplies;
+
     result = await automation.classifyAndReplyDM(
       dmEvent,
       automationConfig,
@@ -2920,6 +3002,9 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
         .eq('workspace_id', connection.workspace_id)
         .eq('message_id', dmEvent.messageId);
       await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
+      if (typeof lexicalEntropyGuard?.recordReply === 'function') {
+        lexicalEntropyGuard.recordReply(`ig-dm:${connection.workspace_id}`, finalReply);
+      }
       void dispatchWorkspaceWebhooks(connection.workspace_id, 'dm.replied', {
         messageId: dmEvent.messageId,
         senderId: dmEvent.senderId,
@@ -3061,12 +3146,14 @@ async function loadAutomationConfig(
       .single();
 
     if (data) {
+      const isPostCommentLookup = Boolean(options?.mediaId);
       const [resolvedLinkUrl, promotionalSubdomainUrl] = await Promise.all([
         resolveCreatorDeliveryLink(workspaceId, {
           configuredLinkUrl: data.link_url || undefined,
           brandUsername: options?.brandUsername,
           mediaId: options?.mediaId,
           userId: options?.ownerUserId,
+          strictPostAttached: isPostCommentLookup,
         }),
         resolveWorkspaceSubdomainUrl(workspaceId, {
           ownerUserId: options?.ownerUserId,
@@ -3080,7 +3167,11 @@ async function loadAutomationConfig(
         autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
         autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
         linkUrl: resolvedLinkUrl,
-        promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+        promotionalSubdomainUrl: isPostCommentLookup
+          ? resolvedLinkUrl
+            ? promotionalSubdomainUrl || null
+            : null
+          : promotionalSubdomainUrl || null,
         brandName: options?.brandUsername || null,
         customInstructions: data.custom_instructions || undefined,
         brandPersona: data.brand_persona || undefined,

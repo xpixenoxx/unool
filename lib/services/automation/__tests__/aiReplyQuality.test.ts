@@ -278,4 +278,51 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
       expect(grounded.stopReason).toBeNull();
     });
   });
+
+  describe('canned greeting cliché detection', () => {
+    it('flags canned generic DM greetings and prompts across channels', () => {
+      for (const cliché of [
+        "Hey! Good to hear from you 😊 What's on your mind?",
+        "Hey! Great to hear from you 😊 What's on your mind?",
+        "Hi! Great to connect — what are you working on?",
+        "Hey hey! What's up?",
+        "How can I help you today?",
+        "How may I assist you?",
+      ]) {
+        const res = evaluateAiReplyQuality({
+          replyText: cliché,
+          inboundText: 'Hey hi',
+          channel: 'dm',
+          modelConfidence: 0.92,
+          enforceStopOnLowQuality: true,
+        });
+        expect(res.score, `Expected "${cliché}" to be penalized`).toBeLessThan(80);
+        expect(res.issues.length, `Expected "${cliché}" to report cliché issues`).toBeGreaterThan(0);
+      }
+    });
+
+    it('does not allow echoing unverified prices or promo codes from untrusted inbound user/spam text', () => {
+      const priceRes = evaluateAiReplyQuality({
+        replyText: 'We offer 50 followers for ₹50; check your DM for details',
+        inboundText: '50 followers for 50 rs',
+        channel: 'comment',
+        modelConfidence: 0.94,
+        allowedFactsText: '',
+        enforceStopOnLowQuality: false,
+      });
+      expect(priceRes.shouldStop).toBe(true);
+      expect(priceRes.hallucinatedFacts.some((f) => f.includes('₹50'))).toBe(true);
+
+      const codeRes = evaluateAiReplyQuality({
+        replyText: 'Sure, apply code FREE99 at checkout!',
+        inboundText: 'does code FREE99 work?',
+        channel: 'dm',
+        modelConfidence: 0.9,
+        allowedFactsText: 'Store items start at ₹999.',
+        enforceStopOnLowQuality: false,
+      });
+      expect(codeRes.shouldStop).toBe(true);
+      expect(codeRes.hallucinatedFacts.some((f) => f.includes('FREE99'))).toBe(true);
+    });
+  });
 });

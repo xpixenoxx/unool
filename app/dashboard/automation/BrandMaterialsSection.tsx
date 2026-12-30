@@ -60,6 +60,24 @@ export interface InstagramPostItem {
   timestamp?: string;
 }
 
+export interface BrandMaterialsFunnelState {
+  capture_email: boolean;
+  capture_phone: boolean;
+  capture_prompt: string;
+  send_email_delivery: boolean;
+  require_follow: boolean;
+  nudge_enabled: boolean;
+}
+
+const DEFAULT_FUNNEL_STATE: BrandMaterialsFunnelState = {
+  capture_email: false,
+  capture_phone: false,
+  capture_prompt: 'Drop your best email below and I will send your permanent copy right away 👇',
+  send_email_delivery: false,
+  require_follow: false,
+  nudge_enabled: false,
+};
+
 export interface BrandMaterialsPageData {
   id?: string;
   slug?: string;
@@ -72,6 +90,7 @@ export interface BrandMaterialsPageData {
     accentColor?: string;
     template?: string;
     linked_posts?: any[];
+    funnel?: Partial<BrandMaterialsFunnelState> | null;
   };
   is_published?: boolean;
 }
@@ -152,6 +171,7 @@ export default function BrandMaterialsSection({
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
   const [selectedTemplate, setSelectedTemplate] = useState<string>('auto');
   const [liveTemplateName, setLiveTemplateName] = useState<string>('The Voice');
+  const [funnel, setFunnel] = useState<BrandMaterialsFunnelState>(DEFAULT_FUNNEL_STATE);
 
   // Instagram connection & linked published posts state
   const [publishedPosts, setPublishedPosts] = useState<InstagramPostItem[]>([]);
@@ -239,6 +259,12 @@ export default function BrandMaterialsSection({
               setTagline(data.page.tagline || '');
               setDescription(data.page.description || '');
               setSelectedTemplate(data.page.theme?.template || 'auto');
+              const savedFunnel = data.page.theme?.funnel;
+              setFunnel(
+                savedFunnel && typeof savedFunnel === 'object'
+                  ? { ...DEFAULT_FUNNEL_STATE, ...savedFunnel }
+                  : DEFAULT_FUNNEL_STATE
+              );
               const sanitized = (data.page.materials || []).map((m: any) => ({
                 ...m,
                 url: maskCloudflareUrl(m.url),
@@ -286,6 +312,12 @@ export default function BrandMaterialsSection({
     setTagline(p.tagline || '');
     setDescription(p.description || '');
     setSelectedTemplate(p.theme?.template || 'auto');
+    const savedFunnel = p.theme?.funnel;
+    setFunnel(
+      savedFunnel && typeof savedFunnel === 'object'
+        ? { ...DEFAULT_FUNNEL_STATE, ...savedFunnel }
+        : DEFAULT_FUNNEL_STATE
+    );
     const sanitized = (p.materials || []).map((m: any) => ({
       ...m,
       url: maskCloudflareUrl(m.url),
@@ -314,6 +346,7 @@ export default function BrandMaterialsSection({
     setTagline('Exclusive resources & materials for this post');
     setDescription('');
     setSelectedTemplate('auto');
+    setFunnel(DEFAULT_FUNNEL_STATE);
     setMaterials([]);
     setLinkedPostIds([]);
     setSuccessBanner(null);
@@ -484,6 +517,7 @@ export default function BrandMaterialsSection({
           theme: {
             ...(selectedTemplate && selectedTemplate !== 'auto' ? { template: selectedTemplate } : {}),
             linked_posts: linkedPostIds,
+            funnel,
           },
           updateAutomationLink: true,
         }),
@@ -2331,6 +2365,99 @@ export default function BrandMaterialsSection({
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* ── DM Lead Capture & Funnel Superpowers ── */}
+      <div style={{
+        background: '#FFFDF9',
+        border: '1.5px solid #E8E0D4',
+        borderRadius: 18,
+        padding: '20px 24px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
+      }}>
+        <div>
+          <div style={{ color: '#3D2B1F', fontWeight: 700, fontSize: 15 }}>
+            DM Lead Capture &amp; Funnel Superpowers
+          </div>
+          <div style={{ color: '#8B7355', fontSize: 12.5, marginTop: 3 }}>
+            Priority: Post-Specific Campaign → This Post&apos;s Brand &amp; Materials (auto-DMs once per commenter) → Global All-Posts Campaign.
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#3D2B1F', cursor: 'pointer', fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={funnel.capture_email}
+              onChange={(e) => setFunnel((prev) => ({ ...prev, capture_email: e.target.checked }))}
+            />
+            <span>Capture Email in DM</span>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#3D2B1F', cursor: 'pointer', fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={funnel.capture_phone}
+              onChange={(e) => setFunnel((prev) => ({ ...prev, capture_phone: e.target.checked }))}
+            />
+            <span>Capture Phone / WhatsApp</span>
+          </label>
+          {funnel.capture_email && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#3D2B1F', cursor: 'pointer', fontWeight: 600 }}>
+              <input
+                type="checkbox"
+                checked={funnel.send_email_delivery}
+                onChange={(e) => setFunnel((prev) => ({ ...prev, send_email_delivery: e.target.checked }))}
+              />
+              <span>Auto-Send Email Copy</span>
+            </label>
+          )}
+          {!isFacebook && (
+            <>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#3D2B1F', cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={funnel.require_follow}
+                  onChange={(e) => setFunnel((prev) => ({ ...prev, require_follow: e.target.checked }))}
+                />
+                <span>Follow-to-Unlock Gate</span>
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#3D2B1F', cursor: 'pointer', fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={funnel.nudge_enabled}
+                  onChange={(e) => setFunnel((prev) => ({ ...prev, nudge_enabled: e.target.checked }))}
+                />
+                <span>3h Unclicked Nudge</span>
+              </label>
+            </>
+          )}
+        </div>
+
+        {(funnel.capture_email || funnel.capture_phone) && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label style={{ fontSize: 12, fontWeight: 600, color: '#6E5A48' }}>
+              Lead Capture Prompt (sent before delivering this page&apos;s link)
+            </label>
+            <textarea
+              rows={2}
+              value={funnel.capture_prompt}
+              onChange={(e) => setFunnel((prev) => ({ ...prev, capture_prompt: e.target.value }))}
+              placeholder="Drop your best email below and I will send your permanent copy right away 👇"
+              style={{
+                width: '100%',
+                borderRadius: 10,
+                border: '1px solid #DDD2C0',
+                padding: '10px 12px',
+                fontSize: 13,
+                color: '#3D2B1F',
+                background: '#FFFFFF',
+                resize: 'vertical',
+              }}
+            />
           </div>
         )}
       </div>

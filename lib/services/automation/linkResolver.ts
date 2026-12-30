@@ -17,11 +17,37 @@ const UNOOL_SUBDOMAIN_IN_URL_REGEX = /\.unool\.co(?:$|[/?#])/i;
 const UNOOL_SUBDOMAIN_URL_IN_TEXT_REGEX =
   /\b(https?:\/\/)([a-z0-9-]+)\.unool\.co(?=$|[/?#\s.,;!)\]"'])/gi;
 
+export interface BrandMaterialsFunnelConfig {
+  capture_email?: boolean;
+  capture_phone?: boolean;
+  capture_prompt?: string | null;
+  send_email_delivery?: boolean;
+  email_subject?: string | null;
+  email_body?: string | null;
+  require_follow?: boolean;
+  nudge_enabled?: boolean;
+  nudge_delay_minutes?: number;
+  nudge_text?: string | null;
+}
+
+export interface ResolvedPostAttachedResource {
+  url: string;
+  slug?: string;
+  title?: string;
+  funnel?: BrandMaterialsFunnelConfig | null;
+}
+
 export interface ResolveCreatorLinkOptions {
   configuredLinkUrl?: string | null;
   brandUsername?: string | null;
   mediaId?: string | null;
   userId?: string | null;
+  /**
+   * When true (comment auto-DM flows), ONLY returns a resource explicitly attached
+   * to `mediaId` (`brand_materials_pages.theme.linked_posts`). Never falls back to
+   * a global `link_url`, latest unrelated page, or root subdomain.
+   */
+  strictPostAttached?: boolean;
 }
 
 /**
@@ -151,7 +177,7 @@ async function fetchPublishedBrandPages(workspaceId: string): Promise<Array<Reco
   try {
     const { data: pages } = await supabaseAdmin
       .from('brand_materials_pages')
-      .select('slug, primary_cta_url, theme, is_published, updated_at')
+      .select('slug, title, primary_cta_url, theme, is_published, updated_at')
       .eq('workspace_id', workspaceId)
       .eq('is_published', true)
       .order('updated_at', { ascending: false })
@@ -385,6 +411,92 @@ export async function syncWorkspaceSubdomainUrls(
   }
 }
 
+function normalizeBrandMaterialsFunnel(raw: unknown): BrandMaterialsFunnelConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const f = raw as Record<string, any>;
+  const captureEmail = Boolean(f.capture_email);
+  const capturePhone = Boolean(f.capture_phone);
+  const sendEmailDelivery = Boolean(f.send_email_delivery);
+  const requireFollow = Boolean(f.require_follow);
+  const nudgeEnabled = Boolean(f.nudge_enabled);
+  const capturePrompt = typeof f.capture_prompt === 'string' && f.capture_prompt.trim()
+    ? f.capture_prompt.trim()
+    : null;
+  if (!captureEmail && !capturePhone && !sendEmailDelivery && !requireFollow && !nudgeEnabled && !capturePrompt) {
+    return null;
+  }
+  return {
+    capture_email: captureEmail,
+    capture_phone: capturePhone,
+    capture_prompt: capturePrompt,
+    send_email_delivery: sendEmailDelivery,
+    email_subject: typeof f.email_subject === 'string' && f.email_subject.trim() ? f.email_subject.trim() : null,
+    email_body: typeof f.email_body === 'string' && f.email_body.trim() ? f.email_body.trim() : null,
+    require_follow: requireFollow,
+    nudge_enabled: nudgeEnabled,
+    nudge_delay_minutes:
+      typeof f.nudge_delay_minutes === 'number' && Number.isFinite(f.nudge_delay_minutes) && f.nudge_delay_minutes > 0
+        ? Math.round(f.nudge_delay_minutes)
+        : 180,
+    nudge_text: typeof f.nudge_text === 'string' && f.nudge_text.trim() ? f.nudge_text.trim() : null,
+  };
+}
+
+/**
+ * Resolves the published Brand & Materials page explicitly attached to `mediaId`,
+ * including its optional funnel/lead-capture configuration (`theme.funnel`).
+ * Returns `null` when no published page is linked to this post.
+ */
+export async function resolvePostAttachedResource(
+  workspaceId: string,
+  options: ResolveCreatorLinkOptions = {}
+): Promise<ResolvedPostAttachedResource | null> {
+  const { brandUsername, mediaId, userId } = options;
+  if (!workspaceId || !mediaId) return null;
+
+  const pages = await fetchPublishedBrandPages(workspaceId);
+  const countLinked = (p: any): number => {
+    const l = p?.theme?.linked_posts || p?.linked_posts || [];
+    return Array.isArray(l) ? l.length : 0;
+  };
+  const matches = pages.filter((p) => {
+    const linked = p?.theme?.linked_posts || p?.linked_posts || [];
+    if (!Array.isArray(linked)) return false;
+    return linked.some((lp: any) => {
+      if (typeof lp === 'string') {
+        const trimmed = lp.trim();
+        return trimmed.length > 0 && (trimmed === mediaId || mediaId.includes(trimmed));
+      }
+      return (
+        lp?.id === mediaId ||
+        (typeof lp?.permalink === 'string' && lp.permalink.trim().length > 0 && lp.permalink.includes(mediaId))
+      );
+    });
+  });
+  const matched =
+    matches.length > 1
+      ? [...matches].sort((a, b) => countLinked(a) - countLinked(b))[0]
+      : matches[0];
+
+  if (!matched) return null;
+
+  const sub = (await fetchWorkspaceSubdomain(workspaceId, userId)) || isSafeDnsSubdomainLabel(brandUsername);
+  const url = sub
+    ? buildSubdomainDeliveryUrl(sub, matched.slug)
+    : typeof matched.primary_cta_url === 'string' && matched.primary_cta_url.trim()
+      ? matched.primary_cta_url.trim()
+      : '';
+
+  if (!url) return null;
+
+  return {
+    url,
+    slug: typeof matched.slug === 'string' ? matched.slug : undefined,
+    title: typeof matched.title === 'string' ? matched.title : undefined,
+    funnel: normalizeBrandMaterialsFunnel(matched.theme?.funnel),
+  };
+}
+
 /**
  * Resolves the creator's delivery link for comments and DMs (including Follow-to-Unlock).
  *
@@ -400,7 +512,11 @@ export async function resolveCreatorDeliveryLink(
   workspaceId: string,
   options: ResolveCreatorLinkOptions = {}
 ): Promise<string | undefined> {
-  const { configuredLinkUrl, brandUsername, mediaId, userId } = options;
+  const { configuredLinkUrl, brandUsername, mediaId, userId, strictPostAttached } = options;
+
+  if (strictPostAttached && !mediaId) {
+    return undefined;
+  }
 
   let cachedSubdomain: string | null | undefined;
   const getSubdomain = async () => {
@@ -454,6 +570,11 @@ export async function resolveCreatorDeliveryLink(
         return matched.primary_cta_url.trim();
       }
     }
+  }
+
+  // Strict post-attached mode: NEVER fall back to global link_url, latest page, or root subdomain
+  if (strictPostAttached) {
+    return undefined;
   }
 
   // 2. Explicit configured link_url in automation settings (canonicalize stale *.unool.co subdomains)
@@ -557,4 +678,97 @@ export async function linkPublishedMediaToBrandMaterialsPage(params: {
     });
     return false;
   }
+}
+
+/**
+ * Checks whether a commenter has already been auto-DM'd a post-attached resource
+ * on the same post (`mediaId` / `post_id`) so thread-continuity follow-up replies
+ * never spam the same resource link twice.
+ */
+export async function hasCommenterReceivedPostResourceDm(params: {
+  workspaceId: string;
+  platform: 'instagram' | 'facebook';
+  mediaId?: string | null;
+  commenterId?: string | null;
+  commenterUsername?: string | null;
+}): Promise<boolean> {
+  const workspaceId = (params.workspaceId || '').trim();
+  const mediaId = (params.mediaId || '').trim();
+  const commenterId = (params.commenterId || '').trim();
+  const commenterUsername = (params.commenterUsername || '').trim();
+
+  if (!workspaceId || !mediaId) return false;
+
+  try {
+    if (params.platform === 'instagram') {
+      if (!commenterUsername) return false;
+      const { data } = await supabaseAdmin
+        .from('instagram_comment_logs')
+        .select('dm_sent')
+        .eq('workspace_id', workspaceId)
+        .eq('media_id', mediaId)
+        .eq('commenter_username', commenterUsername)
+        .eq('dm_sent', true)
+        .limit(5);
+      return Array.isArray(data) && data.some((r: any) => r?.dm_sent === true);
+    }
+
+    if (!commenterId && !commenterUsername) return false;
+    let query = supabaseAdmin
+      .from('facebook_comment_logs')
+      .select('dm_sent')
+      .eq('workspace_id', workspaceId)
+      .eq('post_id', mediaId)
+      .eq('dm_sent', true);
+    if (commenterId) {
+      query = query.eq('commenter_id', commenterId);
+    } else {
+      query = query.eq('commenter_name', commenterUsername);
+    }
+    const { data } = await query.limit(5);
+    return Array.isArray(data) && data.some((r: any) => r?.dm_sent === true);
+  } catch (err) {
+    logger.debug('hasCommenterReceivedPostResourceDm lookup failed (non-fatal)', {
+      platform: params.platform,
+      workspaceId,
+      mediaId,
+      err,
+    });
+    return false;
+  }
+}
+
+const POST_RESOURCE_DM_TEMPLATES = [
+  (who: string, url: string) => `Hey ${who}! Dropped the resource from this post right here for you: ${url}`,
+  (who: string, url: string) => `Sending over the link from that post so you have it handy, ${who}: ${url}`,
+  (who: string, url: string) => `Here's the resource attached to this post — hope it helps! ${url}`,
+  (who: string, url: string) => `Got you, ${who}! Here's everything from the post: ${url}`,
+];
+
+/**
+ * Formats a warm, varied DM message delivering a post-attached resource URL.
+ */
+export function buildPostResourceDmMessage(params: {
+  url: string;
+  commenterUsername?: string | null;
+  suggestedDM?: string | null;
+  seed?: string;
+}): string {
+  const url = (params.url || '').trim();
+  const suggested = (params.suggestedDM || '').trim();
+  if (suggested && suggested !== 'SKIP') {
+    if (url && suggested.toLowerCase().includes(url.toLowerCase())) {
+      return suggested;
+    }
+    return url ? `${suggested} ${url}` : suggested;
+  }
+
+  const rawName = (params.commenterUsername || '').trim().replace(/^@/, '');
+  const who = rawName ? `@${rawName}` : 'there';
+  const seed = params.seed || url || who;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return POST_RESOURCE_DM_TEMPLATES[hash % POST_RESOURCE_DM_TEMPLATES.length](who, url);
 }

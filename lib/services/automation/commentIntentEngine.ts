@@ -319,6 +319,110 @@ const COLLAB_OR_PROMOTION_PATTERNS: RegExp[] = [
   /^\s*(?:collabs?|promotions?|sponsorships?|brand\s+deals?|shoutouts?)\s*[?!.]*\s*$/i,
 ];
 
+const ENGAGEMENT_METRIC_TERMS = '(?:followers?|likes?|views?|subscribers?|subs|retweets|watch\\s*time)';
+const PRICE_OR_CURRENCY_TERMS =
+  '(?:₹|\\$|€|£|\\brs\\.?\\b|\\binr\\b|\\busd\\b|\\brupees?\\b|\\bdollars?\\b|\\bfor\\s+\\d+|\\bonly\\b|/=)';
+
+const SOCIAL_SPAM_RULES: Array<{ pattern: RegExp; reason: string }> = [
+  // 1. Fake engagement / follower / likes / views / subscribers selling
+  {
+    pattern: new RegExp(
+      `\\b\\d+[kKmM]?\\+?\\s*${ENGAGEMENT_METRIC_TERMS}\\b[\\s\\S]{0,24}${PRICE_OR_CURRENCY_TERMS}`,
+      'i'
+    ),
+    reason: 'Suspected fake engagement / follower-selling spam.',
+  },
+  {
+    pattern: new RegExp(
+      `${PRICE_OR_CURRENCY_TERMS}[\\s\\S]{0,24}\\b\\d+[kKmM]?\\+?\\s*${ENGAGEMENT_METRIC_TERMS}\\b`,
+      'i'
+    ),
+    reason: 'Suspected fake engagement / follower-selling spam.',
+  },
+  {
+    pattern:
+      /\b(?:buy|sell|selling|cheap|free|instant|paid|real|active|organic)\s+(?:\d+[kKmM]?\+?\s+)?(?:followers?|likes?|views?|subscribers?|watch\s*time)\b/i,
+    reason: 'Suspected fake engagement / follower-selling spam.',
+  },
+  {
+    pattern:
+      /\b(?:dm|inbox|msg|message|whatsapp|telegram)\s+(?:me\s+)?for\s+(?:cheap\s+|free\s+|real\s+)?(?:followers?|likes?|views?|subscribers?)\b/i,
+    reason: 'Suspected fake engagement / follower-selling spam.',
+  },
+  {
+    pattern:
+      /\b(?:followers?|likes?|views?|subscribers?)\s+for\s+sale\b|\b(?:boost|increase|grow)\s+your\s+(?:followers?|likes?|views?|subscribers?)\s+(?:fast|instantly|today|now|cheap|for\s+\d+)\b|\bsmm\s*panel\b/i,
+    reason: 'Suspected fake engagement / SMM panel spam.',
+  },
+  // 2. Crypto / Forex / Trading / Daily-earning / Betting / Account-recovery scams
+  {
+    pattern:
+      /\b(?:earn|make)\s+(?:₹|\$|€|£|rs\.?\s*|inr\s*|usd\s*)?\d[\d,.kKmM]*\+?\s*(?:rs\.?|inr|usd|dollars?|rupees?)?\s*(?:daily|per\s+day|a\s+day|weekly|per\s+week|every\s+day|from\s+home)\b/i,
+    reason: 'Suspected daily-earning / financial scam spam.',
+  },
+  {
+    pattern:
+      /\b(?:dm|inbox|whatsapp|telegram|text|contact)\s+(?:me\s+)?(?:for|on)\s+(?:forex|crypto|bitcoin|btc|binary|trading\s+signals?|investment\s+plans?|ipl\s+tips?|betting|casino|satta|matka|instant\s+loans?)\b/i,
+    reason: 'Suspected crypto/forex/betting scam spam.',
+  },
+  {
+    pattern:
+      /\b(?:guaranteed\s+(?:profit|returns?|roi|income)|100%\s+profit|double\s+your\s+(?:money|investment|crypto|btc))\b/i,
+    reason: 'Suspected guaranteed-return investment scam spam.',
+  },
+  {
+    pattern:
+      /\b(?:hacked|disabled|suspended|locked)\s+account\s+recovery\b|\brecover\s+(?:your\s+)?hacked\s+account\b/i,
+    reason: 'Suspected account-recovery scam spam.',
+  },
+  {
+    pattern: /\bsugar\s+(?:daddy|mommy|mummy)\b.*\b(?:allowance|weekly|pay|spoiling|dm)\b/i,
+    reason: 'Suspected sugar-daddy / financial scam spam.',
+  },
+  // 3. Follow-for-follow / Unsolicited self-promo / Tag-promo bots
+  {
+    pattern:
+      /\b(?:follow\s*(?:for|4)\s*follow|f4f|l4l|like\s*(?:for|4)\s*like|sub\s*(?:for|4)\s*sub|sub4sub|follow\s+me\s+back)\b/i,
+    reason: 'Suspected follow-for-follow spam.',
+  },
+  {
+    pattern:
+      /\b(?:check\s+(?:out\s+)?my\s+(?:bio|profile|page|link)|link\s+in\s+my\s+bio|visit\s+my\s+(?:profile|bio|link))\b/i,
+    reason: 'Suspected self-promotional bio-link spam.',
+  },
+  {
+    pattern:
+      /\b(?:promote\s+(?:it|this|pic)\s+on|send\s+(?:it|this|pic)\s+(?:to|on)|dm\s+(?:it|this|pic)\s+(?:to|on))\s+@[\w.]+\b/i,
+    reason: 'Suspected tag-promotion bot spam.',
+  },
+  // 4. Phishing / Giveaway-scam bait
+  {
+    pattern:
+      /\b(?:click\s+(?:the\s+)?link\s+in\s+my\s+(?:bio|profile)|claim\s+your\s+(?:free\s+)?(?:prize|reward|gift\s*card|iphone)|you(?:'ve|\s+have)?\s+won\s+(?:a\s+)?(?:free\s+)?(?:prize|gift|iphone|cash))\b/i,
+    reason: 'Suspected phishing or giveaway scam spam.',
+  },
+];
+
+/**
+ * Deterministic detector for unmistakable social-media spam (fake followers/likes/views
+ * sellers, SMM panels, crypto/forex/daily-earning scams, f4f/self-promo bots, and phishing bait).
+ */
+export function detectSocialSpamSignal(text: string): { isSpam: boolean; reason: string | null } {
+  const raw = (text || '').trim();
+  if (!raw) return { isSpam: false, reason: null };
+
+  for (const rule of SOCIAL_SPAM_RULES) {
+    if (rule.pattern.test(raw)) {
+      return { isSpam: true, reason: rule.reason };
+    }
+  }
+  return { isSpam: false, reason: null };
+}
+
+export function isSocialSpamComment(text: string): boolean {
+  return detectSocialSpamSignal(text).isSpam;
+}
+
 /**
  * Deterministic detector for creator collaboration, brand deal, sponsorship,
  * shoutout, and paid-promotion pitches that AI must NOT auto-reply to —
@@ -1162,8 +1266,11 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
   }
 
   // Safeguard 3: Spam — never reply, flag per workspace toggle
-  if (intent === 'SPAM' || input.legacyClassification === 'spam') {
-    const reason = flagSpam ? (input.reviewReason || 'Suspected spam or promotional comment.') : null;
+  const spamSignal = detectSocialSpamSignal(text);
+  if (intent === 'SPAM' || input.legacyClassification === 'spam' || spamSignal.isSpam) {
+    const reason = flagSpam
+      ? spamSignal.reason || input.reviewReason || 'Suspected spam or promotional comment.'
+      : null;
     return buildResolved({
       classification: 'spam',
       intent: 'SPAM',
@@ -1172,7 +1279,7 @@ export function resolveCommentDecision(input: CommentDecisionInput): ResolvedCom
       sentiment: 'NEUTRAL',
       isSarcastic: false,
       sarcasmConfidence: 0,
-      confidence: rawConfidence,
+      confidence: spamSignal.isSpam ? Math.max(rawConfidence, 0.98) : rawConfidence,
       responseStrategy: 'SKIP',
       action: flagSpam ? 'FLAG' : 'SKIP',
       shouldAutoReply: false,
@@ -1803,6 +1910,12 @@ const SLOP_CORPORATE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /ani\s+vinadam\s+cha+la\s+santosham/i, reason: 'literal translated Telugu filler' },
   { pattern: /vishayam\s+meeku\s+interest\s+untundi/i, reason: 'forced generic Telugu question' },
   { pattern: /what\s+else\s+in\s+this\s+post\s+interests\s+you/i, reason: 'forced generic engagement question' },
+  { pattern: /\b(?:good|great|nice|awesome|lovely|glad)\s+to\s+hear\s+from\s+you\b/i, reason: 'canned generic greeting "good/great to hear from you"' },
+  { pattern: /\bwhat['’]?s\s+on\s+your\s+mind\b/i, reason: 'canned generic prompt "what\'s on your mind"' },
+  { pattern: /\bhow\s+can\s+i\s+(?:help|assist)\s+you\s+today\b/i, reason: 'support-bot phrase "how can I help you today"' },
+  { pattern: /\bhow\s+may\s+i\s+(?:help|assist)\s+you\b/i, reason: 'support-bot phrase "how may I assist you"' },
+  { pattern: /\bgreat\s+to\s+connect\b/i, reason: 'generic greeting "great to connect"' },
+  { pattern: /\bhey\s+hey[!,.]?\s*what['’]?s\s+up\b/i, reason: 'canned greeting template "hey hey what\'s up"' },
 ];
 
 const FORMAL_GREETING_ON_COMPLIMENT_REGEX =
@@ -2142,6 +2255,7 @@ export interface DeSlopRunInput {
   groq: GroqObjectClientLike;
   replyText: string;
   commentText: string;
+  channel?: 'comment' | 'dm';
   intent: CommentIntent;
   sentiment: CommentSentiment;
   responseStrategy: CommentResponseStrategy;
@@ -2235,9 +2349,11 @@ export async function runDeSlopHumanizationLayer(
     input.threadChainingEnabled === false
       ? '\n- Thread chaining is DISABLED: Do NOT end with a follow-up question or conversation hook.'
       : '';
-  const deSlopPrompt = `Refine this social media comment reply so it sounds like a real human brand owner typing from their phone.
+  const channelLabel =
+    input.channel === 'dm' ? 'direct message (DM) reply' : 'social media comment reply';
+  const deSlopPrompt = `Refine this ${channelLabel} so it sounds like a real human brand owner typing from their phone.
 
-Comment: "${input.commentText}"
+${input.channel === 'dm' ? 'Inbound DM' : 'Comment'}: "${input.commentText}"
 Target response language/script: ${targetLangLabel} (${targetScriptLabel})
 Intent: ${input.intent} | Sentiment: ${input.sentiment} | Strategy: ${input.responseStrategy}
 Original draft: "${original}"
@@ -2248,7 +2364,9 @@ ${recentBlock}
 
 RULES:
 - Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.${toolBrandRule}${personaLine}${boundaryLine}${styleLine}${chainingLine}
-- Keep the tone matched to strategy "${input.responseStrategy}". When strategy is PLAYFUL_WITTY_SARCASM, THANK_AND_ACKNOWLEDGE, NATURAL_ACKNOWLEDGE, or WARM_GREETING, keep/elevate crunchy, humorous, charismatic, playfully sarcastic-flirty energy (concise, classy, screenshot-worthy, never insulting, defensive, creepy, or boring corporate fluff). For all other strategies, do NOT turn neutral/informational/negative replies sarcastic.
+- STRICT UNIQUENESS: NEVER reuse any opening words, sentence structure, phrasing, or question from "Recent replies to avoid repeating". Every reply must feel freshly written for this exact message.
+- ZERO GENERIC GREETINGS/TEMPLATES: NEVER use "Good to hear from you", "Great to hear from you", "What's on your mind?", "Great to connect", "Hey hey! What's up?", or "How can I help you today?".
+- Keep the tone matched to strategy "${input.responseStrategy}". When strategy is PLAYFUL_WITTY_SARCASM, THANK_AND_ACKNOWLEDGE, NATURAL_ACKNOWLEDGE, or WARM_GREETING, keep/elevate crunchy, humorous, charismatic, playfully sarcastic-flirty energy (concise, classy, screenshot-worthy, never insulting, defensive, creepy, or boring corporate fluff)${input.threadChainingEnabled !== false ? ' — and make it genuinely interactive with a fresh, specific, non-generic conversational hook or question' : ''}. For all other strategies, do NOT turn neutral/informational/negative replies sarcastic.
 - Write in ${targetLangLabel} using ${targetScriptLabel} script. If target script is Native, reply in native ${targetLangLabel} script. If target script is Romanized, reply in natural spoken Romanized ${targetLangLabel} + English code-mix — NEVER reply in pure English. If target language is English, reply in natural English (no non-Latin regional script).
 - Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Theek hai/Okay" compliment openers).
 - Return ONLY valid JSON: { "refinedReply": "the single refined reply text", "preservedMeaning": true }`;
@@ -2257,7 +2375,7 @@ RULES:
     const refineRes = await input.groq.generateObject(deSlopPrompt, deSlopRefinementSchema, {
       systemPrompt:
         'You are a human social media editor who removes robotic AI wording while strictly preserving facts, language, script, intent, and safety.',
-      temperature: 0.78,
+      temperature: 0.88,
       maxTokens: 800,
       skipCache: true,
     });

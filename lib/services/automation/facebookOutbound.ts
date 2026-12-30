@@ -9,14 +9,25 @@ import { velocityThrottle } from '@/lib/services/automation/velocity';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
 import {
+  buildPostResourceDmMessage,
+  hasCommenterReceivedPostResourceDm,
   resolveCreatorDeliveryLink,
+  resolvePostAttachedResource,
   resolveWorkspaceSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
+import { preparePostResourceDmDelivery } from '@/lib/services/automation/postResourceFunnel';
 import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { queueService, type FacebookOutboundJobParams } from '@/lib/services/QueueService';
 import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
-import { upsertWorkspaceContact } from '@/lib/services/automation/leadCapture';
+import {
+  evaluateLeadCaptureTurn,
+  getContactAutomationStatus,
+  sendLeadDeliveryEmail,
+  upsertWorkspaceContact,
+} from '@/lib/services/automation/leadCapture';
+import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
+import { recordBudgetedNotification } from '@/lib/services/automation/notificationBudget';
 
 const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
 
@@ -77,6 +88,18 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
   if (existingJob?.status === 'sent') {
     logger.info('Facebook outbound: job already sent (idempotent skip)', { jobId, targetId });
     return NextResponse.json({ success: true, message: 'Already sent' });
+  }
+
+  if (existingJob?.status === 'processing' && existingJob.updated_at) {
+    const processingAgeMs = Date.now() - Date.parse(existingJob.updated_at);
+    if (Number.isFinite(processingAgeMs) && processingAgeMs >= 0 && processingAgeMs < 45_000) {
+      logger.info('Facebook outbound: job already processing (in-flight dedup skip)', {
+        jobId,
+        targetId,
+        processingAgeMs,
+      });
+      return NextResponse.json({ success: true, message: 'Already processing' });
+    }
   }
 
   const currentRetry = (existingJob?.retry_count || 0) + 1;
@@ -258,18 +281,40 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         return NextResponse.json({ success: true, deferred: true, delaySeconds });
       }
 
-      // Resolve canonical or post-linked delivery URL and promotional subdomain
-      const [activeLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+      // Resolve STRICTLY post-attached resource URL (never fall back to global link_url or unrelated pages)
+      const [activeLinkUrl, attachedResource, promotionalSubdomainUrl] = await Promise.all([
         resolveCreatorDeliveryLink(workspaceId, {
           configuredLinkUrl: configuredLink,
           brandUsername: connection.username,
           mediaId: params.postId,
           userId: connection.user_id,
+          strictPostAttached: true,
         }),
+        typeof resolvePostAttachedResource === 'function'
+          ? resolvePostAttachedResource(workspaceId, {
+              brandUsername: connection.username,
+              mediaId: params.postId,
+              userId: connection.user_id,
+            }).catch(() => null)
+          : Promise.resolve(null),
         resolveWorkspaceSubdomainUrl(workspaceId, {
           ownerUserId: connection.user_id,
         }),
       ]);
+
+      // Thread-continuity dedup: do not re-send the same post resource if already DM'd to this commenter on this post
+      const alreadySentResourceDm = activeLinkUrl
+        ? typeof hasCommenterReceivedPostResourceDm === 'function'
+          ? await hasCommenterReceivedPostResourceDm({
+              workspaceId,
+              platform: 'facebook',
+              mediaId: params.postId,
+              commenterId: params.commenterId,
+              commenterUsername: params.commenterName,
+            })
+          : false
+        : false;
+      const deliverablePostLinkUrl = activeLinkUrl && !alreadySentResourceDm ? activeLinkUrl : undefined;
 
       // AI classification
       const recentReplies = await lexicalEntropyGuard.getRecentReplies(`fb:${workspaceId}`, 15, params.postId);
@@ -289,8 +334,8 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           autoReplyQuestions: cfg.auto_reply_questions ?? cfg.autoReplyQuestions ?? true,
           autoReplyLinkRequests: cfg.auto_reply_link_requests ?? cfg.autoReplyLinkRequests ?? true,
           autoReplyPurchaseIntent: cfg.auto_reply_purchase_intent ?? cfg.autoReplyPurchaseIntent ?? true,
-          linkUrl: activeLinkUrl,
-          promotionalSubdomainUrl: promotionalSubdomainUrl || null,
+          linkUrl: deliverablePostLinkUrl,
+          promotionalSubdomainUrl: deliverablePostLinkUrl ? promotionalSubdomainUrl || null : null,
           brandName: connection.username || null,
           customInstructions: cfg.custom_instructions ?? cfg.customInstructions ?? undefined,
           brandPersona: cfg.brand_persona ?? cfg.brandPersona ?? undefined,
@@ -299,7 +344,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           maxRepliesPerHour,
           jitterMinSeconds,
           jitterMaxSeconds,
-          threadChainingEnabled: false,
+          threadChainingEnabled: cfg.thread_chaining_enabled ?? cfg.threadChainingEnabled ?? true,
           requireFollowForDm: false,
         },
         recentReplies
@@ -377,14 +422,50 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       // Post public comment reply
       const replyResult = await facebookAdapter.postCommentReply(pageAccessToken, commentId, finalReply);
 
-      // Post private DM only if auto_reply_dm is enabled, shouldSendDM is true, and DM content or link exists
+      // Auto-DM the post-attached resource on every eligible AI-replied comment (positive, general, question, link_request, purchase_intent)
+      // — skipped when no resource is attached to this post OR this commenter already received it on this post.
       let didSendDm = false;
       let dmErrorMessage: string | null = null;
-      if (autoReplyDm !== false && classified.shouldSendDM && (classified.suggestedDM || activeLinkUrl)) {
+      const shouldSendResourceDm =
+        autoReplyDm !== false &&
+        Boolean(deliverablePostLinkUrl) &&
+        classified.shouldAutoReply &&
+        classified.classification !== 'spam' &&
+        classified.classification !== 'negative' &&
+        classified.classification !== 'harmful';
+      if (shouldSendResourceDm && deliverablePostLinkUrl) {
         try {
-          const dmMsg =
-            classified.suggestedDM ||
-            `Hey ${params.commenterName ? `@${params.commenterName}` : 'there'}! Here's the link: ${activeLinkUrl}`;
+          let dmMsg: string;
+          const resourceForFunnel = attachedResource || { url: deliverablePostLinkUrl, funnel: null };
+          if (
+            (resourceForFunnel.funnel?.capture_email || resourceForFunnel.funnel?.capture_phone) &&
+            typeof preparePostResourceDmDelivery === 'function'
+          ) {
+            const prepared = await preparePostResourceDmDelivery({
+              workspaceId,
+              platform: 'facebook',
+              connectionId: connection.id,
+              brandUsername: connection.display_name || connection.username,
+              mediaId: params.postId,
+              commentId,
+              commenterId: params.commenterId,
+              commenterUsername: params.commenterName,
+              resource: resourceForFunnel,
+              suggestedDM: classified.suggestedDM,
+            });
+            dmMsg = prepared.dmText;
+          } else {
+            dmMsg =
+              typeof buildPostResourceDmMessage === 'function'
+                ? buildPostResourceDmMessage({
+                    url: deliverablePostLinkUrl,
+                    commenterUsername: params.commenterName,
+                    suggestedDM: classified.suggestedDM,
+                    seed: commentId,
+                  })
+                : classified.suggestedDM ||
+                  `Hey ${params.commenterName ? `@${params.commenterName}` : 'there'}! Here's the link: ${deliverablePostLinkUrl}`;
+          }
           await facebookAdapter.sendPrivateReplyFromComment(
             pageAccessToken,
             pageId,
@@ -475,6 +556,135 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         return NextResponse.json({ success: true, message: 'Already replied' });
       }
 
+      // ── Active Brand & Materials Lead Capture Turn (Email / Phone Extraction) ──
+      if (typeof getContactAutomationStatus === 'function') {
+        try {
+          const contactStatus = await getContactAutomationStatus(workspaceId, senderId, 'facebook');
+          const captureState = contactStatus?.contact?.lead_capture_state;
+          if (captureState) {
+            const captureEval = evaluateLeadCaptureTurn(dmText, captureState);
+            if (captureEval.status === 'captured') {
+              const capturedAt = new Date().toISOString();
+              await upsertWorkspaceContact({
+                workspaceId,
+                platform: 'facebook',
+                platformUserId: senderId,
+                fullName: params.senderName || contactStatus.contact?.full_name || null,
+                email: captureEval.email,
+                phone: captureEval.phone,
+                consentSource: 'facebook_dm_opt_in',
+                clearLeadCaptureState: true,
+                incrementDms: true,
+                intentScore: 85,
+              });
+              await facebookAdapter.sendMessengerMessage(
+                pageAccessToken,
+                pageId,
+                senderId,
+                ContentGuard.sanitizeOutput(captureEval.replyText)
+              );
+              if (captureEval.email && captureState.sendEmailDelivery) {
+                void sendLeadDeliveryEmail({
+                  toEmail: captureEval.email,
+                  recipientName: contactStatus.contact?.full_name || params.senderName,
+                  brandName: connection.display_name || connection.username || 'Unool Creator',
+                  subject: captureState.emailSubject,
+                  body: captureState.emailBody,
+                  resourceUrl: captureState.ctaUrl,
+                });
+              }
+              void dispatchWorkspaceWebhooks(workspaceId, 'lead.captured', {
+                contactId: contactStatus.contact?.id,
+                fullName: params.senderName || contactStatus.contact?.full_name,
+                email: captureEval.email,
+                phone: captureEval.phone,
+                campaignId: captureState.campaignId,
+                platform: 'facebook',
+              });
+              void recordBudgetedNotification({
+                workspaceId,
+                type: 'hot_lead',
+                title: `New lead captured: ${captureEval.email || captureEval.phone}`,
+                body: `From Facebook Messenger (${params.senderName || senderId})`,
+                dedupKey: `lead:${contactStatus.contact?.id || senderId}:${captureEval.email || captureEval.phone}`,
+              });
+              await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+                senderName: params.senderName || contactStatus.contact?.full_name || null,
+                classification: 'purchase_intent',
+                confidence: 1,
+                aiReply: captureEval.replyText,
+                autoReplied: true,
+                deliveryStatus: 'sent',
+                escalated: false,
+                replySentAt: capturedAt,
+              });
+              await markJobSent(workspaceId, jobType, targetId);
+              return NextResponse.json({ success: true, leadCaptured: true });
+            }
+            if (captureEval.status === 'declined') {
+              await upsertWorkspaceContact({
+                workspaceId,
+                platform: 'facebook',
+                platformUserId: senderId,
+                clearLeadCaptureState: true,
+                incrementDms: true,
+              });
+              await facebookAdapter.sendMessengerMessage(
+                pageAccessToken,
+                pageId,
+                senderId,
+                ContentGuard.sanitizeOutput(captureEval.replyText)
+              );
+              await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+                senderName: params.senderName || contactStatus.contact?.full_name || null,
+                classification: 'unrelated',
+                confidence: 1,
+                aiReply: captureEval.replyText,
+                autoReplied: true,
+                deliveryStatus: 'sent',
+                escalated: false,
+                replySentAt: new Date().toISOString(),
+              });
+              await markJobSent(workspaceId, jobType, targetId);
+              return NextResponse.json({ success: true, leadDeclined: true });
+            }
+            if (captureEval.status === 'reprompt') {
+              await upsertWorkspaceContact({
+                workspaceId,
+                platform: 'facebook',
+                platformUserId: senderId,
+                leadCaptureState: captureEval.nextState,
+                incrementDms: true,
+              });
+              await facebookAdapter.sendMessengerMessage(
+                pageAccessToken,
+                pageId,
+                senderId,
+                ContentGuard.sanitizeOutput(captureEval.replyText)
+              );
+              await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+                senderName: params.senderName || contactStatus.contact?.full_name || null,
+                classification: 'question',
+                confidence: 1,
+                aiReply: captureEval.replyText,
+                autoReplied: true,
+                deliveryStatus: 'sent',
+                escalated: false,
+                replySentAt: new Date().toISOString(),
+              });
+              await markJobSent(workspaceId, jobType, targetId);
+              return NextResponse.json({ success: true, leadRetry: true });
+            }
+          }
+        } catch (leadErr) {
+          logger.debug('Facebook Messenger lead capture check skipped (non-fatal)', {
+            workspaceId,
+            senderId,
+            error: leadErr instanceof Error ? leadErr.message : String(leadErr),
+          });
+        }
+      }
+
       const canReply = await velocityThrottle.canReply(`fb-dm:${workspaceId}`, dmMaxRepliesPerHour);
       if (!canReply) {
         const delaySeconds = velocityThrottle.getSecondsUntilNextHourBucket(30, 180);
@@ -549,6 +759,8 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         userId: connection.user_id,
       });
 
+      const recentDmReplies = await lexicalEntropyGuard.getRecentReplies(`fb-dm:${workspaceId}`, 15);
+
       // AI classify DM using the multi-turn DM classifier
       const classified = await automation.classifyAndReplyDM(
         {
@@ -559,6 +771,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           timestamp: new Date().toISOString(),
         },
         {
+          platform: 'facebook',
           enabled: cfg.enabled ?? true,
           autoReplyPositive: autoReplyDm,
           autoReplyQuestions: true,
@@ -570,12 +783,19 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           flagNegative: false,
           flagSpam: true,
           dmAutoReplyEnabled: autoReplyDm,
+          dmWelcomeMessage: cfg.dm_welcome_message ?? cfg.dmWelcomeMessage ?? undefined,
+          dmTemplate: cfg.dm_template ?? cfg.dmTemplate ?? undefined,
+          dmKnowledgeBase: cfg.dm_knowledge_base ?? cfg.dmKnowledgeBase ?? undefined,
           dmEscalationEnabled: true,
           dmMaxRepliesPerHour,
           jitterMinSeconds: 10,
           jitterMaxSeconds: 60,
-          threadChainingEnabled: false,
+          threadChainingEnabled: cfg.thread_chaining_enabled ?? cfg.threadChainingEnabled ?? true,
           requireFollowForDm: false,
+          responseLanguage: cfg.response_language ?? undefined,
+          responseStyle: cfg.response_style ?? undefined,
+          writingScript: cfg.writing_script ?? undefined,
+          recentReplies: recentDmReplies,
         },
         conversationHistory,
         priorTurnCount + 1,
@@ -613,6 +833,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
 
       await markJobSent(workspaceId, jobType, targetId);
       await velocityThrottle.recordReply(`fb-dm:${workspaceId}`);
+      lexicalEntropyGuard.recordReply(`fb-dm:${workspaceId}`, finalReply);
 
       // Non-blocking Audience Vault CRM ingestion for Facebook Messenger senders
       try {

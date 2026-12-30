@@ -833,6 +833,9 @@ export default function CampaignsPanel({
                   onChange={(e) => setForm({ ...form, media_id: e.target.value })}
                   placeholder="Optional IG media ID"
                 />
+                <p style={{ fontSize: 11.5, color: '#8B7355', marginTop: 4 }}>
+                  Priority: Post-Specific Campaign overrides Brand &amp; Materials. Global (All-Posts) campaigns automatically skip posts that already have their own Brand &amp; Materials page attached.
+                </p>
               </div>
 
               {form.trigger_surfaces.includes('ad_referral') && (

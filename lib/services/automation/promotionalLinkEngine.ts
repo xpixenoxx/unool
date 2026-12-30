@@ -13,6 +13,7 @@ import { logger } from '@/lib/logger';
 import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
 import { isValidUnoolSubdomainUrl } from './linkResolver';
 import {
+  detectSocialSpamSignal,
   hasGenuineComplaintOrNegativeCue,
   isCollabOrPromotionInquiry,
   isPersonalCreatorQuestion,
@@ -513,6 +514,20 @@ export function detectPromotionalIntentSignals(
       isAmbiguousLocationOrAvailability: false,
       hasContextDisambiguation: false,
       isPureExcludedType: 'generic_conversation',
+    };
+  }
+
+  // Deterministic spam exclusion MUST run before business-intent rule matching
+  // so spam like "50 followers for 50 rs" never matches pricing_offers/contact_info.
+  if (detectSocialSpamSignal(raw).isSpam) {
+    return {
+      primaryCategory: 'none',
+      secondaryCategories: [],
+      detectedEntities: [],
+      requiredBusinessInfo: [],
+      isAmbiguousLocationOrAvailability: false,
+      hasContextDisambiguation: false,
+      isPureExcludedType: 'unrelated_or_spam',
     };
   }
 

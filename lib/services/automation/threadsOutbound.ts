@@ -213,7 +213,7 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
         maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
         jitterMinSeconds: 25,
         jitterMaxSeconds: 120,
-        threadChainingEnabled: false,
+        threadChainingEnabled: cfg?.thread_chaining_enabled ?? cfg?.threadChainingEnabled ?? true,
         requireFollowForDm: false,
       },
       recentReplies

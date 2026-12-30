@@ -110,6 +110,12 @@ export interface CampaignMatchInput {
   mediaId?: string | null;
   adId?: string | null;
   parentId?: string | null;
+  /**
+   * When true on comment/live_comment surfaces, Tier 2 (post-attached Brand & Materials)
+   * takes precedence over Tier 3 (global all-posts campaigns). Only a post-specific
+   * campaign explicitly matching `mediaId` (Tier 1) may override it.
+   */
+  hasPostAttachedBrandMaterials?: boolean;
   now?: Date;
 }
 
@@ -449,6 +455,14 @@ export function matchCampaignWaterfall(
     // Post scope check — enforce media_id on comment surfaces (or whenever mediaId is supplied)
     // so a post-scoped campaign that also enables DM surfaces (reel_share / dm_keyword) still fires on DMs.
     const isPostScoped = Boolean(camp.media_id && camp.media_id.trim());
+    // 3-tier precedence: Tier 1 (Post-Specific Campaign) > Tier 2 (Post-Attached Brand & Materials) > Tier 3 (Global All-Posts Campaign)
+    if (
+      (input.surface === 'comment' || input.surface === 'live_comment') &&
+      input.hasPostAttachedBrandMaterials &&
+      !isPostScoped
+    ) {
+      continue;
+    }
     const enforceMediaScope =
       isPostScoped &&
       (input.surface === 'comment' || input.surface === 'live_comment' || Boolean(input.mediaId));

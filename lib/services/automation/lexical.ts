@@ -23,13 +23,36 @@ export class LexicalEntropyGuard {
   private cache: Map<string, string[]> = new Map();
 
   private parseWorkspaceKey(key: string): {
-    table: 'instagram_comment_logs' | 'facebook_comment_logs' | 'threads_reply_logs';
-    postColumn: 'media_id' | 'post_id';
+    table:
+      | 'instagram_comment_logs'
+      | 'facebook_comment_logs'
+      | 'threads_reply_logs'
+      | 'facebook_dm_logs'
+      | 'instagram_dm_logs';
+    replyColumn: 'suggested_reply' | 'ai_reply';
+    postColumn: 'media_id' | 'post_id' | null;
     workspaceId: string;
   } {
+    if (key.startsWith('fb-dm:')) {
+      return {
+        table: 'facebook_dm_logs',
+        replyColumn: 'ai_reply',
+        postColumn: null,
+        workspaceId: key.slice(6),
+      };
+    }
+    if (key.startsWith('ig-dm:')) {
+      return {
+        table: 'instagram_dm_logs',
+        replyColumn: 'ai_reply',
+        postColumn: null,
+        workspaceId: key.slice(6),
+      };
+    }
     if (key.startsWith('fb:')) {
       return {
         table: 'facebook_comment_logs',
+        replyColumn: 'suggested_reply',
         postColumn: 'post_id',
         workspaceId: key.slice(3),
       };
@@ -37,12 +60,14 @@ export class LexicalEntropyGuard {
     if (key.startsWith('threads:')) {
       return {
         table: 'threads_reply_logs',
+        replyColumn: 'suggested_reply',
         postColumn: 'post_id',
         workspaceId: key.slice(8),
       };
     }
     return {
       table: 'instagram_comment_logs',
+      replyColumn: 'suggested_reply',
       postColumn: 'media_id',
       workspaceId: key,
     };
@@ -53,7 +78,8 @@ export class LexicalEntropyGuard {
    * Thread replies are prioritized first so the AI avoids repeating patterns in the exact same post.
    */
   async getRecentReplies(workspaceId: string, limit = 20, mediaId?: string): Promise<string[]> {
-    const threadKey = mediaId?.trim() ? `${workspaceId}:${mediaId.trim()}` : null;
+    const { table, replyColumn, postColumn, workspaceId: cleanWorkspaceId } = this.parseWorkspaceKey(workspaceId);
+    const threadKey = mediaId?.trim() && postColumn ? `${workspaceId}:${mediaId.trim()}` : null;
 
     // Check thread-specific cache first if mediaId was passed
     if (threadKey) {
@@ -69,40 +95,38 @@ export class LexicalEntropyGuard {
       }
     }
 
-    const { table, postColumn, workspaceId: cleanWorkspaceId } = this.parseWorkspaceKey(workspaceId);
-
     try {
-      if (mediaId?.trim()) {
+      if (mediaId?.trim() && postColumn) {
         const cleanMediaId = mediaId.trim();
 
         // 1. Fetch thread-specific replies for this media/post
         const { data: threadData } = await this.supabase
           .from(table)
-          .select('suggested_reply')
+          .select(replyColumn)
           .eq('workspace_id', cleanWorkspaceId)
           .eq(postColumn, cleanMediaId)
           .eq('auto_replied', true)
-          .not('suggested_reply', 'is', null)
+          .not(replyColumn, 'is', null)
           .order('created_at', { ascending: false })
           .limit(limit);
 
         const threadReplies = (threadData || [])
-          .map((r: { suggested_reply: string | null }) => r.suggested_reply)
+          .map((r: Record<string, string | null>) => r[replyColumn])
           .filter((r): r is string => !!r && r !== 'SKIP');
 
         // 2. Fetch recent workspace replies to fill any remaining slots
         const workspaceLimit = Math.max(5, Math.floor(limit / 2));
         const { data: wsData } = await this.supabase
           .from(table)
-          .select('suggested_reply')
+          .select(replyColumn)
           .eq('workspace_id', cleanWorkspaceId)
           .eq('auto_replied', true)
-          .not('suggested_reply', 'is', null)
+          .not(replyColumn, 'is', null)
           .order('created_at', { ascending: false })
           .limit(workspaceLimit);
 
         const wsReplies = (wsData || [])
-          .map((r: { suggested_reply: string | null }) => r.suggested_reply)
+          .map((r: Record<string, string | null>) => r[replyColumn])
           .filter((r): r is string => !!r && r !== 'SKIP');
 
         // Merge: thread replies first, then unique workspace replies
@@ -123,18 +147,18 @@ export class LexicalEntropyGuard {
         return combined;
       }
 
-      // Workspace-wide fetch (fallback when no mediaId)
+      // Workspace-wide fetch (fallback when no mediaId or for DM logs)
       const { data } = await this.supabase
         .from(table)
-        .select('suggested_reply')
+        .select(replyColumn)
         .eq('workspace_id', cleanWorkspaceId)
         .eq('auto_replied', true)
-        .not('suggested_reply', 'is', null)
+        .not(replyColumn, 'is', null)
         .order('created_at', { ascending: false })
         .limit(limit);
 
       const replies = (data || [])
-        .map((r: { suggested_reply: string | null }) => r.suggested_reply)
+        .map((r: Record<string, string | null>) => r[replyColumn])
         .filter((r): r is string => !!r && r !== 'SKIP');
 
       this.cache.set(workspaceId, replies);

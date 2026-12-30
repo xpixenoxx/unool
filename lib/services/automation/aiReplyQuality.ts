@@ -80,6 +80,12 @@ const GENERIC_AI_PHRASES: Array<{ pattern: RegExp; label: string; penalty: numbe
   { pattern: /vishayam\s+meeku\s+interest\s+untundi/i, label: 'forced generic Telugu question', penalty: 25 },
   { pattern: /what\s+else\s+in\s+this\s+post\s+interests\s+you/i, label: 'forced generic engagement question', penalty: 22 },
   { pattern: /what['’]?s\s+catching\s+your\s+eye\s+on\s+our\s+page/i, label: 'generic engagement question', penalty: 22 },
+  { pattern: /\b(?:good|great|nice|awesome|lovely|glad)\s+to\s+hear\s+from\s+you\b/i, label: 'canned generic greeting "good/great to hear from you"', penalty: 26 },
+  { pattern: /\bwhat['’]?s\s+on\s+your\s+mind\b/i, label: 'canned generic prompt "what\'s on your mind"', penalty: 26 },
+  { pattern: /\bhow\s+can\s+i\s+(?:help|assist)\s+you\s+today\b/i, label: 'support-bot phrase "how can I help you today"', penalty: 26 },
+  { pattern: /\bhow\s+may\s+i\s+(?:help|assist)\s+you\b/i, label: 'support-bot phrase "how may I assist you"', penalty: 26 },
+  { pattern: /\bgreat\s+to\s+connect\b/i, label: 'generic greeting "great to connect"', penalty: 24 },
+  { pattern: /\bhey\s+hey[!,.]?\s*what['’]?s\s+up\b/i, label: 'canned greeting template "hey hey what\'s up"', penalty: 24 },
 ];
 
 const PURE_GENERIC_FILLERS = new Set([
@@ -273,21 +279,22 @@ function normalizeNumericToken(token: string): string {
 
 function findUnverifiedFactClaims(
   replyText: string,
-  allowedFactsText: string,
-  strictCommercialFactsText: string = allowedFactsText
+  _allowedFactsText: string,
+  strictCommercialFactsText: string = _allowedFactsText
 ): string[] {
   const issues: string[] = [];
-  const allowedLower = (allowedFactsText || '').toLowerCase();
   const strictLower = (strictCommercialFactsText || '').toLowerCase();
-  const allowedNumbers = new Set(
-    (allowedFactsText.match(/\d[\d,]*(?:\.\d{1,2})?/g) || []).map(normalizeNumericToken)
+  // Commercial claims (prices, promo codes, COD, stock, shipping) MUST be grounded
+  // strictly in creator-supplied facts — never echoed from untrusted inbound user/spammer text.
+  const strictNumbers = new Set(
+    (strictCommercialFactsText.match(/\d[\d,]*(?:\.\d{1,2})?/g) || []).map(normalizeNumericToken)
   );
 
   // Check currency/price figures mentioned in AI reply
   const priceMatches = replyText.match(CURRENCY_PRICE_REGEX) || [];
   for (const rawPrice of priceMatches) {
     const num = normalizeNumericToken(rawPrice);
-    if (num && !allowedNumbers.has(num)) {
+    if (num && !strictNumbers.has(num)) {
       issues.push(`Unverified price "${rawPrice.trim()}" not present in Brand Materials or Knowledge Base`);
     }
   }
@@ -297,7 +304,7 @@ function findUnverifiedFactClaims(
   PROMO_CODE_REGEX.lastIndex = 0;
   while ((codeMatch = PROMO_CODE_REGEX.exec(replyText)) !== null) {
     const code = codeMatch[1];
-    if (code && !allowedLower.includes(code.toLowerCase())) {
+    if (code && !strictLower.includes(code.toLowerCase())) {
       issues.push(`Unverified promo code "${code}" not present in campaign or Brand Materials`);
     }
   }

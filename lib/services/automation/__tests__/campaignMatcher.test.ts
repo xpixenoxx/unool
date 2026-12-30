@@ -266,4 +266,47 @@ describe('campaignMatcher — Hybrid Deterministic Waterfall Engine', () => {
       { keyword: 'LINK', campaignName: 'Comment + Share + DM' },
     ]);
   });
+
+  it('enforces 3-tier precedence: Post-Specific Campaign > Post-Attached Brand & Materials > Global All-Posts Campaign', () => {
+    const globalCamp = makeCampaign({
+      id: 'camp-global',
+      name: 'Global All-Posts',
+      media_id: null,
+      keywords: ['LINK'],
+    });
+    const postCamp = makeCampaign({
+      id: 'camp-post',
+      name: 'Post A Override',
+      media_id: 'media-post-a',
+      keywords: ['LINK'],
+    });
+
+    // 1) Post WITH Brand & Materials + NO post-specific campaign -> Global campaign is SKIPPED (Brand & Materials wins)
+    expect(
+      matchCampaignWaterfall([globalCamp], {
+        surface: 'comment',
+        text: 'LINK',
+        mediaId: 'media-post-a',
+        hasPostAttachedBrandMaterials: true,
+      })
+    ).toBeNull();
+
+    // 2) Post WITH Brand & Materials + matching post-specific campaign -> Post-Specific Campaign wins
+    const overrideMatch = matchCampaignWaterfall([globalCamp, postCamp], {
+      surface: 'comment',
+      text: 'LINK',
+      mediaId: 'media-post-a',
+      hasPostAttachedBrandMaterials: true,
+    });
+    expect(overrideMatch?.campaign.id).toBe('camp-post');
+
+    // 3) Post WITHOUT Brand & Materials -> Global campaign matches normally
+    const globalMatch = matchCampaignWaterfall([globalCamp], {
+      surface: 'comment',
+      text: 'LINK',
+      mediaId: 'media-unattached',
+      hasPostAttachedBrandMaterials: false,
+    });
+    expect(globalMatch?.campaign.id).toBe('camp-global');
+  });
 });

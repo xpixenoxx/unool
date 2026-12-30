@@ -15,6 +15,7 @@ import {
 } from '@/lib/services/automation/multilingualEngine';
 import { isPersonalCreatorQuestion } from '@/lib/services/automation/commentIntentEngine';
 import { detectUngroundedPersonalClaim } from '@/lib/services/automation/aiReplyQuality';
+import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import {
   StoryEngagementConfigSchema,
   createDefaultStoryEngagementConfig,
@@ -652,6 +653,7 @@ export async function classifyAndReplyStoryMessage(params: {
   responseLanguage?: SupportedResponseLanguage;
   responseStyle?: MultilingualResponseStyle;
   writingScript?: MultilingualWritingScript;
+  recentReplies?: string[];
 }): Promise<StoryReplyClassification> {
   const {
     groqApiKey,
@@ -665,6 +667,7 @@ export async function classifyAndReplyStoryMessage(params: {
     responseLanguage,
     responseStyle,
     writingScript,
+    recentReplies = [],
   } = params;
 
   const inboundText = (dmEvent.text || '').trim();
@@ -741,6 +744,13 @@ export async function classifyAndReplyStoryMessage(params: {
   });
   const storyLangCtx = deriveConversationLanguageContext(inboundText, [], multilingualPrefs);
   const storyMultilingualBlock = buildMultilingualPromptBlock(storyLangCtx, 'dm', multilingualPrefs);
+  const recentRepliesBlock =
+    recentReplies.length > 0
+      ? `\nRecent replies (do NOT repeat wording, openings, or questions):\n${recentReplies
+          .slice(0, 10)
+          .map((r, i) => `  ${i + 1}. "${r}"`)
+          .join('\n')}\n`
+      : '';
 
   const prompt = `You are replying as ${brandLabel} to an Instagram follower who tapped "Send message" directly on one of your Instagram Stories.
 
@@ -757,14 +767,17 @@ VIEWER'S MESSAGE ON THIS STORY
 From: @${dmEvent.senderUsername || dmEvent.senderId}
 Message: "${inboundText}"
 
-${brandPersona ? `Creator Persona: ${brandPersona}\n` : ''}${toneNote ? `Story-Specific Tone Note: ${toneNote}\n` : ''}${dmKnowledgeBase?.trim() ? `DM Knowledge Repository:\n${dmKnowledgeBase.trim()}\n` : ''}${customInstructions ? `Brand Guidelines: ${customInstructions}\n` : ''}${creatorVoiceContext ? `${creatorVoiceContext}\n` : ''}${storyMultilingualBlock}
+${brandPersona ? `Creator Persona: ${brandPersona}\n` : ''}${toneNote ? `Story-Specific Tone Note: ${toneNote}\n` : ''}${dmKnowledgeBase?.trim() ? `DM Knowledge Repository:\n${dmKnowledgeBase.trim()}\n` : ''}${customInstructions ? `Brand Guidelines: ${customInstructions}\n` : ''}${creatorVoiceContext ? `${creatorVoiceContext}\n` : ''}${storyMultilingualBlock}${recentRepliesBlock}
 ═══════════════════════════════════════════════════════════
 STRICT TONE & INTENT RULES
 ═══════════════════════════════════════════════════════════
 1. Understand BOTH the Story content above AND the viewer's exact message/intent.
-2. Reply in a warm, natural, appreciative Story-native tone — like a real creator replying to someone who just watched their Story (1–2 short sentences, max 1 natural emoji).
+2. Reply in a warm, natural, appreciative Story-native tone — like a real creator replying to someone who just watched their Story (1–2 short sentences, max 1 natural emoji). Make every reply unique and interactive — never repeat phrasing or openings from recent replies above.
 3. If the viewer praises the Story (e.g. "Excellent", "Love this", "So cool"), appreciate it warmly AND connect your reply directly to what this Story is about.
 4. NEVER use generic DM automation / sales-funnel phrases. FORBIDDEN phrases:
+   - "Good to hear from you"
+   - "Great to hear from you"
+   - "What's on your mind?"
    - "What's catching your eye?"
    - "What are you working on?"
    - "How can I help you today?"
@@ -796,8 +809,9 @@ OUTPUT FORMAT — Return ONLY valid JSON:
   const groq = new GroqProvider(groqApiKey, config.AI_GROQ_MODEL || 'openai/gpt-oss-120b');
   const isOpenAiKey = Boolean(groqApiKey && groqApiKey.startsWith('sk-') && !groqApiKey.startsWith('gsk_'));
   const aiRes = await groq.generateObject(prompt, storyReplyClassificationSchema, {
-    temperature: 0.65,
+    temperature: 0.85,
     maxTokens: 2000,
+    skipCache: true,
     ...(!isOpenAiKey && inboundText.length <= 120 ? { model: 'openai/gpt-oss-20b' } : {}),
   });
 
@@ -1355,6 +1369,15 @@ export async function processStoryReplyInbound(params: {
     return { handled: true, outcome: 'story_reply_disabled', storyContext };
   }
 
+  let recentStoryDmReplies: string[] = [];
+  if (workspaceId && typeof lexicalEntropyGuard?.getRecentReplies === 'function') {
+    try {
+      recentStoryDmReplies = await lexicalEntropyGuard.getRecentReplies(`ig-dm:${workspaceId}`, 10);
+    } catch {
+      recentStoryDmReplies = [];
+    }
+  }
+
   const classified = await classifyAndReplyStoryMessage({
     groqApiKey,
     dmEvent,
@@ -1367,6 +1390,7 @@ export async function processStoryReplyInbound(params: {
     responseLanguage,
     responseStyle,
     writingScript,
+    recentReplies: recentStoryDmReplies,
   });
 
   if (classified.sentiment === 'spam') {
