@@ -378,7 +378,7 @@ describe('ComposerClient platform connection filtering', () => {
     render(<ComposerClient userId="u1" workspaceId="w1" />);
 
     await waitFor(() => {
-      expect(screen.getByText('@iguser')).toBeDefined();
+      expect(screen.getAllByText('@iguser').length).toBeGreaterThan(0);
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Quick Broadcast/i }));
@@ -393,5 +393,57 @@ describe('ComposerClient platform connection filtering', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Publish to 1 Account/i })).toBeDefined();
     });
+  });
+
+  it('opens the bespoke inline Schedule Broadcast calendar with no native datetime-local input', async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/platform/connections')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            accounts: [
+              { id: 'conn-ig', platform: 'instagram', username: 'iguser', status: 'connected' },
+            ],
+          }),
+        });
+      }
+      if (url.includes('/api/profile')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            profile: { id: 'p1', name: 'Chetna', headline: 'Professional' },
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({}),
+      });
+    });
+
+    render(<ComposerClient userId="u1" workspaceId="w1" />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('@iguser').length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Quick Broadcast/i }));
+
+    const quickTextarea = screen.getByPlaceholderText(/What do you want to share/i);
+    fireEvent.change(quickTextarea, { target: { value: 'Hello future post!' } });
+
+    const scheduleBtn = screen.getByRole('button', { name: /^Schedule$/i });
+    await waitFor(() => {
+      expect((scheduleBtn as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    fireEvent.click(scheduleBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Schedule Broadcast')).toBeDefined();
+      expect(screen.getByTestId('schedule-datetime-picker')).toBeDefined();
+    });
+
+    expect(document.querySelector('input[type="datetime-local"]')).toBeNull();
   });
 });

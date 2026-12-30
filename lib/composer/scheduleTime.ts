@@ -1,0 +1,330 @@
+/**
+ * Pure, deterministic local scheduling time helpers for Studio.
+ * All comparisons enforce strictly-future scheduling down to the exact second
+ * (since scheduled timestamps carry minute precision `YYYY-MM-DDTHH:mm` with
+ * seconds/ms zeroed, the earliest valid slot is always the next whole minute).
+ */
+
+const LOCAL_DT_REGEX = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Formats a Date into local `YYYY-MM-DDTHH:mm` without UTC conversion.
+ */
+export function formatLocalDateTimeValue(date: Date): string {
+  return (
+    `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` +
+    `T${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+  );
+}
+
+/**
+ * Strictly parses a local `YYYY-MM-DDTHH:mm` string into a local Date
+ * with seconds and milliseconds set to 0. Falls back to standard Date parsing
+ * for full ISO timestamps. Returns null if invalid.
+ */
+export function parseLocalDateTimeValue(value: string | null | undefined): Date | null {
+  if (!value || typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = LOCAL_DT_REGEX.exec(trimmed);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    if (
+      month < 1 ||
+      month > 12 ||
+      day < 1 ||
+      day > 31 ||
+      hour < 0 ||
+      hour > 23 ||
+      minute < 0 ||
+      minute > 59
+    ) {
+      return null;
+    }
+    const parsed = new Date(year, month - 1, day, hour, minute, 0, 0);
+    if (
+      isNaN(parsed.getTime()) ||
+      parsed.getFullYear() !== year ||
+      parsed.getMonth() !== month - 1 ||
+      parsed.getDate() !== day ||
+      parsed.getHours() !== hour ||
+      parsed.getMinutes() !== minute
+    ) {
+      return null;
+    }
+    return parsed;
+  }
+
+  const fallback = new Date(trimmed);
+  if (isNaN(fallback.getTime())) return null;
+  return new Date(
+    fallback.getFullYear(),
+    fallback.getMonth(),
+    fallback.getDate(),
+    fallback.getHours(),
+    fallback.getMinutes(),
+    0,
+    0
+  );
+}
+
+/**
+ * Earliest valid whole-minute schedule slot strictly after `now`.
+ * Always advances to the next minute (rolling over midnight / month / year at 23:59:xx)
+ * so the selected timestamp can never be in the past even by 1 second.
+ */
+export function getEarliestValidScheduleDate(now: Date): Date {
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    now.getHours(),
+    now.getMinutes() + 1,
+    0,
+    0
+  );
+}
+
+/**
+ * Returns true iff `day` contains at least one selectable future minute.
+ */
+export function isDateSelectable(day: Date, now: Date): boolean {
+  const earliest = getEarliestValidScheduleDate(now);
+  const endOfDay = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    23,
+    59,
+    0,
+    0
+  );
+  return endOfDay.getTime() >= earliest.getTime();
+}
+
+/**
+ * Returns true iff the month strictly before `viewMonth` contains no selectable days.
+ */
+export function isMonthBeforeEarliest(viewMonth: Date, now: Date): boolean {
+  const lastDayOfPrevMonth = new Date(
+    viewMonth.getFullYear(),
+    viewMonth.getMonth(),
+    0,
+    23,
+    59,
+    0,
+    0
+  );
+  return lastDayOfPrevMonth.getTime() < getEarliestValidScheduleDate(now).getTime();
+}
+
+/**
+ * Returns true iff the given AM/PM period on `day` contains at least one selectable minute.
+ */
+export function isPeriodSelectable(day: Date, period: 'AM' | 'PM', now: Date): boolean {
+  const earliest = getEarliestValidScheduleDate(now);
+  const endHour = period === 'AM' ? 11 : 23;
+  const endOfPeriod = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    endHour,
+    59,
+    0,
+    0
+  );
+  return endOfPeriod.getTime() >= earliest.getTime();
+}
+
+/**
+ * Returns true iff `hour24` (0..23) on `day` contains at least one selectable minute.
+ */
+export function isHourSelectable(day: Date, hour24: number, now: Date): boolean {
+  const earliest = getEarliestValidScheduleDate(now);
+  const endOfHour = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    hour24,
+    59,
+    0,
+    0
+  );
+  return endOfHour.getTime() >= earliest.getTime();
+}
+
+/**
+ * Returns true iff `day` at `hour24:minute:00` is strictly >= earliest valid slot.
+ */
+export function isMinuteSelectable(
+  day: Date,
+  hour24: number,
+  minute: number,
+  now: Date
+): boolean {
+  const earliest = getEarliestValidScheduleDate(now);
+  const candidate = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    hour24,
+    minute,
+    0,
+    0
+  );
+  return candidate.getTime() >= earliest.getTime();
+}
+
+/**
+ * Clamps any null, invalid, or past candidate forward to `getEarliestValidScheduleDate(now)`.
+ */
+export function clampToFutureSchedule(candidate: Date | null, now: Date): Date {
+  const earliest = getEarliestValidScheduleDate(now);
+  if (!candidate || isNaN(candidate.getTime())) {
+    return earliest;
+  }
+  const normalized = new Date(
+    candidate.getFullYear(),
+    candidate.getMonth(),
+    candidate.getDate(),
+    candidate.getHours(),
+    candidate.getMinutes(),
+    0,
+    0
+  );
+  return normalized.getTime() < earliest.getTime() ? earliest : normalized;
+}
+
+/**
+ * Combines `day` with a preferred hour/minute and snaps forward to the earliest
+ * valid slot if that combination has already passed.
+ */
+export function snapTimeForDay(
+  day: Date,
+  preferredHour24: number,
+  preferredMinute: number,
+  now: Date
+): Date {
+  const candidate = new Date(
+    day.getFullYear(),
+    day.getMonth(),
+    day.getDate(),
+    preferredHour24,
+    preferredMinute,
+    0,
+    0
+  );
+  return clampToFutureSchedule(candidate, now);
+}
+
+/**
+ * Default schedule slot: tomorrow at 09:00 local time.
+ */
+export function getDefaultScheduleDate(now: Date): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0);
+}
+
+export interface QuickSchedulePreset {
+  id: string;
+  label: string;
+  date: Date;
+}
+
+/**
+ * Generates strictly-future one-click scheduling presets tailored to local time.
+ */
+export function getQuickSchedulePresets(now: Date): QuickSchedulePreset[] {
+  const earliest = getEarliestValidScheduleDate(now);
+  const presets: QuickSchedulePreset[] = [];
+
+  // In 15 min (rounded up from next whole minute)
+  const in15Min = new Date(earliest.getTime() + 15 * 60 * 1000);
+  presets.push({ id: 'in-15m', label: 'In 15 min', date: in15Min });
+
+  // In 1 hour
+  const in1Hour = new Date(earliest.getTime() + 60 * 60 * 1000);
+  presets.push({ id: 'in-1h', label: 'In 1 hour', date: in1Hour });
+
+  // Today 6:00 PM or Tonight 9:00 PM if at least 15m after earliest valid
+  const minEveningCutoff = earliest.getTime() + 15 * 60 * 1000;
+  const today6pm = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0, 0, 0);
+  const tonight9pm = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 21, 0, 0, 0);
+  if (today6pm.getTime() >= minEveningCutoff) {
+    presets.push({ id: 'today-6pm', label: 'Today 6:00 PM', date: today6pm });
+  } else if (tonight9pm.getTime() >= minEveningCutoff) {
+    presets.push({ id: 'tonight-9pm', label: 'Tonight 9:00 PM', date: tonight9pm });
+  }
+
+  // Tomorrow 9:00 AM
+  const tomorrow9am = getDefaultScheduleDate(now);
+  presets.push({ id: 'tomorrow-9am', label: 'Tomorrow 9:00 AM', date: tomorrow9am });
+
+  // Next Mon 9:00 AM (or In 3 days · 9:00 AM if tomorrow is already Monday)
+  if (tomorrow9am.getDay() === 1) {
+    const in3Days9am = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3, 9, 0, 0, 0);
+    presets.push({ id: 'in-3d-9am', label: 'In 3 days · 9:00 AM', date: in3Days9am });
+  } else {
+    const dayOfWeek = now.getDay(); // 0 = Sun, 1 = Mon, ...
+    const daysUntilNextMon = dayOfWeek === 0 ? 1 : 8 - dayOfWeek;
+    const nextMon9am = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + daysUntilNextMon,
+      9,
+      0,
+      0,
+      0
+    );
+    presets.push({ id: 'next-mon-9am', label: 'Next Mon 9:00 AM', date: nextMon9am });
+  }
+
+  return presets;
+}
+
+/**
+ * Formats the countdown from `now` to `target` as a concise human string:
+ * `in Xs`, `in Xm Ys`, `in Xh Ym`, or `in Xd Yh`.
+ */
+export function formatRelativeCountdown(target: Date, now: Date): string {
+  const diffSec = Math.max(0, Math.ceil((target.getTime() - now.getTime()) / 1000));
+  if (diffSec < 60) {
+    return `in ${diffSec}s`;
+  }
+  const totalMinutes = Math.floor(diffSec / 60);
+  const seconds = diffSec % 60;
+  if (totalMinutes < 60) {
+    return `in ${totalMinutes}m ${seconds}s`;
+  }
+  const totalHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (totalHours < 24) {
+    return `in ${totalHours}h ${minutes}m`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return `in ${days}d ${hours}h`;
+}
+
+/**
+ * Safely returns the user's local IANA timezone identifier and short display abbreviation.
+ */
+export function getLocalTimezoneDisplay(now: Date): { iana: string; shortName: string } {
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions();
+    const iana = resolved.timeZone || 'Local Time';
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZoneName: 'short',
+    }).formatToParts(now);
+    const shortName = parts.find(p => p.type === 'timeZoneName')?.value || iana;
+    return { iana, shortName };
+  } catch {
+    return { iana: 'Local Time', shortName: 'LOCAL' };
+  }
+}
