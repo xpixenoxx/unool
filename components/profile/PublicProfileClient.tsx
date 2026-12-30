@@ -228,9 +228,16 @@ export function PublicProfileClient({ profile }: PublicProfileClientProps) {
             name: profile.name,
             subdomain: profile.subdomain || '',
             avatarUrl: profile.avatarUrl,
+            headline: profile.headline,
+            role: profile.role,
+            company: profile.company,
+            bio: profile.bio,
           }
         }
-        liveTemplate={showcaseData.liveTemplate || canonicalTemplate}
+        liveTemplate={canonicalTemplate}
+        profileAccentColor={profile.theme?.accentColor}
+        profileColorMode={(profile.theme as any)?.colorMode}
+        livePost={resolvedActivity}
         searchParams={{ item: itemParam }}
       />
     );

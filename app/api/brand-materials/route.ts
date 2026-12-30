@@ -5,6 +5,7 @@ import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { enforcePlanLimits } from '@/lib/entitlements';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
+import { normalizeTemplateId } from '@/lib/profile/templateNormalization';
 
 
 function maskCloudflareUrl(url: string): string {
@@ -57,7 +58,12 @@ export async function GET(request: NextRequest) {
 
       if (!profile) return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
 
-      const liveTemplate = (profile?.theme as any)?.template || (profile?.theme as any)?.preset || 'the-voice';
+      const profileTheme = (profile?.theme && typeof profile.theme === 'object' ? profile.theme : {}) as Record<string, any>;
+      const liveTemplate = normalizeTemplateId(profileTheme.template || profileTheme.preset || 'lone');
+      const profileAccentColor = profileTheme.accentColor || profileTheme.primaryColor || null;
+      const profileColorMode = profileTheme.colorMode === 'dark' || profileTheme.colorMode === 'light'
+        ? profileTheme.colorMode
+        : null;
 
       const { data: pageResults } = await supabaseAdmin
         .from('brand_materials_pages')
@@ -73,15 +79,16 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Showcase not found' }, { status: 404 });
       }
 
+      const pageTheme = (pageData.theme && typeof pageData.theme === 'object' ? pageData.theme : {}) as Record<string, any>;
       const page = {
         ...pageData,
-        linked_posts: pageData.linked_posts || pageData.theme?.linked_posts || [],
+        linked_posts: pageData.linked_posts || pageTheme.linked_posts || [],
         materials: (pageData.materials || []).map(sanitizeMaterial),
         theme: {
-          accentColor: pageData.theme?.accentColor || '#8B5CF6',
+          ...pageTheme,
+          accentColor: profileAccentColor || pageTheme.accentColor || '#8B5CF6',
           template: liveTemplate,
-          linked_posts: pageData.linked_posts || pageData.theme?.linked_posts || [],
-          ...(pageData.theme || {}),
+          linked_posts: pageData.linked_posts || pageTheme.linked_posts || [],
         },
       };
 
@@ -110,6 +117,8 @@ export async function GET(request: NextRequest) {
           company: profile.company,
           bio: profile.bio,
           theme: profile.theme,
+          profileAccentColor,
+          profileColorMode,
         },
       });
     }
@@ -149,7 +158,12 @@ export async function GET(request: NextRequest) {
       .maybeSingle();
 
     const subdomain = profile?.subdomain || 'user';
-    const liveTemplate = (profile?.theme as any)?.template || (profile?.theme as any)?.preset || 'the-voice';
+    const profileTheme = (profile?.theme && typeof profile.theme === 'object' ? profile.theme : {}) as Record<string, any>;
+    const liveTemplate = normalizeTemplateId(profileTheme.template || profileTheme.preset || 'lone');
+    const profileAccentColor = profileTheme.accentColor || profileTheme.primaryColor || null;
+    const profileColorMode = profileTheme.colorMode === 'dark' || profileTheme.colorMode === 'light'
+      ? profileTheme.colorMode
+      : null;
 
     // Fetch all existing brand materials pages for workspace
     const { data: allPages } = await supabaseAdmin
@@ -220,6 +234,8 @@ export async function GET(request: NextRequest) {
         avatarUrl: profile?.avatar_url,
         subdomain,
         theme: profile?.theme,
+        profileAccentColor,
+        profileColorMode,
       },
     });
   } catch (error) {
@@ -308,16 +324,27 @@ export async function PUT(request: NextRequest) {
       .maybeSingle();
 
     const subdomain = profile?.subdomain || 'user';
-    const liveTemplate = (profile?.theme as any)?.template || (profile?.theme as any)?.preset || 'the-voice';
+    const profileTheme = (profile?.theme && typeof profile.theme === 'object' ? profile.theme : {}) as Record<string, any>;
+    const liveTemplate = normalizeTemplateId(profileTheme.template || profileTheme.preset || 'lone');
 
     // Ensure all materials have Cloudflare URLs masked
     const sanitizedMaterials = (Array.isArray(materials) ? materials : []).map(sanitizeMaterial);
 
+    const incomingTheme = (theme && typeof theme === 'object' ? theme : {}) as Record<string, any>;
+    const explicitTemplate =
+      typeof incomingTheme.template === 'string' &&
+      incomingTheme.template.trim() &&
+      incomingTheme.template.trim().toLowerCase() !== 'auto'
+        ? normalizeTemplateId(incomingTheme.template)
+        : 'auto';
+
+    // Store 'auto' unless caller explicitly chose a non-auto template override so future
+    // live profile template changes propagate immediately to every brand materials page.
     const mergedTheme = {
-      accentColor: theme?.accentColor || '#8B5CF6',
-      template: liveTemplate, // matched with user's live page template theme!
-      linked_posts: linked_posts || theme?.linked_posts || [],
-      ...theme,
+      accentColor: incomingTheme.accentColor || '#8B5CF6',
+      ...incomingTheme,
+      template: explicitTemplate,
+      linked_posts: linked_posts || incomingTheme.linked_posts || [],
     };
 
     const upsertPayload = {

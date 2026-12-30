@@ -59,7 +59,7 @@ vi.mock('@/lib/storage/r2', () => ({
   getBucketName: vi.fn(),
 }));
 
-import { PUT } from '../route';
+import { GET, PUT } from '../route';
 import { POST as uploadPOST } from '../upload/route';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getBucketName, getR2Client } from '@/lib/storage/r2';
@@ -317,5 +317,136 @@ describe('/api/brand-materials & /api/brand-materials/upload', () => {
 
     expect(res.status).toBe(413);
     expect(json.error).toContain('too large for inline upload');
+  });
+
+  it('stores theme.template as auto in PUT when caller omits an explicit template override', async () => {
+    let capturedUpsertPayload: any = null;
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'brand_materials_pages') {
+        return {
+          select: vi.fn().mockImplementation((cols: string) => {
+            if (cols === 'id') {
+              return {
+                eq: vi.fn().mockReturnValue({
+                  eq: vi.fn().mockReturnValue({
+                    maybeSingle: vi.fn().mockResolvedValue({ data: { id: 'existing-1' }, error: null }),
+                  }),
+                }),
+              };
+            }
+            return {
+              eq: vi.fn().mockReturnValue({
+                order: vi.fn().mockResolvedValue({ data: [], error: null }),
+              }),
+            };
+          }),
+          upsert: vi.fn().mockImplementation((payload: any) => {
+            capturedUpsertPayload = payload;
+            return {
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({ data: payload, error: null }),
+              }),
+            };
+          }),
+        };
+      }
+      if (table === 'profiles') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              is: vi.fn().mockReturnValue({
+                limit: vi.fn().mockReturnValue({
+                  maybeSingle: vi.fn().mockResolvedValue({
+                    data: { subdomain: 'bunny', name: 'Bunny', theme: { template: 'the-stack' } },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      return {};
+    });
+
+    const req = new NextRequest('http://localhost/api/brand-materials', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        slug: 'diet-swaps',
+        title: 'Diet Swaps',
+        materials: [],
+        updateAutomationLink: false,
+      }),
+    });
+
+    const res = await PUT(req);
+    expect(res.status).toBe(200);
+    expect(capturedUpsertPayload.theme.template).toBe('auto');
+  });
+
+  it('returns live profile template in GET ?subdomain= even when page theme.template is stale', async () => {
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              is: vi.fn().mockReturnValue({
+                limit: vi.fn().mockReturnValue({
+                  maybeSingle: vi.fn().mockResolvedValue({
+                    data: {
+                      id: 'prof-1',
+                      workspace_id: 'ws-1',
+                      name: 'Bunny',
+                      subdomain: 'bunny',
+                      theme: { template: 'the-stack', accentColor: '#2563EB', colorMode: 'light' },
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'brand_materials_pages') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                order: vi.fn().mockReturnValue({
+                  limit: vi.fn().mockResolvedValue({
+                    data: [
+                      {
+                        id: 'page-1',
+                        workspace_id: 'ws-1',
+                        slug: 'diet-swaps',
+                        title: 'Diet Swaps',
+                        materials: [],
+                        theme: { template: 'human', accentColor: '#E07A5F' },
+                        is_published: true,
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      return {};
+    });
+
+    const req = new NextRequest('http://localhost/api/brand-materials?subdomain=bunny');
+    const res = await GET(req);
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.liveTemplate).toBe('the-stack');
+    expect(json.page.theme.template).toBe('the-stack');
+    expect(json.page.theme.accentColor).toBe('#2563EB');
+    expect(json.profile.profileAccentColor).toBe('#2563EB');
   });
 });

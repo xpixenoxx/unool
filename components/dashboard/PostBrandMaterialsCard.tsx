@@ -84,7 +84,7 @@ export default function PostBrandMaterialsCard({
 
   // Form state
   const [pageTitle, setPageTitle] = useState('');
-  const [pageTagline, setPageTagline] = useState('Exclusive resources & materials for this post');
+  const [pageTagline, setPageTagline] = useState('');
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
 
   // Fast item entry in modal
@@ -137,8 +137,8 @@ export default function PostBrandMaterialsCard({
       const firstLine = postContent.trim().split('\n')[0].replace(/^[#*\-•\d.]+\s*/, '').trim();
       derivedTitle = firstLine.length > 40 ? firstLine.slice(0, 37) + '...' : firstLine;
     }
-    setPageTitle(derivedTitle ? `${derivedTitle} • Materials` : 'New Post Resources');
-    setPageTagline('Exclusive lookbooks, downloads & resources for this post');
+    setPageTitle(derivedTitle || 'Post Resources');
+    setPageTagline('');
     setMaterials([]);
     setItemTitle('');
     setItemTextContent('');
