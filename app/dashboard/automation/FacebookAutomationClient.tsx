@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { formatFacebookPostUrl } from '@/lib/platforms/facebookUrl';
 import BrandMaterialsSection from './BrandMaterialsSection';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 
@@ -1115,7 +1116,10 @@ export default function FacebookAutomationClient({
                         </div>
                         {item.reasoning && (
                           <div style={{ fontSize: 12, color: '#8B7355', fontStyle: 'italic' }}>
-                            AI Reasoning: {item.reasoning}
+                            AI Reasoning: {sanitizeTriageRationale(item.reasoning, {
+                              channel: item.item_type === 'dm' ? 'dm' : 'comment',
+                              classification: item.classification,
+                            })}
                           </div>
                         )}
                       </div>

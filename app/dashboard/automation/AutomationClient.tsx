@@ -13,6 +13,7 @@ import LeadsVaultPanel from './LeadsVaultPanel';
 import './automation.css';
 import { StoryReactionsPanel } from './StoryReactionsPanel';
 import { PostContextPanel } from './PostContextPanel';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { FeatureDiscoveryCallout, useFeatureHint, useFeatureHintStatus } from './FeatureDiscoveryCallout';
 import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
 
@@ -2433,7 +2434,7 @@ export default function AutomationClient({
                                         c.suggested_reply
                                       ) : c.delivery_status === 'skipped' ? (
                                         <span
-                                          title={c.reasoning || ''}
+                                          title={c.reasoning ? sanitizeTriageRationale(c.reasoning, { channel: 'comment', classification: c.classification }) : ''}
                                           style={{ color: '#B45309', fontStyle: 'italic' }}
                                         >
                                           Skipped — post context missing
@@ -2488,7 +2489,7 @@ export default function AutomationClient({
                                             )}
                                             {c.delivery_status === 'skipped' && (
                                               <span
-                                                title={c.reasoning || ''}
+                                                title={c.reasoning ? sanitizeTriageRationale(c.reasoning, { channel: 'comment', classification: c.classification }) : ''}
                                                 style={{ fontSize: 10.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}
                                               >
                                                 Context Missing
@@ -2786,7 +2787,10 @@ export default function AutomationClient({
                                 </div>
                                 {item.reasoning && (
                                   <div style={{ fontSize: 12, color: '#8B7355' }}>
-                                    Flag Rationale: {item.reasoning}
+                                    Flag Rationale: {sanitizeTriageRationale(item.reasoning, {
+                                      channel: item.item_type,
+                                      classification: item.classification,
+                                    })}
                                   </div>
                                 )}
                               </div>

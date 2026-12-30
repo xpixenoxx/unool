@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
 
@@ -1011,7 +1012,10 @@ export default function ThreadsAutomationClient({
                         </div>
                         {item.reasoning && (
                           <div style={{ fontSize: 12, color: '#8B7355', fontStyle: 'italic' }}>
-                            AI Reasoning: {item.reasoning}
+                            AI Reasoning: {sanitizeTriageRationale(item.reasoning, {
+                              channel: 'threads',
+                              classification: item.classification,
+                            })}
                           </div>
                         )}
                       </div>

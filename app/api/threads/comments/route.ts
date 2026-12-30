@@ -7,6 +7,7 @@ import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { queryInChunks } from '@/lib/supabase/chunkedQuery';
 import { decryptToken } from '@/lib/crypto/encryption';
 import { threadsAdapter } from '@/lib/platforms/ThreadsAdapter';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 function isSafeHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -225,7 +226,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const enrichedReplies = replyRows.map((r: { id: string; post_id?: string | null; replier_id?: string | null }) => {
+    const enrichedReplies = replyRows.map((r: { id: string; post_id?: string | null; replier_id?: string | null; reasoning?: string | null; classification?: string | null }) => {
       const pid = typeof r.post_id === 'string' ? r.post_id.trim() : '';
       const permalink =
         permalinkByItemId.get(r.id) || (pid ? permalinkByPostId.get(pid) : undefined) || null;
@@ -234,6 +235,12 @@ export async function GET(request: NextRequest) {
         usernameByItemId.get(r.id) || (rawReplier && !/^\d+$/.test(rawReplier) ? rawReplier : null);
       return {
         ...r,
+        reasoning: r.reasoning
+          ? sanitizeTriageRationale(r.reasoning, {
+              channel: 'threads',
+              classification: r.classification,
+            })
+          : r.reasoning,
         permalink,
         replier_username,
       };

@@ -6,6 +6,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { decryptToken } from '@/lib/crypto/encryption';
 import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 export const dynamic = 'force-dynamic';
 
@@ -154,6 +155,12 @@ export async function GET(request: NextRequest) {
         comment_text: String(row.comment_text || ''),
         auto_replied: Boolean(row.auto_replied),
         flagged_for_review: Boolean(row.flagged_for_review),
+        reasoning: row.reasoning
+          ? sanitizeTriageRationale(String(row.reasoning), {
+              channel: 'comment',
+              classification: row.classification ? String(row.classification) : null,
+            })
+          : null,
         created_at: String(row.created_at),
       })
     );
@@ -272,7 +279,12 @@ export async function GET(request: NextRequest) {
         auto_replied: Boolean(row.auto_replied),
         delivery_status: row.delivery_status ?? null,
         flagged_for_review: Boolean(row.escalated),
-        reasoning: row.reasoning ?? null,
+        reasoning: row.reasoning
+          ? sanitizeTriageRationale(String(row.reasoning), {
+              channel: 'dm',
+              classification: row.classification ? String(row.classification) : null,
+            })
+          : null,
         dm_sent: Boolean(row.auto_replied),
         created_at: String(row.created_at),
       };

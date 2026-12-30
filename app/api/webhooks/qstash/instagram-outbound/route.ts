@@ -16,6 +16,7 @@ import {
   runUnifiedMetaCommentPipeline,
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
@@ -508,27 +509,27 @@ async function handleJob(params: InstagramOutboundJobParams) {
           hideSpamComment:
             commentId && !commentId.startsWith('test_')
               ? async () => {
-                  try {
-                    const hideHost = resolveInstagramApiHost(accessToken);
-                    const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
-                    const hideRes = await fetch(
-                      `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
-                      {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: hideParams.toString(),
-                      }
-                    );
-                    if (hideRes.ok) {
-                      logger.info('Spam comment hidden via Graph API in QStash worker', { commentId });
-                    } else {
-                      const hideErr = await hideRes.text();
-                      logger.warn('Failed to hide spam comment in QStash worker', { commentId, error: hideErr });
+                try {
+                  const hideHost = resolveInstagramApiHost(accessToken);
+                  const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
+                  const hideRes = await fetch(
+                    `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                      body: hideParams.toString(),
                     }
-                  } catch (hideErr) {
-                    logger.warn('Error hiding spam comment in QStash worker', { commentId, error: hideErr });
+                  );
+                  if (hideRes.ok) {
+                    logger.info('Spam comment hidden via Graph API in QStash worker', { commentId });
+                  } else {
+                    const hideErr = await hideRes.text();
+                    logger.warn('Failed to hide spam comment in QStash worker', { commentId, error: hideErr });
                   }
+                } catch (hideErr) {
+                  logger.warn('Error hiding spam comment in QStash worker', { commentId, error: hideErr });
                 }
+              }
               : undefined,
         },
       });
@@ -1285,7 +1286,10 @@ async function markDeadLetter(
         delivery_status: 'needs_review',
         flagged_for_review: true,
         last_error: lastError,
-        reasoning: lastError,
+        reasoning: sanitizeTriageRationale(lastError, {
+          channel: 'comment',
+          classification: 'question',
+        }),
       },
     });
   } else {
@@ -1315,8 +1319,8 @@ async function flagCommentForDeadLetter(
     const priority =
       leadScore !== undefined
         ? (leadScore >= 2 || resolvedClassification === 'negative' || resolvedClassification === 'harmful'
-            ? 'high'
-            : 'normal')
+          ? 'high'
+          : 'normal')
         : 'high';
     await supabaseAdmin.from('instagram_flagged_comments').upsert({
       workspace_id: workspaceId,
@@ -1326,7 +1330,10 @@ async function flagCommentForDeadLetter(
       commenter_username: params.commenterUsername || '',
       classification: resolvedClassification,
       suggested_reply: suggestedReply || '',
-      reasoning,
+      reasoning: sanitizeTriageRationale(reasoning, {
+        channel: 'comment',
+        classification: resolvedClassification,
+      }),
       status: 'pending',
       priority,
       lead_score: resolvedLeadScore,
@@ -1355,7 +1362,10 @@ async function flagDmForDeadLetter(
       classification: classification || 'question',
       ai_suggested_reply: suggestedReply && suggestedReply !== 'SKIP' ? suggestedReply : null,
       lead_score: leadScore ?? 1,
-      reasoning,
+      reasoning: sanitizeTriageRationale(reasoning, {
+        channel: 'dm',
+        classification: classification || 'question',
+      }),
       status: 'pending',
     }, { onConflict: 'workspace_id,message_id', ignoreDuplicates: false });
   } catch (err) {

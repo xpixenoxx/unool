@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { GroqProvider } from '../providers/GroqProvider';
 import { PostAdapter, AdaptedPostSchema } from '../PostAdapter';
 
-const { mockGenerateWithFallback } = vi.hoisted(() => ({
+const { mockGenerateWithFallback, mockGetWorkersAi } = vi.hoisted(() => ({
   mockGenerateWithFallback: vi.fn(),
+  mockGetWorkersAi: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock('@/lib/logger', () => ({
@@ -21,6 +22,7 @@ vi.mock('@/lib/cloudflare/edgeBindings', () => ({
     baseUrl,
     extraHeaders: {},
   }),
+  getWorkersAi: (...args: unknown[]) => mockGetWorkersAi(...args),
 }));
 
 vi.mock('../provider', () => ({
@@ -975,6 +977,84 @@ describe('GroqProvider JSON schema hardening & recovery', () => {
       expect(res.error.message).toContain('Request too large on TPM');
       expect(res.error.message).toContain('allam-2-7b');
     }
+  });
+
+  it('fails over cleanly to fallback model when primary model returns HTTP 503', async () => {
+    const sentModels: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentModels.push(String(body.model));
+      if (body.model === 'openai/gpt-oss-120b') {
+        return {
+          ok: false,
+          status: 503,
+          headers: new Headers(),
+          json: async () => ({ error: { message: 'Service unavailable' } }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  content: 'Recovered after 503',
+                  characterCount: 19,
+                  hashtags: [],
+                  mediaSuggestions: [],
+                  firstCommentHint: null,
+                }),
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        }),
+      } as unknown as Response;
+    });
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Adapt post', testSchema, { maxTokens: 1200 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Recovered after 503');
+    }
+    expect(sentModels).toEqual(['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+  });
+
+  it('fails over to Cloudflare Workers AI when all Groq models fail and OPENAI_API_KEY is unset', async () => {
+    const mockWorkersRun = vi.fn().mockResolvedValue({
+      response: JSON.stringify({
+        content: 'Recovered via Workers AI',
+        characterCount: 24,
+        hashtags: [],
+        mediaSuggestions: [],
+        firstCommentHint: null,
+      }),
+    });
+    mockGetWorkersAi.mockResolvedValueOnce({ run: mockWorkersRun });
+
+    globalThis.fetch = vi.fn().mockImplementation(async () => ({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'retry-after': '120' }),
+      json: async () => ({ error: { message: 'Rate limit exceeded (TPD)' } }),
+    }) as unknown as Response);
+
+    const provider = new GroqProvider('gsk_test', 'openai/gpt-oss-120b');
+    const res = await provider.generateObject('Adapt post', testSchema, { maxTokens: 1200 });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.content).toBe('Recovered via Workers AI');
+    }
+    expect(mockWorkersRun).toHaveBeenCalledWith(
+      '@cf/meta/llama-3.1-8b-instruct',
+      expect.objectContaining({ messages: expect.any(Array) })
+    );
   });
 });
 

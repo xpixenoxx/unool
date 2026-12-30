@@ -8,6 +8,7 @@ import {
   COLLAB_PROMO_TAG,
   isCollabOrPromotionInquiry,
 } from '@/lib/services/automation/commentIntentEngine';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 export const dynamic = 'force-dynamic';
 
@@ -181,7 +182,10 @@ export async function GET(request: NextRequest) {
             commenter_username: row.commenter_username,
             classification: row.classification,
             suggested_reply: row.suggested_reply,
-            reasoning: row.reasoning,
+            reasoning: sanitizeTriageRationale(row.reasoning, {
+              channel: 'comment',
+              classification: row.classification,
+            }),
             status: row.status,
             lead_score: row.lead_score || 0,
             priority: (isVip || row.priority === 'high' || isUrgent || (row.lead_score || 0) >= 2) ? 'high' : 'normal',
@@ -243,7 +247,10 @@ export async function GET(request: NextRequest) {
                     commenter_username: orphan.commenter_username || 'instagram_user',
                     classification: orphan.classification || 'question',
                     suggested_reply: orphan.suggested_reply || '',
-                    reasoning: orphan.reasoning || 'Flagged for review',
+                    reasoning: sanitizeTriageRationale(orphan.reasoning, {
+                      channel: 'comment',
+                      classification: orphan.classification || 'question',
+                    }),
                     status: 'pending',
                     lead_score: orphan.lead_score || 0,
                     priority: (orphanIsVip || (orphan.lead_score && orphan.lead_score >= 2)) ? 'high' : 'normal',
@@ -388,7 +395,10 @@ export async function GET(request: NextRequest) {
               commenter_username: displayUsername,
               classification: row.classification,
               suggested_reply: row.ai_suggested_reply || '',
-              reasoning: row.reasoning,
+              reasoning: sanitizeTriageRationale(row.reasoning, {
+                channel: itemType,
+                classification: row.classification,
+              }),
               status: normalizedStatus,
               lead_score: row.lead_score || 0,
               priority: (isVip || isUrgent || (row.lead_score || 0) >= 2) ? 'high' : 'normal',
@@ -481,7 +491,10 @@ export async function GET(request: NextRequest) {
                     commenter_username: displayUsername,
                     classification,
                     suggested_reply: aiDraft || '',
-                    reasoning,
+                    reasoning: sanitizeTriageRationale(reasoning, {
+                      channel: itemType,
+                      classification,
+                    }),
                     status: 'pending',
                     lead_score: leadScore,
                     priority: (orphanIsVip || isUrgent || leadScore >= 2) ? 'high' : 'normal',

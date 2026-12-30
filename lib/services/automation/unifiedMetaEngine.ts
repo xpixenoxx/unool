@@ -14,6 +14,7 @@ import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { velocityThrottle } from './velocity';
 import { lexicalEntropyGuard } from './lexical';
 import { resolveCommentReviewFlag } from './reviewPolicy';
+import { sanitizeTriageRationale } from './triageRationale';
 import {
   buildPostResourceDmMessage,
   hasCommenterReceivedPostResourceDm,
@@ -862,7 +863,9 @@ export async function runUnifiedMetaCommentPipeline(
         shouldAutoReply: false,
         shouldSendDM: false,
         shouldFlagForReview: true,
-        reasoning: `AI classification exception: ${err.message}`,
+        reasoning: sanitizeTriageRationale(`AI classification exception: ${err.message}`, {
+          channel: 'comment',
+        }),
       };
     }
 

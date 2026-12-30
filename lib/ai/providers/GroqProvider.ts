@@ -1,7 +1,7 @@
 import { AIProvider, AIResponse, AIError, GenerationOptions } from '../types';
 import { Result, ok, err } from '@/lib/shared/Result';
 import { logger } from '@/lib/logger';
-import { resolveAiGatewayEndpoint } from '@/lib/cloudflare/edgeBindings';
+import { resolveAiGatewayEndpoint, getWorkersAi } from '@/lib/cloudflare/edgeBindings';
 import { z } from 'zod';
 
 type GroqErrorWithGeneration = AIError & {
@@ -414,13 +414,56 @@ export class GroqProvider implements AIProvider {
       }
     };
 
+    const tryWorkersAiFallback = async (
+      fallbackPrompt: string
+    ): Promise<Result<z.infer<T>, AIError> | null> => {
+      if (typeof getWorkersAi !== 'function') return null;
+      const remainingMs = deadlineMs - Date.now();
+      if (remainingMs < MIN_ATTEMPT_REMAINING_MS) return null;
+
+      try {
+        const workersAi = await getWorkersAi();
+        if (!workersAi || typeof workersAi.run !== 'function') return null;
+
+        logger.warn('Groq and OpenAI attempts unavailable — failing over to Cloudflare Workers AI', {
+          failedGroqModel: activeModel,
+        });
+
+        const cfResponse = (await workersAi.run('@cf/meta/llama-3.1-8b-instruct', {
+          messages: [
+            ...(strictSystemPrompt ? [{ role: 'system', content: strictSystemPrompt }] : []),
+            { role: 'user', content: fallbackPrompt },
+          ],
+          max_tokens: Math.min(Math.max(options?.maxTokens || 1600, 512), 2048),
+          temperature: options?.temperature ?? 0.7,
+        })) as { response?: string } | string | null;
+
+        const text =
+          typeof cfResponse === 'string'
+            ? cfResponse
+            : typeof cfResponse?.response === 'string'
+              ? cfResponse.response
+              : '';
+        if (!text.trim()) return null;
+
+        return ok(parseAndValidateObject(text, schema));
+      } catch (cfErr) {
+        logger.warn('Cloudflare Workers AI failover failed', {
+          error: cfErr instanceof Error ? cfErr.message : String(cfErr),
+        });
+        return null;
+      }
+    };
+
     const tryNonReasoningFallback = async (
       fallbackPrompt: string,
       allowAnyGroqModel = false,
       primaryError?: AIError
     ): Promise<Result<z.infer<T>, AIError> | null> => {
       if (this.baseUrl.includes('api.openai.com')) return null;
-      if (!allowAnyGroqModel && !isGroqReasoningModel) return tryOpenAiFallback(fallbackPrompt);
+      if (!allowAnyGroqModel && !isGroqReasoningModel) {
+        return (await tryOpenAiFallback(fallbackPrompt)) || (await tryWorkersAiFallback(fallbackPrompt));
+      }
 
       const envFallback = process.env.AI_GROQ_FALLBACK_MODEL?.trim();
       const rawCandidates: Array<{ model: string; responseFormatJson: boolean; maxTokens: number }> = [
@@ -500,6 +543,9 @@ export class GroqProvider implements AIProvider {
       const openAiAttempt = await tryOpenAiFallback(fallbackPrompt);
       if (openAiAttempt) return openAiAttempt;
 
+      const workersAiAttempt = await tryWorkersAiFallback(fallbackPrompt);
+      if (workersAiAttempt) return workersAiAttempt;
+
       if (primaryError && lastError && primaryError.message !== lastError.message) {
         return err({
           ...primaryError,
@@ -534,6 +580,8 @@ export class GroqProvider implements AIProvider {
       if (groqErr.statusCode === 401 || groqErr.statusCode === 403) {
         const openAiAttempt = await tryOpenAiFallback(enhancedPrompt);
         if (openAiAttempt) return openAiAttempt;
+        const workersAiAttempt = await tryWorkersAiFallback(enhancedPrompt);
+        if (workersAiAttempt) return workersAiAttempt;
         return err(result.error);
       }
 
@@ -591,7 +639,10 @@ export class GroqProvider implements AIProvider {
 
       if (
         groqErr.statusCode === 429 ||
-        /does not exist|do not have access|model_not_found|request too large|tokens per minute|\btpm\b|\btpd\b|\brpd\b|rate[_ ]limit/i.test(
+        (typeof groqErr.statusCode === 'number' && groqErr.statusCode >= 500) ||
+        groqErr.code === 'TIMEOUT' ||
+        groqErr.code === 'NETWORK_ERROR' ||
+        /does not exist|do not have access|model_not_found|decommissioned|capacity|overloaded|service unavailable|request too large|tokens per minute|\btpm\b|\btpd\b|\brpd\b|rate[_ ]limit/i.test(
           groqErr.message
         )
       ) {
@@ -601,6 +652,9 @@ export class GroqProvider implements AIProvider {
 
       const openAiAttempt = await tryOpenAiFallback(enhancedPrompt);
       if (openAiAttempt) return openAiAttempt;
+
+      const workersAiAttempt = await tryWorkersAiFallback(enhancedPrompt);
+      if (workersAiAttempt) return workersAiAttempt;
 
       return err(result.error);
     }

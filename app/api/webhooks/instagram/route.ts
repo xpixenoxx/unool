@@ -42,6 +42,7 @@ import {
   runUnifiedMetaCommentPipeline,
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import {
   formatFollowGatePublicAsk,
   resolveCommenterFollowStatus,
@@ -513,7 +514,9 @@ async function processCommentEvent(
       shouldAutoReply: false,
       shouldSendDM: false,
       shouldFlagForReview: true,
-      reasoning: 'GROQ_API_KEY not configured in environment variables',
+      reasoning: sanitizeTriageRationale('GROQ_API_KEY not configured in environment variables', {
+        channel: 'comment',
+      }),
     });
     return;
   }
@@ -636,10 +639,10 @@ async function processCommentEvent(
   const attachedResource =
     typeof resolvePostAttachedResource === 'function'
       ? await resolvePostAttachedResource(connection.workspace_id, {
-          mediaId: commentEvent.mediaId,
-          brandUsername: connection.username,
-          userId: connection.user_id,
-        }).catch(() => null)
+        mediaId: commentEvent.mediaId,
+        brandUsername: connection.username,
+        userId: connection.user_id,
+      }).catch(() => null)
       : null;
   const hasPostAttachedBrandMaterials = Boolean(attachedResource?.url || automationConfig.linkUrl);
 
@@ -1100,27 +1103,27 @@ async function processCommentEvent(
       hideSpamComment:
         commentEvent.commentId && !commentEvent.commentId.startsWith('test_')
           ? async () => {
-              try {
-                const hideHost = resolveInstagramApiHost(accessToken);
-                const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
-                const hideRes = await fetch(
-                  `${hideHost}/${API_VERSIONS.instagram}/${commentEvent.commentId}`,
-                  {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: hideParams.toString(),
-                  }
-                );
-                if (hideRes.ok) {
-                  logger.info('Spam comment hidden via Graph API', { commentId: commentEvent.commentId });
-                } else {
-                  const hideErr = await hideRes.text();
-                  logger.warn('Failed to hide spam comment', { commentId: commentEvent.commentId, error: hideErr });
+            try {
+              const hideHost = resolveInstagramApiHost(accessToken);
+              const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
+              const hideRes = await fetch(
+                `${hideHost}/${API_VERSIONS.instagram}/${commentEvent.commentId}`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                  body: hideParams.toString(),
                 }
-              } catch (hideErr) {
-                logger.warn('Error hiding spam comment', { commentId: commentEvent.commentId, error: hideErr });
+              );
+              if (hideRes.ok) {
+                logger.info('Spam comment hidden via Graph API', { commentId: commentEvent.commentId });
+              } else {
+                const hideErr = await hideRes.text();
+                logger.warn('Failed to hide spam comment', { commentId: commentEvent.commentId, error: hideErr });
               }
+            } catch (hideErr) {
+              logger.warn('Error hiding spam comment', { commentId: commentEvent.commentId, error: hideErr });
             }
+          }
           : undefined,
     },
   });
@@ -1171,7 +1174,10 @@ async function processCommentEvent(
       .update({
         auto_replied: false,
         flagged_for_review: true,
-        reasoning: `${pipelineRes.classified.reasoning} (Failed to post reply via Graph API - check account permissions)`,
+        reasoning: sanitizeTriageRationale(`${pipelineRes.classified.reasoning} (Failed to post reply via Graph API - check account permissions)`, {
+          channel: 'comment',
+          classification: pipelineRes.classified.classification,
+        }),
       })
       .eq('comment_id', commentEvent.commentId);
 
@@ -1181,7 +1187,10 @@ async function processCommentEvent(
       {
         classification: pipelineRes.classified.classification,
         suggestedReply: pipelineRes.finalReply,
-        reasoning: `${pipelineRes.classified.reasoning} (Failed to post reply via Graph API - check account permissions)`,
+        reasoning: sanitizeTriageRationale(`${pipelineRes.classified.reasoning} (Failed to post reply via Graph API - check account permissions)`, {
+          channel: 'comment',
+          classification: pipelineRes.classified.classification,
+        }),
       },
       pipelineRes.classified.leadScore
     );
@@ -2030,58 +2039,58 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     preloadedDmCampaignMatch !== undefined
       ? preloadedDmCampaignMatch
       : matchCampaignWaterfall(
-          await loadActiveWorkspaceCampaigns(connection.workspace_id, triggerSurface),
-          {
-            surface: triggerSurface,
-            text: dmEvent.text,
-            adId,
-          }
-        );
-  if (matchedDmCamp) {
-      const dmCampToken = await getOrRefreshAccessToken(connection);
-      if (dmCampToken) {
-        const dmCampAutomation = new InstagramCommentAutomation(groqApiKey || '');
-        const execRes = await executeMatchedCampaign({
-          workspaceId: connection.workspace_id,
-          connectionId: connection.id,
-          igUserId: connection.platform_user_id,
-          brandUsername: connection.username || 'creator',
-          accessToken: dmCampToken,
-          automation: dmCampAutomation,
-          campaign: matchedDmCamp.campaign,
+        await loadActiveWorkspaceCampaigns(connection.workspace_id, triggerSurface),
+        {
           surface: triggerSurface,
-          triggerEventId: dmEvent.messageId,
-          platformUserId: dmEvent.senderId,
-          username: dmEvent.senderUsername,
-          inboundText: dmEvent.text,
-          vipFollowerThreshold: automationConfig.vipFollowerThreshold,
-        });
-        if (execRes.executed && execRes.dmSent) {
-          await supabaseAdmin.from('instagram_dm_logs').upsert(
-            {
-              workspace_id: connection.workspace_id,
-              message_id: dmEvent.messageId,
-              sender_id: dmEvent.senderId,
-              sender_username: dmEvent.senderUsername,
-              message_text: dmEvent.text,
-              classification: 'link_request',
-              confidence: 1.0,
-              ai_reply: execRes.dmText || '',
-              auto_replied: true,
-              escalated: false,
-              lead_score: 2,
-              campaign_id: matchedDmCamp.campaign.id,
-              trigger_surface: triggerSurface,
-              attachment_type: attachmentType || null,
-              reply_sent_at: new Date().toISOString(),
-              reasoning: `Matched ${triggerSurface} campaign "${matchedDmCamp.campaign.name}"`,
-            },
-            { onConflict: 'message_id', ignoreDuplicates: false }
-          );
-          await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
-          return;
+          text: dmEvent.text,
+          adId,
         }
+      );
+  if (matchedDmCamp) {
+    const dmCampToken = await getOrRefreshAccessToken(connection);
+    if (dmCampToken) {
+      const dmCampAutomation = new InstagramCommentAutomation(groqApiKey || '');
+      const execRes = await executeMatchedCampaign({
+        workspaceId: connection.workspace_id,
+        connectionId: connection.id,
+        igUserId: connection.platform_user_id,
+        brandUsername: connection.username || 'creator',
+        accessToken: dmCampToken,
+        automation: dmCampAutomation,
+        campaign: matchedDmCamp.campaign,
+        surface: triggerSurface,
+        triggerEventId: dmEvent.messageId,
+        platformUserId: dmEvent.senderId,
+        username: dmEvent.senderUsername,
+        inboundText: dmEvent.text,
+        vipFollowerThreshold: automationConfig.vipFollowerThreshold,
+      });
+      if (execRes.executed && execRes.dmSent) {
+        await supabaseAdmin.from('instagram_dm_logs').upsert(
+          {
+            workspace_id: connection.workspace_id,
+            message_id: dmEvent.messageId,
+            sender_id: dmEvent.senderId,
+            sender_username: dmEvent.senderUsername,
+            message_text: dmEvent.text,
+            classification: 'link_request',
+            confidence: 1.0,
+            ai_reply: execRes.dmText || '',
+            auto_replied: true,
+            escalated: false,
+            lead_score: 2,
+            campaign_id: matchedDmCamp.campaign.id,
+            trigger_surface: triggerSurface,
+            attachment_type: attachmentType || null,
+            reply_sent_at: new Date().toISOString(),
+            reasoning: `Matched ${triggerSurface} campaign "${matchedDmCamp.campaign.name}"`,
+          },
+          { onConflict: 'message_id', ignoreDuplicates: false }
+        );
+        await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
+        return;
       }
+    }
   }
 
   // Post-campaign guard: if we bypassed the early bail-out for a deterministic campaign
@@ -2378,27 +2387,27 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     let storyRes;
     try {
       storyRes = await processStoryReplyInbound({
-      supabaseClient: supabaseAdmin,
-      workspaceId: connection.workspace_id,
-      igUserId: connection.platform_user_id || igUserId,
-      accessToken,
-      automation,
-      dmEvent,
-      groqApiKey: groqApiKey || '',
-      brandUsername: connection.username || undefined,
-      brandPersona: automationConfig.brandPersona,
-      customInstructions: automationConfig.customInstructions,
-      dmKnowledgeBase: automationConfig.dmKnowledgeBase,
-      creatorVoiceContext: adaptiveStoryCtx,
-      responseLanguage: automationConfig.responseLanguage,
-      responseStyle: automationConfig.responseStyle,
-      writingScript: automationConfig.writingScript,
-      triggerSurface: triggerSurface === 'story_reply' ? 'story_reply' : 'dm_keyword',
-      reactionOnlyNoDmFallback: triggerSurface !== 'story_reply',
-      onReplySent: async () => {
-        await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
-      },
-    });
+        supabaseClient: supabaseAdmin,
+        workspaceId: connection.workspace_id,
+        igUserId: connection.platform_user_id || igUserId,
+        accessToken,
+        automation,
+        dmEvent,
+        groqApiKey: groqApiKey || '',
+        brandUsername: connection.username || undefined,
+        brandPersona: automationConfig.brandPersona,
+        customInstructions: automationConfig.customInstructions,
+        dmKnowledgeBase: automationConfig.dmKnowledgeBase,
+        creatorVoiceContext: adaptiveStoryCtx,
+        responseLanguage: automationConfig.responseLanguage,
+        responseStyle: automationConfig.responseStyle,
+        writingScript: automationConfig.writingScript,
+        triggerSurface: triggerSurface === 'story_reply' ? 'story_reply' : 'dm_keyword',
+        reactionOnlyNoDmFallback: triggerSurface !== 'story_reply',
+        onReplySent: async () => {
+          await velocityThrottle.recordReply(`dm:${connection.workspace_id}`);
+        },
+      });
     } finally {
       releaseDmQuota(storyQuotaKey);
     }
@@ -2643,10 +2652,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       .from('instagram_dm_logs')
       .update({
         auto_replied: false,
-        reasoning: `${dmRes.classified.reasoning} (Send failed — check account permissions and messaging window)`,
-      })
-      .eq('workspace_id', connection.workspace_id)
-      .eq('message_id', dmEvent.messageId);
+      reasoning: sanitizeTriageRationale(`${dmRes.classified.reasoning} (Send failed — check account permissions and messaging window)`, {
+        channel: 'dm',
+        classification: dmRes.classified.classification,
+      }),
+    })
+    .eq('workspace_id', connection.workspace_id)
+    .eq('message_id', dmEvent.messageId);
     logger.error('Failed to send DM reply via Instagram Graph API', { messageId: dmEvent.messageId });
     try {
       await supabaseAdmin.from('instagram_flagged_dms').upsert(
@@ -2659,7 +2671,10 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           classification: dmRes.classified.classification,
           ai_suggested_reply: dmRes.finalReply,
           lead_score: dmRes.classified.leadScore,
-          reasoning: `${dmRes.classified.reasoning} (Send failed — check account permissions and messaging window)`,
+          reasoning: sanitizeTriageRationale(`${dmRes.classified.reasoning} (Send failed — check account permissions and messaging window)`, {
+            channel: 'dm',
+            classification: dmRes.classified.classification,
+          }),
           status: 'pending',
         },
         { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
@@ -2831,7 +2846,10 @@ async function logCommentEvent(
         // Always insert false — updated to true only after confirmed API success
         auto_replied: false,
         flagged_for_review: classification.shouldFlagForReview,
-        reasoning: classification.reasoning,
+        reasoning: sanitizeTriageRationale(classification.reasoning, {
+          channel: 'comment',
+          classification: classification.classification,
+        }),
         lead_score: classification.leadScore,
         dm_sent: false,
         dm_message: classification.suggestedDM,
@@ -2876,7 +2894,10 @@ async function logDmEvent(
         auto_replied: false,
         escalated: classification.shouldEscalate,
         lead_score: classification.leadScore,
-        reasoning: classification.reasoning,
+        reasoning: sanitizeTriageRationale(classification.reasoning, {
+          channel: triggerSurface === 'story_reply' ? 'story' : 'dm',
+          classification: classification.classification,
+        }),
         ...(triggerSurface ? { trigger_surface: triggerSurface } : {}),
       },
       { onConflict: 'message_id', ignoreDuplicates: true }
@@ -2913,7 +2934,10 @@ async function flagCommentForReview(
         commenter_username: comment.username,
         classification: classification.classification,
         suggested_reply: classification.suggestedReply,
-        reasoning: classification.reasoning,
+        reasoning: sanitizeTriageRationale(classification.reasoning, {
+          channel: 'comment',
+          classification: classification.classification,
+        }),
         status: 'pending',
         lead_score: leadScore,
         priority: (leadScore >= 2 || classification.classification === 'negative' || classification.classification === 'harmful') ? 'high' : 'normal',

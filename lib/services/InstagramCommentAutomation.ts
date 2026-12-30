@@ -5,6 +5,7 @@ import { fetchWithRetry } from '@/lib/utils/retry';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import { config } from '@/lib/config/schema';
 import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import {
   detectReplyNaturalnessIssues,
   evaluateAiReplyQuality,
@@ -879,6 +880,9 @@ Return ONLY valid JSON:
     if (!result.ok) {
       const apiLatencyMs = Date.now() - startMs;
       const failureReason = `Classification failed: ${result.error.message}`;
+      const safeFailureReason = sanitizeTriageRationale(failureReason, {
+        channel: config.platform === 'threads' ? 'threads' : 'comment',
+      });
       logger.error('Comment classification failed', { error: result.error instanceof Error ? result.error : new Error(result.error?.message || String(result.error)), commentId: comment.commentId });
       const fallbackDecision = resolveCommentDecision({
         commentText: comment.text,
@@ -889,8 +893,8 @@ Return ONLY valid JSON:
         suggestedReply: '',
         shouldAutoReplyModel: false,
         shouldFlagForReviewModel: true,
-        reviewReason: failureReason,
-        reasoning: failureReason,
+        reviewReason: safeFailureReason,
+        reasoning: safeFailureReason,
         languageCode: langCtx.primary_language,
         detectedScript: langCtx.detected_script,
         config,
@@ -1803,7 +1807,9 @@ Return ONLY valid JSON:
         leadScore: 0,
         shouldAutoReply: false,
         shouldEscalate: config.dmEscalationEnabled ?? true,
-        reasoning: `DM classification failed: ${result.error.message}`,
+        reasoning: sanitizeTriageRationale(`DM classification failed: ${result.error.message}`, {
+          channel: 'dm',
+        }),
         detectedLanguage: dmLangCtx.primary_language,
         detectedScript: dmLangCtx.detected_script,
         isCodeMixed: dmLangCtx.is_code_mixed,
