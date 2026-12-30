@@ -418,7 +418,29 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
       expect(pausedRes.outcome).toBe('contact_paused_or_opted_out');
       expect(sendDirectMessage).not.toHaveBeenCalled();
 
-      // 3) 15-turn ceiling sends warm handoff once
+      // 3) 4-DM / 24h ceiling: 3 prior turns still replies, 4 prior turns sends warm handoff once
+      mockGetContactAutomationStatus.mockResolvedValueOnce({
+        contact: null,
+        optedOut: false,
+        aiPaused: false,
+        aiPausedUntil: null,
+      });
+      const turn4Res = await runUnifiedMetaDmPipeline({
+        platform,
+        workspaceId: WS_ID,
+        connectionId: 'conn_1',
+        brandUsername: 'unool',
+        automation: mockAutomation,
+        config: cfg,
+        dm: { messageId: 'm_4', senderId: 's_3', text: 'Fourth message' },
+        conversationHistory: [],
+        priorTurnCount: 3,
+        alreadyEscalated: false,
+        transport: { sendDirectMessage },
+      });
+      expect(turn4Res.outcome).toBe('replied');
+
+      sendDirectMessage.mockClear();
       mockGetContactAutomationStatus.mockResolvedValueOnce({
         contact: null,
         optedOut: false,
@@ -432,9 +454,9 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
         brandUsername: 'unool',
         automation: mockAutomation,
         config: cfg,
-        dm: { messageId: 'm_16', senderId: 's_3', text: 'One more question' },
+        dm: { messageId: 'm_5', senderId: 's_3', text: 'One more question' },
         conversationHistory: [],
-        priorTurnCount: 15,
+        priorTurnCount: 4,
         alreadyEscalated: false,
         transport: { sendDirectMessage },
       });

@@ -9,14 +9,13 @@ import { queueService, type FacebookOutboundJobParams } from '@/lib/services/Que
 import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import {
+  DM_LOG_WINDOW_MS,
   getMetaVelocityKey,
   isInFlightProcessingJob,
   normalizeMetaAutomationConfig,
   runUnifiedMetaCommentPipeline,
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
-
-const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 async function loadFacebookConfig(workspaceId: string): Promise<Record<string, any> | null> {
   const { data: tableCfg, error: tableErr } = await supabaseAdmin
@@ -399,12 +398,12 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       if (pipelineRes.outcome === 'replied') {
         const logClassified = pipelineRes.dmErrorMessage
           ? {
-              ...pipelineRes.classified,
-              reasoning: `${pipelineRes.classified.reasoning || ''} | Private DM failed: ${pipelineRes.dmErrorMessage}`.replace(
-                /^\s*\|\s*/,
-                ''
-              ),
-            }
+            ...pipelineRes.classified,
+            reasoning: `${pipelineRes.classified.reasoning || ''} | Private DM failed: ${pipelineRes.dmErrorMessage}`.replace(
+              /^\s*\|\s*/,
+              ''
+            ),
+          }
           : pipelineRes.classified;
         await markJobSent(workspaceId, jobType, targetId);
         await upsertCommentLog(
@@ -460,7 +459,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         return NextResponse.json({ success: true, deferred: true, delaySeconds });
       }
 
-      // Load multi-turn conversation history for this Messenger sender within a rolling 48-hour window
+      // Load multi-turn conversation history for this Messenger sender within a rolling 24-hour window
       const dmLogWindowCutoff = new Date(Date.now() - DM_LOG_WINDOW_MS).toISOString();
       const { data: previousLogs } = await supabaseAdmin
         .from('facebook_dm_logs')

@@ -1079,9 +1079,9 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     expect(mockSendDmForComment).not.toHaveBeenCalled();
   });
 
-  it('sends one-time human handoff notice at 15-turn DM ceiling and stays silent thereafter', async () => {
-    // 15 prior turns, none escalated yet
-    controlState.dmHistoryLogs = Array.from({ length: 15 }, (_, idx) => ({
+  it('sends one-time human handoff notice at 4-DM ceiling and stays silent thereafter', async () => {
+    // 4 prior turns, none escalated yet
+    controlState.dmHistoryLogs = Array.from({ length: 4 }, (_, idx) => ({
       message_text: `Turn ${idx + 1}`,
       ai_reply: `Reply ${idx + 1}`,
       escalated: false,
@@ -1089,24 +1089,24 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     }));
     mockSendPrivateMessage.mockResolvedValueOnce({ messageId: 'handoff_msg_1' });
 
-    const res16 = await POST(makeSignedRequest(makeDmPayload('msg_turn_16', 'Still have more questions!')));
-    expect(res16.status).toBe(200);
+    const res5 = await POST(makeSignedRequest(makeDmPayload('msg_turn_5', 'Still have more questions!')));
+    expect(res5.status).toBe(200);
     expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
     expect(mockSendPrivateMessage).toHaveBeenCalledTimes(1);
 
-    const flagged16 = supabaseCalls.find(c => c.table === 'instagram_flagged_dms');
-    expect(flagged16).toBeDefined();
+    const flagged5 = supabaseCalls.find(c => c.table === 'instagram_flagged_dms');
+    expect(flagged5).toBeDefined();
 
-    // Now turn 17: already escalated -> MUST NOT send another DM (no loop!)
+    // Now turn 6: already escalated -> MUST NOT send another DM (no loop!)
     vi.clearAllMocks();
     supabaseCalls.length = 0;
     controlState.dmHistoryLogs = [
       ...(controlState.dmHistoryLogs as any[]),
-      { message_text: 'Turn 16', ai_reply: 'Handoff sent', escalated: true, created_at: new Date().toISOString() },
+      { message_text: 'Turn 5', ai_reply: 'Handoff sent', escalated: true, created_at: new Date().toISOString() },
     ];
 
-    const res17 = await POST(makeSignedRequest(makeDmPayload('msg_turn_17', 'Hello???')));
-    expect(res17.status).toBe(200);
+    const res6 = await POST(makeSignedRequest(makeDmPayload('msg_turn_6', 'Hello???')));
+    expect(res6.status).toBe(200);
     expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
     expect(mockSendPrivateMessage).not.toHaveBeenCalled();
   });
@@ -1202,14 +1202,14 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
     }
   });
 
-  it('ignores DM history older than 48 hours on the sync DM turn-limit check', async () => {
+  it('ignores DM history older than 24 hours on the sync DM turn-limit check', async () => {
     const now = Date.now();
     const hourMs = 60 * 60 * 1000;
-    controlState.dmHistoryLogs = Array.from({ length: 16 }, (_, i) => ({
+    controlState.dmHistoryLogs = Array.from({ length: 5 }, (_, i) => ({
       message_text: `old dm ${i}`,
       ai_reply: `old reply ${i}`,
-      escalated: i === 15,
-      created_at: new Date(now - (49 + i) * hourMs).toISOString(),
+      escalated: i === 4,
+      created_at: new Date(now - (25 + i) * hourMs).toISOString(),
     }));
 
     mockClassifyAndReplyDM.mockResolvedValueOnce({
@@ -1219,19 +1219,19 @@ describe('Loop Prevention, Flood Protection & Human Handoff', () => {
       leadScore: 0,
       shouldAutoReply: true,
       shouldEscalate: false,
-      reasoning: 'Fresh greeting outside 48h window',
+      reasoning: 'Fresh greeting outside 24h window',
     });
-    mockSendPrivateMessage.mockResolvedValueOnce({ messageId: 'msg_after_48h_ok' });
+    mockSendPrivateMessage.mockResolvedValueOnce({ messageId: 'msg_after_24h_ok' });
 
-    const res = await POST(makeSignedRequest(makeDmPayload('msg_sync_after_48h', 'Hi')));
+    const res = await POST(makeSignedRequest(makeDmPayload('msg_sync_after_24h', 'Hi')));
     expect(res.status).toBe(200);
     expect(mockClassifyAndReplyDM).toHaveBeenCalledTimes(1);
     const historySelect = supabaseCalls.find(c => c.table === 'instagram_dm_logs' && c.op === 'select_history');
     const cutoffIso = (historySelect?.data as { gteCutoff?: string | null })?.gteCutoff;
     expect(cutoffIso).toBeTruthy();
     const ageHours = (now - Date.parse(cutoffIso!)) / hourMs;
-    expect(ageHours).toBeGreaterThan(47.9);
-    expect(ageHours).toBeLessThan(48.1);
+    expect(ageHours).toBeGreaterThan(23.9);
+    expect(ageHours).toBeLessThan(24.1);
   });
 
   it('captures email for brand_materials:* lead_capture_state without querying campaign_enrollments UUID column', async () => {

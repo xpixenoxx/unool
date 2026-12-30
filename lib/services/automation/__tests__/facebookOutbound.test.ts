@@ -590,14 +590,14 @@ describe('Facebook automation fixes', () => {
     expect(mockPostCommentReply).not.toHaveBeenCalled();
   });
 
-  it('scopes facebook_dm_logs turn-limit history to a rolling 48-hour window', async () => {
+  it('scopes facebook_dm_logs turn-limit history to a rolling 24-hour window with a 4-DM cap', async () => {
     const now = Date.now();
     const hourMs = 60 * 60 * 1000;
-    dbState.dmHistory = Array.from({ length: 16 }, (_, i) => ({
+    dbState.dmHistory = Array.from({ length: 5 }, (_, i) => ({
       message_text: `old fb dm ${i}`,
       ai_reply: `old fb reply ${i}`,
-      escalated: i === 15,
-      created_at: new Date(now - (49 + i) * hourMs).toISOString(),
+      escalated: i === 4,
+      created_at: new Date(now - (25 + i) * hourMs).toISOString(),
     }));
 
     const res = await processFacebookOutboundJob({
@@ -606,7 +606,7 @@ describe('Facebook automation fixes', () => {
       workspaceId: WS_ID,
       connectionId: 'conn_1',
       pageId: 'page_123',
-      messageId: 'mid_after_48h',
+      messageId: 'mid_after_24h',
       senderId: 'psid_window_1',
       dmText: 'Hi',
     });
@@ -615,7 +615,7 @@ describe('Facebook automation fixes', () => {
     const json = await res.json();
     expect(json.action).not.toBe('turn_limit_reached');
     expect(mockClassifyAndReplyDM).toHaveBeenCalledWith(
-      expect.objectContaining({ messageId: 'mid_after_48h' }),
+      expect.objectContaining({ messageId: 'mid_after_24h' }),
       expect.anything(),
       [],
       1,
@@ -627,8 +627,33 @@ describe('Facebook automation fixes', () => {
     const createdFilter = dmSelect?.filters?.find((f: any) => f.col === 'created_at');
     expect(typeof createdFilter?.val).toBe('string');
     const ageHours = (now - Date.parse(createdFilter.val)) / hourMs;
-    expect(ageHours).toBeGreaterThan(47.9);
-    expect(ageHours).toBeLessThan(48.1);
+    expect(ageHours).toBeGreaterThan(23.9);
+    expect(ageHours).toBeLessThan(24.1);
+
+    // 4 replies within the last 24 hours MUST trigger turn_limit_reached
+    mockClassifyAndReplyDM.mockClear();
+    dbState.dmHistory = Array.from({ length: 4 }, (_, i) => ({
+      message_text: `recent fb dm ${i}`,
+      ai_reply: `recent fb reply ${i}`,
+      escalated: false,
+      created_at: new Date(now - (1 + i) * hourMs).toISOString(),
+    }));
+
+    const cappedRes = await processFacebookOutboundJob({
+      jobId: 'job_fb_dm_capped',
+      jobType: 'messenger_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      messageId: 'mid_within_24h',
+      senderId: 'psid_window_1',
+      dmText: 'One more message',
+    });
+
+    expect(cappedRes.status).toBe(200);
+    const cappedJson = await cappedRes.json();
+    expect(cappedJson.action).toBe('turn_limit_reached');
+    expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
   });
 
   it('passes platform facebook and workspace recentReplies from facebook_dm_logs into classifyAndReplyDM', async () => {

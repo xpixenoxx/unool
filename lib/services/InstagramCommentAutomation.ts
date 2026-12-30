@@ -1438,7 +1438,7 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
    * powered by Groq. The AI responds as the real person behind the brand — never
    * as a bot or "representative". Handles greetings naturally, answers product
    * questions authentically, and gently steers off-topic messages back to the product
-   * without revealing AI involvement. Supports up to 10-15 conversation turns.
+   * without revealing AI involvement. Supports up to 4 conversation turns per 24-hour window.
    */
   async classifyAndReplyDM(
     dm: DmEvent,
@@ -1657,7 +1657,7 @@ Write exactly the way a real, busy, warm, and direct human would type in ${dmCha
 ═══════════════════════════════════════════════════════════
 CONVERSATION CONTEXT & PROGRESSION
 ═══════════════════════════════════════════════════════════
-Current Turn: Turn ${currentTurn} of 15
+Current Turn: Turn ${currentTurn} of 4 (24-hour DM window)
 Brand / Account: ${brandName}
 Creative Vibe / Angle for THIS reply: ${dmReplyAngle}
 ${brandPersonaInstruction ? `${brandPersonaInstruction}\n` : ''}Follower Relationship: ${isFollowing ? 'Confirmed Follower (follows our account)' : 'Visitor (not yet following)'}
@@ -1710,7 +1710,7 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
    - Answer questions about ${brandName} like you built it and love it.
    - ${hasLink ? `STRICT LINK RULE: ONLY share the link (${targetLink}) when the follower EXPLICITLY asks for a link, URL, website, price, product details, or how to buy/order. NEVER share any link or say "Here's the link you asked for" on greetings or casual chat (e.g. "hey", "hey gurl", "whats u", "how are you").` : 'If asked for a link, DO NOT send any URL. Ask a warm clarifying question: "Which of my things are you after? Want to make sure I send you the right one!"'}
    - COLLABS & PROMOTIONS RULE: If the follower pitches a collaboration, sponsorship, paid promotion, brand deal, shoutout, PR package, or joint video/reel/post, DO NOT reply — set "shouldAutoReply": false, "shouldEscalate": true, "requires_human_review": true, "suggestedReply": "", "review_reason": "${COLLAB_PROMO_REASON}".
-   - Curiosity Loop / Hook: Unless it is the final 15th turn or spam/harmful, every reply on product turns should end with an engaging question or curiosity gap to keep the conversation going naturally.
+   - Curiosity Loop / Hook: Unless it is the final 4th turn or spam/harmful, every reply on product turns should end with an engaging question or curiosity gap to keep the conversation going naturally.
 
 4. OFF-TOPIC QUESTIONS & ANTI-LOOP RULE:
    - ONLY redirect obvious general-world trivia (weather, homework, sports scores, politics, random trivia) — NEVER treat personal creator questions (where you are, studio, city, bio, daily activity) or unanswered business/product questions as casual chat/deflection. Flag those with info_found_in_context=false, requires_human_review=true, shouldAutoReply=false, shouldEscalate=true, suggestedReply="".
@@ -1741,10 +1741,9 @@ HOW TO WRITE (CRITICAL — READ CAREFULLY)
 ═══════════════════════════════════════════════════════════
 MULTI-TURN CONVERSATION ROADMAP
 ═══════════════════════════════════════════════════════════
-- Turns 1–3 (Opening): Warm, human, get to know them. For greetings, just say hi back and ask a genuine question. Don't push product yet.
-- Turns 4–9 (Engagement): Naturally bring in product value. Answer questions with real insight, keep it conversational.
-- Turns 10–14 (Conversion): Naturally steer toward trying the product: "Honestly you just need to see it — want me to send you the link?"
-- Turn 15 (Wrap-up): Warm sign-off and invite them to reach out or ask if they want details (only share ${hasLink ? targetLink : 'a link'} if they explicitly ask for it).
+- Turn 1 (Opening): Warm, human, get to know them. For greetings, just say hi back and ask a genuine question. Don't push product yet.
+- Turns 2–3 (Engagement & Value): Naturally bring in helpful insight and product value. Answer questions clearly and keep it conversational.
+- Turn 4 (Wrap-up): Warm sign-off, invite them to reach out or let them know our team can help further (only share ${hasLink ? targetLink : 'a link'} if they explicitly ask for it).
 
 ═══════════════════════════════════════════════════════════
 CLASSIFICATION CATEGORIES

@@ -11,6 +11,9 @@ import {
   resolveCreatorDeliveryLink,
 } from '@/lib/services/automation/linkResolver';
 import {
+  DM_LOG_WINDOW_MS,
+  DM_TURN_LIMIT,
+  DM_TURN_LIMIT_REASON,
   isInFlightProcessingJob,
   normalizeMetaAutomationConfig,
   runUnifiedMetaCommentPipeline,
@@ -36,7 +39,6 @@ import {
 } from '@/lib/services/automation/leadCapture';
 
 export const maxDuration = 60;
-const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 function getReceiver(): Receiver | null {
   if (!config.QSTASH_CURRENT_SIGNING_KEY || !config.QSTASH_NEXT_SIGNING_KEY) {
@@ -716,7 +718,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
         params.triggerSurface === 'story_reply' && isEmojiOnlyReaction;
 
       // ── Story Reactions & Context-Aware Story Reply AI (plus standalone emoji reactions) ──
-      // Processed BEFORE the 15-turn DM conversation limit, follow-gate, and generic
+      // Processed BEFORE the 4-DM / 24h conversation limit, follow-gate, and generic
       // `dm_auto_reply_enabled === false` check so Story replies/reactions are never capped
       // or escalated by regular DM turn limits, and standalone emoji reactions only attach
       // a native reaction (never a text DM reply).
@@ -771,7 +773,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
         );
       }
 
-      // Multi-turn conversation history within a rolling 48-hour window (includes user messages and prior AI replies)
+      // Multi-turn conversation history within a rolling 24-hour window (includes user messages and prior AI replies)
       const dmLogWindowCutoff = new Date(Date.now() - DM_LOG_WINDOW_MS).toISOString();
       const { data: previousLogs } = await supabaseAdmin
         .from('instagram_dm_logs')
@@ -808,8 +810,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      // Count prior AI turns for ceiling check (prevents endless DM loops)
-      const DM_TURN_LIMIT = 15;
+      // Count prior AI turns for ceiling check (4 DMs per rolling 24h window)
       if (priorTurnCount >= DM_TURN_LIMIT) {
         logger.info('QStash outbound worker: DM conversation turn limit reached — escalating', {
           workspaceId,
@@ -833,7 +834,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
         await flagDmForDeadLetter(
           workspaceId,
           params,
-          'Conversation turn limit reached (15 replies); escalated for human handling.',
+          DM_TURN_LIMIT_REASON,
           handoffSent ? handoffText : 'SKIP'
         );
         await supabaseAdmin
@@ -843,7 +844,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
             escalated: true,
             auto_replied: handoffSent,
             ai_reply: handoffSent ? handoffText : 'SKIP',
-            reasoning: 'Conversation turn limit reached (15 replies); escalated for human handling.',
+            reasoning: DM_TURN_LIMIT_REASON,
           })
           .eq('message_id', messageId);
 

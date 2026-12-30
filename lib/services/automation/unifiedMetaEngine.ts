@@ -1192,7 +1192,10 @@ export type RunUnifiedDmPipelineResult =
       intentScore: number;
     };
 
-const DM_TURN_LIMIT = 15;
+export const DM_LOG_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const DM_TURN_LIMIT = 4;
+export const DM_TURN_LIMIT_REASON =
+  'Conversation turn limit reached (4 replies in 24h); escalated for human handling.';
 const DM_TURN_LIMIT_HANDOFF_TEXT =
   "Hey! I'm passing your conversation directly over to our team so someone can give you a proper hand from here — they'll reply shortly 😊";
 
@@ -1332,7 +1335,7 @@ export async function runUnifiedMetaDmPipeline(
     }
   }
 
-  // 6. 15-turn ceiling check + warm human handoff
+  // 6. 4-DM / 24h ceiling check + warm human handoff
   if (priorTurnCount >= DM_TURN_LIMIT) {
     let handoffSent = false;
     const shouldSendHandoff = !alreadyEscalated && config.dmEscalationEnabled !== false;

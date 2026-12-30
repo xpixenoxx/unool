@@ -565,31 +565,31 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(flagged.length).toBeGreaterThan(0);
   });
 
-  it('enforces 15-turn DM ceiling with one-time handoff notice and prevents infinite loops', async () => {
-    jobControlState.dmHistoryLogs = Array.from({ length: 15 }, (_, idx) => ({
+  it('enforces 4-DM ceiling with one-time handoff notice and prevents infinite loops', async () => {
+    jobControlState.dmHistoryLogs = Array.from({ length: 4 }, (_, idx) => ({
       message_text: `Msg ${idx + 1}`,
       ai_reply: `Reply ${idx + 1}`,
       escalated: false,
       created_at: new Date().toISOString(),
     }));
 
-    const res16 = await POST(makeRequest({
-      jobId: 'job_turn16',
+    const res5 = await POST(makeRequest({
+      jobId: 'job_turn5',
       jobType: 'dm_reply',
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
-      messageId: 'msg_turn16',
+      messageId: 'msg_turn5',
       senderId: 'sender_loop_test',
       dmText: 'One more question',
     }));
 
-    expect(res16.status).toBe(200);
-    const json16 = await res16.json();
-    expect(json16.handoffSent).toBe(true);
+    expect(res5.status).toBe(200);
+    const json5 = await res5.json();
+    expect(json5.handoffSent).toBe(true);
     expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
     expect(mockSendPrivateMessage).toHaveBeenCalledTimes(1);
 
-    // Turn 17 when already escalated -> silent, no repeat handoff
+    // Turn 6 when already escalated -> silent, no repeat handoff
     vi.clearAllMocks();
     supabaseCalls.length = 0;
     jobControlState.dmHistoryLogs = [
@@ -597,19 +597,19 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       { message_text: 'One more question', ai_reply: 'Handoff', escalated: true, created_at: new Date().toISOString() },
     ];
 
-    const res17 = await POST(makeRequest({
-      jobId: 'job_turn17',
+    const res6 = await POST(makeRequest({
+      jobId: 'job_turn6',
       jobType: 'dm_reply',
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
-      messageId: 'msg_turn17',
+      messageId: 'msg_turn6',
       senderId: 'sender_loop_test',
       dmText: 'Hello again',
     }));
 
-    expect(res17.status).toBe(200);
-    const json17 = await res17.json();
-    expect(json17.handoffSent).toBe(false);
+    expect(res6.status).toBe(200);
+    const json6 = await res6.json();
+    expect(json6.handoffSent).toBe(false);
     expect(mockSendPrivateMessage).not.toHaveBeenCalled();
   });
 
@@ -1186,10 +1186,10 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     expect(mockSendPrivateMessage).not.toHaveBeenCalled();
   });
 
-  it('excludes prior Story reaction and Story reply logs from the regular DM 15-turn ceiling', async () => {
-    // 10 regular DM turns + 10 Story logs (total 20 rows, only 10 regular DM turns)
+  it('excludes prior Story reaction and Story reply logs from the regular DM 4-turn ceiling', async () => {
+    // 2 regular DM turns + 10 Story logs (total 12 rows, only 2 regular DM turns)
     jobControlState.dmHistoryLogs = [
-      ...Array.from({ length: 10 }, (_, i) => ({
+      ...Array.from({ length: 2 }, (_, i) => ({
         message_text: `dm ${i}`,
         ai_reply: `reply ${i}`,
         escalated: false,
@@ -1475,17 +1475,17 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     );
   });
 
-  it('scopes DM turn-limit history to a rolling 48-hour window', async () => {
+  it('scopes DM turn-limit history to a rolling 24-hour window with a 4-DM cap', async () => {
     const now = Date.now();
     const hourMs = 60 * 60 * 1000;
 
-    // 1) 15+ replies older than 48 hours must NOT trigger turn_limit_reached
-    jobControlState.dmHistoryLogs = Array.from({ length: 16 }, (_, i) => ({
+    // 1) 4+ replies older than 24 hours must NOT trigger turn_limit_reached
+    jobControlState.dmHistoryLogs = Array.from({ length: 5 }, (_, i) => ({
       message_text: `old dm ${i}`,
       ai_reply: `old reply ${i}`,
-      escalated: i === 15,
+      escalated: i === 4,
       reasoning: 'Regular DM reply',
-      created_at: new Date(now - (49 + i) * hourMs).toISOString(),
+      created_at: new Date(now - (25 + i) * hourMs).toISOString(),
     }));
     mockClassifyAndReplyDM.mockResolvedValueOnce({
       classification: 'positive',
@@ -1494,7 +1494,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       leadScore: 0,
       shouldAutoReply: true,
       shouldEscalate: false,
-      reasoning: 'Fresh greeting after 48h window',
+      reasoning: 'Fresh greeting after 24h window',
     });
 
     const freshRes = await POST(makeRequest({
@@ -1502,7 +1502,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       jobType: 'dm_reply',
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
-      messageId: 'msg_dm_after_48h',
+      messageId: 'msg_dm_after_24h',
       senderId: 'sender_window_1',
       dmText: 'Hi',
     }));
@@ -1522,12 +1522,12 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
     const cutoffIso = (historySelect?.data as { gteCutoff?: string | null })?.gteCutoff;
     expect(cutoffIso).toBeTruthy();
     const ageHours = (now - Date.parse(cutoffIso!)) / hourMs;
-    expect(ageHours).toBeGreaterThan(47.9);
-    expect(ageHours).toBeLessThan(48.1);
+    expect(ageHours).toBeGreaterThan(23.9);
+    expect(ageHours).toBeLessThan(24.1);
 
-    // 2) 15 replies within the last 48 hours MUST still trigger turn_limit_reached
+    // 2) 4 replies within the last 24 hours MUST trigger turn_limit_reached
     mockClassifyAndReplyDM.mockClear();
-    jobControlState.dmHistoryLogs = Array.from({ length: 15 }, (_, i) => ({
+    jobControlState.dmHistoryLogs = Array.from({ length: 4 }, (_, i) => ({
       message_text: `recent dm ${i}`,
       ai_reply: `recent reply ${i}`,
       escalated: false,
@@ -1540,7 +1540,7 @@ describe('/api/webhooks/qstash/instagram-outbound route', () => {
       jobType: 'dm_reply',
       workspaceId: 'ws_test_1',
       connectionId: 'conn_test_1',
-      messageId: 'msg_dm_within_48h',
+      messageId: 'msg_dm_within_24h',
       senderId: 'sender_window_1',
       dmText: 'Hi again',
     }));

@@ -8,7 +8,6 @@ import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
-const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 import {
   InstagramCommentAutomation,
@@ -37,6 +36,8 @@ import {
   resolveWorkspaceSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
 import {
+  DM_LOG_WINDOW_MS,
+  DM_TURN_LIMIT_REASON,
   handleMetaLeadCaptureTurn,
   normalizeMetaAutomationConfig,
   runUnifiedMetaCommentPipeline,
@@ -2421,7 +2422,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     return;
   }
 
-  // ── Multi-Turn Conversation Memory Engine (10 to 15 turns, rolling 48-hour window) ──────────
+  // ── Multi-Turn Conversation Memory Engine (4 DMs max per rolling 24-hour window) ──────────
   // Fetch chronological conversation history for this sender in this workspace
   const dmLogWindowCutoff = new Date(Date.now() - DM_LOG_WINDOW_MS).toISOString();
   const { data: previousLogs } = await supabaseAdmin
@@ -2521,7 +2522,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       leadScore: 1,
       shouldAutoReply: false,
       shouldEscalate: true,
-      reasoning: 'Conversation turn limit reached (15 replies); escalated for human handling.',
+      reasoning: DM_TURN_LIMIT_REASON,
     });
     if (dmRes.handoffSent || alreadyEscalated) {
       await supabaseAdmin
@@ -2541,7 +2542,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           classification: 'unrelated',
           ai_suggested_reply: dmRes.handoffSent ? dmRes.handoffText : null,
           lead_score: 1,
-          reasoning: 'Conversation turn limit reached (15 replies); escalated for human handling.',
+          reasoning: DM_TURN_LIMIT_REASON,
           status: 'pending',
         },
         { onConflict: 'workspace_id,message_id', ignoreDuplicates: false }
@@ -2652,13 +2653,13 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       .from('instagram_dm_logs')
       .update({
         auto_replied: false,
-      reasoning: sanitizeTriageRationale(`${dmRes.classified.reasoning} (Send failed — check account permissions and messaging window)`, {
-        channel: 'dm',
-        classification: dmRes.classified.classification,
-      }),
-    })
-    .eq('workspace_id', connection.workspace_id)
-    .eq('message_id', dmEvent.messageId);
+        reasoning: sanitizeTriageRationale(`${dmRes.classified.reasoning} (Send failed — check account permissions and messaging window)`, {
+          channel: 'dm',
+          classification: dmRes.classified.classification,
+        }),
+      })
+      .eq('workspace_id', connection.workspace_id)
+      .eq('message_id', dmEvent.messageId);
     logger.error('Failed to send DM reply via Instagram Graph API', { messageId: dmEvent.messageId });
     try {
       await supabaseAdmin.from('instagram_flagged_dms').upsert(
