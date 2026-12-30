@@ -1704,7 +1704,7 @@ function StudioTemplateInner({ profile, accentColor: propAccentColor, isPreview,
                 variant="studio"
                 isDark={true}
                 accentColor={accentColor}
-                autoScroll={!isPreview}
+                autoScroll={!isPreview && Boolean(normalized.raw.autoScroll)}
               />
             </section>
           )}

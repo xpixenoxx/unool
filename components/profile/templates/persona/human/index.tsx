@@ -347,7 +347,7 @@ function HumanContent({ profile, isPreview, onLinkClick }: TemplateProps) {
                 activity={normalized.recentActivity}
                 variant={isDark ? 'obsidian' : 'minimal'}
                 accentColor={accent}
-                autoScroll={!isPreview}
+                autoScroll={!isPreview && Boolean(normalized.raw.autoScroll)}
               />
             </section>
           )}

@@ -34,6 +34,10 @@ import {
   type RecentActivityData,
 } from '@/components/profile/RecentActivitySection';
 import { VARIANT_CONFIGS, type VariantKey } from '@/components/profile/templates/activityVariants';
+import {
+  StackDeck,
+  type StackDeckCardItem,
+} from '@/components/profile/templates/persona/the-stack/StackDeck';
 
 export interface MaterialItem {
   id: string;
@@ -1241,45 +1245,32 @@ export default function BrandMaterialsPageView({
     const stackLinkSurface = isAccentDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.34)';
     const stackLinkBorder = isAccentDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(23, 23, 20, 0.14)';
 
-    return (
-      <div
-        className="w-full min-h-screen antialiased px-3.5 sm:px-5 py-6 sm:py-10 overflow-x-clip"
-        style={{
-          backgroundColor: '#F4F0E8',
-          color: '#171714',
-          fontFamily: theme.fontFamily,
-        }}
-      >
-        <style
-          dangerouslySetInnerHTML={{
-            __html: `
-              ${theme.googleFonts}
-              .stack-bm-card {
-                border-radius: 26px;
-                box-shadow: 0 14px 40px rgba(42, 42, 39, 0.14), 0 2px 10px rgba(0, 0, 0, 0.05);
-              }
-              .stack-bm-btn {
-                border: 1px solid rgba(236, 230, 216, 0.35);
-                border-radius: 14px;
-                color: #ECE6D8;
-                background: rgba(255, 255, 255, 0.05);
-                transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
-              }
-              .stack-bm-btn:hover {
-                background: #ECE6D8;
-                color: #171714;
-                border-color: #ECE6D8;
-              }
-            `,
-          }}
-        />
+    const stackExtraCss = `
+      ${theme.googleFonts}
+      .stack-bm-btn {
+        border: 1px solid rgba(236, 230, 216, 0.35);
+        border-radius: 14px;
+        color: #ECE6D8;
+        background: rgba(255, 255, 255, 0.05);
+        transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+      }
+      .stack-bm-btn:hover {
+        background: #ECE6D8;
+        color: #171714;
+        border-color: #ECE6D8;
+      }
+    `;
 
-        <main className="max-w-[620px] mx-auto flex flex-col gap-5 sm:gap-6">
-          {/* ── CARD 1: CREATOR IDENTITY & POST HEADER ── */}
-          <section
-            className="stack-bm-card p-6 sm:p-8 flex flex-col gap-5"
-            style={{ backgroundColor: '#ECE6D8', color: '#171714' }}
-          >
+    const stackCards: StackDeckCardItem[] = [
+      {
+        id: 'identity',
+        title: cleanedTitle,
+        inkHex: '#171714',
+        className: 'stack-bm-card',
+        style: { backgroundColor: '#ECE6D8', color: '#171714' },
+        ariaLabel: 'Creator Identity',
+        content: (
+          <div className="flex flex-col flex-1 gap-5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <Link href={profileUrl} className="flex items-center gap-3 min-w-0 group no-underline text-inherit">
                 <div className="w-12 h-12 rounded-2xl overflow-hidden bg-white shrink-0 border border-black/10 flex items-center justify-center shadow-sm">
@@ -1315,7 +1306,7 @@ export default function BrandMaterialsPageView({
               </Link>
             </div>
 
-            <div className="pt-4 border-t border-black/10 space-y-2">
+            <div className="mt-4 pt-5 border-t border-black/10 my-auto space-y-3">
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-[1.15] text-[#171714]">
                 {cleanedTitle}
               </h1>
@@ -1330,13 +1321,19 @@ export default function BrandMaterialsPageView({
                 </p>
               )}
             </div>
-          </section>
-
-          {/* ── CARD 2: RESOURCES & LINKS ── */}
-          <section
-            className="stack-bm-card p-6 sm:p-8 flex flex-col gap-4"
-            style={{ backgroundColor: stackAccentBg, color: stackAccentInk }}
-          >
+          </div>
+        ),
+      },
+      {
+        id: 'resources',
+        title: 'Resources & Links',
+        inkHex: stackAccentInk,
+        className: 'stack-bm-card',
+        style: { backgroundColor: stackAccentBg, color: stackAccentInk },
+        isDarkScrollbar: isAccentDark,
+        ariaLabel: 'Resources and Links',
+        content: (
+          <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
               <h2
                 className="text-[11px] font-bold uppercase tracking-[0.25em] opacity-90 m-0"
@@ -1584,89 +1581,115 @@ export default function BrandMaterialsPageView({
                 No resources published for this post yet.
               </div>
             )}
-          </section>
+          </div>
+        ),
+      },
+    ];
 
-          {/* ── CARD 3: LIVE POST (Sage Green) ── */}
-          {livePost && (
-            <section
-              className="stack-bm-card p-6 sm:p-8 flex flex-col gap-3"
-              style={{ backgroundColor: '#8C9A73', color: '#171714' }}
-              aria-label="Live Post"
-            >
-              <h2 className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#171714]/90 m-0">
-                Live Post
-              </h2>
-              <RecentActivitySection
-                activity={livePost}
-                variant="the-stack"
-                isDark={false}
-                accentColor="#171714"
-              />
-            </section>
-          )}
-
-          {/* ── CARD 4: CREATOR PROFILE FOOTER (Charcoal) ── */}
-          <section
-            className="stack-bm-card p-6 sm:p-8 flex flex-col gap-5"
-            style={{ backgroundColor: '#2A2A27', color: '#ECE6D8' }}
-          >
-            <h2 className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#ECE6D8]/80 m-0">
-              Creator Profile
+    if (livePost) {
+      stackCards.push({
+        id: 'live-post',
+        title: 'Live Post',
+        inkHex: '#171714',
+        className: 'stack-bm-card',
+        style: { backgroundColor: '#8C9A73', color: '#171714' },
+        ariaLabel: 'Live Post',
+        content: (
+          <div className="flex flex-col gap-3">
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#171714]/90 m-0">
+              Live Post
             </h2>
+            <RecentActivitySection
+              activity={livePost}
+              variant="the-stack"
+              isDark={false}
+              accentColor="#171714"
+            />
+          </div>
+        ),
+      });
+    }
 
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl overflow-hidden bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
-                {avatarSrc && !avatarError ? (
-                  <img
-                    src={avatarSrc}
-                    alt={displayName}
-                    className="w-full h-full object-cover"
-                    onError={() => setAvatarError(true)}
-                  />
-                ) : (
-                  <span className="text-sm font-bold uppercase text-[#ECE6D8]">
-                    {displayName.charAt(0).toUpperCase()}
-                  </span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 font-bold text-base text-[#ECE6D8]">
-                  <span className="truncate">{displayName}</span>
-                  <BadgeCheck className="w-4 h-4 shrink-0 text-[#ECE6D8]" />
-                </div>
-                {displaySubtitle && (
-                  <p className="text-xs text-[#ECE6D8]/75 mt-0.5 m-0">{displaySubtitle}</p>
-                )}
-                {profile?.bio && (
-                  <p className="text-xs sm:text-sm text-[#ECE6D8]/75 mt-2 m-0 line-clamp-2 leading-relaxed">
-                    {profile.bio}
-                  </p>
-                )}
-              </div>
+    stackCards.push({
+      id: 'creator',
+      title: 'Creator Profile',
+      inkHex: '#ECE6D8',
+      className: 'stack-bm-card',
+      style: { backgroundColor: '#2A2A27', color: '#ECE6D8' },
+      isDarkScrollbar: true,
+      ariaLabel: 'Creator Profile',
+      content: (
+        <div className="flex flex-col flex-1 gap-5">
+          <h2 className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#ECE6D8]/80 m-0">
+            Creator Profile
+          </h2>
+
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-2xl overflow-hidden bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+              {avatarSrc && !avatarError ? (
+                <img
+                  src={avatarSrc}
+                  alt={displayName}
+                  className="w-full h-full object-cover"
+                  onError={() => setAvatarError(true)}
+                />
+              ) : (
+                <span className="text-sm font-bold uppercase text-[#ECE6D8]">
+                  {displayName.charAt(0).toUpperCase()}
+                </span>
+              )}
             </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 font-bold text-base text-[#ECE6D8]">
+                <span className="truncate">{displayName}</span>
+                <BadgeCheck className="w-4 h-4 shrink-0 text-[#ECE6D8]" />
+              </div>
+              {displaySubtitle && (
+                <p className="text-xs text-[#ECE6D8]/75 mt-0.5 m-0">{displaySubtitle}</p>
+              )}
+              {profile?.bio && (
+                <p className="text-xs sm:text-sm text-[#ECE6D8]/75 mt-2 m-0 line-clamp-2 leading-relaxed">
+                  {profile.bio}
+                </p>
+              )}
+            </div>
+          </div>
 
+          <Link
+            href={profileUrl}
+            className="stack-bm-btn w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold no-underline"
+          >
+            <span>Visit Full Profile</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+
+          <footer className="mt-auto pt-4 border-t border-[#ECE6D8]/15 text-xs text-[#ECE6D8]/70 flex items-center justify-between gap-3">
+            <span>&copy; {new Date().getFullYear()} {displayName}</span>
             <Link
               href={profileUrl}
-              className="stack-bm-btn w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold no-underline"
+              className="text-[#ECE6D8]/80 hover:text-[#ECE6D8] underline underline-offset-4 transition-colors"
             >
-              <span>Visit Full Profile</span>
-              <ArrowRight className="w-4 h-4" />
+              @{subdomain}
             </Link>
+          </footer>
+        </div>
+      ),
+    });
 
-            <footer className="pt-3 border-t border-[#ECE6D8]/15 text-xs text-[#ECE6D8]/70 flex items-center justify-between gap-3">
-              <span>&copy; {new Date().getFullYear()} {displayName}</span>
-              <Link
-                href={profileUrl}
-                className="text-[#ECE6D8]/80 hover:text-[#ECE6D8] underline underline-offset-4 transition-colors"
-              >
-                @{subdomain}
-              </Link>
-            </footer>
-          </section>
-        </main>
-
+    return (
+      <StackDeck
+        cards={stackCards}
+        disabled={Boolean(lightboxImage)}
+        wrapClassName="w-full min-h-screen antialiased"
+        wrapStyle={{
+          backgroundColor: '#F4F0E8',
+          color: '#171714',
+          fontFamily: theme.fontFamily,
+        }}
+        extraCss={stackExtraCss}
+      >
         {lightboxModal}
-      </div>
+      </StackDeck>
     );
   }
 

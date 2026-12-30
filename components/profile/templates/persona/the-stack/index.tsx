@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useMemo, useCallback, useState, useRef, useEffect } from 'react';
-import type { TemplateProps, ProfileLink, ProfileProof } from '@/components/profile/templates/types';
+import type { TemplateProps, ProfileLink } from '@/components/profile/templates/types';
 import { SocialIcon } from '@/components/profile/SocialBrandIcons';
 import { RecentActivitySection } from '@/components/profile/RecentActivitySection';
 import { OpenToBadges } from '@/components/profile/OpenToBadges';
 import { ProfileTemplateShell, useProfileShell } from '@/components/profile/ProfileTemplateShell';
 import { getActionVerb, cleanDisplayUrl, downloadProfileVCard } from '@/lib/profile/templateActions';
-import { pickReadableText } from '@/lib/profile/contrast';
-import { Phone, Mail, MessageCircle, Download, ExternalLink, MapPin, Check, Copy } from 'lucide-react';
+import { normalizeHex, pickReadableText } from '@/lib/profile/contrast';
+import { Phone, Mail, MessageCircle, Download, MapPin } from 'lucide-react';
+import { StackDeck, type StackDeckCardItem } from './StackDeck';
 
 function StackTemplateInner({
   profile,
@@ -42,6 +43,9 @@ function StackTemplateInner({
   const links: ProfileLink[] = normalized.links;
   const proofs = normalized.proofs;
 
+  const hasHighlightsCard =
+    proofs.length > 0 || Boolean(normalized.sectionVisibility.recentActivity && normalized.recentActivity);
+
   // Sanitize phone for direct WhatsApp / Tel
   const numericPhone = useMemo(() => {
     return (phone || '').replace(/[^\d+]/g, '');
@@ -50,6 +54,12 @@ function StackTemplateInner({
   const cleanWaNumber = useMemo(() => {
     return (phone || '').replace(/[^\d]/g, '');
   }, [phone]);
+
+  // Accent customization: tint card 2 if user has custom accent (ignore CSS var fallbacks)
+  const customAccentColor =
+    accentColor && accentColor.startsWith('#') ? accentColor : normalized.accentColor;
+  const c2BgColor = normalizeHex(customAccentColor, '#c4693f');
+  const c2TextColor = pickReadableText(c2BgColor);
 
   // Handle direct vCard contact generation
   const handleSaveContact = useCallback((e: React.MouseEvent) => {
@@ -71,15 +81,6 @@ function StackTemplateInner({
       showToast('Could not save contact');
     }
   }, [name, role, email, numericPhone, location, bio, profile?.subdomain, showToast]);
-
-  // Smooth scroll handler for transparent swipe cues
-  const scrollToCard = useCallback((cardIndex: number) => {
-    if (typeof document === 'undefined') return;
-    const targetCard = document.querySelector(`.sc-${cardIndex}`);
-    if (targetCard) {
-      targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, []);
 
   // Social handles extraction
   const socialEntries = useMemo(() => {
@@ -108,442 +109,16 @@ function StackTemplateInner({
     return entries;
   }, [profile?.socialHandles]);
 
-  // Accent customization: tint card 2 if user has custom accent
-  const customAccentColor = accentColor || normalized.accentColor;
-  const c2BgColor = customAccentColor || '#c4693f';
-  const c2TextColor = pickReadableText(c2BgColor);
-
-  return (
-    <div className="stack-wrap overflow-x-clip">
-      {/* Scoped High-Performance CSS (Zero layout-thrashing, GPU accelerated) */}
-      <style>{`
-        .stack-wrap {
-          --stack-bg: #f4f0e8;
-          --stack-text-dark: #171714;
-          --stack-text-light: #ece6d8;
-          --c1-bg: #ece6d8;
-          --c2-bg: ${c2BgColor};
-          --c2-text: ${c2TextColor};
-          --c3-bg: #8c9a73;
-          --c4-bg: #2a2a27;
-
-          font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-          background: var(--stack-bg);
-          color: var(--stack-text-dark);
-          min-height: 100vh;
-          width: 100%;
-          padding: 22px 14px 120px;
-          position: relative;
-          -webkit-font-smoothing: antialiased;
-          -moz-osx-font-smoothing: grayscale;
-        }
-
-        .stack-container {
-          max-width: 620px;
-          margin: 0 auto;
-          position: relative;
-        }
-
-        /* Hardware-Accelerated Stacking Physics with Guaranteed 5-6mm Margins */
-        .stack-card {
-          position: sticky;
-          border-radius: 26px;
-          padding: clamp(16px, 2.8vw, 24px);
-          margin-bottom: 28px;
-          box-shadow: 0 14px 40px rgba(42, 42, 39, 0.14), 0 2px 10px rgba(0, 0, 0, 0.05);
-          transform: translate3d(0, 0, 0);
-          will-change: transform;
-          contain: paint layout;
-          transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-          min-height: calc(100dvh - 44px);
-          max-height: calc(100dvh - 44px);
-          overflow-y: auto;
-          overflow-x: hidden;
-          overscroll-behavior: contain;
-          -webkit-overflow-scrolling: touch;
-          display: flex;
-          flex-direction: column;
-        }
-
-        .stack-card::-webkit-scrollbar {
-          width: 4px;
-        }
-        .stack-card::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .stack-card::-webkit-scrollbar-thumb {
-          background: rgba(0, 0, 0, 0.15);
-          border-radius: 4px;
-        }
-        .sc-4::-webkit-scrollbar-thumb {
-          background: rgba(255, 255, 255, 0.2);
-        }
-
-        /* Top Offsets to create the physical cascading ledger with ~5.5mm top spacing */
-        .sc-1 {
-          --n: 0;
-          top: calc(22px + var(--n) * 18px);
-          background: var(--c1-bg);
-          color: var(--stack-text-dark);
-          z-index: 10;
-          justify-content: space-between;
-        }
-
-        .sc-2 {
-          --n: 1;
-          top: calc(22px + var(--n) * 18px);
-          background: var(--c2-bg);
-          color: var(--c2-text);
-          z-index: 20;
-        }
-
-        .sc-3 {
-          --n: 2;
-          top: calc(22px + var(--n) * 18px);
-          background: var(--c3-bg);
-          color: var(--stack-text-dark);
-          z-index: 30;
-        }
-
-        .sc-4 {
-          --n: 3;
-          top: calc(22px + var(--n) * 18px);
-          background: var(--c4-bg);
-          color: var(--stack-text-light);
-          z-index: 40;
-          justify-content: space-between;
-        }
-
-        /* Responsive Mobile Clearance (Guaranteed 5-6mm breathing room top and bottom) */
-        @media (max-width: 640px) {
-          .stack-wrap {
-            padding: 16px 8px 80px;
-          }
-          .stack-card {
-            padding: 14px 14px;
-            border-radius: 20px;
-            min-height: calc(100dvh - 36px);
-            max-height: calc(100dvh - 36px);
-          }
-          .stack-portrait {
-            max-height: min(22dvh, 160px) !important;
-            max-width: 240px !important;
-            margin-bottom: 8px !important;
-          }
-        }
-
-        /* Typography & Micro-labels Proportioned to Fit Screen Vertically */
-        .stack-card h1 {
-          font-size: clamp(1.75rem, 4.5vw, 2.3rem);
-          line-height: 1.1;
-          letter-spacing: -0.03em;
-          font-weight: 700;
-          margin-bottom: 4px;
-        }
-
-        .stack-card .stack-role {
-          font-size: 0.95rem;
-          font-weight: 500;
-          opacity: 0.88;
-          margin-bottom: 8px;
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          flex-wrap: wrap;
-        }
-
-        .stack-card .stack-bio {
-          font-size: 0.88rem;
-          line-height: 1.5;
-          opacity: 0.9;
-          max-width: 520px;
-        }
-
-        .stack-section-title {
-          font-size: 11px;
-          letter-spacing: 0.25em;
-          text-transform: uppercase;
-          margin-bottom: 14px;
-          font-weight: 700;
-          opacity: 0.88;
-        }
-
-        /* Card 1 Hero Portrait - Authentic aspect ratio that preserves logos & photos */
-        .stack-portrait {
-          width: 100%;
-          aspect-ratio: 16 / 10;
-          max-height: min(26dvh, 200px);
-          max-width: 290px;
-          margin: 0 auto 12px;
-          border-radius: 18px;
-          background: #ffffff;
-          overflow: hidden;
-          position: relative;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          box-shadow: inset 0 2px 6px rgba(0,0,0,0.06);
-        }
-
-        .stack-portrait img {
-          width: 100%;
-          height: 100%;
-          object-fit: contain;
-          padding: 12px;
-          display: block;
-        }
-
-        .stack-portrait-placeholder {
-          font-size: 12px;
-          letter-spacing: 0.2em;
-          text-transform: uppercase;
-          color: #6a6458;
-          font-weight: 700;
-        }
-
-        /* Transparent Swipe Cue (Circular Icon Only) */
-        .stack-swipe-cue {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: 42px;
-          height: 42px;
-          margin: 14px auto 2px;
-          border-radius: 50%;
-          background: rgba(0, 0, 0, 0.06);
-          border: 1px solid rgba(0, 0, 0, 0.14);
-          color: #171714;
-          backdrop-filter: blur(8px);
-          -webkit-backdrop-filter: blur(8px);
-          cursor: pointer;
-          user-select: none;
-          transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-
-        .stack-swipe-cue:hover {
-          background: rgba(0, 0, 0, 0.1);
-          color: #171714;
-          transform: translateY(-2px);
-        }
-
-        .stack-swipe-cue .stack-swipe-icon {
-          animation: stackSwipeFloat 2s infinite ease-in-out;
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .stack-swipe-cue .stack-swipe-icon,
-          .stack-card {
-            animation: none !important;
-            transition: none !important;
-          }
-        }
-
-        @keyframes stackSwipeFloat {
-          0%, 100% {
-            transform: translateY(0);
-            opacity: 0.6;
-          }
-          50% {
-            transform: translateY(-4px);
-            opacity: 1;
-          }
-        }
-
-        /* Card 2 Links Grid */
-        .stack-link-row {
-          display: grid;
-          grid-template-columns: auto 1fr auto;
-          gap: 14px;
-          align-items: center;
-          background: rgba(255, 255, 255, 0.32);
-          border-radius: 16px;
-          padding: 13px 16px;
-          margin-bottom: 9px;
-          transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease;
-          text-decoration: none;
-          color: inherit;
-        }
-
-        .stack-link-row:hover {
-          background: #171714;
-          color: #ece6d8;
-          transform: translateY(-1px);
-        }
-
-        .stack-icon-box {
-          width: 44px;
-          height: 44px;
-          border-radius: 12px;
-          background: #171714;
-          color: #ece6d8;
-          display: grid;
-          place-items: center;
-          flex-shrink: 0;
-          transition: background 0.18s ease, color 0.18s ease;
-        }
-
-        .stack-link-row:hover .stack-icon-box {
-          background: #ece6d8;
-          color: #171714;
-        }
-
-        .stack-link-meta {
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-        }
-
-        .stack-link-meta strong {
-          font-size: 16px;
-          font-weight: 600;
-          letter-spacing: -0.01em;
-          line-height: 1.25;
-        }
-
-        .stack-link-meta small {
-          font-size: 12px;
-          opacity: 0.9;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-          margin-top: 2px;
-        }
-
-        .stack-action-verb {
-          font-style: normal;
-          font-size: 11px;
-          letter-spacing: 0.12em;
-          text-transform: uppercase;
-          font-weight: 700;
-          opacity: 0.85;
-          padding: 4px 8px;
-          border-radius: 8px;
-          background: rgba(0, 0, 0, 0.06);
-        }
-
-        .stack-link-row:hover .stack-action-verb {
-          background: rgba(255, 255, 255, 0.15);
-        }
-
-        /* Card 3 Services & Proof Ledger */
-        .stack-service-list {
-          list-style: none;
-          padding: 0;
-          margin: 0;
-        }
-
-        .stack-service-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: baseline;
-          padding: 13px 0;
-          border-bottom: 1px solid rgba(0, 0, 0, 0.15);
-          font-size: 16px;
-        }
-
-        .stack-service-row:last-child {
-          border-bottom: none;
-        }
-
-        .stack-service-row b {
-          font-weight: 600;
-        }
-
-        .stack-service-row span {
-          font-size: 14px;
-          font-weight: 600;
-          opacity: 0.85;
-          letter-spacing: -0.01em;
-        }
-
-        /* Card 4 Action Dock */
-        .stack-action-dock {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 10px;
-          margin-bottom: 24px;
-        }
-
-        .stack-action-btn {
-          border: 1px solid rgba(236, 230, 216, 0.35);
-          border-radius: 14px;
-          padding: 15px 12px;
-          text-align: center;
-          font-weight: 600;
-          font-size: 14px;
-          color: #ece6d8;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          gap: 8px;
-          text-decoration: none;
-          transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
-          background: rgba(255, 255, 255, 0.04);
-          cursor: pointer;
-        }
-
-        .stack-action-btn:hover {
-          background: #ece6d8;
-          color: #171714;
-          border-color: #ece6d8;
-        }
-
-        /* Social Links Matrix */
-        .stack-social-matrix {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px 18px;
-          margin-top: 20px;
-          padding-top: 18px;
-          border-top: 1px solid rgba(236, 230, 216, 0.15);
-        }
-
-        .stack-social-link {
-          font-size: 13px;
-          color: #ece6d8;
-          opacity: 0.75;
-          text-decoration: none;
-          transition: opacity 0.18s ease;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-        }
-
-        .stack-social-link:hover {
-          opacity: 1;
-          text-decoration: underline;
-        }
-
-        /* Toast Feedback */
-        .stack-toast {
-          position: fixed;
-          bottom: 24px;
-          left: 50%;
-          transform: translateX(-50%);
-          background: #171714;
-          color: #ece6d8;
-          border: 1px solid rgba(255, 255, 255, 0.2);
-          padding: 10px 18px;
-          border-radius: 999px;
-          font-size: 13px;
-          font-weight: 600;
-          box-shadow: 0 10px 25px rgba(0,0,0,0.5);
-          z-index: 100;
-          animation: stackFadeIn 0.2s ease;
-        }
-
-        @keyframes stackFadeIn {
-          from { opacity: 0; transform: translate(-50%, 10px); }
-          to { opacity: 1; transform: translate(-50%, 0); }
-        }
-      `}</style>
-
-      {/* Main Stack Container */}
-      <main className="stack-container">
-        
-        {/* ── CARD 1: IDENTITY & HERO ────────────────────────────── */}
-        <section className="stack-card sc-1" aria-label="Profile Identity">
-          <div className="stack-card-content">
+  const cards = useMemo<StackDeckCardItem[]>(() => {
+    const list: StackDeckCardItem[] = [
+      {
+        id: 'identity',
+        title: 'Identity',
+        inkHex: '#171714',
+        className: 'sc-1',
+        ariaLabel: 'Profile Identity',
+        content: (
+          <>
             <div className="stack-portrait">
               {avatarUrl ? (
                 <img src={avatarUrl} alt={name} loading="eager" />
@@ -574,76 +149,66 @@ function StackTemplateInner({
                 <OpenToBadges intents={normalized.openTo} accentColor="#171714" variant="light" />
               </div>
             )}
-          </div>
+          </>
+        ),
+      },
+      {
+        id: 'links',
+        title: 'Links & Channels',
+        inkHex: c2TextColor,
+        className: 'sc-2',
+        ariaLabel: 'Curated Links',
+        content: (
+          <>
+            <h2 className="stack-section-title">Links & Channels</h2>
 
-          {/* Transparent Swipe Cue (Card 1 discovery only, no text clutter) */}
-          <div
-            className="stack-swipe-cue"
-            onClick={() => scrollToCard(2)}
-            role="button"
-            tabIndex={0}
-            title="Swipe up to explore"
-            aria-label="Swipe to view more"
-          >
-            <svg
-              className="stack-swipe-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <polyline points="7 14 12 9 17 14" />
-              <polyline points="7 19 12 14 17 19" />
-            </svg>
-          </div>
-        </section>
+            <div className="stack-links-container">
+              {links && links.length > 0 ? (
+                links.map((link, idx) => {
+                  const verb = getActionVerb(link.url, link.label);
+                  const displayUrl = cleanDisplayUrl(link.url);
 
-        {/* ── CARD 2: CHANNELS & PROOF LINKS ─────────────────────── */}
-        <section className="stack-card sc-2" aria-label="Curated Links">
-          <h2 className="stack-section-title">Links & Channels</h2>
+                  return (
+                    <a
+                      key={link.id || idx}
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="stack-link-row"
+                      onClick={() => onLinkClick?.(link)}
+                      title={`Open ${link.label}`}
+                    >
+                      <div className="stack-icon-box">
+                        <SocialIcon label={link.label} url={link.url} icon={link.icon || undefined} className="w-5 h-5 fill-current" />
+                      </div>
+                      <div className="stack-link-meta">
+                        <strong>{link.label}</strong>
+                        <small>{displayUrl}</small>
+                      </div>
+                      <em className="stack-action-verb">{verb}</em>
+                    </a>
+                  );
+                })
+              ) : (
+                <div className="p-4 text-center opacity-70 text-sm">
+                  No active links currently published.
+                </div>
+              )}
+            </div>
+          </>
+        ),
+      },
+    ];
 
-          <div className="stack-links-container">
-            {links && links.length > 0 ? (
-              links.map((link, idx) => {
-                const verb = getActionVerb(link.url, link.label);
-                const displayUrl = cleanDisplayUrl(link.url);
-
-                return (
-                  <a
-                    key={link.id || idx}
-                    href={link.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="stack-link-row"
-                    onClick={() => onLinkClick?.(link)}
-                    title={`Open ${link.label}`}
-                  >
-                    <div className="stack-icon-box">
-                      <SocialIcon label={link.label} url={link.url} icon={link.icon || undefined} className="w-5 h-5 fill-current" />
-                    </div>
-                    <div className="stack-link-meta">
-                      <strong>{link.label}</strong>
-                      <small>{displayUrl}</small>
-                    </div>
-                    <em className="stack-action-verb">{verb}</em>
-                  </a>
-                );
-              })
-            ) : (
-              <div className="p-4 text-center opacity-70 text-sm">
-                No active links currently published.
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* ── CARD 3: SERVICES, METRICS & LATEST DISPATCH ─────────── */}
-        {(proofs.length > 0 || (normalized.sectionVisibility.recentActivity && normalized.recentActivity)) && (
-          <section className="stack-card sc-3" aria-label="Highlights and Milestones">
+    if (hasHighlightsCard) {
+      list.push({
+        id: 'highlights',
+        title: 'Highlights & Milestones',
+        inkHex: '#171714',
+        className: 'sc-3',
+        ariaLabel: 'Highlights and Milestones',
+        content: (
+          <>
             <h2 className="stack-section-title">Highlights & Milestones</h2>
 
             {proofs.length > 0 && (
@@ -665,15 +230,24 @@ function StackTemplateInner({
                   variant="stack"
                   isDark={false}
                   accentColor="#171714"
-                  autoScroll={!isPreview}
+                  autoScroll={!isPreview && Boolean(normalized.raw.autoScroll)}
                 />
               </div>
             )}
-          </section>
-        )}
+          </>
+        ),
+      });
+    }
 
-        {/* ── CARD 4: ACTION DOCK & CONTACT MATRIX ───────────────── */}
-        <section className="stack-card sc-4" aria-label="Contact and Actions">
+    list.push({
+      id: 'contact',
+      title: 'Initiate Contact',
+      inkHex: '#ECE6D8',
+      className: 'sc-4',
+      ariaLabel: 'Contact and Actions',
+      isDarkScrollbar: true,
+      content: (
+        <>
           <h2 className="stack-section-title" style={{ color: 'rgba(236, 230, 216, 0.9)' }}>
             Initiate Contact
           </h2>
@@ -749,19 +323,343 @@ function StackTemplateInner({
             </div>
           )}
 
-          <footer className="mt-6 pt-3 text-[12px] text-[#ece6d8]/85 flex items-center justify-between">
+          <footer className="mt-auto pt-6 text-[12px] text-[#ece6d8]/85 flex items-center justify-between">
             <p>&copy; {new Date().getFullYear()} {name}</p>
           </footer>
-        </section>
-      </main>
+        </>
+      ),
+    });
 
-      {/* Ephemeral Toast Feedback */}
+    return list;
+  }, [
+    avatarUrl,
+    bio,
+    c2TextColor,
+    cleanWaNumber,
+    email,
+    handleSaveContact,
+    hasHighlightsCard,
+    isPreview,
+    links,
+    location,
+    name,
+    normalized.hasContactChannel,
+    normalized.openTo,
+    normalized.raw.autoScroll,
+    normalized.recentActivity,
+    normalized.sectionVisibility.contact,
+    normalized.sectionVisibility.openTo,
+    normalized.sectionVisibility.recentActivity,
+    numericPhone,
+    onLinkClick,
+    openContact,
+    proofs,
+    role,
+    socialEntries,
+  ]);
+
+  const extraCss = `
+    .stack-wrap {
+      --c1-bg: #ece6d8;
+      --c2-bg: ${c2BgColor};
+      --c2-text: ${c2TextColor};
+      --c3-bg: #8c9a73;
+      --c4-bg: #2a2a27;
+    }
+
+    .sc-1 {
+      background: var(--c1-bg);
+      color: var(--stack-text-dark);
+    }
+
+    .sc-2 {
+      background: var(--c2-bg);
+      color: var(--c2-text);
+    }
+
+    .sc-3 {
+      background: var(--c3-bg);
+      color: var(--stack-text-dark);
+    }
+
+    .sc-4 {
+      background: var(--c4-bg);
+      color: var(--stack-text-light);
+    }
+
+    @media (max-width: 640px) {
+      .stack-portrait {
+        width: clamp(128px, 22dvh, 168px) !important;
+        margin-bottom: 12px !important;
+        border-radius: 18px !important;
+      }
+    }
+
+    /* Typography & Micro-labels Proportioned to Fit Screen Vertically */
+    .stack-card h1 {
+      font-size: clamp(1.75rem, 4.5vw, 2.3rem);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .stack-card .stack-role {
+      font-size: 0.95rem;
+      font-weight: 500;
+      opacity: 0.88;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .stack-card .stack-bio {
+      font-size: 0.88rem;
+      line-height: 1.5;
+      opacity: 0.9;
+      max-width: 520px;
+    }
+
+    .stack-section-title {
+      font-size: 11px;
+      letter-spacing: 0.25em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+      font-weight: 700;
+      opacity: 0.88;
+    }
+
+    /* Card 1 Hero Portrait - Full-bleed rounded square without white letterboxing */
+    .stack-portrait {
+      width: clamp(156px, 28dvh, 224px);
+      aspect-ratio: 1 / 1;
+      margin: 0 auto 16px;
+      border-radius: 22px;
+      background: #dfd8c8;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 24px rgba(23, 23, 20, 0.1), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+    }
+
+    .stack-portrait img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 20%;
+      padding: 0;
+      display: block;
+    }
+
+    .stack-portrait-placeholder {
+      font-size: 12px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: #6a6458;
+      font-weight: 700;
+    }
+
+    /* Card 2 Links Grid */
+    .stack-link-row {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 14px;
+      align-items: center;
+      background: rgba(255, 255, 255, 0.32);
+      border-radius: 16px;
+      padding: 13px 16px;
+      margin-bottom: 9px;
+      transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .stack-link-row:hover {
+      background: #171714;
+      color: #ece6d8;
+      transform: translateY(-1px);
+    }
+
+    .stack-icon-box {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: #171714;
+      color: #ece6d8;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    .stack-link-row:hover .stack-icon-box {
+      background: #ece6d8;
+      color: #171714;
+    }
+
+    .stack-link-meta {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .stack-link-meta strong {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+    }
+
+    .stack-link-meta small {
+      font-size: 12px;
+      opacity: 0.9;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-top: 2px;
+    }
+
+    .stack-action-verb {
+      font-style: normal;
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      font-weight: 700;
+      opacity: 0.85;
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.06);
+    }
+
+    .stack-link-row:hover .stack-action-verb {
+      background: rgba(255, 255, 255, 0.15);
+    }
+
+    /* Card 3 Services & Proof Ledger */
+    .stack-service-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+
+    .stack-service-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 13px 0;
+      border-bottom: 1px solid rgba(0, 0, 0, 0.15);
+      font-size: 16px;
+    }
+
+    .stack-service-row:last-child {
+      border-bottom: none;
+    }
+
+    .stack-service-row b {
+      font-weight: 600;
+    }
+
+    .stack-service-row span {
+      font-size: 14px;
+      font-weight: 600;
+      opacity: 0.85;
+      letter-spacing: -0.01em;
+    }
+
+    /* Card 4 Action Dock */
+    .stack-action-dock {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    .stack-action-btn {
+      border: 1px solid rgba(236, 230, 216, 0.35);
+      border-radius: 14px;
+      padding: 15px 12px;
+      text-align: center;
+      font-weight: 600;
+      font-size: 14px;
+      color: #ece6d8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+      background: rgba(255, 255, 255, 0.04);
+      cursor: pointer;
+    }
+
+    .stack-action-btn:hover {
+      background: #ece6d8;
+      color: #171714;
+      border-color: #ece6d8;
+    }
+
+    /* Social Links Matrix */
+    .stack-social-matrix {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid rgba(236, 230, 216, 0.15);
+    }
+
+    .stack-social-link {
+      font-size: 13px;
+      color: #ece6d8;
+      opacity: 0.75;
+      text-decoration: none;
+      transition: opacity 0.18s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .stack-social-link:hover {
+      opacity: 1;
+      text-decoration: underline;
+    }
+
+    /* Toast Feedback */
+    .stack-toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #171714;
+      color: #ece6d8;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      z-index: 100;
+      animation: stackFadeIn 0.2s ease;
+    }
+
+    @keyframes stackFadeIn {
+      from { opacity: 0; transform: translate(-50%, 10px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+  `;
+
+  return (
+    <StackDeck cards={cards} isPreview={isPreview} extraCss={extraCss}>
       {toastMessage && (
         <div className="stack-toast" role="status">
           {toastMessage}
         </div>
       )}
-    </div>
+    </StackDeck>
   );
 }
 
@@ -779,4 +677,3 @@ export function StackTemplate(props: TemplateProps) {
 }
 
 export default StackTemplate;
-

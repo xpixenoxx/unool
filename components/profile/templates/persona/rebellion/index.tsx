@@ -351,7 +351,7 @@ function RebellionContent({ profile, isPreview, onLinkClick }: TemplateProps) {
                 activity={normalized.recentActivity}
                 variant={isDark ? 'obsidian' : 'editorial'}
                 accentColor={accent}
-                autoScroll={!isPreview}
+                autoScroll={!isPreview && Boolean(normalized.raw.autoScroll)}
               />
             </section>
           )}
