@@ -826,11 +826,30 @@ export default function AutomationClient({
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '6px 14px', borderRadius: 20, background: '#ECFDF5', border: '1px solid #A7F3D0', fontSize: 12.5, fontWeight: 600, color: '#047857' }}>
                             <span className="un-pulse-dot" />
                             <span>@{igConnection.username || 'instagram'}</span>
-                            <span style={{ color: '#059669', opacity: 0.7, fontSize: 11 }}>Active API</span>
                           </div>
-                          <button onClick={syncWebhook} disabled={syncingWebhook} className="un-btn un-btn-secondary" style={{ padding: '6px 13px', fontSize: 12 }}>
-                            <SvgRefresh />
-                            <span>{syncingWebhook ? 'Syncing API...' : 'Sync Webhook'}</span>
+                          <button
+                            type="button"
+                            onClick={syncWebhook}
+                            disabled={syncingWebhook}
+                            title={syncingWebhook ? 'Syncing Webhook...' : 'Sync Webhook'}
+                            aria-label={syncingWebhook ? 'Syncing Webhook...' : 'Sync Webhook'}
+                            className="un-btn un-btn-secondary"
+                            style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
+                          >
+                            <svg
+                              width="14"
+                              height="14"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              className={syncingWebhook ? 'animate-spin' : undefined}
+                            >
+                              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                              <polyline points="21 3 21 9 15 9" />
+                            </svg>
                           </button>
                         </div>
                       ) : null}

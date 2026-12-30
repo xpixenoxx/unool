@@ -391,7 +391,6 @@ export default function ThreadsAutomationClient({
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '6px 14px', borderRadius: 20, background: '#F1F5F9', border: '1px solid #CBD5E1', fontSize: 12.5, fontWeight: 600, color: '#0F172A' }}>
                   <span className="un-pulse-dot" style={{ background: '#0F172A' }} />
                   <span>@{threadsConnection.username || 'threads_user'}</span>
-                  <span style={{ color: '#475569', opacity: 0.7, fontSize: 11 }}>Active API</span>
                 </div>
               ) : (
                 <a href={`/api/auth/platform/connect?platform=threads&workspaceId=${workspaceId || ''}&userId=${userId || ''}`} className="un-btn un-btn-primary" style={{ padding: '6px 14px', fontSize: 12.5, background: '#0F172A' }}>
@@ -439,14 +438,6 @@ export default function ThreadsAutomationClient({
                 <a href={`/api/auth/platform/connect?platform=threads&workspaceId=${workspaceId || ''}&userId=${userId || ''}`} className="un-btn un-btn-primary" style={{ fontSize: 12.5, background: '#0F172A' }}>Connect Account</a>
               </div>
             )}
-
-            {/* Meta Policy Banner */}
-            <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 12, padding: '12px 18px', marginBottom: 20, display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#D97706', flexShrink: 0 }} />
-              <div style={{ fontSize: 12.5, color: '#92400E', lineHeight: 1.4 }}>
-                <strong>Meta Threads Policy Compliance:</strong> Replies and mentions automation operates strictly via public thread replies. Meta does not offer a Direct Messaging API for Threads. All AI replies are strictly constrained to <strong>500 characters</strong>.
-              </div>
-            </div>
 
             {/* Master Hero Toggle */}
             <div className="un-master-hero">

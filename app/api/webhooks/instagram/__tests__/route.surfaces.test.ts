@@ -130,6 +130,7 @@ vi.mock('@/lib/ai/ContentGuard', () => ({
       safe: true,
       violation: { level: 'none', code: '', message: '', internal: '' },
     }),
+    sanitizeOutput: (text: string) => text,
   },
 }));
 

@@ -756,7 +756,7 @@ describe('Facebook automation fixes', () => {
     expect(mockPostCommentReply).toHaveBeenCalledWith(
       'fb_page_token',
       'cmt_pos_1',
-      'Appreciate the energy — which frame stood out most?'
+      'Appreciate the energy, which frame stood out most?'
     );
     expect(mockSendPrivateReplyFromComment).toHaveBeenCalledWith(
       'fb_page_token',

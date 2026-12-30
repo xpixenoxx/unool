@@ -457,16 +457,30 @@ export default function FacebookAutomationClient({
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '6px 14px', borderRadius: 20, background: '#EFF6FF', border: '1px solid #BFDBFE', fontSize: 12.5, fontWeight: 600, color: '#1D4ED8' }}>
                     <span className="un-pulse-dot" style={{ background: '#1877F2' }} />
                     <span>{config.pageName ? config.pageName : `@${fbConnection.username || 'facebook_page'}`}</span>
-                    <span style={{ color: '#1E40AF', opacity: 0.7, fontSize: 11 }}>Active API</span>
                   </div>
                   <button
                     type="button"
                     onClick={handleSyncWebhook}
                     disabled={syncingWebhook || saving || Boolean(config.disabledByAdmin)}
+                    title={syncingWebhook ? 'Syncing Webhook...' : 'Sync Webhook'}
+                    aria-label={syncingWebhook ? 'Syncing Webhook...' : 'Sync Webhook'}
                     className="un-btn un-btn-secondary"
-                    style={{ padding: '6px 13px', fontSize: 12 }}
+                    style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
                   >
-                    {syncingWebhook ? 'Syncing Webhook...' : 'Sync Webhook'}
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className={syncingWebhook ? 'animate-spin' : undefined}
+                    >
+                      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                      <polyline points="21 3 21 9 15 9" />
+                    </svg>
                   </button>
                 </div>
               ) : (

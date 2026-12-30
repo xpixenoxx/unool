@@ -4,30 +4,17 @@ import { logger } from '@/lib/logger';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { decryptToken } from '@/lib/crypto/encryption';
 import { InstagramCommentAutomation, type ConversationMessage } from '@/lib/services/InstagramCommentAutomation';
-import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
-import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
-import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy';
-import {
-  buildPostResourceDmMessage,
-  hasCommenterReceivedPostResourceDm,
-  resolveCreatorDeliveryLink,
-  resolvePostAttachedResource,
-  resolveWorkspaceSubdomainUrl,
-} from '@/lib/services/automation/linkResolver';
-import { preparePostResourceDmDelivery } from '@/lib/services/automation/postResourceFunnel';
-import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { queueService, type FacebookOutboundJobParams } from '@/lib/services/QueueService';
 import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import {
-  evaluateLeadCaptureTurn,
-  getContactAutomationStatus,
-  sendLeadDeliveryEmail,
-  upsertWorkspaceContact,
-} from '@/lib/services/automation/leadCapture';
-import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
-import { recordBudgetedNotification } from '@/lib/services/automation/notificationBudget';
+  getMetaVelocityKey,
+  isInFlightProcessingJob,
+  normalizeMetaAutomationConfig,
+  runUnifiedMetaCommentPipeline,
+  runUnifiedMetaDmPipeline,
+} from '@/lib/services/automation/unifiedMetaEngine';
 
 const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
 
@@ -90,16 +77,12 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
     return NextResponse.json({ success: true, message: 'Already sent' });
   }
 
-  if (existingJob?.status === 'processing' && existingJob.updated_at) {
-    const processingAgeMs = Date.now() - Date.parse(existingJob.updated_at);
-    if (Number.isFinite(processingAgeMs) && processingAgeMs >= 0 && processingAgeMs < 45_000) {
-      logger.info('Facebook outbound: job already processing (in-flight dedup skip)', {
-        jobId,
-        targetId,
-        processingAgeMs,
-      });
-      return NextResponse.json({ success: true, message: 'Already processing' });
-    }
+  if (isInFlightProcessingJob(existingJob)) {
+    logger.info('Facebook outbound: job already processing (in-flight dedup skip)', {
+      jobId,
+      targetId,
+    });
+    return NextResponse.json({ success: true, message: 'Already processing' });
   }
 
   const currentRetry = (existingJob?.retry_count || 0) + 1;
@@ -189,21 +172,16 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
   }
 
   const automation = new InstagramCommentAutomation(groqApiKey, config.AI_GROQ_MODEL || 'openai/gpt-oss-120b');
-  const configuredLink = cfg.link_url ?? cfg.linkUrl ?? undefined;
-  const maxRepliesPerHour = cfg.max_replies_per_hour ?? cfg.maxRepliesPerHour ?? 20;
-  const dmMaxRepliesPerHour = cfg.dm_max_replies_per_hour ?? cfg.dmMaxRepliesPerHour ?? 20;
-  const jitterMinSeconds = cfg.jitter_min_seconds ?? cfg.jitterMinSeconds ?? 20;
-  const jitterMaxSeconds = cfg.jitter_max_seconds ?? cfg.jitterMaxSeconds ?? 90;
-  const autoHideSpam = cfg.auto_hide_spam ?? cfg.autoHideSpam ?? true;
-  const flagNegative = cfg.flag_negative ?? cfg.flagNegative ?? true;
-  const flagSpam = cfg.flag_spam ?? cfg.flagSpam ?? true;
+  const normalizedCfg = normalizeMetaAutomationConfig(cfg, 'facebook');
+  const maxRepliesPerHour = normalizedCfg.maxRepliesPerHour ?? 20;
+  const dmMaxRepliesPerHour = normalizedCfg.dmMaxRepliesPerHour ?? 20;
 
   let pendingClassified: { classification?: string; confidence?: number; reasoning?: string; suggestedReply?: string; shouldFlagForReview?: boolean } | null = null;
   let pendingFinalReply: string | null = null;
 
   try {
     // ════════════════════════════════════════════════════════════
-    // COMMENT_REPLY flow
+    // COMMENT_REPLY flow (delegates to unifiedMetaEngine)
     // ════════════════════════════════════════════════════════════
     if (jobType === 'comment_reply') {
       if (!commentId) {
@@ -214,31 +192,6 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         logger.info('Facebook comment event has no text (sticker/GIF/photo attachment) — skipping reply', { commentId });
         await markJobSent(workspaceId, jobType, targetId);
         return NextResponse.json({ success: true, action: 'empty_comment_text' });
-      }
-
-      // ContentGuard pre-filter for harmful incoming comments
-      const guardResult = ContentGuard.validateComment(commentText);
-      if (!guardResult.safe && guardResult.violation.level === 'blocked') {
-        logger.info('ContentGuard blocked incoming Facebook comment', {
-          code: guardResult.violation.code,
-          commentId,
-        });
-        await upsertCommentLog(
-          workspaceId,
-          commentId,
-          params,
-          {
-            classification: 'harmful',
-            confidence: 1,
-            suggestedReply: 'SKIP',
-            reasoning: guardResult.violation.internal || guardResult.violation.message,
-            shouldFlagForReview: true,
-          },
-          null,
-          false
-        );
-        await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json({ success: true, action: 'blocked_by_guard' });
       }
 
       // Dedup against comment logs
@@ -268,7 +221,10 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       }
 
       // Velocity throttle
-      const canReply = await velocityThrottle.canReply(`fb:${workspaceId}`, maxRepliesPerHour);
+      const canReply = await velocityThrottle.canReply(
+        getMetaVelocityKey('facebook', 'comment', workspaceId),
+        maxRepliesPerHour
+      );
       if (!canReply) {
         const delaySeconds = velocityThrottle.getSecondsUntilNextHourBucket(30, 180);
         logger.info('Facebook velocity limit reached — deferring', { workspaceId, commentId, delaySeconds });
@@ -281,251 +237,194 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         return NextResponse.json({ success: true, deferred: true, delaySeconds });
       }
 
-      // Resolve STRICTLY post-attached resource URL (never fall back to global link_url or unrelated pages)
-      const [activeLinkUrl, attachedResource, promotionalSubdomainUrl] = await Promise.all([
-        resolveCreatorDeliveryLink(workspaceId, {
-          configuredLinkUrl: configuredLink,
-          brandUsername: connection.username,
-          mediaId: params.postId,
-          userId: connection.user_id,
-          strictPostAttached: true,
-        }),
-        typeof resolvePostAttachedResource === 'function'
-          ? resolvePostAttachedResource(workspaceId, {
-              brandUsername: connection.username,
-              mediaId: params.postId,
-              userId: connection.user_id,
-            }).catch(() => null)
-          : Promise.resolve(null),
-        resolveWorkspaceSubdomainUrl(workspaceId, {
-          ownerUserId: connection.user_id,
-        }),
-      ]);
-
-      // Thread-continuity dedup: do not re-send the same post resource if already DM'd to this commenter on this post
-      const alreadySentResourceDm = activeLinkUrl
-        ? typeof hasCommenterReceivedPostResourceDm === 'function'
-          ? await hasCommenterReceivedPostResourceDm({
-              workspaceId,
-              platform: 'facebook',
-              mediaId: params.postId,
-              commenterId: params.commenterId,
-              commenterUsername: params.commenterName,
-            })
-          : false
-        : false;
-      const deliverablePostLinkUrl = activeLinkUrl && !alreadySentResourceDm ? activeLinkUrl : undefined;
-
-      // AI classification
-      const recentReplies = await lexicalEntropyGuard.getRecentReplies(`fb:${workspaceId}`, 15, params.postId);
-      const classified = await automation.classifyAndGenerateReply(
-        {
-          commentId,
-          mediaId: params.postId || '',
-          text: commentText,
-          username: params.commenterName || '',
-          timestamp: new Date().toISOString(),
-        },
-        '',
-        {
-          platform: 'facebook',
-          enabled: cfg.enabled ?? true,
-          autoReplyPositive: cfg.auto_reply_positive ?? cfg.autoReplyPositive ?? true,
-          autoReplyQuestions: cfg.auto_reply_questions ?? cfg.autoReplyQuestions ?? true,
-          autoReplyLinkRequests: cfg.auto_reply_link_requests ?? cfg.autoReplyLinkRequests ?? true,
-          autoReplyPurchaseIntent: cfg.auto_reply_purchase_intent ?? cfg.autoReplyPurchaseIntent ?? true,
-          linkUrl: deliverablePostLinkUrl,
-          promotionalSubdomainUrl: deliverablePostLinkUrl ? promotionalSubdomainUrl || null : null,
-          brandName: connection.username || null,
-          customInstructions: cfg.custom_instructions ?? cfg.customInstructions ?? undefined,
-          brandPersona: cfg.brand_persona ?? cfg.brandPersona ?? undefined,
-          flagNegative,
-          flagSpam,
-          maxRepliesPerHour,
-          jitterMinSeconds,
-          jitterMaxSeconds,
-          threadChainingEnabled: cfg.thread_chaining_enabled ?? cfg.threadChainingEnabled ?? true,
-          requireFollowForDm: false,
-        },
-        recentReplies
-      );
-
-      // Respect flag_negative and flag_spam toggles deterministically
-      classified.shouldFlagForReview = resolveCommentReviewFlag(classified, {
-        flagNegative,
-        flagSpam,
-      });
-      trackPromotionalCommentEvent({
-        event: 'comment_promotional_classified',
-        workspaceId,
+      const pipelineRes = await runUnifiedMetaCommentPipeline({
         platform: 'facebook',
-        mediaId: params.postId,
-        commentId,
-        promotionalLink: classified.promotionalLink,
+        workspaceId,
+        connectionId: connection.id,
+        platformAccountId: pageId,
+        brandUsername: connection.username,
+        brandDisplayName: connection.display_name || connection.username,
+        userId: connection.user_id,
+        automation,
+        config: normalizedCfg,
+        comment: {
+          commentId,
+          mediaId: params.postId,
+          text: commentText,
+          commenterId: params.commenterId || params.senderId,
+          commenterUsername: params.commenterName,
+          timestamp: commentTimeIso,
+        },
+        triggerSurface: 'comment',
+        enableCampaignMatch: true,
+        allowAutoHideSpam: normalizedCfg.autoHideSpam,
+        onClassified: async (classified) => {
+          pendingClassified = classified;
+        },
+        transport: {
+          postPublicReply: async (text) => {
+            pendingFinalReply = text;
+            const replyResult = await facebookAdapter.postCommentReply(pageAccessToken, commentId, text);
+            return { ok: true, replyId: replyResult.id };
+          },
+          sendCommentPrivateReply: async (text) => {
+            try {
+              const dmResult = await facebookAdapter.sendPrivateReplyFromComment(
+                pageAccessToken,
+                pageId,
+                commentId,
+                text
+              );
+              logger.info('Facebook private reply from comment sent', { commentId });
+              return { ok: true, messageId: (dmResult as any)?.message_id || null };
+            } catch (dmErr) {
+              const errMsg = formatDbError(dmErr);
+              logger.warn('Failed to send Facebook private reply from comment', {
+                commentId,
+                pageId,
+                errorMessage: errMsg,
+              });
+              return { ok: false, errorMessage: errMsg };
+            }
+          },
+          hideSpamComment: async () => {
+            try {
+              await facebookAdapter.hideComment(pageAccessToken, commentId, true);
+              logger.info('Facebook spam comment hidden', { commentId });
+            } catch (hideErr) {
+              logger.warn('Failed to hide Facebook spam comment', { commentId, error: hideErr });
+            }
+          },
+        },
       });
 
-      // Spam → hide and skip (must run BEFORE !shouldAutoReply early return because spam always has shouldAutoReply=false)
-      if (classified.classification === 'spam' && autoHideSpam) {
-        try {
-          await facebookAdapter.hideComment(pageAccessToken, commentId, true);
-          logger.info('Facebook spam comment hidden', { commentId });
-        } catch (hideErr) {
-          logger.warn('Failed to hide Facebook spam comment', { commentId, error: hideErr });
-        }
-        await upsertCommentLog(workspaceId, commentId, params, classified, null, false);
-        await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json({ success: true, action: 'spam_hidden' });
-      }
-
-      if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
-        if (classified.reasoning?.startsWith('Classification failed:')) {
-          logger.error('Facebook AI classification failed — logging comment for review', {
-            commentId,
-            reasoning: classified.reasoning,
-          });
-        } else {
-          logger.info('Facebook AI: comment does not need auto-reply', { commentId, classification: classified.classification });
-        }
-        await upsertCommentLog(workspaceId, commentId, params, classified, null, false);
-        await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json({ success: true, action: 'skipped_by_policy' });
-      }
-
-      // Sanitize & entropy check
-      const finalReply = ContentGuard.sanitizeOutput(classified.suggestedReply);
-      pendingClassified = classified;
-      pendingFinalReply = finalReply;
-
-      const isFactualAnswer =
-        classified.classification === 'question' ||
-        classified.classification === 'purchase_intent' ||
-        Boolean(classified.promotionalLink?.shared);
-      if (
-        lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
-          allowedSharedFactsText: cfg.dm_knowledge_base ?? cfg.dmKnowledgeBase ?? undefined,
-          isFactualAnswer,
-        })
-      ) {
-        const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
+      if (pipelineRes.outcome === 'blocked_by_guard') {
         await upsertCommentLog(
           workspaceId,
           commentId,
           params,
-          { ...classified, shouldFlagForReview: true, reasoning: errorMsg },
-          finalReply,
+          {
+            classification: 'harmful',
+            confidence: 1,
+            suggestedReply: 'SKIP',
+            reasoning: pipelineRes.reasoning,
+            shouldFlagForReview: true,
+          },
+          null,
           false
         );
-        await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'blocked_by_guard' });
+      }
+
+      if (pipelineRes.outcome === 'contact_paused_or_opted_out') {
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'contact_paused_or_opted_out' });
+      }
+
+      if (pipelineRes.outcome === 'campaign_executed') {
+        await upsertCommentLog(
+          workspaceId,
+          commentId,
+          params,
+          {
+            classification: 'link_request',
+            confidence: 1,
+            suggestedReply: pipelineRes.campaignResult.publicReplyText || '',
+            reasoning: `Matched campaign "${pipelineRes.matchedCampaign.campaign.name}" (${pipelineRes.matchedCampaign.matchType})`,
+            shouldFlagForReview: false,
+          },
+          pipelineRes.campaignResult.publicReplyText || null,
+          pipelineRes.campaignResult.publicReplySent,
+          pipelineRes.campaignResult.dmSent
+        );
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({
+          success: true,
+          action: 'campaign_executed',
+          campaignId: pipelineRes.matchedCampaign.campaign.id,
+        });
+      }
+
+      if (pipelineRes.outcome === 'campaign_skipped') {
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({
+          success: true,
+          action: 'campaign_skipped',
+          reason: pipelineRes.skippedReason,
+        });
+      }
+
+      if (pipelineRes.outcome === 'spam_hidden') {
+        await upsertCommentLog(workspaceId, commentId, params, pipelineRes.classified, null, false);
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'spam_hidden' });
+      }
+
+      if (pipelineRes.outcome === 'skipped_by_policy') {
+        if (pipelineRes.classified.reasoning?.startsWith('Classification failed:')) {
+          logger.error('Facebook AI classification failed — logging comment for review', {
+            commentId,
+            reasoning: pipelineRes.classified.reasoning,
+          });
+        } else {
+          logger.info('Facebook AI: comment does not need auto-reply', {
+            commentId,
+            classification: pipelineRes.classified.classification,
+          });
+        }
+        await upsertCommentLog(workspaceId, commentId, params, pipelineRes.classified, null, false);
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'skipped_by_policy' });
+      }
+
+      if (pipelineRes.outcome === 'flagged_too_similar') {
+        await upsertCommentLog(
+          workspaceId,
+          commentId,
+          params,
+          { ...pipelineRes.classified, shouldFlagForReview: true, reasoning: pipelineRes.reasoning },
+          pipelineRes.finalReply,
+          false
+        );
+        await markDeadLetter(workspaceId, jobType, targetId, pipelineRes.reasoning, params);
         return NextResponse.json({ success: true, flagged: true });
       }
 
-      // Post public comment reply
-      const replyResult = await facebookAdapter.postCommentReply(pageAccessToken, commentId, finalReply);
-
-      // Auto-DM the post-attached resource on every eligible AI-replied comment (positive, general, question, link_request, purchase_intent)
-      // — skipped when no resource is attached to this post OR this commenter already received it on this post.
-      let didSendDm = false;
-      let dmErrorMessage: string | null = null;
-      const shouldSendResourceDm =
-        autoReplyDm !== false &&
-        Boolean(deliverablePostLinkUrl) &&
-        classified.shouldAutoReply &&
-        classified.classification !== 'spam' &&
-        classified.classification !== 'negative' &&
-        classified.classification !== 'harmful';
-      if (shouldSendResourceDm && deliverablePostLinkUrl) {
-        try {
-          let dmMsg: string;
-          const resourceForFunnel = attachedResource || { url: deliverablePostLinkUrl, funnel: null };
-          if (
-            (resourceForFunnel.funnel?.capture_email || resourceForFunnel.funnel?.capture_phone) &&
-            typeof preparePostResourceDmDelivery === 'function'
-          ) {
-            const prepared = await preparePostResourceDmDelivery({
-              workspaceId,
-              platform: 'facebook',
-              connectionId: connection.id,
-              brandUsername: connection.display_name || connection.username,
-              mediaId: params.postId,
-              commentId,
-              commenterId: params.commenterId,
-              commenterUsername: params.commenterName,
-              resource: resourceForFunnel,
-              suggestedDM: classified.suggestedDM,
-            });
-            dmMsg = prepared.dmText;
-          } else {
-            dmMsg =
-              typeof buildPostResourceDmMessage === 'function'
-                ? buildPostResourceDmMessage({
-                    url: deliverablePostLinkUrl,
-                    commenterUsername: params.commenterName,
-                    suggestedDM: classified.suggestedDM,
-                    seed: commentId,
-                  })
-                : classified.suggestedDM ||
-                  `Hey ${params.commenterName ? `@${params.commenterName}` : 'there'}! Here's the link: ${deliverablePostLinkUrl}`;
-          }
-          await facebookAdapter.sendPrivateReplyFromComment(
-            pageAccessToken,
-            pageId,
-            commentId,
-            ContentGuard.sanitizeOutput(dmMsg)
-          );
-          didSendDm = true;
-          logger.info('Facebook private reply from comment sent', { commentId });
-        } catch (dmErr) {
-          dmErrorMessage = formatDbError(dmErr);
-          logger.warn('Failed to send Facebook private reply from comment', {
-            commentId,
-            pageId,
-            errorMessage: dmErrorMessage,
-          });
-        }
+      if (pipelineRes.outcome === 'empty_text') {
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'empty_comment_text' });
       }
 
-      const logClassified = dmErrorMessage
-        ? {
-            ...classified,
-            reasoning: `${classified.reasoning || ''} | Private DM failed: ${dmErrorMessage}`.replace(/^\s*\|\s*/, ''),
-          }
-        : classified;
-
-      await markJobSent(workspaceId, jobType, targetId);
-      await upsertCommentLog(workspaceId, commentId, params, logClassified, finalReply, true, didSendDm);
-      await velocityThrottle.recordReply(`fb:${workspaceId}`);
-      lexicalEntropyGuard.recordReply(`fb:${workspaceId}`, finalReply, params.postId);
-      trackPromotionalCommentEvent({
-        event: 'comment_promotional_reply_sent',
-        workspaceId,
-        platform: 'facebook',
-        mediaId: params.postId,
-        commentId,
-        promotionalLink: classified.promotionalLink,
-      });
-
-      // Non-blocking Audience Vault CRM ingestion for Facebook commenters
-      if (params.senderId || params.senderName) {
-        try {
-          await upsertWorkspaceContact({
-            workspaceId,
-            platform: 'facebook',
-            platformUserId: params.senderId || `fb-commenter:${params.senderName || commentId}`,
-            fullName: params.senderName || null,
-            incrementComments: true,
-            intentScore: classified.leadScore >= 2 ? 65 : 25,
-          });
-        } catch {
-          // Non-fatal CRM ingestion
-        }
+      if (pipelineRes.outcome === 'replied') {
+        const logClassified = pipelineRes.dmErrorMessage
+          ? {
+              ...pipelineRes.classified,
+              reasoning: `${pipelineRes.classified.reasoning || ''} | Private DM failed: ${pipelineRes.dmErrorMessage}`.replace(
+                /^\s*\|\s*/,
+                ''
+              ),
+            }
+          : pipelineRes.classified;
+        await markJobSent(workspaceId, jobType, targetId);
+        await upsertCommentLog(
+          workspaceId,
+          commentId,
+          params,
+          logClassified,
+          pipelineRes.finalReply,
+          true,
+          pipelineRes.didSendDm
+        );
+        logger.info('Facebook comment reply sent', { commentId, replyId: pipelineRes.replyId });
+        return NextResponse.json({ success: true, replyId: pipelineRes.replyId });
       }
 
-      logger.info('Facebook comment reply sent', { commentId, replyId: replyResult.id });
-      return NextResponse.json({ success: true, replyId: replyResult.id });
+      throw new Error('Unexpected Facebook comment pipeline outcome');
     }
 
     // ════════════════════════════════════════════════════════════
-    // MESSENGER_REPLY flow
+    // MESSENGER_REPLY flow (delegates to unifiedMetaEngine)
     // ════════════════════════════════════════════════════════════
     if (jobType === 'messenger_reply') {
       if (!messageId || !senderId) {
@@ -536,13 +435,6 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         logger.info('Facebook Messenger DM event has no text (attachment/sticker/audio) — skipping reply', { messageId });
         await markJobSent(workspaceId, jobType, targetId);
         return NextResponse.json({ success: true, action: 'empty_dm_text' });
-      }
-
-      const guardResult = ContentGuard.validateComment(dmText);
-      if (!guardResult.safe && guardResult.violation.level === 'blocked') {
-        logger.info('ContentGuard blocked incoming Facebook Messenger DM', { code: guardResult.violation.code, messageId });
-        await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json({ success: true, action: 'blocked_by_guard' });
       }
 
       const { data: dmLog } = await supabaseAdmin
@@ -556,136 +448,10 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         return NextResponse.json({ success: true, message: 'Already replied' });
       }
 
-      // ── Active Brand & Materials Lead Capture Turn (Email / Phone Extraction) ──
-      if (typeof getContactAutomationStatus === 'function') {
-        try {
-          const contactStatus = await getContactAutomationStatus(workspaceId, senderId, 'facebook');
-          const captureState = contactStatus?.contact?.lead_capture_state;
-          if (captureState) {
-            const captureEval = evaluateLeadCaptureTurn(dmText, captureState);
-            if (captureEval.status === 'captured') {
-              const capturedAt = new Date().toISOString();
-              await upsertWorkspaceContact({
-                workspaceId,
-                platform: 'facebook',
-                platformUserId: senderId,
-                fullName: params.senderName || contactStatus.contact?.full_name || null,
-                email: captureEval.email,
-                phone: captureEval.phone,
-                consentSource: 'facebook_dm_opt_in',
-                clearLeadCaptureState: true,
-                incrementDms: true,
-                intentScore: 85,
-              });
-              await facebookAdapter.sendMessengerMessage(
-                pageAccessToken,
-                pageId,
-                senderId,
-                ContentGuard.sanitizeOutput(captureEval.replyText)
-              );
-              if (captureEval.email && captureState.sendEmailDelivery) {
-                void sendLeadDeliveryEmail({
-                  toEmail: captureEval.email,
-                  recipientName: contactStatus.contact?.full_name || params.senderName,
-                  brandName: connection.display_name || connection.username || 'Unool Creator',
-                  subject: captureState.emailSubject,
-                  body: captureState.emailBody,
-                  resourceUrl: captureState.ctaUrl,
-                });
-              }
-              void dispatchWorkspaceWebhooks(workspaceId, 'lead.captured', {
-                contactId: contactStatus.contact?.id,
-                fullName: params.senderName || contactStatus.contact?.full_name,
-                email: captureEval.email,
-                phone: captureEval.phone,
-                campaignId: captureState.campaignId,
-                platform: 'facebook',
-              });
-              void recordBudgetedNotification({
-                workspaceId,
-                type: 'hot_lead',
-                title: `New lead captured: ${captureEval.email || captureEval.phone}`,
-                body: `From Facebook Messenger (${params.senderName || senderId})`,
-                dedupKey: `lead:${contactStatus.contact?.id || senderId}:${captureEval.email || captureEval.phone}`,
-              });
-              await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
-                senderName: params.senderName || contactStatus.contact?.full_name || null,
-                classification: 'purchase_intent',
-                confidence: 1,
-                aiReply: captureEval.replyText,
-                autoReplied: true,
-                deliveryStatus: 'sent',
-                escalated: false,
-                replySentAt: capturedAt,
-              });
-              await markJobSent(workspaceId, jobType, targetId);
-              return NextResponse.json({ success: true, leadCaptured: true });
-            }
-            if (captureEval.status === 'declined') {
-              await upsertWorkspaceContact({
-                workspaceId,
-                platform: 'facebook',
-                platformUserId: senderId,
-                clearLeadCaptureState: true,
-                incrementDms: true,
-              });
-              await facebookAdapter.sendMessengerMessage(
-                pageAccessToken,
-                pageId,
-                senderId,
-                ContentGuard.sanitizeOutput(captureEval.replyText)
-              );
-              await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
-                senderName: params.senderName || contactStatus.contact?.full_name || null,
-                classification: 'unrelated',
-                confidence: 1,
-                aiReply: captureEval.replyText,
-                autoReplied: true,
-                deliveryStatus: 'sent',
-                escalated: false,
-                replySentAt: new Date().toISOString(),
-              });
-              await markJobSent(workspaceId, jobType, targetId);
-              return NextResponse.json({ success: true, leadDeclined: true });
-            }
-            if (captureEval.status === 'reprompt') {
-              await upsertWorkspaceContact({
-                workspaceId,
-                platform: 'facebook',
-                platformUserId: senderId,
-                leadCaptureState: captureEval.nextState,
-                incrementDms: true,
-              });
-              await facebookAdapter.sendMessengerMessage(
-                pageAccessToken,
-                pageId,
-                senderId,
-                ContentGuard.sanitizeOutput(captureEval.replyText)
-              );
-              await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
-                senderName: params.senderName || contactStatus.contact?.full_name || null,
-                classification: 'question',
-                confidence: 1,
-                aiReply: captureEval.replyText,
-                autoReplied: true,
-                deliveryStatus: 'sent',
-                escalated: false,
-                replySentAt: new Date().toISOString(),
-              });
-              await markJobSent(workspaceId, jobType, targetId);
-              return NextResponse.json({ success: true, leadRetry: true });
-            }
-          }
-        } catch (leadErr) {
-          logger.debug('Facebook Messenger lead capture check skipped (non-fatal)', {
-            workspaceId,
-            senderId,
-            error: leadErr instanceof Error ? leadErr.message : String(leadErr),
-          });
-        }
-      }
-
-      const canReply = await velocityThrottle.canReply(`fb-dm:${workspaceId}`, dmMaxRepliesPerHour);
+      const canReply = await velocityThrottle.canReply(
+        getMetaVelocityKey('facebook', 'dm', workspaceId),
+        dmMaxRepliesPerHour
+      );
       if (!canReply) {
         const delaySeconds = velocityThrottle.getSecondsUntilNextHourBucket(30, 180);
         if (queueService.isAvailable()) {
@@ -732,125 +498,158 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
         resolvedSenderName = await facebookAdapter.getMessengerSenderName(pageAccessToken, pageId, senderId);
       }
 
-      const DM_TURN_LIMIT = 15;
-      if (priorTurnCount >= DM_TURN_LIMIT) {
-        logger.info('Facebook Messenger DM reached 15-turn ceiling — skipping auto-reply', {
-          workspaceId,
+      const dmRes = await runUnifiedMetaDmPipeline({
+        platform: 'facebook',
+        workspaceId,
+        connectionId: connection.id,
+        platformAccountId: pageId,
+        brandUsername: connection.username,
+        brandDisplayName: connection.display_name || connection.username || 'our team',
+        userId: connection.user_id,
+        automation,
+        config: normalizedCfg,
+        dm: {
+          messageId,
           senderId,
-          priorTurnCount,
-          alreadyEscalated,
+          senderName: resolvedSenderName,
+          text: dmText,
+        },
+        conversationHistory,
+        priorTurnCount,
+        alreadyEscalated,
+        triggerSurface: 'dm_keyword',
+        checkLeadCapture: true,
+        checkContactPause: true,
+        enableCampaignMatch: true,
+        transport: {
+          sendDirectMessage: async (text) => {
+            const sent = await facebookAdapter.sendMessengerMessage(pageAccessToken, pageId, senderId, text);
+            return { ok: true, messageId: (sent as any)?.message_id || null };
+          },
+        },
+      });
+
+      if (dmRes.outcome === 'blocked_by_guard' || dmRes.outcome === 'empty_text') {
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({
+          success: true,
+          action: dmRes.outcome === 'blocked_by_guard' ? 'blocked_by_guard' : 'empty_dm_text',
         });
+      }
+
+      if (dmRes.outcome === 'contact_paused_or_opted_out') {
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'contact_paused_or_opted_out' });
+      }
+
+      if (dmRes.outcome === 'lead_capture_handled') {
+        const lr = dmRes.leadResult;
+        await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+          senderName: resolvedSenderName || null,
+          classification:
+            lr.status === 'captured' ? 'purchase_intent' : lr.status === 'declined' ? 'unrelated' : 'question',
+          confidence: 1,
+          aiReply: lr.replyText,
+          autoReplied: true,
+          deliveryStatus: 'sent',
+          escalated: false,
+          replySentAt: new Date().toISOString(),
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({
+          success: true,
+          ...(lr.status === 'captured'
+            ? { leadCaptured: true }
+            : lr.status === 'declined'
+              ? { leadDeclined: true }
+              : { leadRetry: true }),
+        });
+      }
+
+      if (dmRes.outcome === 'campaign_executed') {
+        await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+          senderName: resolvedSenderName || null,
+          classification: 'link_request',
+          confidence: 1,
+          aiReply: dmRes.campaignResult.dmText || '',
+          autoReplied: true,
+          deliveryStatus: 'sent',
+          escalated: false,
+          replySentAt: new Date().toISOString(),
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({
+          success: true,
+          action: 'campaign_executed',
+          campaignId: dmRes.matchedCampaign.campaign.id,
+        });
+      }
+
+      if (dmRes.outcome === 'turn_limit_reached') {
         await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
           senderName: resolvedSenderName,
           classification: 'unrelated',
           confidence: 1,
-          aiReply: 'SKIP',
-          autoReplied: false,
+          aiReply: dmRes.handoffSent ? dmRes.handoffText : 'SKIP',
+          autoReplied: dmRes.handoffSent,
           deliveryStatus: 'needs_review',
           escalated: true,
+          ...(dmRes.handoffSent ? { replySentAt: new Date().toISOString() } : {}),
         });
         await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json({ success: true, action: 'turn_limit_reached', priorTurnCount });
+        return NextResponse.json({
+          success: true,
+          action: 'turn_limit_reached',
+          priorTurnCount: dmRes.priorTurnCount,
+        });
       }
 
-      const activeLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: configuredLink,
-        brandUsername: connection.username,
-        userId: connection.user_id,
-      });
-
-      const recentDmReplies = await lexicalEntropyGuard.getRecentReplies(`fb-dm:${workspaceId}`, 15);
-
-      // AI classify DM using the multi-turn DM classifier
-      const classified = await automation.classifyAndReplyDM(
-        {
-          messageId,
-          senderId,
-          senderUsername: resolvedSenderName || undefined,
-          text: dmText,
-          timestamp: new Date().toISOString(),
-        },
-        {
-          platform: 'facebook',
-          enabled: cfg.enabled ?? true,
-          autoReplyPositive: autoReplyDm,
-          autoReplyQuestions: true,
-          autoReplyLinkRequests: true,
-          autoReplyPurchaseIntent: true,
-          linkUrl: activeLinkUrl,
-          customInstructions: cfg.custom_instructions ?? cfg.customInstructions ?? undefined,
-          brandPersona: cfg.brand_persona ?? cfg.brandPersona ?? undefined,
-          flagNegative: false,
-          flagSpam: true,
-          dmAutoReplyEnabled: autoReplyDm,
-          dmWelcomeMessage: cfg.dm_welcome_message ?? cfg.dmWelcomeMessage ?? undefined,
-          dmTemplate: cfg.dm_template ?? cfg.dmTemplate ?? undefined,
-          dmKnowledgeBase: cfg.dm_knowledge_base ?? cfg.dmKnowledgeBase ?? undefined,
-          dmEscalationEnabled: true,
-          dmMaxRepliesPerHour,
-          jitterMinSeconds: 10,
-          jitterMaxSeconds: 60,
-          threadChainingEnabled: cfg.thread_chaining_enabled ?? cfg.threadChainingEnabled ?? true,
-          requireFollowForDm: false,
-          responseLanguage: cfg.response_language ?? undefined,
-          responseStyle: cfg.response_style ?? undefined,
-          writingScript: cfg.writing_script ?? undefined,
-          recentReplies: recentDmReplies,
-        },
-        conversationHistory,
-        priorTurnCount + 1,
-        connection.display_name || connection.username || 'our team',
-        true
-      );
-
-      if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
+      if (dmRes.outcome === 'stopped_by_signal') {
         await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
           senderName: resolvedSenderName,
-          classification: classified.classification,
-          confidence: classified.confidence,
-          aiReply: classified.suggestedReply || 'SKIP',
+          classification: dmRes.escalate ? 'negative' : 'unrelated',
+          confidence: 1,
+          aiReply: 'SKIP',
           autoReplied: false,
-          deliveryStatus: classified.shouldEscalate ? 'needs_review' : 'skipped',
-          escalated: classified.shouldEscalate,
+          deliveryStatus: dmRes.escalate ? 'needs_review' : 'skipped',
+          escalated: dmRes.escalate,
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, stopped: true, reason: dmRes.reason });
+      }
+
+      if (dmRes.outcome === 'skipped_by_policy') {
+        await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+          senderName: resolvedSenderName,
+          classification: dmRes.classified.classification,
+          confidence: dmRes.classified.confidence,
+          aiReply: dmRes.handoffSent ? dmRes.handoffText : dmRes.classified.suggestedReply || 'SKIP',
+          autoReplied: dmRes.handoffSent,
+          deliveryStatus: dmRes.classified.shouldEscalate ? 'needs_review' : 'skipped',
+          escalated: dmRes.classified.shouldEscalate,
+          ...(dmRes.handoffSent ? { replySentAt: new Date().toISOString() } : {}),
         });
         await markJobSent(workspaceId, jobType, targetId);
         return NextResponse.json({ success: true, action: 'skipped_by_policy' });
       }
 
-      const finalReply = ContentGuard.sanitizeOutput(classified.suggestedReply);
-      await facebookAdapter.sendMessengerMessage(pageAccessToken, pageId, senderId, finalReply);
-
-      await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
-        senderName: resolvedSenderName,
-        classification: classified.classification,
-        confidence: classified.confidence,
-        aiReply: finalReply,
-        autoReplied: true,
-        deliveryStatus: 'sent',
-        escalated: false,
-        replySentAt: new Date().toISOString(),
-      });
-
-      await markJobSent(workspaceId, jobType, targetId);
-      await velocityThrottle.recordReply(`fb-dm:${workspaceId}`);
-      lexicalEntropyGuard.recordReply(`fb-dm:${workspaceId}`, finalReply);
-
-      // Non-blocking Audience Vault CRM ingestion for Facebook Messenger senders
-      try {
-        await upsertWorkspaceContact({
-          workspaceId,
-          platform: 'facebook',
-          platformUserId: senderId,
-          fullName: resolvedSenderName || null,
-          incrementDms: true,
-          intentScore: classified.leadScore >= 2 ? 70 : 30,
+      if (dmRes.outcome === 'replied') {
+        await upsertDmLog(workspaceId, pageId, messageId, senderId, dmText, {
+          senderName: resolvedSenderName,
+          classification: dmRes.classified.classification,
+          confidence: dmRes.classified.confidence,
+          aiReply: dmRes.finalReply,
+          autoReplied: true,
+          deliveryStatus: 'sent',
+          escalated: false,
+          replySentAt: new Date().toISOString(),
         });
-      } catch {
-        // Non-fatal CRM ingestion
+        await markJobSent(workspaceId, jobType, targetId);
+        logger.info('Facebook Messenger reply sent', { messageId });
+        return NextResponse.json({ success: true });
       }
 
-      logger.info('Facebook Messenger reply sent', { messageId });
-      return NextResponse.json({ success: true });
+      throw new Error('Unexpected Facebook Messenger pipeline outcome');
     }
 
     throw new Error(`Unknown jobType: ${jobType}`);
@@ -864,12 +663,19 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
     logger.error('Facebook outbound job failed', { jobId, jobType, targetId, error: errorMsg, permanent: isPermanentAuthOrPermissionError });
 
     if (jobType === 'comment_reply' && commentId && pendingClassified) {
+      const failedMeta = pendingClassified as {
+        classification?: string;
+        confidence?: number;
+        reasoning?: string;
+        suggestedReply?: string;
+        shouldFlagForReview?: boolean;
+      };
       await upsertCommentLog(
         workspaceId,
         commentId,
         params,
         {
-          ...pendingClassified,
+          ...failedMeta,
           shouldFlagForReview: true,
           reasoning: `Reply delivery failed: ${errorMsg}`,
         },

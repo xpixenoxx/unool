@@ -37,7 +37,14 @@ import {
   resolveCommenterFollowStatus,
 } from '@/lib/services/automation/followGatePolicy';
 
+export interface CampaignTransport {
+  postPublicReply?: (text: string) => Promise<{ ok: boolean; replyId?: string | null }>;
+  sendCommentPrivateReply?: (text: string) => Promise<{ ok: boolean; messageId?: string | null }>;
+  sendDirectMessage?: (text: string) => Promise<{ ok: boolean; messageId?: string | null }>;
+}
+
 export interface ExecuteCampaignInput {
+  platform?: 'instagram' | 'facebook';
   workspaceId: string;
   connectionId: string;
   igUserId: string;
@@ -55,6 +62,7 @@ export interface ExecuteCampaignInput {
   vipFollowerThreshold?: number;
   profile?: MessagingUserProfile | null;
   existingEnrollmentId?: string | null;
+  transport?: CampaignTransport;
 }
 
 /**
@@ -182,6 +190,7 @@ const BANNED_ROBOTIC_PHRASES = /\b(check\s+(?:your\s+)?(?:dm|dms|inbox)|dm\s+sen
  * question) and a natural conversational Turn-1 DM opener.
  */
 export async function generateHumanizedCampaignOpening(params: {
+  platform?: 'instagram' | 'facebook';
   workspaceId: string;
   mediaId?: string | null;
   campaignName: string;
@@ -196,18 +205,22 @@ export async function generateHumanizedCampaignOpening(params: {
     return { publicReply: null, dmLeadIn: null };
   }
 
+  const platform = params.platform || 'instagram';
+  const lexicalKey = platform === 'facebook' ? `fb:${params.workspaceId}` : params.workspaceId;
+  const platformLabel = platform === 'facebook' ? 'Facebook' : 'Instagram';
+
   try {
     const recent =
       params.recentThreadReplies.length > 0
         ? params.recentThreadReplies
-        : await lexicalEntropyGuard.getRecentReplies(params.workspaceId, 25, params.mediaId || undefined);
+        : await lexicalEntropyGuard.getRecentReplies(lexicalKey, 25, params.mediaId || undefined);
 
     const langCtx = deriveConversationLanguageContext(params.inboundText, []);
     const languageBlock = buildMultilingualPromptBlock(langCtx, 'comment');
     const languageHint = detectMessageLanguageHint(params.inboundText);
     const groq = new GroqProvider(apiKey, 'openai/gpt-oss-20b');
 
-    const prompt = `You write natural, human-sounding Instagram replies for ${params.brandUsername} (campaign: "${params.campaignName}").
+    const prompt = `You write natural, human-sounding ${platformLabel} replies for ${params.brandUsername} (campaign: "${params.campaignName}").
 Commenter: ${params.commenterUsername ? `@${params.commenterUsername}` : 'a follower'}
 Their exact comment/message: "${params.inboundText.slice(0, 240)}"
 Core offer context: "${params.baseDmBody.slice(0, 220)}"
@@ -253,7 +266,7 @@ Return ONLY valid JSON:
       !lexicalEntropyGuard.isTooSimilar(rawPub, recent);
 
     if (pubValid) {
-      lexicalEntropyGuard.recordReply(params.workspaceId, rawPub, params.mediaId || undefined);
+      lexicalEntropyGuard.recordReply(lexicalKey, rawPub, params.mediaId || undefined);
     }
 
     const dmValid = rawDmLead.length >= 6 && !BANNED_ROBOTIC_PHRASES.test(rawDmLead);
@@ -279,6 +292,7 @@ export async function executeMatchedCampaign(
   input: ExecuteCampaignInput
 ): Promise<ExecuteCampaignResult> {
   const {
+    platform = 'instagram',
     workspaceId,
     connectionId,
     igUserId,
@@ -294,9 +308,55 @@ export async function executeMatchedCampaign(
     inboundText,
     recentPublicReplies = [],
     vipFollowerThreshold = 10000,
+    transport,
   } = input;
 
+  const isFacebook = platform === 'facebook';
   const userKey = platformUserId || username || triggerEventId;
+
+  const postPub = async (text: string): Promise<boolean> => {
+    if (transport?.postPublicReply) {
+      const r = await transport.postPublicReply(text);
+      return Boolean(r?.ok);
+    }
+    const r = await automation.postPublicReply(
+      accessToken,
+      mediaId || '',
+      triggerEventId,
+      text,
+      username || undefined
+    );
+    return Boolean(r);
+  };
+
+  const sendCommentDm = async (text: string): Promise<boolean> => {
+    if (transport?.sendCommentPrivateReply) {
+      const r = await transport.sendCommentPrivateReply(text);
+      return Boolean(r?.ok);
+    }
+    const r = await automation.sendDmForComment(
+      accessToken,
+      igUserId,
+      triggerEventId,
+      platformUserId || undefined,
+      text
+    );
+    return Boolean(r);
+  };
+
+  const sendDirectDm = async (text: string): Promise<boolean> => {
+    if (transport?.sendDirectMessage) {
+      const r = await transport.sendDirectMessage(text);
+      return Boolean(r?.ok);
+    }
+    const r = await automation.sendPrivateMessage(
+      accessToken,
+      igUserId,
+      platformUserId || '',
+      text
+    );
+    return Boolean(r);
+  };
 
   // 1. Per-user-per-post deduplication
   if (campaign.dedup_user_post_hours > 0 && platformUserId) {
@@ -327,7 +387,7 @@ export async function executeMatchedCampaign(
     surface === 'post_share';
 
   let profile = input.profile || null;
-  if (!profile && isDmSurface && platformUserId) {
+  if (!isFacebook && !profile && isDmSurface && platformUserId) {
     profile = await automation.fetchMessagingUserProfile(accessToken, platformUserId);
   }
 
@@ -348,9 +408,9 @@ export async function executeMatchedCampaign(
   const contact = platformUserId
     ? await upsertWorkspaceContact({
         workspaceId,
-        platform: 'instagram',
+        platform,
         platformUserId,
-        username: resolvedUsername,
+        ...(isFacebook ? { fullName: resolvedUsername || null } : { username: resolvedUsername }),
         profile,
         incrementComments: !isDmSurface,
         incrementDms: isDmSurface,
@@ -471,6 +531,7 @@ export async function executeMatchedCampaign(
   const shouldHumanize = campaign.humanize_opening !== false;
   const humanized = shouldHumanize
     ? await generateHumanizedCampaignOpening({
+        platform,
         workspaceId,
         mediaId,
         campaignName: campaign.name,
@@ -499,9 +560,9 @@ export async function executeMatchedCampaign(
 
   // ── COMMENT / LIVE COMMENT EXECUTION PATH ─────────────────────────────────
   if (!isDmSurface) {
-    // When Opening DM Button is enabled, skip the pre-DM follow check so we can
+    // When Opening DM Button is enabled (IG only), skip the pre-DM follow check so we can
     // open the 24h DM window first; Follow-Gate + Lead Capture run on postback tap.
-    if (campaign.dm_opening_enabled) {
+    if (!isFacebook && campaign.dm_opening_enabled) {
       const rotatingPublic = pickRotatingPublicReply(campaign.public_replies || [], recentPublicReplies);
       const chosenPublic =
         humanized.publicReply ||
@@ -599,8 +660,8 @@ export async function executeMatchedCampaign(
       };
     }
 
-    // Follow-gate verification BEFORE replying to a direct comment link request
-    if (campaign.require_follow) {
+    // Follow-gate verification BEFORE replying to a direct comment link request (IG only)
+    if (!isFacebook && campaign.require_follow) {
       const followCheck = await resolveCommenterFollowStatus({
         workspaceId,
         accessToken,
@@ -661,18 +722,13 @@ export async function executeMatchedCampaign(
       const formattedPublic = willSendDmToFollower
         ? ensureFollowerLinkPublicReply(rawFormattedPublic, recentPublicReplies, inboundText)
         : rawFormattedPublic;
-      const pubRes = await automation.postPublicReply(
-        accessToken,
-        mediaId || '',
-        triggerEventId,
-        formattedPublic,
-        resolvedUsername
-      );
-      if (pubRes) {
+      const pubResOk = await postPub(formattedPublic);
+      if (pubResOk) {
         publicReplySent = true;
         publicReplyText = formattedPublic;
       } else {
         logger.warn('Campaign public reply returned null before DM dispatch', {
+          platform,
           workspaceId,
           campaignId: campaign.id,
           commentId: triggerEventId,
@@ -680,11 +736,94 @@ export async function executeMatchedCampaign(
       }
     }
 
-    // Direct Private Reply (Card or Text)
+    // Comment-triggered Email/Phone lead capture on Facebook (no IG postback buttons on FB)
+    const commentNeedsEmail =
+      isFacebook &&
+      Boolean(platformUserId) &&
+      campaign.capture_email &&
+      !(campaign.skip_if_already_captured && contact?.email);
+    const commentNeedsPhone =
+      isFacebook &&
+      Boolean(platformUserId) &&
+      !commentNeedsEmail &&
+      campaign.capture_phone &&
+      !(campaign.skip_if_already_captured && contact?.phone);
+
+    if (commentNeedsEmail || commentNeedsPhone) {
+      const promptText = interpolateTemplate(
+        campaign.capture_prompt ||
+          (commentNeedsEmail
+            ? 'Drop your best email below and I will send your access right over 👇'
+            : 'Drop your WhatsApp / phone number below so I can send your access right over 👇'),
+        { username: resolvedUsername ? `@${resolvedUsername}` : 'there', brand: cleanBrand }
+      );
+      const nextCaptureState: LeadCaptureState = {
+        campaignId: campaign.id,
+        awaiting: commentNeedsEmail ? 'email' : 'phone',
+        deliveryMessage: finalDmMessage,
+        ctaUrl: tracked.shortUrl || rawCtaUrl || null,
+        ctaTitle: campaign.dm_cta_title || null,
+        sendEmailDelivery: campaign.send_email_delivery,
+        emailSubject: campaign.email_subject || null,
+        emailBody: campaign.email_body || null,
+        confirmText: campaign.capture_confirm_text || null,
+        attempts: 0,
+        startedAt: new Date().toISOString(),
+        enrollmentId: enrollmentId || null,
+        nudgeEnabled: false,
+        nudgeDelayMinutes: campaign.nudge_delay_minutes ?? 180,
+        nudgeText: null,
+        connectionId,
+        brandUsername: cleanBrand,
+      };
+      await upsertWorkspaceContact({
+        workspaceId,
+        platform,
+        platformUserId: platformUserId!,
+        leadCaptureState: nextCaptureState,
+      });
+      dmSent = await sendCommentDm(promptText);
+      if (enrollmentId) {
+        await supabaseAdmin
+          .from('campaign_enrollments')
+          .update({
+            stage: 'lead_capture_pending',
+            dm_sent_at: dmSent ? new Date().toISOString() : null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', enrollmentId);
+      }
+      if (dmSent || publicReplySent) {
+        try {
+          if (isNewEnrollment) {
+            await supabaseAdmin
+              .from('instagram_campaigns')
+              .update({
+                total_sends: (campaign.total_sends || 0) + 1,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', campaign.id);
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+      return {
+        executed: true,
+        publicReplySent,
+        publicReplyText,
+        dmSent,
+        dmText: promptText,
+        enrollmentId,
+        abVariant,
+        couponCode,
+      };
+    }
+
+    // Direct Private Reply (Card on IG or Text on IG/FB)
     if (finalDmWithLink) {
-      let dmRes: { messageId: string } | null = null;
-      if (campaign.dm_card_title && (tracked.shortUrl || rawCtaUrl)) {
-        dmRes = await automation.sendGenericTemplateCard(
+      if (!isFacebook && campaign.dm_card_title && (tracked.shortUrl || rawCtaUrl)) {
+        const cardRes = await automation.sendGenericTemplateCard(
           accessToken,
           igUserId,
           { commentId: triggerEventId },
@@ -704,16 +843,10 @@ export async function executeMatchedCampaign(
           ],
           finalDmWithLink
         );
+        dmSent = Boolean(cardRes);
       } else {
-        dmRes = await automation.sendDmForComment(
-          accessToken,
-          igUserId,
-          triggerEventId,
-          platformUserId || undefined,
-          finalDmWithLink
-        );
+        dmSent = await sendCommentDm(finalDmWithLink);
       }
-      dmSent = Boolean(dmRes);
 
       // Closed-DM Public Fallback if Private Reply failed and fallback is configured
       if (!dmSent && !publicReplySent && campaign.closed_dm_public_fallback?.trim() && surface === 'comment') {
@@ -722,21 +855,15 @@ export async function executeMatchedCampaign(
           brand: cleanBrand,
           link: tracked.shortUrl || rawCtaUrl || '',
         });
-        const fbRes = await automation.postPublicReply(
-          accessToken,
-          mediaId || '',
-          triggerEventId,
-          fallbackPub,
-          resolvedUsername
-        );
-        if (fbRes) {
+        if (await postPub(fallbackPub)) {
           publicReplySent = true;
           publicReplyText = fallbackPub;
         }
       }
 
-      // Schedule unclicked follow-up nudge for direct comment-to-DM deliveries
+      // Schedule unclicked follow-up nudge for direct comment-to-DM deliveries (IG only)
       if (
+        !isFacebook &&
         dmSent &&
         campaign.nudge_enabled &&
         campaign.nudge_text?.trim() &&
@@ -758,12 +885,14 @@ export async function executeMatchedCampaign(
       }
     }
   } else if (platformUserId) {
-    // ── 24H DM SURFACE PATH (Story Reply / Story Mention / DM Keyword / Ad / Reel Share) ──
-    await automation.sendSenderAction(accessToken, igUserId, platformUserId, 'mark_seen');
-    await automation.sendSenderAction(accessToken, igUserId, platformUserId, 'typing_on');
+    // ── 24H DM SURFACE PATH (Story Reply / Story Mention / DM Keyword / Ad / Reel Share / Messenger) ──
+    if (!isFacebook) {
+      await automation.sendSenderAction(accessToken, igUserId, platformUserId, 'mark_seen');
+      await automation.sendSenderAction(accessToken, igUserId, platformUserId, 'typing_on');
+    }
 
-    // Step A: Follow-Gate check inside DM campaign
-    if (campaign.require_follow && profile?.isUserFollowBusiness === false) {
+    // Step A: Follow-Gate check inside DM campaign (IG only)
+    if (!isFacebook && campaign.require_follow && profile?.isUserFollowBusiness === false) {
       const cleanSenderHandle = resolvedUsername ? `@${resolvedUsername.replace(/^@+/, '')}` : '';
       const isRetry =
         /^CONFIRM_CAMPAIGN_FOLLOW:/i.test(inboundText) ||
@@ -846,17 +975,11 @@ export async function executeMatchedCampaign(
       };
       await upsertWorkspaceContact({
         workspaceId,
-        platform: 'instagram',
+        platform,
         platformUserId,
         leadCaptureState: nextCaptureState,
       });
-      const askLeadRes = await automation.sendPrivateMessage(
-        accessToken,
-        igUserId,
-        platformUserId,
-        promptText
-      );
-      dmSent = Boolean(askLeadRes);
+      dmSent = await sendDirectDm(promptText);
       if (enrollmentId) {
         await supabaseAdmin
           .from('campaign_enrollments')
@@ -879,8 +1002,8 @@ export async function executeMatchedCampaign(
       };
     }
 
-    // Step C: Direct DM Delivery (Rich Card or Text + Extra Multi-Bubbles)
-    if (campaign.dm_card_title && (tracked.shortUrl || rawCtaUrl)) {
+    // Step C: Direct DM Delivery (Rich Card on IG or Text on IG/FB + Extra Multi-Bubbles)
+    if (!isFacebook && campaign.dm_card_title && (tracked.shortUrl || rawCtaUrl)) {
       const cardRes = await automation.sendGenericTemplateCard(
         accessToken,
         igUserId,
@@ -903,13 +1026,7 @@ export async function executeMatchedCampaign(
       );
       dmSent = Boolean(cardRes);
     } else if (finalDmWithLink) {
-      const msgRes = await automation.sendPrivateMessage(
-        accessToken,
-        igUserId,
-        platformUserId,
-        finalDmWithLink
-      );
-      dmSent = Boolean(msgRes);
+      dmSent = await sendDirectDm(finalDmWithLink);
     }
 
     // Extra multi-bubble pacing messages
@@ -922,13 +1039,13 @@ export async function executeMatchedCampaign(
           coupon: couponCode || '',
         });
         if (extra) {
-          await automation.sendPrivateMessage(accessToken, igUserId, platformUserId, extra);
+          await sendDirectDm(extra);
         }
       }
     }
 
-    // Schedule unclicked follow-up nudge via QStash (cancelled automatically when /go/[code] is clicked!)
-    if (dmSent && campaign.nudge_enabled && campaign.nudge_text?.trim() && enrollmentId) {
+    // Schedule unclicked follow-up nudge via QStash (IG only — cancelled automatically when /go/[code] is clicked!)
+    if (!isFacebook && dmSent && campaign.nudge_enabled && campaign.nudge_text?.trim() && enrollmentId) {
       await scheduleCampaignNudge({
         workspaceId,
         connectionId,

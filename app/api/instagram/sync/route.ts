@@ -6,29 +6,22 @@ import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import {
   InstagramCommentAutomation,
   DEFAULT_AUTOMATION_CONFIG,
-  type CommentEvent,
   type AutomationConfig,
-  type ClassifiedComment,
 } from '@/lib/services/InstagramCommentAutomation';
-import { ContentGuard } from '@/lib/ai/ContentGuard';
-import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
 import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
-import { velocityThrottle } from '@/lib/services/automation/velocity';
 import {
-  buildPostResourceDmMessage,
-  hasCommenterReceivedPostResourceDm,
   resolveCreatorDeliveryLink,
+  resolvePostAttachedResource,
   resolveWorkspaceSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
-import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
-import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import {
-  loadAdaptiveAiContext,
-  recordAiReplyFeedback,
-} from '@/lib/services/automation/voiceContextLoader';
+  normalizeMetaAutomationConfig,
+  runUnifiedMetaCommentPipeline,
+} from '@/lib/services/automation/unifiedMetaEngine';
+import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
+import { loadAdaptiveAiContext } from '@/lib/services/automation/voiceContextLoader';
 import {
   formatFollowGatePublicAsk,
-  ensureFollowerLinkPublicReply,
   resolveCommenterFollowStatus,
 } from '@/lib/services/automation/followGatePolicy';
 import { logger } from '@/lib/logger';
@@ -600,14 +593,23 @@ export async function POST(request: NextRequest) {
       const adaptiveCtx = automationConfig.adaptiveVoiceEnabled
         ? await loadAdaptiveAiContext(workspaceId, 'comment')
         : null;
-      const mediaLinkUrl = await resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: rawConfig?.link_url,
-        brandUsername,
-        mediaId: media.id,
-        strictPostAttached: true,
-      });
-      const effectiveMediaConfig: AutomationConfig = {
+      const [mediaLinkUrl, mediaAttachedResource] = await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: rawConfig?.link_url,
+          brandUsername,
+          mediaId: media.id,
+          strictPostAttached: true,
+        }),
+        typeof resolvePostAttachedResource === 'function'
+          ? resolvePostAttachedResource(workspaceId, {
+              brandUsername,
+              mediaId: media.id,
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const normalizedMediaConfig = normalizeMetaAutomationConfig(rawConfig, 'instagram', {
         ...automationConfig,
+        platform: 'instagram',
         linkUrl: mediaLinkUrl,
         promotionalSubdomainUrl: mediaLinkUrl ? automationConfig.promotionalSubdomainUrl || null : null,
         postContext: optionalPostContext,
@@ -618,7 +620,7 @@ export async function POST(request: NextRequest) {
               allowedFactsText: adaptiveCtx.allowedFactsText,
             }
           : {}),
-      };
+      });
 
       for (const item of rawComments) {
         if (!hasTimeBudget()) {
@@ -688,9 +690,140 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        // Validate with ContentGuard
-        const guardResult = ContentGuard.validateComment(commentText);
-        if (!guardResult.safe && guardResult.violation.level === 'blocked') {
+        // Run unified Meta comment pipeline (ContentGuard → classify → spam hide → humanize → follow-gate → reply → auto-DM)
+        const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
+        let didReply = false;
+        let didSendDm = false;
+        let sentDmText = '';
+        let latestClassification = 'unrelated';
+        let latestReplyText = '';
+
+        const pipelineRes = await runUnifiedMetaCommentPipeline({
+          platform: 'instagram',
+          workspaceId,
+          connectionId: connection.id,
+          platformAccountId: connection.platform_user_id,
+          brandUsername: connection.username,
+          accessToken,
+          automation,
+          config: normalizedMediaConfig,
+          comment: {
+            commentId,
+            mediaId: media.id,
+            parentId: item.parent_id,
+            text: commentText,
+            commenterId: commenterIgScopedId,
+            commenterUsername: rawUsername || commenterUsername || 'instagram_user',
+            timestamp: item.timestamp || item.created_time || new Date().toISOString(),
+          },
+          postCaption: media.caption || '',
+          triggerSurface: 'comment',
+          enableCampaignMatch: false,
+          allowAutoHideSpam: Boolean(automationConfig.autoHideSpam),
+          checkContactPause: false,
+          applyReviewFlagPolicy: false,
+          skipEntropyCheckForExplicitLinkRequest: true,
+          preResolvedLinkUrl: mediaLinkUrl,
+          preResolvedAttachedResource: mediaAttachedResource,
+          preResolvedPromotionalSubdomainUrl: automationConfig.promotionalSubdomainUrl || null,
+          preLoadedPostContext: optionalPostContext,
+          preLoadedAdaptiveCtx: adaptiveCtx,
+          preLoadedRecentReplies: recentReplies,
+          onClassified: async (classified) => {
+            latestClassification = classified.classification;
+            const { error: logErr } = await supabaseAdmin.from('instagram_comment_logs').upsert({
+              workspace_id: workspaceId,
+              comment_id: commentId,
+              media_id: media.id,
+              comment_text: commentText,
+              commenter_username: rawUsername || commenterUsername || 'instagram_user',
+              classification: classified.classification,
+              confidence: classified.confidence,
+              suggested_reply: classified.suggestedReply,
+              auto_replied: false,
+              delivery_status: classified.shouldAutoReply ? 'processing' : (classified.shouldFlagForReview ? 'needs_review' : 'sent'),
+              flagged_for_review: classified.shouldFlagForReview,
+              reasoning: (classified.reviewReason || classified.reasoning) + ' (Live sync)',
+              lead_score: classified.leadScore,
+              dm_sent: false,
+              dm_message: classified.suggestedDM,
+              thread_hook: classified.threadHook,
+            }, { onConflict: 'comment_id', ignoreDuplicates: false });
+            if (logErr) {
+              logger.error('Failed to upsert comment log in sync route', { commentId, workspaceId, error: logErr.message });
+            }
+          },
+          checkFollowGate: async ({ attachedResource: resForPost }) => {
+            const requireFollow = Boolean(
+              automationConfig.requireFollowForDm || resForPost?.funnel?.require_follow
+            );
+            if (!requireFollow) return { askToFollow: false, followAskText: '' };
+            const followCheck = await resolveCommenterFollowStatus({
+              workspaceId,
+              accessToken,
+              commenterId: commenterIgScopedId,
+              commenterUsername: rawUsername || commenterUsername,
+              automation,
+            });
+            return {
+              askToFollow: !followCheck.isFollower,
+              followAskText: formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle),
+            };
+          },
+          transport: {
+            postPublicReply: async (text) => {
+              const replyResult = await automation.postPublicReply(
+                accessToken,
+                media.id,
+                commentId,
+                text,
+                rawUsername || commenterUsername
+              );
+              return { ok: Boolean(replyResult), replyId: replyResult?.replyId || null };
+            },
+            sendCommentPrivateReply: async (text) => {
+              const dmRes = await automation.sendDmForComment(
+                accessToken,
+                connection.platform_user_id,
+                commentId,
+                commenterIgScopedId,
+                text
+              );
+              if (dmRes) {
+                didSendDm = true;
+                sentDmText = text;
+              }
+              return { ok: Boolean(dmRes), messageId: dmRes?.messageId || null };
+            },
+            hideSpamComment:
+              commentId && !commentId.startsWith('test_')
+                ? async () => {
+                    try {
+                      const hideHost = resolveInstagramApiHost(accessToken);
+                      const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
+                      const hideRes = await fetch(
+                        `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
+                        {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                          body: hideParams.toString(),
+                          signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
+                        }
+                      );
+                      if (hideRes.ok) {
+                        logger.info('Spam comment hidden during sync', { commentId });
+                      } else {
+                        logger.warn('Failed to hide spam comment during sync', { commentId, error: await hideRes.text() });
+                      }
+                    } catch (hideErr) {
+                      logger.warn('Error hiding spam comment during sync', { commentId, error: hideErr });
+                    }
+                  }
+                : undefined,
+          },
+        });
+
+        if (pipelineRes.outcome === 'blocked_by_guard') {
           const { error: guardLogErr } = await supabaseAdmin.from('instagram_comment_logs').upsert({
             workspace_id: workspaceId,
             comment_id: commentId,
@@ -703,7 +836,7 @@ export async function POST(request: NextRequest) {
             auto_replied: false,
             delivery_status: 'needs_review',
             flagged_for_review: true,
-            reasoning: guardResult.violation.internal || guardResult.violation.message,
+            reasoning: pipelineRes.reasoning,
             lead_score: 0,
             dm_sent: false,
           }, { onConflict: 'comment_id', ignoreDuplicates: false });
@@ -714,155 +847,23 @@ export async function POST(request: NextRequest) {
           continue;
         }
 
-        // Classify with AI
-        const commentEvent: CommentEvent = {
-          commentId,
-          mediaId: media.id,
-          text: commentText,
-          username: rawUsername || commenterUsername || 'instagram_user',
-          timestamp: item.timestamp || item.created_time || new Date().toISOString(),
-        };
+        if (pipelineRes.outcome === 'replied') {
+          didReply = true;
+          repliesPosted++;
+          latestReplyText = pipelineRes.finalReply;
+          latestClassification = pipelineRes.classified.classification;
+          logger.info('Auto-reply posted via comment sync', { commentId, replyId: pipelineRes.replyId });
+        }
 
-        const alreadySentResourceDm = mediaLinkUrl
-          ? typeof hasCommenterReceivedPostResourceDm === 'function'
-            ? await hasCommenterReceivedPostResourceDm({
-                workspaceId,
-                platform: 'instagram',
-                mediaId: media.id,
-                commenterId: commenterIgScopedId,
-                commenterUsername: rawUsername || commenterUsername,
-              })
-            : false
-          : false;
-        const deliverablePostLinkUrl =
-          mediaLinkUrl && !alreadySentResourceDm ? mediaLinkUrl : undefined;
-        const commentConfig: AutomationConfig = {
-          ...effectiveMediaConfig,
-          linkUrl: deliverablePostLinkUrl,
-          promotionalSubdomainUrl: deliverablePostLinkUrl
-            ? effectiveMediaConfig.promotionalSubdomainUrl || null
-            : null,
-        };
-
-        const result: ClassifiedComment = await automation.classifyAndGenerateReply(
-          commentEvent,
-          media.caption || '',
-          commentConfig,
-          recentReplies
+        const classifiedObj =
+          'classified' in pipelineRes ? pipelineRes.classified : null;
+        const shouldFlag = Boolean(
+          classifiedObj?.shouldFlagForReview ||
+            pipelineRes.outcome === 'flagged_too_similar' ||
+            pipelineRes.outcome === 'public_reply_failed'
         );
-        trackPromotionalCommentEvent({
-          event: 'comment_promotional_classified',
-          workspaceId,
-          platform: 'instagram',
-          mediaId: media.id,
-          commentId,
-          promotionalLink: result.promotionalLink,
-        });
 
-        if (result.stoppedByQualityGate) {
-          void recordAiReplyFeedback({
-            workspaceId,
-            channel: 'comment',
-            inboundText: commentText,
-            aiDraft: result.suggestedReply,
-            action: 'quality_stopped',
-            qualityScore: result.qualityScore ?? null,
-            stopReason: result.stopReason || 'Quality gate stopped weak reply',
-          });
-        }
-
-        let finalReply = result.suggestedReply;
-        if (result.shouldAutoReply && finalReply && finalReply !== 'SKIP') {
-          try {
-            finalReply = ContentHumanizer.humanize(finalReply, 'instagram').humanized || finalReply;
-          } catch { }
-          finalReply = ContentGuard.sanitizeOutput(finalReply);
-        }
-
-        const activeLinkUrl = deliverablePostLinkUrl;
-        const isExplicitLinkRequest =
-          result.classification === 'link_request' || Boolean(result.shouldSendDM);
-        const shouldSendPostResourceDm = Boolean(
-          activeLinkUrl &&
-            result.shouldAutoReply &&
-            result.classification !== 'spam' &&
-            result.classification !== 'negative' &&
-            result.classification !== 'harmful'
-        );
-        const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
-        let willPostFollowGate = false;
-        if (shouldSendPostResourceDm && automationConfig.requireFollowForDm) {
-          const followCheck = await resolveCommenterFollowStatus({
-            workspaceId,
-            accessToken,
-            commenterId: commenterIgScopedId,
-            commenterUsername: rawUsername || commenterUsername,
-            automation,
-          });
-          willPostFollowGate = !followCheck.isFollower;
-        }
-        const followAskPublic = formatFollowGatePublicAsk(automationConfig.followAskMessage, brandHandle);
-        const plannedReplyText = willPostFollowGate
-          ? followAskPublic
-          : shouldSendPostResourceDm && isExplicitLinkRequest
-            ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentText)
-            : finalReply;
-
-        // Log classified comment BEFORE outbound API calls so it always appears in Dispatch Ledger even on timeout/blip
-        const { error: logErr } = await supabaseAdmin.from('instagram_comment_logs').upsert({
-          workspace_id: workspaceId,
-          comment_id: commentId,
-          media_id: media.id,
-          comment_text: commentText,
-          commenter_username: rawUsername || commenterUsername || 'instagram_user',
-          classification: result.classification,
-          confidence: result.confidence,
-          suggested_reply: plannedReplyText,
-          auto_replied: false,
-          delivery_status: result.shouldAutoReply || willPostFollowGate || shouldSendPostResourceDm ? 'processing' : (result.shouldFlagForReview ? 'needs_review' : 'sent'),
-          flagged_for_review: result.shouldFlagForReview,
-          reasoning: (result.reviewReason || result.reasoning) + ' (Live sync)',
-          lead_score: result.leadScore,
-          dm_sent: false,
-          dm_message: result.suggestedDM,
-          thread_hook: result.threadHook,
-        }, { onConflict: 'comment_id', ignoreDuplicates: false });
-        if (logErr) {
-          logger.error('Failed to upsert comment log in sync route', { commentId, workspaceId, error: logErr.message });
-        }
-
-        let didReply = false;
-        // Post standard public reply (or "Check your DM" for explicit link requests) only when follow-gate is not taking over
-        if (!willPostFollowGate && (result.shouldAutoReply || shouldSendPostResourceDm) && plannedReplyText && plannedReplyText !== 'SKIP') {
-          const replyResult = await automation.postPublicReply(
-            accessToken,
-            media.id,
-            commentId,
-            plannedReplyText,
-            rawUsername || commenterUsername
-          );
-
-          if (replyResult) {
-            didReply = true;
-            repliesPosted++;
-            await velocityThrottle.recordReply(workspaceId);
-            lexicalEntropyGuard.recordReply(workspaceId, plannedReplyText, media.id);
-            trackPromotionalCommentEvent({
-              event: 'comment_promotional_reply_sent',
-              workspaceId,
-              platform: 'instagram',
-              mediaId: media.id,
-              commentId,
-              promotionalLink: result.promotionalLink,
-            });
-            logger.info('Auto-reply posted via comment sync', { commentId, replyId: replyResult.replyId });
-          }
-        }
-
-        const shouldFlag =
-          result.shouldFlagForReview ||
-          (!willPostFollowGate && !didReply && result.shouldAutoReply && finalReply !== 'SKIP');
-        if (shouldFlag) {
+        if (shouldFlag && classifiedObj) {
           try {
             await supabaseAdmin.from('instagram_flagged_comments').upsert({
               workspace_id: workspaceId,
@@ -870,109 +871,32 @@ export async function POST(request: NextRequest) {
               media_id: media.id,
               comment_text: commentText,
               commenter_username: rawUsername || commenterUsername || 'instagram_user',
-              classification: result.classification,
-              suggested_reply: plannedReplyText || '',
-              reasoning: (result.reviewReason || result.reasoning) + (didReply ? '' : ' (Auto-reply failed/pending review)'),
+              classification: classifiedObj.classification,
+              suggested_reply: ('finalReply' in pipelineRes ? pipelineRes.finalReply : classifiedObj.suggestedReply) || '',
+              reasoning:
+                (classifiedObj.reviewReason || classifiedObj.reasoning) +
+                (didReply ? '' : ' (Auto-reply failed/pending review)'),
               status: 'pending',
-              priority: result.leadScore > 0 ? 'high' : 'normal',
-              lead_score: result.leadScore || 0,
+              priority: classifiedObj.leadScore > 0 ? 'high' : 'normal',
+              lead_score: classifiedObj.leadScore || 0,
             }, { onConflict: 'comment_id', ignoreDuplicates: false });
           } catch (flagErr) {
             logger.warn('Failed to insert flagged comment in sync route', { commentId, error: flagErr });
           }
         }
 
-        // Update delivery status after public reply attempt
         const { error: statusUpdateErr } = await supabaseAdmin
           .from('instagram_comment_logs')
           .update({
             auto_replied: didReply,
-            delivery_status: didReply ? 'sent' : (shouldFlag ? 'needs_review' : (willPostFollowGate ? 'processing' : 'sent')),
+            delivery_status: didReply ? 'sent' : (shouldFlag ? 'needs_review' : 'sent'),
             flagged_for_review: shouldFlag,
-            ...(didReply ? { reply_sent_at: new Date().toISOString() } : {}),
+            ...(didReply ? { reply_sent_at: new Date().toISOString(), suggested_reply: latestReplyText } : {}),
+            ...(didSendDm ? { dm_sent: true, dm_message: sentDmText } : {}),
           })
           .eq('comment_id', commentId);
         if (statusUpdateErr) {
           logger.warn('Failed to update comment log status in sync route', { commentId, error: statusUpdateErr.message });
-        }
-
-        // Auto-DM post-attached resource once per commenter per post — uses Private Replies API (or single public follow-gate prompt)
-        if (shouldSendPostResourceDm && activeLinkUrl) {
-          if (willPostFollowGate) {
-            const pubGateRes = await automation.postPublicReply(
-              accessToken,
-              media.id,
-              commentId,
-              followAskPublic,
-              rawUsername || commenterUsername
-            );
-            if (pubGateRes) {
-              didReply = true;
-              repliesPosted++;
-              await velocityThrottle.recordReply(workspaceId);
-              await supabaseAdmin
-                .from('instagram_comment_logs')
-                .update({
-                  auto_replied: true,
-                  delivery_status: 'sent',
-                  reply_sent_at: new Date().toISOString(),
-                })
-                .eq('comment_id', commentId);
-            }
-          } else {
-            const dmText =
-              typeof buildPostResourceDmMessage === 'function'
-                ? buildPostResourceDmMessage({
-                    url: activeLinkUrl,
-                    commenterUsername: commentEvent.username,
-                    suggestedDM: result.suggestedDM,
-                    seed: commentId,
-                  })
-                : result.suggestedDM || `Hey @${commentEvent.username}! Here's the link: ${activeLinkUrl}`;
-            const dmRes = await automation.sendDmForComment(
-              accessToken,
-              connection.platform_user_id,
-              commentId,
-              commenterIgScopedId,
-              dmText
-            );
-            if (dmRes) {
-              await supabaseAdmin
-                .from('instagram_comment_logs')
-                .update({ dm_sent: true, dm_message: dmText })
-                .eq('comment_id', commentId);
-            }
-          }
-        }
-
-        // autoHideSpam: hide spam comments if flagSpam is ON and auto-hide is enabled
-        if (
-          result.classification === 'spam' &&
-          automationConfig.flagSpam !== false &&
-          automationConfig.autoHideSpam &&
-          commentId &&
-          !commentId.startsWith('test_')
-        ) {
-          try {
-            const hideHost = resolveInstagramApiHost(accessToken);
-            const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
-            const hideRes = await fetch(
-              `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: hideParams.toString(),
-                signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
-              }
-            );
-            if (hideRes.ok) {
-              logger.info('Spam comment hidden during sync', { commentId });
-            } else {
-              logger.warn('Failed to hide spam comment during sync', { commentId, error: await hideRes.text() });
-            }
-          } catch (hideErr) {
-            logger.warn('Error hiding spam comment during sync', { commentId, error: hideErr });
-          }
         }
 
         newCommentsProcessed++;
@@ -980,8 +904,8 @@ export async function POST(request: NextRequest) {
           commentId,
           user: commenterUsername,
           text: commentText,
-          classification: result.classification,
-          reply: finalReply,
+          classification: latestClassification,
+          reply: latestReplyText || (classifiedObj?.suggestedReply || ''),
           autoReplied: didReply,
         });
       }

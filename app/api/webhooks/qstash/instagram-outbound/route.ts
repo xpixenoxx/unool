@@ -6,46 +6,33 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { decryptToken } from '@/lib/crypto/encryption';
 import { InstagramCommentAutomation } from '@/lib/services/InstagramCommentAutomation';
 import { classifyMetaError } from '@/lib/services/automation/metaErrors';
-import { ContentHumanizer } from '@/lib/ai/engines/ContentHumanizer';
-import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { velocityThrottle } from '@/lib/services/automation/velocity';
-import { lexicalEntropyGuard } from '@/lib/services/automation/lexical';
 import {
-  buildPostResourceDmMessage,
-  hasCommenterReceivedPostResourceDm,
   resolveCreatorDeliveryLink,
-  resolvePostAttachedResource,
-  resolveWorkspaceSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
-import { preparePostResourceDmDelivery } from '@/lib/services/automation/postResourceFunnel';
-import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
+import {
+  isInFlightProcessingJob,
+  normalizeMetaAutomationConfig,
+  runUnifiedMetaCommentPipeline,
+  runUnifiedMetaDmPipeline,
+} from '@/lib/services/automation/unifiedMetaEngine';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
 import {
   formatFollowGatePublicAsk,
-  ensureFollowerLinkPublicReply,
   resolveCommenterFollowStatus,
   checkFollowGateDmEligibility,
 } from '@/lib/services/automation/followGatePolicy';
 import { drainDmBurstBufferIfLatest } from '@/lib/services/automation/dmDebouncer';
-import { loadAdaptiveAiContext, recordAiReplyFeedback } from '@/lib/services/automation/voiceContextLoader';
-import { detectConversationStopSignal } from '@/lib/services/automation/aiReplyQuality';
-import { loadCommentThreadContext } from '@/lib/services/automation/commentIntentEngine';
-import {
-  getPostAutomationContext,
-  listWorkspacePostContexts,
-} from '@/lib/services/automation/postContextService';
+import { loadAdaptiveAiContext } from '@/lib/services/automation/voiceContextLoader';
 import {
   classifyStoryEmojiReaction,
   processStoryReplyInbound,
 } from '@/lib/stories/storyEngagement';
 import {
-  upsertWorkspaceContact,
   getContactAutomationStatus,
 } from '@/lib/services/automation/leadCapture';
-import { computeContactIntentScore } from '@/lib/services/automation/intentScore';
-import { dispatchWorkspaceWebhooks } from '@/lib/services/automation/leadSync';
 
 export const maxDuration = 60;
 const DM_LOG_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -143,6 +130,11 @@ async function handleJob(params: InstagramOutboundJobParams) {
   if (existingJob?.status === 'sent') {
     logger.info('QStash outbound worker: job already sent (idempotent skip)', { jobId, targetId });
     return NextResponse.json({ success: true, message: 'Already sent' }, { status: 200 });
+  }
+
+  if (isInFlightProcessingJob(existingJob)) {
+    logger.info('QStash outbound worker: job already processing (in-flight dedup skip)', { jobId, targetId });
+    return NextResponse.json({ success: true, message: 'Already processing' }, { status: 200 });
   }
 
   // Update status to processing and increment retry_count
@@ -409,50 +401,6 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, deferred: true, delaySeconds }, { status: 200 });
       }
 
-      // Optional Post-Specific Context lookup (used as primary source of truth when provided)
-      const postCtxResult = await getPostAutomationContext({ workspaceId, mediaId });
-      const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
-
-      // Resolve STRICTLY post-attached resource URL (never fall back to global link_url or unrelated pages)
-      const [activeLinkUrl, attachedResource, promotionalSubdomainUrl] = await Promise.all([
-        resolveCreatorDeliveryLink(workspaceId, {
-          configuredLinkUrl: cfg?.link_url,
-          brandUsername: connection.username,
-          mediaId,
-          strictPostAttached: true,
-        }),
-        typeof resolvePostAttachedResource === 'function'
-          ? resolvePostAttachedResource(workspaceId, {
-              brandUsername: connection.username,
-              mediaId,
-              userId: connection.user_id,
-            }).catch(() => null)
-          : Promise.resolve(null),
-        resolveWorkspaceSubdomainUrl(workspaceId, {
-          ownerUserId: connection.user_id,
-        }),
-      ]);
-
-      // Thread-continuity dedup: do not re-send the same post resource if already DM'd to this commenter on this post
-      const alreadySentResourceDm = activeLinkUrl
-        ? typeof hasCommenterReceivedPostResourceDm === 'function'
-          ? await hasCommenterReceivedPostResourceDm({
-              workspaceId,
-              platform: 'instagram',
-              mediaId,
-              commenterId,
-              commenterUsername,
-            })
-          : false
-        : false;
-      const deliverablePostLinkUrl = activeLinkUrl && !alreadySentResourceDm ? activeLinkUrl : undefined;
-
-      // Optional Adaptive Creator Voice & Brand Materials Context
-      let adaptiveCommentCtx: { combinedPromptBlock: string; allowedFactsText: string } | null = null;
-      if (cfg?.adaptive_voice_enabled) {
-        adaptiveCommentCtx = await loadAdaptiveAiContext(workspaceId, 'comment');
-      }
-
       // Best-effort post caption fetch so replies reference real post context
       let postCaption = '';
       if (mediaId && accessToken) {
@@ -474,100 +422,126 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      // Acquire fail-closed human_ai_replies_per_month reservation AFTER enabled/velocity checks
-      // so skipped/deferred jobs never leak an in-isolate quota slot.
-      const commentAiQuota = await checkHumanAiReplyQuota(
-        workspaceId,
-        commentPlanCtx.limits?.human_ai_replies_per_month,
-        supabaseAdmin,
-        { reserve: true }
-      );
-      if (!commentAiQuota.allowed) {
-        const quotaMsg = commentAiQuota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
-        logger.warn(quotaMsg, { workspaceId, commentId, used: commentAiQuota.used, limit: commentAiQuota.limit });
-        await markDeadLetter(workspaceId, jobType, targetId, quotaMsg, params);
-        return NextResponse.json({ error: quotaMsg, code: commentAiQuota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
-      }
-      const commentQuotaReservation = commentAiQuota.reservationKey;
+      const normalizedCommentCfg = normalizeMetaAutomationConfig(cfg, 'instagram', {
+        responseLanguage: cfg?.response_language || 'auto',
+        responseStyle: cfg?.response_style || 'natural_code_mixed',
+        writingScript: cfg?.writing_script || 'match_customer',
+      });
+      const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
 
-      // Generate AI response with thread-scoped anti-duplication & prior thread context
-      let recentReplies: string[] = [];
-      let classified;
-      try {
-        const [loadedRecentReplies, threadContext] = await Promise.all([
-          lexicalEntropyGuard.getRecentReplies(workspaceId, 15, mediaId),
-          loadCommentThreadContext(workspaceId, mediaId, commenterUsername),
-        ]);
-        recentReplies = loadedRecentReplies;
-        classified = await automation.classifyAndGenerateReply(
-          {
-            commentId,
-            mediaId: mediaId || '',
-            text: commentText,
-            username: commenterUsername || '',
-            timestamp: new Date().toISOString(),
-          },
-          postCaption,
-          {
-            enabled: cfg?.enabled ?? true,
-            autoReplyPositive: cfg?.auto_reply_positive ?? true,
-            autoReplyQuestions: cfg?.auto_reply_questions ?? true,
-            autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
-            autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-            linkUrl: deliverablePostLinkUrl,
-            promotionalSubdomainUrl: deliverablePostLinkUrl ? promotionalSubdomainUrl || null : null,
-            brandName: connection.username || null,
-            customInstructions: cfg?.custom_instructions || undefined,
-            brandPersona: cfg?.brand_persona || undefined,
-            dmTemplate: cfg?.dm_template || undefined,
-            dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
-            flagNegative: cfg?.flag_negative ?? true,
-            flagSpam: cfg?.flag_spam ?? true,
-            maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
-            jitterMinSeconds: cfg?.jitter_min_seconds ?? 25,
-            jitterMaxSeconds: cfg?.jitter_max_seconds ?? 120,
-            threadChainingEnabled: cfg?.thread_chaining_enabled ?? true,
-            requireFollowForDm: cfg?.require_follow_for_dm ?? false,
-            aiConfidenceThreshold: cfg?.ai_confidence_threshold ?? 0,
-            adaptiveVoiceEnabled: cfg?.adaptive_voice_enabled ?? false,
-            autoStopOnLowQuality: cfg?.auto_stop_on_low_quality ?? true,
-            responseLanguage: cfg?.response_language || 'auto',
-            responseStyle: cfg?.response_style || 'natural_code_mixed',
-            writingScript: cfg?.writing_script || 'match_customer',
-            creatorVoiceContext: adaptiveCommentCtx?.combinedPromptBlock || undefined,
-            allowedFactsText: adaptiveCommentCtx?.allowedFactsText || undefined,
-            postContext: optionalPostContext,
-            requirePostContext: false,
-          },
-          recentReplies,
-          ...(threadContext.length > 0 ? [threadContext] : [])
-        );
-      } finally {
-        releaseCommentQuota(commentQuotaReservation);
-      }
-
-      trackPromotionalCommentEvent({
-        event: 'comment_promotional_classified',
-        workspaceId,
+      const pipelineRes = await runUnifiedMetaCommentPipeline({
         platform: 'instagram',
-        mediaId,
-        commentId,
-        promotionalLink: classified.promotionalLink,
+        workspaceId,
+        connectionId: connection.id,
+        platformAccountId: connection.platform_user_id,
+        brandUsername: connection.username,
+        userId: connection.user_id,
+        accessToken,
+        automation,
+        config: normalizedCommentCfg,
+        comment: {
+          commentId,
+          mediaId,
+          parentId: params.parentId,
+          text: commentText,
+          commenterId,
+          commenterUsername,
+          timestamp: commentTimeIso,
+        },
+        postCaption,
+        triggerSurface: 'comment',
+        enableCampaignMatch: false, // Already matched in IG webhook before enqueue
+        allowAutoHideSpam: Boolean(cfg?.auto_hide_spam === true || canAutoHideSpamOnPlan),
+        checkContactPause: false, // Checked above before velocity deferral
+        applyReviewFlagPolicy: false,
+        skipEntropyCheckForExplicitLinkRequest: true,
+        acquireAiQuota: async () => {
+          const q = await checkHumanAiReplyQuota(
+            workspaceId,
+            commentPlanCtx?.limits?.human_ai_replies_per_month,
+            supabaseAdmin,
+            { reserve: true }
+          );
+          return q;
+        },
+        releaseAiQuota: (key) => releaseCommentQuota(key),
+        checkFollowGate: async ({ attachedResource }) => {
+          const requireFollowForPost = Boolean(
+            cfg?.require_follow_for_dm || attachedResource?.funnel?.require_follow
+          );
+          if (!requireFollowForPost) {
+            return { askToFollow: false, followAskText: '' };
+          }
+          const followCheck = await resolveCommenterFollowStatus({
+            workspaceId,
+            accessToken,
+            commenterId,
+            commenterUsername,
+            automation,
+          });
+          return {
+            askToFollow: !followCheck.isFollower,
+            followAskText: formatFollowGatePublicAsk(cfg?.follow_ask_message, brandHandle),
+          };
+        },
+        transport: {
+          postPublicReply: async (text) => {
+            const replyResult = await automation.postPublicReply(
+              accessToken,
+              mediaId || '',
+              commentId,
+              text,
+              commenterUsername
+            );
+            return { ok: Boolean(replyResult), replyId: replyResult?.replyId || null };
+          },
+          sendCommentPrivateReply: async (text) => {
+            const dmRes = await automation.sendDmForComment(
+              accessToken,
+              connection.platform_user_id,
+              commentId,
+              commenterId,
+              text
+            );
+            return { ok: Boolean(dmRes), messageId: dmRes?.messageId || null };
+          },
+          hideSpamComment:
+            commentId && !commentId.startsWith('test_')
+              ? async () => {
+                  try {
+                    const hideHost = resolveInstagramApiHost(accessToken);
+                    const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
+                    const hideRes = await fetch(
+                      `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
+                      {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: hideParams.toString(),
+                      }
+                    );
+                    if (hideRes.ok) {
+                      logger.info('Spam comment hidden via Graph API in QStash worker', { commentId });
+                    } else {
+                      const hideErr = await hideRes.text();
+                      logger.warn('Failed to hide spam comment in QStash worker', { commentId, error: hideErr });
+                    }
+                  } catch (hideErr) {
+                    logger.warn('Error hiding spam comment in QStash worker', { commentId, error: hideErr });
+                  }
+                }
+              : undefined,
+        },
       });
 
-      if (classified.stoppedByQualityGate) {
-        void recordAiReplyFeedback({
-          workspaceId,
-          channel: 'comment',
-          inboundText: commentText,
-          aiDraft: classified.suggestedReply,
-          action: 'quality_stopped',
-          qualityScore: classified.qualityScore ?? null,
-          stopReason: classified.stopReason || 'Quality gate stopped weak reply',
-        });
+      if (pipelineRes.outcome === 'quota_exceeded') {
+        const quotaMsg = pipelineRes.quota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
+        logger.warn(quotaMsg, { workspaceId, commentId, used: pipelineRes.quota.used, limit: pipelineRes.quota.limit });
+        await markDeadLetter(workspaceId, jobType, targetId, quotaMsg, params);
+        return NextResponse.json({ error: quotaMsg, code: pipelineRes.quota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
       }
 
-      if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
+      if (pipelineRes.outcome === 'spam_hidden' || pipelineRes.outcome === 'skipped_by_policy') {
+        const classified = pipelineRes.classified;
         logger.info('AI classified comment as not needing auto-reply', { commentId, classification: classified.classification });
         const effectiveReasoning = classified.reviewReason || classified.reasoning;
         if (classified.shouldFlagForReview) {
@@ -579,35 +553,6 @@ async function handleJob(params: InstagramOutboundJobParams) {
             classified.classification,
             classified.leadScore
           );
-        }
-        // Quarantine spam comments via Graph API when flagSpam is ON and workspace has auto-hide enabled/entitled
-        if (
-          classified.classification === 'spam' &&
-          cfg?.flag_spam !== false &&
-          (cfg?.auto_hide_spam === true || canAutoHideSpamOnPlan) &&
-          commentId &&
-          !commentId.startsWith('test_')
-        ) {
-          try {
-            const hideHost = resolveInstagramApiHost(accessToken);
-            const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
-            const hideRes = await fetch(
-              `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: hideParams.toString(),
-              }
-            );
-            if (hideRes.ok) {
-              logger.info('Spam comment hidden via Graph API in QStash worker', { commentId });
-            } else {
-              const hideErr = await hideRes.text();
-              logger.warn('Failed to hide spam comment in QStash worker', { commentId, error: hideErr });
-            }
-          } catch (hideErr) {
-            logger.warn('Error hiding spam comment in QStash worker', { commentId, error: hideErr });
-          }
         }
         await persistCommentLog({
           workspaceId,
@@ -631,200 +576,49 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, action: 'skipped_by_policy' }, { status: 200 });
       }
 
-      // Humanize & Anti-duplication check
-      let finalReply = classified.suggestedReply;
-      try {
-        const humanized = ContentHumanizer.humanize(finalReply, 'instagram');
-        finalReply = humanized.humanized || finalReply;
-      } catch {
-        // use raw
-      }
-
-      // B-05: Sanitize AI output before posting to Meta
-      finalReply = ContentGuard.sanitizeOutput(finalReply);
-
-      const isExplicitLinkRequest =
-        classified.classification === 'link_request' || Boolean(classified.shouldSendDM);
-      const shouldSendPostResourceDm = Boolean(
-        deliverablePostLinkUrl &&
-          classified.shouldAutoReply &&
-          classified.classification !== 'spam' &&
-          classified.classification !== 'negative' &&
-          classified.classification !== 'harmful'
-      );
-
-      const isFactualAnswer =
-        classified.classification === 'question' ||
-        classified.classification === 'purchase_intent' ||
-        Boolean(classified.promotionalLink?.shared);
-      const allowedSharedFactsText = [
-        optionalPostContext,
-        cfg?.dm_knowledge_base,
-        adaptiveCommentCtx?.allowedFactsText,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      if (
-        !(shouldSendPostResourceDm && isExplicitLinkRequest) &&
-        lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
-          allowedSharedFactsText,
-          isFactualAnswer,
-        })
-      ) {
-        const errorMsg = 'Generated reply too similar to recent replies — flagged for review';
-        await flagCommentForDeadLetter(workspaceId, params, errorMsg, finalReply);
-        await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
+      if (pipelineRes.outcome === 'flagged_too_similar') {
+        await flagCommentForDeadLetter(workspaceId, params, pipelineRes.reasoning, pipelineRes.finalReply);
+        await markDeadLetter(workspaceId, jobType, targetId, pipelineRes.reasoning, params);
         return NextResponse.json({ success: true, flagged: true }, { status: 200 });
       }
 
-      // Check follower status BEFORE replying to a comment when a post resource will be DM'd
-      const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
-      const requireFollowForPost = Boolean(
-        cfg?.require_follow_for_dm || attachedResource?.funnel?.require_follow
-      );
-      let willPostFollowGate = false;
-      if (shouldSendPostResourceDm && requireFollowForPost) {
-        const followCheck = await resolveCommenterFollowStatus({
-          workspaceId,
-          accessToken,
-          commenterId,
-          commenterUsername,
-          automation,
-        });
-        willPostFollowGate = !followCheck.isFollower;
-      }
-
-      const publicReplyToPost = willPostFollowGate
-        ? formatFollowGatePublicAsk(cfg?.follow_ask_message, brandHandle)
-        : shouldSendPostResourceDm && isExplicitLinkRequest
-          ? ensureFollowerLinkPublicReply(finalReply, recentReplies, commentText)
-          : finalReply;
-
-      // Post exactly ONE public reply (either "Follow @author & DM link" OR "Check your DM" OR unique interactive reply)
-      const replyResult = await automation.postPublicReply(
-        accessToken,
-        mediaId || '',
-        commentId,
-        publicReplyToPost,
-        commenterUsername
-      );
-
-      if (!replyResult) {
+      if (pipelineRes.outcome === 'public_reply_failed') {
         throw new Error('Meta API rejected comment reply or returned null');
       }
 
-      // CONFIRMED SUCCESS: Update all tables
-      await markJobSent(workspaceId, jobType, targetId);
-
-      let didSendDm = false;
-      let sentDmText = '';
-      if (shouldSendPostResourceDm && deliverablePostLinkUrl && !willPostFollowGate) {
-        try {
-          let dmTextToSend: string;
-          const resourceForFunnel = attachedResource || { url: deliverablePostLinkUrl, funnel: null };
-          if (
-            (resourceForFunnel.funnel?.capture_email || resourceForFunnel.funnel?.capture_phone) &&
-            typeof preparePostResourceDmDelivery === 'function'
-          ) {
-            const prepared = await preparePostResourceDmDelivery({
-              workspaceId,
-              platform: 'instagram',
-              connectionId: connection.id,
-              brandUsername: connection.username,
-              mediaId,
-              commentId,
-              commenterId,
-              commenterUsername,
-              resource: resourceForFunnel,
-              suggestedDM: classified.suggestedDM,
-            });
-            dmTextToSend = prepared.dmText;
-          } else {
-            dmTextToSend =
-              typeof buildPostResourceDmMessage === 'function'
-                ? buildPostResourceDmMessage({
-                    url: deliverablePostLinkUrl,
-                    commenterUsername,
-                    suggestedDM: classified.suggestedDM,
-                    seed: commentId,
-                  })
-                : classified.suggestedDM ||
-                  `Hey ${commenterUsername ? `@${commenterUsername}` : 'there'}! Here's the link you asked for: ${deliverablePostLinkUrl}`;
-          }
-          const dmRes = await automation.sendDmForComment(
-            accessToken,
-            connection.platform_user_id,
-            commentId,
-            commenterId,
-            dmTextToSend
-          );
-          if (dmRes) {
-            didSendDm = true;
-            sentDmText = dmTextToSend;
-            logger.info('Comment-triggered private reply sent via outbound worker', { commentId, msgId: dmRes.messageId });
-          }
-        } catch (dmErr) {
-          logger.warn('Failed to send comment-triggered private reply', { commentId, error: dmErr });
+      if (pipelineRes.outcome === 'replied') {
+        await markJobSent(workspaceId, jobType, targetId);
+        if (pipelineRes.didSendDm) {
+          logger.info('Comment-triggered private reply sent via outbound worker', { commentId });
+        } else if (pipelineRes.willPostFollowGate) {
+          logger.info('QStash worker posted follow-gate public reply (DM slot preserved)', { commentId });
         }
-      } else if (willPostFollowGate) {
-        logger.info('QStash worker posted follow-gate public reply (DM slot preserved)', { commentId });
-      }
-
-      await persistCommentLog({
-        workspaceId,
-        commentId,
-        mediaId,
-        commentText,
-        commenterUsername,
-        fields: {
-          classification: classified.classification,
-          confidence: classified.confidence,
-          auto_replied: true,
-          delivery_status: 'sent',
-          reply_sent_at: new Date().toISOString(),
-          suggested_reply: publicReplyToPost,
-          reasoning: classified.reasoning,
-          lead_score: classified.leadScore ?? 0,
-          thread_hook: classified.threadHook ?? null,
-          dm_sent: didSendDm,
-          dm_message: didSendDm ? sentDmText : null,
-        },
-      });
-
-      await velocityThrottle.recordReply(workspaceId);
-      lexicalEntropyGuard.recordReply(workspaceId, publicReplyToPost, mediaId);
-      trackPromotionalCommentEvent({
-        event: 'comment_promotional_reply_sent',
-        workspaceId,
-        platform: 'instagram',
-        mediaId,
-        commentId,
-        promotionalLink: classified.promotionalLink,
-      });
-
-      // Populate Audience Vault CRM for regular QStash-replied comments (non-blocking)
-      if (commenterId || commenterUsername) {
-        const cmtIntent = computeContactIntentScore({
-          leadScoreLegacy: classified.leadScore,
-          classification: classified.classification,
-          inboundText: commentText,
-          totalComments: 1,
-          lastInteractionAt: new Date().toISOString(),
-        });
-        void upsertWorkspaceContact({
+        await persistCommentLog({
           workspaceId,
-          platform: 'instagram',
-          platformUserId: commenterId || commenterUsername!,
-          username: commenterUsername || null,
-          incrementComments: true,
-          intentScore: cmtIntent.score,
-          vipFollowerThreshold: cfg?.vip_follower_threshold,
+          commentId,
+          mediaId,
+          commentText,
+          commenterUsername,
+          fields: {
+            classification: pipelineRes.classified.classification,
+            confidence: pipelineRes.classified.confidence,
+            auto_replied: true,
+            delivery_status: 'sent',
+            reply_sent_at: new Date().toISOString(),
+            suggested_reply: pipelineRes.finalReply,
+            reasoning: pipelineRes.classified.reasoning,
+            lead_score: pipelineRes.classified.leadScore ?? 0,
+            thread_hook: pipelineRes.classified.threadHook ?? null,
+            dm_sent: pipelineRes.didSendDm,
+            dm_message: pipelineRes.didSendDm ? pipelineRes.dmText : null,
+          },
         });
+        logger.info('QStash outbound worker: comment reply confirmed sent', { commentId, replyId: pipelineRes.replyId });
+        return NextResponse.json({ success: true, replyId: pipelineRes.replyId }, { status: 200 });
       }
 
-      logger.info('QStash outbound worker: comment reply confirmed sent', { commentId, replyId: replyResult?.replyId });
-      return NextResponse.json({ success: true, replyId: replyResult?.replyId }, { status: 200 });
+      await markJobSent(workspaceId, jobType, targetId);
+      return NextResponse.json({ success: true, action: pipelineRes.outcome }, { status: 200 });
     }
 
     if (jobType === 'dm_reply') {
@@ -1158,57 +952,95 @@ async function handleJob(params: InstagramOutboundJobParams) {
         return NextResponse.json({ success: true, action: 'queued_for_human_review' }, { status: 200 });
       }
 
-      // Intelligent Conversation Stopper (natural closing / human handoff / frustration)
-      if (cfg?.auto_stop_on_low_quality ?? true) {
-        const stopSig = detectConversationStopSignal(effectiveDmText, {
-          channel: 'dm',
-          priorAssistantTurns: priorTurnCount,
-        });
-        if (stopSig.shouldStop) {
-          if (stopSig.escalate) {
-            await flagDmForDeadLetter(workspaceId, params, stopSig.explanation || 'Escalated by AI stop gate');
-          }
-          await supabaseAdmin
-            .from('instagram_dm_logs')
-            .update({
-              auto_replied: false,
-              delivery_status: stopSig.escalate ? 'needs_review' : 'sent',
-              escalated: stopSig.escalate,
-              ai_reply: 'SKIP',
-              reasoning: stopSig.explanation || 'Stopped by conversation stop gate',
-            })
-            .eq('message_id', messageId);
-          await markJobSent(workspaceId, jobType, targetId);
-          return NextResponse.json({ success: true, stopped: true, reason: stopSig.reason }, { status: 200 });
-        }
-      }
-
-      let adaptiveDmCtx: { combinedPromptBlock: string; allowedFactsText: string } | null = null;
-      if (cfg?.adaptive_voice_enabled) {
-        adaptiveDmCtx = await loadAdaptiveAiContext(workspaceId, 'dm');
-      }
-
       // Enforce monthly human_ai_replies_per_month plan quota before DM AI calls (FAIL-CLOSED)
       const { checkHumanAiReplyQuota: checkDmAiQuota, releaseQuotaReservation: releaseDmQuota } = await import('@/lib/services/automation/aiQuotaGuard');
-      let dmPlanCtx: Awaited<ReturnType<typeof getPlanContext>> | null = null;
-      try {
-        dmPlanCtx = await getPlanContext(connection.user_id || '', workspaceId);
-      } catch (err) {
-        logger.warn('Failed to load DM plan context — failing closed', {
-          workspaceId,
-          messageId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-      const dmAiQuota = await checkDmAiQuota(
+      const normalizedDmCfg = normalizeMetaAutomationConfig(cfg, 'instagram', {
+        responseLanguage: cfg?.response_language || 'auto',
+        responseStyle: cfg?.response_style || 'natural_code_mixed',
+        writingScript: cfg?.writing_script || 'match_customer',
+        jitterMinSeconds: 2,
+        jitterMaxSeconds: 4,
+        threadChainingEnabled: true,
+      });
+
+      const dmRes = await runUnifiedMetaDmPipeline({
+        platform: 'instagram',
         workspaceId,
-        dmPlanCtx?.limits?.human_ai_replies_per_month,
-        supabaseAdmin,
-        { reserve: true }
-      );
-      if (!dmAiQuota.allowed) {
-        const dmQuotaReason = dmAiQuota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
-        logger.warn(dmQuotaReason, { workspaceId, messageId, used: dmAiQuota.used, limit: dmAiQuota.limit });
+        connectionId: connection.id,
+        platformAccountId: connection.platform_user_id,
+        brandUsername: connection.username,
+        brandDisplayName: connection.username ? `@${connection.username}` : 'our product',
+        userId: connection.user_id,
+        accessToken,
+        automation,
+        config: normalizedDmCfg,
+        dm: {
+          messageId,
+          senderId,
+          senderName: params.senderUsername,
+          text: effectiveDmText,
+          timestamp: dmEventObj.timestamp,
+        },
+        conversationHistory,
+        priorTurnCount,
+        alreadyEscalated,
+        contactStatus,
+        checkLeadCapture: false,
+        checkContactPause: false, // Already checked above before velocity deferral
+        enableCampaignMatch: false,
+        acquireAiQuota: async () => {
+          let dmPlanCtx: Awaited<ReturnType<typeof getPlanContext>> | null = null;
+          try {
+            dmPlanCtx = await getPlanContext(connection.user_id || '', workspaceId);
+          } catch (err) {
+            logger.warn('Failed to load DM plan context — failing closed', {
+              workspaceId,
+              messageId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+          return checkDmAiQuota(
+            workspaceId,
+            dmPlanCtx?.limits?.human_ai_replies_per_month,
+            supabaseAdmin,
+            { reserve: true }
+          );
+        },
+        releaseAiQuota: (key) => releaseDmQuota(key),
+        transport: {
+          sendDirectMessage: async (text) => {
+            const sendRes = await automation.sendPrivateMessage(
+              accessToken,
+              connection.platform_user_id,
+              senderId,
+              text
+            );
+            return { ok: Boolean(sendRes), messageId: sendRes?.messageId || null };
+          },
+        },
+      });
+
+      if (dmRes.outcome === 'stopped_by_signal') {
+        if (dmRes.escalate) {
+          await flagDmForDeadLetter(workspaceId, params, dmRes.explanation || 'Escalated by AI stop gate');
+        }
+        await supabaseAdmin
+          .from('instagram_dm_logs')
+          .update({
+            auto_replied: false,
+            delivery_status: dmRes.escalate ? 'needs_review' : 'sent',
+            escalated: dmRes.escalate,
+            ai_reply: 'SKIP',
+            reasoning: dmRes.explanation || 'Stopped by conversation stop gate',
+          })
+          .eq('message_id', messageId);
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, stopped: true, reason: dmRes.reason }, { status: 200 });
+      }
+
+      if (dmRes.outcome === 'quota_exceeded') {
+        const dmQuotaReason = dmRes.quota.reason || 'Monthly Human AI reply quota reached — preserved for human review.';
+        logger.warn(dmQuotaReason, { workspaceId, messageId, used: dmRes.quota.used, limit: dmRes.quota.limit });
         await flagDmForDeadLetter(workspaceId, params, dmQuotaReason);
         await supabaseAdmin
           .from('instagram_dm_logs')
@@ -1220,125 +1052,19 @@ async function handleJob(params: InstagramOutboundJobParams) {
           })
           .eq('message_id', messageId);
         await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json({ error: dmQuotaReason, code: dmAiQuota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' }, { status: 200 });
-      }
-
-      let combinedPostContext: string | undefined;
-      let classified;
-      try {
-        try {
-          const contexts = await listWorkspacePostContexts(workspaceId);
-          if (Array.isArray(contexts)) {
-            const enabledTexts = contexts
-              .filter((c) => c?.automation_enabled === true && typeof c?.post_context === 'string' && c.post_context.trim().length > 0)
-              .slice(0, 5)
-              .map((c) => c.post_context.trim());
-            if (enabledTexts.length > 0) {
-              combinedPostContext = enabledTexts.join('\n---\n');
-            }
-          }
-        } catch {
-          // Non-fatal: continue without Post Context snippets
-        }
-
-        const recentDmReplies =
-          typeof lexicalEntropyGuard?.getRecentReplies === 'function'
-            ? await lexicalEntropyGuard.getRecentReplies(`ig-dm:${workspaceId}`, 15)
-            : [];
-
-        classified = await automation.classifyAndReplyDM(
-          dmEventObj,
-          {
-            platform: 'instagram',
-            enabled: cfg?.enabled ?? true,
-            autoReplyPositive: cfg?.auto_reply_positive ?? true,
-            autoReplyQuestions: cfg?.auto_reply_questions ?? true,
-            autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
-            autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-            linkUrl: resolvedLinkUrl,
-            brandPersona: cfg?.brand_persona || undefined,
-            customInstructions: cfg?.custom_instructions || undefined,
-            flagNegative: cfg?.flag_negative ?? true,
-            flagSpam: cfg?.flag_spam ?? true,
-            maxRepliesPerHour: cfg?.max_replies_per_hour ?? 30,
-            jitterMinSeconds: 2,
-            jitterMaxSeconds: 4,
-            threadChainingEnabled: true,
-            dmAutoReplyEnabled: cfg?.dm_auto_reply_enabled ?? true,
-            dmTemplate: cfg?.dm_template || undefined,
-            dmWelcomeMessage: cfg?.dm_welcome_message || undefined,
-            dmKnowledgeBase: cfg?.dm_knowledge_base || undefined,
-            dmEscalationEnabled: cfg?.dm_escalation_enabled ?? true,
-            dmMaxRepliesPerHour: cfg?.dm_max_replies_per_hour ?? 20,
-            requireFollowForDm: cfg?.require_follow_for_dm ?? false,
-            followAskMessage: cfg?.follow_ask_message || undefined,
-            followVerifiedMessage: cfg?.follow_verified_message || undefined,
-            aiConfidenceThreshold: cfg?.ai_confidence_threshold ?? 0,
-            adaptiveVoiceEnabled: cfg?.adaptive_voice_enabled ?? false,
-            autoStopOnLowQuality: cfg?.auto_stop_on_low_quality ?? true,
-            responseLanguage: cfg?.response_language || 'auto',
-            responseStyle: cfg?.response_style || 'natural_code_mixed',
-            writingScript: cfg?.writing_script || 'match_customer',
-            creatorVoiceContext: adaptiveDmCtx?.combinedPromptBlock || undefined,
-            allowedFactsText: adaptiveDmCtx?.allowedFactsText || undefined,
-            postContext: combinedPostContext,
-            recentReplies: recentDmReplies,
-          },
-          conversationHistory,
-          priorTurnCount + 1,
-          connection.username ? `@${connection.username}` : 'our product',
-          true
+        return NextResponse.json(
+          { error: dmQuotaReason, code: dmRes.quota.unavailable ? 'QUOTA_UNAVAILABLE' : 'PLAN_LIMIT_EXCEEDED' },
+          { status: 200 }
         );
-      } finally {
-        releaseDmQuota(dmAiQuota.reservationKey);
       }
 
-      if (classified.stoppedByQualityGate) {
-        void recordAiReplyFeedback({
-          workspaceId,
-          channel: 'dm',
-          inboundText: effectiveDmText,
-          aiDraft: classified.suggestedReply,
-          action: 'quality_stopped',
-          qualityScore: classified.qualityScore ?? null,
-          stopReason: classified.stopReason || 'Quality gate stopped weak DM reply',
+      if (dmRes.outcome === 'skipped_by_policy') {
+        const classified = dmRes.classified;
+        logger.info('AI classified DM as not needing auto-reply', {
+          messageId,
+          classification: classified.classification,
+          alreadyEscalated,
         });
-      }
-
-      if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
-        logger.info('AI classified DM as not needing auto-reply', { messageId, classification: classified.classification, alreadyEscalated });
-
-        let handoffSent = false;
-        let handoffReply = classified.suggestedReply || '';
-        if (
-          classified.shouldEscalate &&
-          !alreadyEscalated &&
-          !classified.stoppedByQualityGate &&
-          !classified.requiresHumanReview &&
-          handoffReply &&
-          handoffReply !== 'SKIP' &&
-          classified.classification !== 'harmful' &&
-          classified.classification !== 'spam' &&
-          classified.classification !== 'negative'
-        ) {
-          try {
-            const humanized = ContentHumanizer.humanize(handoffReply, 'instagram');
-            handoffReply = humanized.humanized || handoffReply;
-          } catch {
-            // use raw
-          }
-          const handoffRes = await automation.sendPrivateMessage(
-            accessToken,
-            connection.platform_user_id,
-            senderId,
-            handoffReply
-          );
-          handoffSent = !!handoffRes;
-          if (handoffSent) {
-            await velocityThrottle.recordReply(`dm:${workspaceId}`);
-          }
-        }
-
         if (classified.shouldEscalate) {
           let resolvedEscalationUsername = params.senderUsername || '';
           if (!resolvedEscalationUsername && typeof automation.fetchMessagingUserProfile === 'function') {
@@ -1349,9 +1075,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           }
           await flagDmForDeadLetter(
             workspaceId,
-            resolvedEscalationUsername
-              ? { ...params, senderUsername: resolvedEscalationUsername }
-              : params,
+            resolvedEscalationUsername ? { ...params, senderUsername: resolvedEscalationUsername } : params,
             classified.reasoning,
             classified.suggestedReply,
             classified.classification,
@@ -1369,112 +1093,56 @@ async function handleJob(params: InstagramOutboundJobParams) {
           .update({
             classification: classified.classification,
             confidence: classified.confidence,
-            auto_replied: handoffSent,
+            auto_replied: dmRes.handoffSent,
             delivery_status: classified.shouldEscalate ? 'needs_review' : 'sent',
             escalated: classified.shouldEscalate,
-            ai_reply: handoffSent ? handoffReply : (classified.suggestedReply || ''),
+            ai_reply: dmRes.handoffSent ? dmRes.handoffText : classified.suggestedReply || '',
             reasoning: classified.reasoning,
-            ...(handoffSent ? { reply_sent_at: new Date().toISOString() } : {}),
+            ...(dmRes.handoffSent ? { reply_sent_at: new Date().toISOString() } : {}),
           })
           .eq('message_id', messageId);
         await markJobSent(workspaceId, jobType, targetId);
-        return NextResponse.json({ success: true, action: handoffSent ? 'escalated_with_handoff' : 'skipped_by_policy' }, { status: 200 });
+        return NextResponse.json(
+          { success: true, action: dmRes.handoffSent ? 'escalated_with_handoff' : 'skipped_by_policy' },
+          { status: 200 }
+        );
       }
 
-      let finalReply = classified.suggestedReply;
-      try {
-        const humanized = ContentHumanizer.humanize(finalReply, 'instagram');
-        finalReply = humanized.humanized || finalReply;
-      } catch {
-        // use raw
-      }
-
-      // B-05: Sanitize AI output before sending to Meta DM
-      finalReply = ContentGuard.sanitizeOutput(finalReply);
-
-      // Send private message via Graph API
-      const sendRes = await automation.sendPrivateMessage(
-        accessToken,
-        connection.platform_user_id,
-        senderId,
-        finalReply
-      );
-
-      if (!sendRes) {
+      if (dmRes.outcome === 'send_failed') {
         throw new Error('Meta API rejected DM send or returned null');
       }
 
-      // CONFIRMED SUCCESS: Update all tables
-      if (classified.shouldEscalate) {
-        await flagDmForDeadLetter(
-          workspaceId,
-          params,
-          classified.reasoning,
-          finalReply,
-          classified.classification,
-          classified.leadScore
-        );
+      if (dmRes.outcome === 'replied') {
+        if (dmRes.classified.shouldEscalate) {
+          await flagDmForDeadLetter(
+            workspaceId,
+            params,
+            dmRes.classified.reasoning,
+            dmRes.finalReply,
+            dmRes.classified.classification,
+            dmRes.classified.leadScore
+          );
+        }
+        await markJobSent(workspaceId, jobType, targetId);
+        await supabaseAdmin
+          .from('instagram_dm_logs')
+          .update({
+            classification: dmRes.classified.classification,
+            confidence: dmRes.classified.confidence,
+            auto_replied: true,
+            escalated: dmRes.classified.shouldEscalate,
+            delivery_status: 'sent',
+            reply_sent_at: new Date().toISOString(),
+            ai_reply: dmRes.finalReply,
+            reasoning: dmRes.classified.reasoning,
+          })
+          .eq('message_id', messageId);
+        logger.info('QStash outbound worker: DM confirmed sent', { messageId, sentMsgId: dmRes.messageId });
+        return NextResponse.json({ success: true, messageId: dmRes.messageId }, { status: 200 });
       }
+
       await markJobSent(workspaceId, jobType, targetId);
-      if (typeof lexicalEntropyGuard?.recordReply === 'function') {
-        lexicalEntropyGuard.recordReply(`ig-dm:${workspaceId}`, finalReply);
-      }
-      await supabaseAdmin
-        .from('instagram_dm_logs')
-        .update({
-          classification: classified.classification,
-          confidence: classified.confidence,
-          auto_replied: true,
-          escalated: classified.shouldEscalate,
-          delivery_status: 'sent',
-          reply_sent_at: new Date().toISOString(),
-          ai_reply: finalReply,
-          reasoning: classified.reasoning,
-        })
-        .eq('message_id', messageId);
-
-      await velocityThrottle.recordReply(`dm:${workspaceId}`);
-
-      // Best-effort resolve real @username + populate Audience Vault CRM + fire dm.replied webhook
-      const resolvedProfile =
-        !params.senderUsername && typeof automation.fetchMessagingUserProfile === 'function'
-          ? await automation.fetchMessagingUserProfile(accessToken, senderId).catch(() => null)
-          : null;
-      const resolvedUsername = resolvedProfile?.username || params.senderUsername || null;
-      const dmIntent = computeContactIntentScore({
-        leadScoreLegacy: classified.leadScore,
-        classification: classified.classification,
-        inboundText: effectiveDmText,
-        isFollowing: resolvedProfile?.isUserFollowBusiness ?? contactStatus.contact?.is_following_business,
-        hasEmail: Boolean(contactStatus.contact?.email),
-        hasPhone: Boolean(contactStatus.contact?.phone),
-        totalClicks: contactStatus.contact?.total_clicks || 0,
-        totalComments: contactStatus.contact?.total_comments || 0,
-        totalDms: (contactStatus.contact?.total_dms || 0) + 1,
-        lastInteractionAt: new Date().toISOString(),
-      });
-      void upsertWorkspaceContact({
-        workspaceId,
-        platform: 'instagram',
-        platformUserId: senderId,
-        username: resolvedUsername,
-        profile: resolvedProfile,
-        incrementDms: true,
-        intentScore: dmIntent.score,
-        vipFollowerThreshold: cfg?.vip_follower_threshold,
-      });
-      void dispatchWorkspaceWebhooks(workspaceId, 'dm.replied', {
-        messageId,
-        senderId,
-        username: resolvedUsername,
-        inboundText: effectiveDmText,
-        replyText: finalReply,
-        classification: classified.classification,
-        intentScore: dmIntent.score,
-      });
-
-      logger.info('QStash outbound worker: DM confirmed sent', { messageId, sentMsgId: sendRes.messageId });
-      return NextResponse.json({ success: true, messageId: sendRes.messageId }, { status: 200 });
+      return NextResponse.json({ success: true, action: dmRes.outcome }, { status: 200 });
     }
 
     return NextResponse.json({ error: `Unknown jobType: ${jobType}` }, { status: 400 });

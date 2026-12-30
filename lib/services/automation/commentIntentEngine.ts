@@ -2590,7 +2590,8 @@ export async function loadCommentThreadContext(
   workspaceId: string,
   mediaId?: string | null,
   commenterUsername?: string | null,
-  maxRows = 3
+  maxRows = 3,
+  platform: 'instagram' | 'facebook' = 'instagram'
 ): Promise<ThreadTurnMessage[]> {
   const cleanUser = (commenterUsername || '').replace(/^@/, '').trim();
   if (!workspaceId || !mediaId || !cleanUser) return [];
@@ -2601,14 +2602,18 @@ export async function loadCommentThreadContext(
     };
     if (typeof client?.from !== 'function') return [];
 
-    let query = client.from('instagram_comment_logs');
+    const tableName = platform === 'facebook' ? 'facebook_comment_logs' : 'instagram_comment_logs';
+    const mediaCol = platform === 'facebook' ? 'post_id' : 'media_id';
+    const userCol = platform === 'facebook' ? 'commenter_name' : 'commenter_username';
+
+    let query = client.from(tableName);
     if (typeof query?.select !== 'function') return [];
     query = query.select('comment_text, suggested_reply, auto_replied, created_at');
     if (typeof query?.eq !== 'function') return [];
     query = query
       .eq('workspace_id', workspaceId)
-      .eq('media_id', mediaId)
-      .eq('commenter_username', cleanUser);
+      .eq(mediaCol, mediaId)
+      .eq(userCol, cleanUser);
     if (typeof query?.order === 'function') {
       query = query.order('created_at', { ascending: false });
     }
