@@ -12,7 +12,104 @@ export const FOLLOW_REMINDER_LATER_LABEL = 'Maybe later';
 export const FOLLOW_REMINDER_CLOSE_LABEL = 'Close ✕';
 
 export const DEFAULT_FOLLOW_REMINDER_MESSAGE =
-  "Hope that helps! 🙌 If you enjoy content like this, follow @{author} so you don't miss the next drop. 💜";
+  "By the way, feel free to follow @{author} if you'd like to catch new updates and drops! 💜";
+
+/**
+ * Distinct, warm, zero-pressure follow reminder copy for inbound DM conversations
+ * (greetings, questions, general chat — never says "Hope that helps!" out of context).
+ */
+export const SOFT_FOLLOW_REMINDER_DM_VARIANTS: readonly string[] = [
+  "By the way, feel free to follow @{author} if you'd like to stay in the loop on what's coming next! ✨",
+  "If you enjoy what we share, give @{author} a quick follow so we stay connected here! 🙌",
+  "Quick heads-up — you can follow @{author} anytime to catch our latest updates and drops first. 💜",
+  "Glad you popped in! Tap Follow on @{author} if you want to see our newest posts as they go live. 🚀",
+  "No pressure at all, just a friendly nudge — follow @{author} if you'd like to see more from us! 😊",
+  "Want first dibs on new updates? Feel free to hit Follow on @{author} whenever you like! 🌟",
+  "Always nice chatting with you! Follow @{author} if you'd love to catch future reels and tips. 💫",
+  "Just a tiny reminder — following @{author} keeps our latest updates right in your feed (totally up to you!). ✨",
+  "If our vibe clicks with you, hit Follow on @{author} so you never miss what we post next. 🔥",
+  "Drop a follow on @{author} anytime if you'd like more behind-the-scenes and new drops! 🙌",
+  "We're always sharing fresh ideas over at @{author} — feel free to follow along if you're into that! 💡",
+  "Totally optional, of course — tap Follow on @{author} if you'd like to keep up with our newest stuff! 💜",
+  "Stick around if you like what we're building — a quick follow on @{author} keeps you posted. ✨",
+  "Quick reminder: you can follow @{author} right here to catch upcoming launches and tips. 🚀",
+  "Love having you in the DMs! Hit Follow on @{author} if you want to stay updated on new posts. 😊",
+  "Feel free to join the community over at @{author} anytime — no pressure, close this whenever! 👋",
+];
+
+/**
+ * Distinct, warm, zero-pressure follow reminder copy for comment-to-DM link drops.
+ */
+export const SOFT_FOLLOW_REMINDER_LINK_VARIANTS: readonly string[] = [
+  "Hope that link comes in handy! 🙌 Follow @{author} if you'd like to catch the next drop too. 💜",
+  "Enjoy the resource! ✨ Feel free to follow @{author} so you don't miss future freebies and updates.",
+  "There you go! If you find this useful, tap Follow on @{author} for more drops like this. 🚀",
+  "Glad we could send that over! Give @{author} a quick follow anytime if you want more like it. 😊",
+  "Save that link — and if you want first access to the next post's resources, follow @{author}! 🌟",
+  "No pressure at all! If you liked that post, following @{author} keeps new guides coming your way. 💡",
+  "All yours! 🙌 Hit Follow on @{author} if you'd love to see more drops like this in your feed.",
+  "Quick friendly nudge — follow @{author} so next time we drop a resource, it lands right on your feed. ✨",
+  "Hope you love what's inside! Tap Follow on @{author} anytime to stay in the loop. 💜",
+  "Sent it right over — feel free to follow @{author} for more useful links and updates (totally optional!). 👋",
+  "Happy to share! Follow @{author} if you want to catch the next reel and its bonus link first. 🔥",
+  "Enjoy! 💫 If you're into content like that post, a quick follow on @{author} keeps you updated.",
+  "Take your time checking it out — and hit Follow on @{author} whenever you feel like joining in! 😊",
+  "More helpful drops are always on the way at @{author} — tap Follow if you'd like to stay tuned! 🚀",
+];
+
+export type FollowReminderContext = 'dm' | 'comment_link';
+
+function pickRandomIndex(length: number): number {
+  if (length <= 1) return 0;
+  try {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] % length;
+  } catch {
+    return Math.floor(Math.random() * length);
+  }
+}
+
+export function pickFreshFollowReminderMessage(params: {
+  customMessage?: string | null;
+  context?: FollowReminderContext;
+  recentMessages?: string[];
+  username?: string | null;
+  brandUsername?: string | null;
+}): string {
+  if (params.customMessage && params.customMessage.trim()) {
+    return interpolateFollowReminderTemplate(params.customMessage, {
+      username: params.username,
+      brandUsername: params.brandUsername,
+    }).trim();
+  }
+
+  const pool =
+    params.context === 'comment_link'
+      ? SOFT_FOLLOW_REMINDER_LINK_VARIANTS
+      : SOFT_FOLLOW_REMINDER_DM_VARIANTS;
+
+  const renderedPool = pool.map((tpl) =>
+    interpolateFollowReminderTemplate(tpl, {
+      username: params.username,
+      brandUsername: params.brandUsername,
+    }).trim()
+  );
+
+  const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+  const recentSet = new Set((params.recentMessages || []).map(normalize).filter(Boolean));
+  const unseen = renderedPool.filter((msg) => !recentSet.has(normalize(msg)));
+
+  if (unseen.length > 0) {
+    return unseen[pickRandomIndex(unseen.length)];
+  }
+
+  // If all variants have been seen, avoid repeating the single most recent one
+  const lastSent = params.recentMessages?.[0] ? normalize(params.recentMessages[0]) : '';
+  const notLast = renderedPool.filter((msg) => normalize(msg) !== lastSent);
+  const finalPool = notLast.length > 0 ? notLast : renderedPool;
+  return finalPool[pickRandomIndex(finalPool.length)];
+}
 
 export interface FollowReminderSetting {
   enabled: boolean;
@@ -239,6 +336,33 @@ export async function hasRecentFollowReminderSent(
  *   conversation continues uninterrupted up to the workspace's 4-DM/24h ceiling.
  * - Never throws or blocks Box 1 delivery.
  */
+export async function loadRecentFollowReminderMessages(
+  workspaceId: string,
+  senderId: string
+): Promise<string[]> {
+  if (!workspaceId || !senderId) return [];
+  try {
+    const { data } = await supabaseAdmin
+      .from('instagram_dm_logs')
+      .select('ai_reply, follow_status, reasoning')
+      .eq('workspace_id', workspaceId)
+      .eq('sender_id', senderId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    return (data || [])
+      .filter((row: any) => {
+        const status = String(row?.follow_status || '').toLowerCase();
+        const reason = String(row?.reasoning || '').toLowerCase();
+        return status === 'reminder_sent' || reason.startsWith('follow_reminder_sent');
+      })
+      .map((row: any) => (typeof row?.ai_reply === 'string' ? row.ai_reply.trim() : ''))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 export async function dispatchSoftFollowReminderDm(params: {
   workspaceId: string;
   accessToken: string;
@@ -246,6 +370,7 @@ export async function dispatchSoftFollowReminderDm(params: {
   recipientId: string;
   recipientUsername?: string | null;
   brandUsername?: string | null;
+  context?: FollowReminderContext;
   followReminderEnabled?: boolean;
   requireFollowForDm?: boolean;
   followReminderMessage?: string | null;
@@ -262,6 +387,7 @@ export async function dispatchSoftFollowReminderDm(params: {
     recipientId,
     recipientUsername,
     brandUsername,
+    context = 'dm',
     followReminderEnabled,
     requireFollowForDm,
     followReminderMessage,
@@ -284,8 +410,12 @@ export async function dispatchSoftFollowReminderDm(params: {
       }
     }
 
+    const recentMessages = await loadRecentFollowReminderMessages(workspaceId, recipientId);
     const cleanHandle = sanitizeInstagramHandle(brandUsername);
-    const reminderText = formatFollowReminderDmMessage(followReminderMessage, {
+    const reminderText = pickFreshFollowReminderMessage({
+      customMessage: followReminderMessage,
+      context,
+      recentMessages,
       username: recipientUsername,
       brandUsername,
     });

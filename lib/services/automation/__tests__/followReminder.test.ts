@@ -49,11 +49,13 @@ import {
   FOLLOW_REMINDER_DISMISS_PAYLOAD,
   FOLLOW_REMINDER_FOLLOW_LABEL,
   FOLLOW_REMINDER_LATER_LABEL,
+  SOFT_FOLLOW_REMINDER_DM_VARIANTS,
   buildFollowReminderButtons,
   dispatchSoftFollowReminderDm,
   hasRecentFollowReminderSent,
   isFollowReminderDismissInput,
   isSoftFollowReminderLog,
+  pickFreshFollowReminderMessage,
 } from '../followReminder';
 import { GET as goRouteGet } from '@/app/go/[code]/route';
 
@@ -171,6 +173,29 @@ describe('Soft Follow Reminder (Separate Box 2 for Comments + All DMs)', () => {
 
     mocks.dmLogRows = [{ follow_status: 'reminder_sent', reasoning: 'follow_reminder_sent' }];
     expect(await hasRecentFollowReminderSent('ws-1', 'u1')).toBe(true);
+  });
+
+  it('rotates fresh, context-aware Soft Follow copy so consecutive DMs never repeat the same wording', () => {
+    const seen: string[] = [];
+    for (let i = 0; i < SOFT_FOLLOW_REMINDER_DM_VARIANTS.length; i += 1) {
+      const next = pickFreshFollowReminderMessage({
+        context: 'dm',
+        recentMessages: [...seen].reverse(),
+        brandUsername: 'dino_saur2926',
+      });
+      expect(seen).not.toContain(next);
+      expect(next).toContain('@dino_saur2926');
+      expect(next.toLowerCase()).not.toContain('hope that helps');
+      seen.push(next);
+    }
+
+    // Even after exhausting every variant, never repeats the immediately preceding message
+    const afterFullCycle = pickFreshFollowReminderMessage({
+      context: 'dm',
+      recentMessages: [seen[seen.length - 1], ...seen.slice(0, -1)],
+      brandUsername: 'dino_saur2926',
+    });
+    expect(afterFullCycle).not.toBe(seen[seen.length - 1]);
   });
 
   it('GET /go/[code] always redirects directly (302) with no web follow popup', async () => {
