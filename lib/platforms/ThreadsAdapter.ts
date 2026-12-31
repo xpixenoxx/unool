@@ -263,7 +263,7 @@ export class ThreadsAdapter implements PlatformAdapter {
           access_token: accessToken,
         });
 
-        if (input.content) {
+        if (input.content && input.content.trim()) {
           carouselParams.set('text', clampThreadsText(input.content));
         }
 
@@ -315,7 +315,7 @@ export class ThreadsAdapter implements PlatformAdapter {
             access_token: accessToken,
           });
 
-          if (input.content) {
+          if (input.content && input.content.trim()) {
             containerParams.set('text', clampThreadsText(input.content));
           }
 

@@ -226,6 +226,9 @@ export interface AutomationConfig {
   followAskMessage?: string;
   followVerifiedMessage?: string;
   maxFollowReminders?: number;
+  // Soft non-blocking follow reminder (sends link immediately + dismissible reminder)
+  followReminderEnabled?: boolean;
+  followReminderMessage?: string;
   // Intelligent Adaptive AI & Quality-Stop Gate
   aiConfidenceThreshold?: number; // 0-100 (0 = disabled)
   adaptiveVoiceEnabled?: boolean;
@@ -349,6 +352,7 @@ export const DEFAULT_AUTOMATION_CONFIG: AutomationConfig = {
   dmEscalationEnabled: true,
   dmMaxRepliesPerHour: 20,
   requireFollowForDm: false,
+  followReminderEnabled: false,
 };
 
 // ─── Upgraded Classification Schema ─────────────────────────────────────────

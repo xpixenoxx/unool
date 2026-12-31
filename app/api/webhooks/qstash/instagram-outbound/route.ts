@@ -22,6 +22,7 @@ import {
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { resolveEffectiveFollowReminder } from '@/lib/services/automation/followReminder';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
@@ -439,10 +440,13 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
+      const effectiveCommentFollowReminder = await resolveEffectiveFollowReminder(cfg, workspaceId);
       const normalizedCommentCfg = normalizeMetaAutomationConfig(cfg, 'instagram', {
         responseLanguage: cfg?.response_language || 'auto',
         responseStyle: cfg?.response_style || 'natural_code_mixed',
         writingScript: cfg?.writing_script || 'match_customer',
+        followReminderEnabled: effectiveCommentFollowReminder.enabled,
+        followReminderMessage: effectiveCommentFollowReminder.message || undefined,
       });
       const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
 
@@ -970,6 +974,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
 
       // Enforce monthly human_ai_replies_per_month plan quota before DM AI calls (FAIL-CLOSED)
       const { checkHumanAiReplyQuota: checkDmAiQuota, releaseQuotaReservation: releaseDmQuota } = await import('@/lib/services/automation/aiQuotaGuard');
+      const effectiveDmFollowReminder = await resolveEffectiveFollowReminder(cfg, workspaceId);
       const normalizedDmCfg = normalizeMetaAutomationConfig(cfg, 'instagram', {
         responseLanguage: cfg?.response_language || 'auto',
         responseStyle: cfg?.response_style || 'natural_code_mixed',
@@ -977,6 +982,8 @@ async function handleJob(params: InstagramOutboundJobParams) {
         jitterMinSeconds: 2,
         jitterMaxSeconds: 4,
         threadChainingEnabled: true,
+        followReminderEnabled: effectiveDmFollowReminder.enabled,
+        followReminderMessage: effectiveDmFollowReminder.message || undefined,
       });
 
       const dmRes = await runUnifiedMetaDmPipeline({

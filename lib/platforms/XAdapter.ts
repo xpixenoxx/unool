@@ -394,7 +394,10 @@ export class XAdapter implements PlatformAdapter {
 
   async publish(accessToken: string, input: PublishInput): Promise<PublishResult> {
     return platformFetch('x', async () => {
-      const body: Record<string, unknown> = { text: input.content };
+      const body: Record<string, unknown> = {};
+      if (input.content && input.content.trim()) {
+        body.text = input.content;
+      }
 
       if (input.mediaUrls && input.mediaUrls.length > 0) {
         // X allows either 1 video/GIF OR up to 4 images per post — reject excess media instead of silently dropping it
@@ -416,6 +419,10 @@ export class XAdapter implements PlatformAdapter {
         if (mediaIds.length > 0) {
           body.media = { media_ids: mediaIds };
         }
+      }
+
+      if (!body.text && !body.media) {
+        body.text = input.content || '';
       }
 
       const response = await fetchWithRetry(`${X_API_BASE}/tweets`, {

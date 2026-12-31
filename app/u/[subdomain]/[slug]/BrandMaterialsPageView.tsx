@@ -38,6 +38,7 @@ import {
   StackDeck,
   type StackDeckCardItem,
 } from '@/components/profile/templates/persona/the-stack/StackDeck';
+import { FollowReminderPopup } from '@/components/automation/FollowReminderPopup';
 
 export interface MaterialItem {
   id: string;
@@ -103,6 +104,11 @@ interface Props {
   profileColorMode?: 'light' | 'dark' | null;
   livePost?: LivePostContext | RecentActivityData | null;
   searchParams?: { [key: string]: string | string[] | undefined };
+  followReminder?: {
+    enabled: boolean;
+    igUsername: string | null;
+    message: string | null;
+  } | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1077,6 +1083,7 @@ export default function BrandMaterialsPageView({
   profileColorMode,
   livePost,
   searchParams,
+  followReminder,
 }: Props) {
   const [copiedContent, setCopiedContent] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<MaterialItem | null>(null);
@@ -1203,6 +1210,17 @@ export default function BrandMaterialsPageView({
         return <Globe className="w-5 h-5" style={{ color }} />;
     }
   };
+
+  const followReminderModal =
+    followReminder?.enabled && followReminder.igUsername ? (
+      <FollowReminderPopup
+        igUsername={followReminder.igUsername}
+        creatorName={displayName}
+        avatarUrl={avatarSrc}
+        message={followReminder.message}
+        accentColor={theme.accentColor}
+      />
+    ) : null;
 
   const lightboxModal = lightboxImage && lightboxImage.url ? (
     <div
@@ -1689,6 +1707,7 @@ export default function BrandMaterialsPageView({
         extraCss={stackExtraCss}
       >
         {lightboxModal}
+        {followReminderModal}
       </StackDeck>
     );
   }
@@ -2140,6 +2159,7 @@ export default function BrandMaterialsPageView({
       </div>
 
       {lightboxModal}
+      {followReminderModal}
     </div>
   );
 }

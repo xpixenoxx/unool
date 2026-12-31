@@ -397,10 +397,12 @@ export class FacebookAdapter implements PlatformAdapter {
 
     // Now publish post with attached media
     const postParams = new URLSearchParams({
-      message,
       attached_media: JSON.stringify([{ media_fbid: mediaId }]),
       access_token: pageAccessToken,
     });
+    if (message && message.trim()) {
+      postParams.set('message', message);
+    }
 
     const postResponse = await fetchWithRetry(`${FACEBOOK_API_BASE}/${pageId}/feed`, {
       method: 'POST',
@@ -445,10 +447,12 @@ export class FacebookAdapter implements PlatformAdapter {
 
     // Publish post with all attached media
     const postParams = new URLSearchParams({
-      message,
       attached_media: JSON.stringify(mediaIds.map(id => ({ media_fbid: id }))),
       access_token: pageAccessToken,
     });
+    if (message && message.trim()) {
+      postParams.set('message', message);
+    }
 
     const postResponse = await fetchWithRetry(`${FACEBOOK_API_BASE}/${pageId}/feed`, {
       method: 'POST',
@@ -474,9 +478,11 @@ export class FacebookAdapter implements PlatformAdapter {
     // Facebook accepts `file_url` and publishes/transcodes asynchronously once `/videos` returns an ID.
     const uploadParams = new URLSearchParams({
       file_url: videoUrl,
-      description,
       access_token: pageAccessToken,
     });
+    if (description && description.trim()) {
+      uploadParams.set('description', description);
+    }
 
     const uploadResponse = await fetchWithRetry(`${FACEBOOK_API_BASE}/${pageId}/videos`, {
       method: 'POST',

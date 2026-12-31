@@ -284,8 +284,12 @@ export async function POST(request: NextRequest) {
       postId: singlePost.postId,
       arcBeat: singlePost.arcBeat,
       platforms: (singlePost.platforms ?? []).map((p: any) => {
-        const rawContent = p.content || '';
-        const validation = ContentGuard.validateForBroadcast(rawContent, { route: 'composer/schedule/single' });
+        const rawContent = typeof p.content === 'string' ? p.content : '';
+        const hasPlatformMedia = Array.isArray(p.mediaUrls) && p.mediaUrls.length > 0;
+        const validation = ContentGuard.validateForBroadcast(rawContent, {
+          route: 'composer/schedule/single',
+          allowEmpty: hasPlatformMedia,
+        });
         let sanitized = ContentGuard.sanitizeOutput(validation.safe ? validation.sanitizedContent : rawContent);
         const spec = PLATFORM_SPECS[p.platform as PlatformType];
         const maxChars = spec?.maxChars ?? 3000;

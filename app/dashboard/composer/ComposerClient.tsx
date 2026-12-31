@@ -1893,8 +1893,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
     if (mode === 'quick') {
       const trimmedQuick = quickContent.trim();
-      if (!trimmedQuick) {
-        studioToast.error('Please write your post content first.');
+      if (!trimmedQuick && media.length === 0) {
+        studioToast.error('Please write your post content or attach media first.');
         return;
       }
 
@@ -2050,8 +2050,8 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
   };
 
   const handleDirectBroadcast = async () => {
-    if (!quickContent.trim()) {
-      studioToast.error('Please write your post content first.');
+    if (!quickContent.trim() && media.length === 0) {
+      studioToast.error('Please write your post content or attach media first.');
       return;
     }
 
@@ -2774,7 +2774,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
 
               {/* Textarea */}
               <Textarea
-                placeholder="What do you want to share? Drag and drop an image here, or type your exact text."
+                placeholder="What do you want to share? Drag and drop an image or video here, or type your exact text (optional when media is attached)."
                 value={quickContent}
                 onChange={e => setQuickContent(e.target.value)}
                 className={cn(
@@ -2878,7 +2878,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                   <button
                     type="button"
                     onClick={openScheduleDialog}
-                    disabled={isBroadcasting || isSchedulingPost || !quickContent.trim() || selectedAccounts.length === 0 || connectedAccounts.length === 0}
+                    disabled={isBroadcasting || isSchedulingPost || (!quickContent.trim() && media.length === 0) || selectedAccounts.length === 0 || connectedAccounts.length === 0}
                     className="h-10 px-4 rounded-xl border border-[#D8CEBE] bg-white text-xs font-semibold text-[#231C16] hover:bg-[#FAF7F2] transition-colors cursor-pointer flex items-center gap-2 shadow-2xs disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Clock className="w-3.5 h-3.5 text-[#231C16]" />
@@ -2888,7 +2888,7 @@ export function ComposerClient({ userId, workspaceId }: ComposerClientProps) {
                   <button
                     type="button"
                     onClick={() => handleDirectBroadcast()}
-                    disabled={isBroadcasting || !quickContent.trim() || selectedAccounts.length === 0 || connectedAccounts.length === 0}
+                    disabled={isBroadcasting || (!quickContent.trim() && media.length === 0) || selectedAccounts.length === 0 || connectedAccounts.length === 0}
                     className="h-10 px-4 rounded-xl bg-[#1C1611] hover:bg-black text-white text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isBroadcasting ? (

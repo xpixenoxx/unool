@@ -12,6 +12,10 @@ import {
   mirrorPostScopeToWorkspaceSettings,
   resolveEffectivePostScope,
 } from '@/lib/services/automation/postScopeServer';
+import {
+  mirrorFollowReminderToWorkspaceSettings,
+  resolveEffectiveFollowReminder,
+} from '@/lib/services/automation/followReminder';
 
 
 // GET /api/instagram/automation?workspaceId=xxx
@@ -64,6 +68,8 @@ export async function GET(request: NextRequest) {
         requireFollowForDm: false,
         followAskMessage: null,
         followVerifiedMessage: null,
+        followReminderEnabled: false,
+        followReminderMessage: null,
       });
     }
 
@@ -116,6 +122,8 @@ export async function GET(request: NextRequest) {
         requireFollowForDm: false,
         followAskMessage: null,
         followVerifiedMessage: null,
+        followReminderEnabled: false,
+        followReminderMessage: null,
         aiConfidenceThreshold: 0,
         adaptiveVoiceEnabled: false,
         autoStopOnLowQuality: true,
@@ -152,7 +160,10 @@ export async function GET(request: NextRequest) {
       usageQuota = null;
     }
 
-    const effectivePostScope = await resolveEffectivePostScope(data, workspaceId, 'instagram');
+    const [effectivePostScope, effectiveFollowReminder] = await Promise.all([
+      resolveEffectivePostScope(data, workspaceId, 'instagram'),
+      resolveEffectiveFollowReminder(data, workspaceId),
+    ]);
 
     return NextResponse.json({
       enabled: data.enabled ?? false,
@@ -180,6 +191,8 @@ export async function GET(request: NextRequest) {
       requireFollowForDm: data.require_follow_for_dm ?? false,
       followAskMessage: data.follow_ask_message || null,
       followVerifiedMessage: data.follow_verified_message || null,
+      followReminderEnabled: effectiveFollowReminder.enabled,
+      followReminderMessage: effectiveFollowReminder.message,
       aiConfidenceThreshold: data.ai_confidence_threshold ?? 0,
       adaptiveVoiceEnabled: data.adaptive_voice_enabled ?? false,
       autoStopOnLowQuality: data.auto_stop_on_low_quality ?? true,
@@ -298,8 +311,18 @@ export async function PUT(request: NextRequest) {
         requireFollowForDm: false,
         followAskMessage: null,
         followVerifiedMessage: null,
+        followReminderEnabled: false,
+        followReminderMessage: null,
       });
     }
+
+    const normalizedRequireFollow = Boolean(rest.requireFollowForDm ?? false);
+    const normalizedFollowReminderEnabled =
+      !normalizedRequireFollow && Boolean(rest.followReminderEnabled ?? false);
+    const normalizedFollowReminderMessage =
+      typeof rest.followReminderMessage === 'string'
+        ? rest.followReminderMessage.trim() || null
+        : null;
 
     const upsertData = {
       workspace_id: workspaceId,
@@ -329,11 +352,13 @@ export async function PUT(request: NextRequest) {
       dm_knowledge_base: rest.dmKnowledgeBase || null,
       dm_escalation_enabled: rest.dmEscalationEnabled ?? true,
       dm_max_replies_per_hour: rest.dmMaxRepliesPerHour ?? 20,
-      require_follow_for_dm: Boolean(rest.requireFollowForDm ?? false),
+      require_follow_for_dm: normalizedRequireFollow,
       follow_ask_message:
         typeof rest.followAskMessage === 'string' ? rest.followAskMessage.trim() || null : null,
       follow_verified_message:
         typeof rest.followVerifiedMessage === 'string' ? rest.followVerifiedMessage.trim() || null : null,
+      follow_reminder_enabled: normalizedFollowReminderEnabled,
+      follow_reminder_message: normalizedFollowReminderMessage,
       ...(rest.aiConfidenceThreshold !== undefined
         ? (() => {
             const rawConf = Number(rest.aiConfidenceThreshold) || 0;
@@ -392,12 +417,12 @@ export async function PUT(request: NextRequest) {
       .select()
       .single();
 
-    // Backward-compatible retry if additive columns (multilingual or post_scope) haven't been migrated yet
+    // Backward-compatible retry if additive columns (multilingual, post_scope, or follow_reminder) haven't been migrated yet
     if (
       error &&
       (error.code === '42703' ||
         error.code === 'PGRST204' ||
-        /response_language|response_style|writing_script|post_scope|selected_post_ids/.test(String(error.message || '')))
+        /response_language|response_style|writing_script|post_scope|selected_post_ids|follow_reminder_enabled|follow_reminder_message/.test(String(error.message || '')))
     ) {
       const safeUpsert: Record<string, unknown> = { ...upsertData };
       delete safeUpsert.response_language;
@@ -405,6 +430,8 @@ export async function PUT(request: NextRequest) {
       delete safeUpsert.writing_script;
       delete safeUpsert.post_scope;
       delete safeUpsert.selected_post_ids;
+      delete safeUpsert.follow_reminder_enabled;
+      delete safeUpsert.follow_reminder_message;
       const retry = await supabaseAdmin
         .from('instagram_automation_config')
         .upsert(safeUpsert, { onConflict: 'workspace_id' })
@@ -428,6 +455,25 @@ export async function PUT(request: NextRequest) {
         });
       } catch (mirrorErr) {
         logger.warn('Failed to mirror instagram post scope in workspaces.settings', {
+          workspaceId,
+          error: mirrorErr,
+        });
+      }
+    }
+
+    // Mirror Soft Follow Reminder to workspaces.settings so it works immediately even before DB migration
+    if (
+      rest.followReminderEnabled !== undefined ||
+      rest.followReminderMessage !== undefined ||
+      rest.requireFollowForDm !== undefined
+    ) {
+      try {
+        await mirrorFollowReminderToWorkspaceSettings(workspaceId, {
+          enabled: normalizedFollowReminderEnabled,
+          message: normalizedFollowReminderMessage,
+        });
+      } catch (mirrorErr) {
+        logger.warn('Failed to mirror instagram follow reminder in workspaces.settings', {
           workspaceId,
           error: mirrorErr,
         });

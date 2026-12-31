@@ -28,6 +28,8 @@ export interface AutomationConfig {
   requireFollowForDm?: boolean;
   followAskMessage?: string | null;
   followVerifiedMessage?: string | null;
+  followReminderEnabled?: boolean;
+  followReminderMessage?: string | null;
   aiConfidenceThreshold?: number;
   adaptiveVoiceEnabled?: boolean;
   autoStopOnLowQuality?: boolean;

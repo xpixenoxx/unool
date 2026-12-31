@@ -172,9 +172,9 @@ export async function createTrackedLink(params: {
 export async function resolveAndRecordTrackedClick(
   code: string,
   meta: { userAgent?: string | null; referer?: string | null }
-): Promise<{ destinationUrl: string | null }> {
+): Promise<{ destinationUrl: string | null; workspaceId?: string | null }> {
   if (!code || !/^[a-z0-9_-]{4,32}$/i.test(code)) {
-    return { destinationUrl: null };
+    return { destinationUrl: null, workspaceId: null };
   }
 
   let link: EdgeCachedLink | null = null;
@@ -240,7 +240,7 @@ export async function resolveAndRecordTrackedClick(
   // Return redirect target normally for link-preview bots (e.g. Meta DM crawler)
   // without recording fake clicks, cancelling 3h nudges, or firing webhooks.
   if (isLinkPreviewBotUserAgent(meta.userAgent)) {
-    return { destinationUrl: finalDestinationUrl };
+    return { destinationUrl: finalDestinationUrl, workspaceId: resolvedLink.workspace_id || null };
   }
 
   const nowIso = new Date().toISOString();
@@ -351,5 +351,5 @@ export async function resolveAndRecordTrackedClick(
 
   await runEdgeWaitUntil(telemetryPromise);
 
-  return { destinationUrl: finalDestinationUrl };
+  return { destinationUrl: finalDestinationUrl, workspaceId: resolvedLink.workspace_id || null };
 }

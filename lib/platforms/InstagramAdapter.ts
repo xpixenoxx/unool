@@ -308,8 +308,10 @@ export class InstagramAdapter implements PlatformAdapter {
         } else {
           const containerParams = new URLSearchParams({
             access_token: accessToken,
-            caption: input.content || '',
           });
+          if (input.content && input.content.trim()) {
+            containerParams.append('caption', input.content);
+          }
 
           if (isVideo) {
             containerParams.append('media_type', 'REELS');
@@ -367,7 +369,7 @@ export class InstagramAdapter implements PlatformAdapter {
         // Process carousel items in batches of 3 to avoid Instagram rate limiting / connection drops
         const itemIds: string[] = [];
         const batchSize = 3;
-        
+
         for (let i = 0; i < mediaUrls.length; i += batchSize) {
           const batch = mediaUrls.slice(i, i + batchSize);
           const itemPromises = batch.map(async (url) => {
@@ -413,10 +415,12 @@ export class InstagramAdapter implements PlatformAdapter {
         // Create carousel container
         const carouselParams = new URLSearchParams({
           access_token: accessToken,
-          caption: input.content || '',
           media_type: 'CAROUSEL',
           children: itemIds.join(','),
         });
+        if (input.content && input.content.trim()) {
+          carouselParams.append('caption', input.content);
+        }
 
         const carouselRes = await fetchWithRetry(`https://graph.instagram.com/${API_VERSIONS.instagram}/${igAccountId}/media`, {
           method: 'POST',
@@ -955,17 +959,17 @@ export class InstagramAdapter implements PlatformAdapter {
 
         demographics = hasAny
           ? {
-              age: ageMap,
-              gender: genderMap,
-              topCountries: toSortedList(countryMap, 8),
-              topCities: toSortedList(cityMap, 8),
-              thresholdLimited: false,
-            }
+            age: ageMap,
+            gender: genderMap,
+            topCountries: toSortedList(countryMap, 8),
+            topCities: toSortedList(cityMap, 8),
+            thresholdLimited: false,
+          }
           : {
-              thresholdLimited: true,
-              thresholdReason:
-                'Meta did not return demographic breakdowns yet (typically requires 100+ active followers).',
-            };
+            thresholdLimited: true,
+            thresholdReason:
+              'Meta did not return demographic breakdowns yet (typically requires 100+ active followers).',
+          };
       }
 
       const netFollowers = followersGained - followersLost;

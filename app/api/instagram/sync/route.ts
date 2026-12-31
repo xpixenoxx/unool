@@ -21,6 +21,7 @@ import {
 import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { resolveEffectiveFollowReminder } from '@/lib/services/automation/followReminder';
 import { loadAdaptiveAiContext } from '@/lib/services/automation/voiceContextLoader';
 import {
   formatFollowGatePublicAsk,
@@ -154,17 +155,19 @@ export async function POST(request: NextRequest) {
       .eq('workspace_id', workspaceId)
       .single();
 
-    const [resolvedWorkspaceLinkUrl, promotionalSubdomainUrl, igPostScope] = await Promise.all([
-      resolveCreatorDeliveryLink(workspaceId, {
-        configuredLinkUrl: rawConfig?.link_url,
-        brandUsername,
-        userId: connection.user_id,
-      }),
-      resolveWorkspaceSubdomainUrl(workspaceId, {
-        ownerUserId: connection.user_id,
-      }),
-      resolveEffectivePostScope(rawConfig, workspaceId, 'instagram'),
-    ]);
+    const [resolvedWorkspaceLinkUrl, promotionalSubdomainUrl, igPostScope, effectiveFollowReminder] =
+      await Promise.all([
+        resolveCreatorDeliveryLink(workspaceId, {
+          configuredLinkUrl: rawConfig?.link_url,
+          brandUsername,
+          userId: connection.user_id,
+        }),
+        resolveWorkspaceSubdomainUrl(workspaceId, {
+          ownerUserId: connection.user_id,
+        }),
+        resolveEffectivePostScope(rawConfig, workspaceId, 'instagram'),
+        resolveEffectiveFollowReminder(rawConfig, workspaceId),
+      ]);
 
     const automationConfig: AutomationConfig = (rawConfig && globalAutomationEnabled)
       ? {
@@ -194,6 +197,8 @@ export async function POST(request: NextRequest) {
         requireFollowForDm: rawConfig.require_follow_for_dm ?? false,
         followAskMessage: rawConfig.follow_ask_message || undefined,
         followVerifiedMessage: rawConfig.follow_verified_message || undefined,
+        followReminderEnabled: effectiveFollowReminder.enabled,
+        followReminderMessage: effectiveFollowReminder.message || undefined,
         aiConfidenceThreshold: rawConfig.ai_confidence_threshold ?? 0,
         adaptiveVoiceEnabled: rawConfig.adaptive_voice_enabled ?? false,
         autoStopOnLowQuality: rawConfig.auto_stop_on_low_quality ?? false,

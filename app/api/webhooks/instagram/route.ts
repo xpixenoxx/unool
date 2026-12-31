@@ -52,6 +52,12 @@ import {
   checkFollowGateDmEligibility,
 } from '@/lib/services/automation/followGatePolicy';
 import {
+  FOLLOW_REMINDER_DISMISS_PAYLOAD,
+  hasPriorFollowReminderState,
+  isFollowReminderDismissInput,
+  resolveEffectiveFollowReminder,
+} from '@/lib/services/automation/followReminder';
+import {
   loadActiveWorkspaceCampaigns,
   matchCampaignWaterfall,
   isWithinActiveHours,
@@ -1589,6 +1595,51 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   );
   const hasActiveLeadCapture = Boolean(contactStatus.contact?.lead_capture_state);
 
+  // ── Soft Follow Reminder Dismiss Handler ────────────────────────────────────
+  // When a user taps "Close ✕" (DISMISS_FOLLOW_REMINDER) or dismisses a recent
+  // Soft Follow Reminder, record dismissal quietly without forcing follow or nagging.
+  const quickReplyPayload =
+    typeof quickReply?.payload === 'string' ? quickReply.payload.trim() : '';
+  const isExplicitFollowReminderDismiss =
+    quickReplyPayload.toUpperCase() === FOLLOW_REMINDER_DISMISS_PAYLOAD;
+  if (
+    isExplicitFollowReminderDismiss ||
+    (automationConfig.followReminderEnabled &&
+      isFollowReminderDismissInput(dmEvent.text, quickReplyPayload))
+  ) {
+    const priorReminder = isExplicitFollowReminderDismiss
+      ? { alreadyReminded: true, dismissed: false }
+      : await hasPriorFollowReminderState(connection.workspace_id, dmEvent.senderId);
+    if (isExplicitFollowReminderDismiss || priorReminder.alreadyReminded) {
+      await supabaseAdmin.from('instagram_dm_logs').upsert(
+        {
+          workspace_id: connection.workspace_id,
+          message_id: dmEvent.messageId,
+          sender_id: dmEvent.senderId,
+          sender_username: dmEvent.senderUsername,
+          message_text: dmEvent.text || 'Close',
+          classification: 'unrelated',
+          confidence: 1.0,
+          ai_reply: 'SKIP',
+          auto_replied: false,
+          escalated: false,
+          lead_score: 0,
+          follow_verified: false,
+          follow_status: 'reminder_dismissed',
+          reasoning: 'follow_reminder_dismissed: user closed soft follow reminder — no further prompt',
+          created_at: new Date().toISOString(),
+        },
+        { onConflict: 'message_id', ignoreDuplicates: false }
+      );
+      logger.info('Soft follow reminder dismissed by user — closed cleanly', {
+        workspaceId: connection.workspace_id,
+        senderId: dmEvent.senderId,
+        messageId: dmEvent.messageId,
+      });
+      return;
+    }
+  }
+
   // ── Follow-to-Unlock Gate: runs BEFORE dmAutoReplyEnabled bail-out ──────────
   // When require_follow_for_dm is enabled, every inbound DM must be intercepted
   // to check follow status — even if DM auto-reply is disabled. This ensures the
@@ -2765,19 +2816,21 @@ async function loadAutomationConfig(
 
     if (data) {
       const isPostCommentLookup = Boolean(options?.mediaId);
-      const [resolvedLinkUrl, promotionalSubdomainUrl, effectivePostScope] = await Promise.all([
-        resolveCreatorDeliveryLink(workspaceId, {
-          configuredLinkUrl: data.link_url || undefined,
-          brandUsername: options?.brandUsername,
-          mediaId: options?.mediaId,
-          userId: options?.ownerUserId,
-          strictPostAttached: isPostCommentLookup,
-        }),
-        resolveWorkspaceSubdomainUrl(workspaceId, {
-          ownerUserId: options?.ownerUserId,
-        }),
-        resolveEffectivePostScope(data, workspaceId, 'instagram'),
-      ]);
+      const [resolvedLinkUrl, promotionalSubdomainUrl, effectivePostScope, effectiveFollowReminder] =
+        await Promise.all([
+          resolveCreatorDeliveryLink(workspaceId, {
+            configuredLinkUrl: data.link_url || undefined,
+            brandUsername: options?.brandUsername,
+            mediaId: options?.mediaId,
+            userId: options?.ownerUserId,
+            strictPostAttached: isPostCommentLookup,
+          }),
+          resolveWorkspaceSubdomainUrl(workspaceId, {
+            ownerUserId: options?.ownerUserId,
+          }),
+          resolveEffectivePostScope(data, workspaceId, 'instagram'),
+          resolveEffectiveFollowReminder(data, workspaceId),
+        ]);
 
       return {
         enabled: data.enabled ?? false,
@@ -2812,6 +2865,8 @@ async function loadAutomationConfig(
         requireFollowForDm: data.require_follow_for_dm ?? false,
         followAskMessage: data.follow_ask_message || undefined,
         followVerifiedMessage: data.follow_verified_message || undefined,
+        followReminderEnabled: effectiveFollowReminder.enabled,
+        followReminderMessage: effectiveFollowReminder.message || undefined,
         aiConfidenceThreshold: data.ai_confidence_threshold ?? 0,
         adaptiveVoiceEnabled: data.adaptive_voice_enabled ?? false,
         autoStopOnLowQuality: data.auto_stop_on_low_quality ?? true,

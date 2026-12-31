@@ -106,7 +106,7 @@ export class TelegramAdapter implements PlatformAdapter {
         
         const payload: Record<string, unknown> = {
           chat_id: chatId,
-          caption: input.content,
+          ...(input.content && input.content.trim() ? { caption: input.content } : {}),
         };
         
         if (isVideo) { payload.video = input.mediaUrls[0]; }
@@ -126,7 +126,7 @@ export class TelegramAdapter implements PlatformAdapter {
            return {
              type: isVideo ? 'video' : 'photo',
              media: url,
-             caption: i === 0 ? input.content : undefined
+             ...(i === 0 && input.content && input.content.trim() ? { caption: input.content } : {}),
            };
         });
         const res = await fetch(`${urlBase}/sendMediaGroup`, {

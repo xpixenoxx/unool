@@ -1769,7 +1769,10 @@ export default function AutomationClient({
                                   checked={Boolean(config.requireFollowForDm)}
                                   onChange={e => {
                                     if (e.target.checked) followGateHint.complete();
-                                    updateConfig({ requireFollowForDm: e.target.checked });
+                                    updateConfig({
+                                      requireFollowForDm: e.target.checked,
+                                      ...(e.target.checked ? { followReminderEnabled: false } : {}),
+                                    });
                                   }}
                                 />
                                 <div className="un-channel-track" />
@@ -1801,6 +1804,48 @@ export default function AutomationClient({
                                 />
                                 <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
                                   Automatically sends your Canonical Resource Link or your UNOOL subdomain/page slug (e.g. https://subdomain.unool.co/slug).
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="un-rule-row">
+                            <div>
+                              <div className="un-rule-name">Soft Follow Reminder (Popup + DM)</div>
+                              <div className="un-rule-desc">
+                                Sends the requested link first, then shows a dismissible follow reminder (with a Close button) — never blocks or forces a follow
+                              </div>
+                            </div>
+                            <label className="un-channel-switch">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(config.followReminderEnabled) && !Boolean(config.requireFollowForDm)}
+                                onChange={e => {
+                                  updateConfig({
+                                    followReminderEnabled: e.target.checked,
+                                    ...(e.target.checked ? { requireFollowForDm: false } : {}),
+                                  });
+                                }}
+                              />
+                              <div className="un-channel-track" />
+                              <div className="un-channel-thumb">
+                                <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
+                              </div>
+                            </label>
+                          </div>
+
+                          {config.followReminderEnabled && !config.requireFollowForDm && (
+                            <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 14 }}>
+                              <div className="un-field" style={{ marginBottom: 4 }}>
+                                <label className="un-label">Soft Follow Reminder Message (Optional — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
+                                <textarea
+                                  className="un-input un-textarea"
+                                  placeholder={"Hope that helps! 🙌 If you enjoy content like this, follow @{author} so you don't miss the next drop. 💜"}
+                                  value={config.followReminderMessage || ''}
+                                  onChange={e => updateConfig({ followReminderMessage: e.target.value || null })}
+                                />
+                                <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
+                                  Delivers the requested link immediately, shows a closeable follow popup when they open your Unool link, and sends a one-time dismissible reminder in DM for non-followers. Once closed, it never asks again.
                                 </div>
                               </div>
                             </div>

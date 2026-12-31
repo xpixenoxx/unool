@@ -47,14 +47,32 @@ export async function POST(request: NextRequest) {
       const sanitizedRedditOptions = sanitizeRedditOptions(redditOptions);
       const sanitizedIgFirstComment = sanitizeInstagramFirstComment(instagramFirstComment);
 
-      if (!content || typeof content !== 'string' || !content.trim()) {
-        return NextResponse.json({ error: 'Content is required' }, { status: 400 });
+      const normalizedMedia = (Array.isArray(mediaItems) ? mediaItems : [])
+        .map((m: any) => {
+          if (typeof m === 'string') {
+            return { url: m.trim(), type: 'image' as const };
+          }
+          return {
+            url: typeof m?.url === 'string' ? m.url.trim() : '',
+            type: (m?.type === 'video' ? 'video' : 'image') as 'image' | 'video',
+          };
+        })
+        .filter((m: { url: string; type: 'image' | 'video' }) => Boolean(m.url));
+      const hasValidMedia = normalizedMedia.length > 0;
+      const safeContentInput = typeof content === 'string' ? content : '';
+
+      if (!safeContentInput.trim() && !hasValidMedia) {
+        return NextResponse.json({ error: 'Content or media is required' }, { status: 400 });
       }
 
       // ─── ContentGuard: validate & sanitize before storing/broadcasting ────
       // NOTE: Quick Broadcast has NO AI — use validateForBroadcast (safety-only).
       // This skips AI quality gates (min length, word count) that don't apply here.
-      const guard = ContentGuard.validateForBroadcast(content, { route: 'composer/broadcast' });
+      // Captionless image/video posts are permitted when valid media is attached.
+      const guard = ContentGuard.validateForBroadcast(safeContentInput, {
+        route: 'composer/broadcast',
+        allowEmpty: hasValidMedia,
+      });
       if (!guard.safe) {
         logger.warn('ContentGuard blocked broadcast input', {
           code: guard.violation.code,
@@ -135,7 +153,8 @@ export async function POST(request: NextRequest) {
       logger.info('Direct broadcast requested', {
         traceId,
         workspaceId,
-        contentLength: content.length,
+        contentLength: safeContentInput.length,
+        mediaCount: normalizedMedia.length,
         activePlatforms,
         targetCount: activeTargets.length,
         personaRole: effectiveStudioProfile?.role,
@@ -198,20 +217,13 @@ export async function POST(request: NextRequest) {
       const publishingVariantIds: string[] = [];
       for (const target of activeTargets) {
         const { platform, platformConnectionId } = target;
-        // Normalize mediaItems to PostMedia objects with {url, type}
-        const normalizedMedia = (mediaItems || []).map((m: any) => {
-          if (typeof m === 'string') {
-            return { url: m, type: 'image' as const };
-          }
-          return { url: m.url as string, type: (m.type || 'image') as 'image' | 'video' };
-        }).filter((m: any) => Boolean(m.url));
 
-        // Media validation
+        // Media & text validation
         let status: 'draft' | 'failed' | 'published' | 'publishing' = 'publishing';
         let errorObj: any = null;
 
-        const hasVideo = normalizedMedia.some((m: any) => m.type === 'video');
-        const hasImage = normalizedMedia.some((m: any) => m.type === 'image');
+        const hasVideo = normalizedMedia.some((m) => m.type === 'video');
+        const hasImage = normalizedMedia.some((m) => m.type === 'image');
 
         if (platform === 'threads' && hasVideo) {
           status = 'failed';
@@ -228,6 +240,12 @@ export async function POST(request: NextRequest) {
             code: 'UNSUPPORTED_MEDIA',
             message:
               'Reddit image and video uploads are currently disabled because Reddit does not publish a documented external commercial Data API upload endpoint for organic posts.',
+          };
+        } else if (!rawContent.trim() && (platform === 'devto' || platform === 'hashnode' || platform === 'reddit')) {
+          status = 'failed';
+          errorObj = {
+            code: 'CONTENT_REQUIRED',
+            message: `${platform} requires post text to publish.`,
           };
         }
         

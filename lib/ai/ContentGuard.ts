@@ -491,11 +491,21 @@ export class ContentGuard {
    * Only enforces hard safety blocks (terrorism, CSAM, etc.) and the max-length cap.
    * Content is sanitized (control chars stripped) but NOT filtered for AI quality.
    */
-  static validateForBroadcast(rawContent: string, context?: { route?: string }): GuardResult {
+  static validateForBroadcast(
+    rawContent: string,
+    context?: { route?: string; allowEmpty?: boolean }
+  ): GuardResult {
     const content = (rawContent || '').trim();
 
-    // Must not be empty
+    // Must not be empty unless caller explicitly allows media-only posts
     if (!content) {
+      if (context?.allowEmpty) {
+        return {
+          safe: true,
+          sanitizedContent: '',
+          warnings: [],
+        };
+      }
       return {
         safe: false,
         violation: {

@@ -36,6 +36,7 @@ import {
 } from './voiceContextLoader';
 import { detectConversationStopSignal } from './aiReplyQuality';
 import { ensureFollowerLinkPublicReply } from './followGatePolicy';
+import { dispatchSoftFollowReminderDm } from './followReminder';
 import {
   loadActiveWorkspaceCampaigns,
   matchCampaignWaterfall,
@@ -210,6 +211,15 @@ export function normalizeMetaAutomationConfig(
       overrides.followVerifiedMessage ??
       cfg.follow_verified_message ??
       cfg.followVerifiedMessage ??
+      undefined,
+    followReminderEnabled: isFacebook
+      ? false
+      : !Boolean(overrides.requireFollowForDm ?? cfg.require_follow_for_dm ?? cfg.requireFollowForDm ?? false) &&
+        Boolean(overrides.followReminderEnabled ?? cfg.follow_reminder_enabled ?? cfg.followReminderEnabled ?? false),
+    followReminderMessage:
+      overrides.followReminderMessage ??
+      cfg.follow_reminder_message ??
+      cfg.followReminderMessage ??
       undefined,
     aiConfidenceThreshold:
       overrides.aiConfidenceThreshold ??
@@ -1052,6 +1062,29 @@ export async function runUnifiedMetaCommentPipeline(
       if (dmRes.ok) {
         didSendDm = true;
         sentDmText = sanitizedDm;
+        if (
+          platform === 'instagram' &&
+          config.followReminderEnabled &&
+          !config.requireFollowForDm &&
+          comment.commenterId &&
+          params.accessToken &&
+          params.platformAccountId
+        ) {
+          await dispatchSoftFollowReminderDm({
+            workspaceId,
+            accessToken: params.accessToken,
+            igUserId: params.platformAccountId,
+            recipientId: comment.commenterId,
+            recipientUsername: comment.commenterUsername,
+            brandUsername,
+            deliveredDmText: sanitizedDm,
+            followReminderEnabled: config.followReminderEnabled,
+            requireFollowForDm: config.requireFollowForDm,
+            followReminderMessage: config.followReminderMessage,
+            automation,
+            sourceEventId: comment.commentId,
+          });
+        }
       } else if (dmRes.errorMessage) {
         dmErrorMessage = dmRes.errorMessage;
       }
@@ -1517,6 +1550,30 @@ export async function runUnifiedMetaDmPipeline(
   const sendRes = await transport.sendDirectMessage(finalReply);
   if (!sendRes.ok) {
     return { outcome: 'send_failed', classified, finalReply };
+  }
+
+  if (
+    platform === 'instagram' &&
+    config.followReminderEnabled &&
+    !config.requireFollowForDm &&
+    dm.senderId &&
+    params.accessToken &&
+    params.platformAccountId
+  ) {
+    await dispatchSoftFollowReminderDm({
+      workspaceId,
+      accessToken: params.accessToken,
+      igUserId: params.platformAccountId,
+      recipientId: dm.senderId,
+      recipientUsername: dm.senderName,
+      brandUsername,
+      deliveredDmText: finalReply,
+      followReminderEnabled: config.followReminderEnabled,
+      requireFollowForDm: config.requireFollowForDm,
+      followReminderMessage: config.followReminderMessage,
+      automation,
+      sourceEventId: dm.messageId,
+    });
   }
 
   await velocityThrottle.recordReply(velocityKey);
