@@ -14,6 +14,7 @@ import LeadsVaultPanel from './LeadsVaultPanel';
 import './automation.css';
 import { StoryReactionsPanel } from './StoryReactionsPanel';
 import { PostContextPanel } from './PostContextPanel';
+import { AutomationPostScopeCard } from './AutomationPostScopeCard';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { FeatureDiscoveryCallout, useFeatureHint, useFeatureHintStatus } from './FeatureDiscoveryCallout';
 import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
@@ -979,6 +980,20 @@ export default function AutomationClient({
                         style={{ top: 'calc(100% - 14px)', right: 20 }}
                       />
                     </div>
+
+                    {/* Post-Level Automation Scope (All Posts vs Selected Posts Only) */}
+                    {workspaceId && (
+                      <AutomationPostScopeCard
+                        platform="instagram"
+                        workspaceId={workspaceId}
+                        postScope={config.postScope}
+                        selectedPostIds={config.selectedPostIds}
+                        disabled={saving}
+                        onChange={({ postScope, selectedPostIds }) =>
+                          updateConfig({ postScope, selectedPostIds }, 'immediate')
+                        }
+                      />
+                    )}
 
                     {/* Mandatory Post-Specific Context Intelligence */}
                     {workspaceId && (

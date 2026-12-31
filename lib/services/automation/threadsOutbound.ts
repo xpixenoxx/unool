@@ -15,6 +15,8 @@ import {
   rewriteWorkspaceUnoolSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
 import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
+import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
+import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 
 export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams) {
   const { jobId, jobType, workspaceId, connectionId, threadsUserId, replyId, replyText, eventType } = params;
@@ -135,6 +137,37 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     logger.error(errorMsg, { connectionId: connection.id, error: decErr });
     await markDeadLetter(workspaceId, jobType, replyId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true });
+  }
+
+  // ── Per-post automation scope guard (applies to replies on creator's own posts) ──
+  if (eventType === 'reply') {
+    const threadsPostScope = await resolveEffectivePostScope(cfg, workspaceId, 'threads');
+    if (threadsPostScope.postScope === 'selected') {
+      const candidatePostIds: Array<string | undefined> = [params.rootPostId, params.postId];
+      let allowed = isPostAllowedByAutomationScope(threadsPostScope, candidatePostIds);
+      if (!allowed && !params.rootPostId && replyId) {
+        try {
+          const replyCtx = await threadsAdapter.getMediaContext(accessToken, replyId);
+          allowed = isPostAllowedByAutomationScope(threadsPostScope, [
+            replyCtx?.rootPostId,
+            replyCtx?.repliedToId,
+            ...candidatePostIds,
+          ]);
+        } catch {
+          allowed = false;
+        }
+      }
+      if (!allowed) {
+        logger.info('Threads reply skipped — post not in selected automation scope', {
+          workspaceId,
+          replyId,
+          postId: params.postId,
+          rootPostId: params.rootPostId,
+        });
+        await markJobSent(workspaceId, jobType, replyId);
+        return NextResponse.json({ success: true, action: 'post_not_selected' });
+      }
+    }
   }
 
   const groqApiKey =

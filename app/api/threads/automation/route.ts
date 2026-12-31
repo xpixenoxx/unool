@@ -5,6 +5,8 @@ import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import { normalizePostScope, normalizeSelectedPostIds } from '@/lib/services/automation/postScope';
+import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,6 +27,8 @@ const DEFAULT_THREADS_CONFIG = {
   maxRepliesPerHour: 20,
   jitterMinSeconds: 20,
   jitterMaxSeconds: 90,
+  postScope: 'all' as 'all' | 'selected',
+  selectedPostIds: [] as string[],
 };
 
 // GET /api/threads/automation?workspaceId=xxx
@@ -92,6 +96,8 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    const effectivePostScope = await resolveEffectivePostScope(configRow, workspaceId, 'threads');
+
     return NextResponse.json({
       ...DEFAULT_THREADS_CONFIG,
       enabled: configRow.enabled ?? false,
@@ -110,6 +116,8 @@ export async function GET(request: NextRequest) {
       maxRepliesPerHour: configRow.max_replies_per_hour ?? configRow.maxRepliesPerHour ?? 20,
       jitterMinSeconds: configRow.jitter_min_seconds ?? configRow.jitterMinSeconds ?? 20,
       jitterMaxSeconds: configRow.jitter_max_seconds ?? configRow.jitterMaxSeconds ?? 90,
+      postScope: effectivePostScope.postScope,
+      selectedPostIds: effectivePostScope.selectedPostIds,
       threadsUserId: configRow.threads_user_id || configRow.threadsUserId,
     });
   } catch (error) {
@@ -173,6 +181,8 @@ export async function PUT(request: NextRequest) {
       max_replies_per_hour: rest.maxRepliesPerHour ?? 20,
       jitter_min_seconds: rest.jitterMinSeconds ?? 20,
       jitter_max_seconds: rest.jitterMaxSeconds ?? 90,
+      post_scope: normalizePostScope(rest.postScope),
+      selected_post_ids: normalizeSelectedPostIds(rest.selectedPostIds),
       updated_at: new Date().toISOString(),
     };
 

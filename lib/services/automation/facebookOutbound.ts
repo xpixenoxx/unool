@@ -16,6 +16,8 @@ import {
   runUnifiedMetaCommentPipeline,
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
+import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
+import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 
 async function loadFacebookConfig(workspaceId: string): Promise<Record<string, any> | null> {
   const { data: tableCfg, error: tableErr } = await supabaseAdmin
@@ -112,6 +114,19 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
     logger.info('Facebook auto_reply_comments disabled — skipping comment_reply job', { workspaceId, pageId });
     await markJobSent(workspaceId, jobType, targetId);
     return NextResponse.json({ success: true, action: 'auto_reply_comments_disabled' });
+  }
+  if (jobType === 'comment_reply') {
+    const fbPostScope = await resolveEffectivePostScope(cfg, workspaceId, 'facebook');
+    if (!isPostAllowedByAutomationScope(fbPostScope, [params.postId])) {
+      logger.info('Facebook comment skipped — post not in selected automation scope', {
+        workspaceId,
+        pageId,
+        commentId,
+        postId: params.postId,
+      });
+      await markJobSent(workspaceId, jobType, targetId);
+      return NextResponse.json({ success: true, action: 'post_not_selected' });
+    }
   }
   if (jobType === 'messenger_reply' && autoReplyDm === false) {
     logger.info('Facebook auto_reply_dm disabled — skipping messenger_reply job', { workspaceId, pageId });

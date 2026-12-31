@@ -43,6 +43,8 @@ import {
   runUnifiedMetaCommentPipeline,
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
+import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
+import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import {
   formatFollowGatePublicAsk,
@@ -558,6 +560,16 @@ async function processCommentEvent(
       shouldSendDM: false,
       shouldFlagForReview: false,
       reasoning: 'Automation disabled in SignalDM settings',
+    });
+    return;
+  }
+
+  // ── Per-Post Automation Scope Guard (Comments) ────────────────────────────
+  if (!isPostAllowedByAutomationScope(automationConfig, [commentEvent.mediaId])) {
+    logger.info('Instagram comment skipped — post not in selected automation scope', {
+      workspaceId: connection.workspace_id,
+      commentId: commentEvent.commentId,
+      mediaId: commentEvent.mediaId,
     });
     return;
   }
@@ -2753,7 +2765,7 @@ async function loadAutomationConfig(
 
     if (data) {
       const isPostCommentLookup = Boolean(options?.mediaId);
-      const [resolvedLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+      const [resolvedLinkUrl, promotionalSubdomainUrl, effectivePostScope] = await Promise.all([
         resolveCreatorDeliveryLink(workspaceId, {
           configuredLinkUrl: data.link_url || undefined,
           brandUsername: options?.brandUsername,
@@ -2764,10 +2776,13 @@ async function loadAutomationConfig(
         resolveWorkspaceSubdomainUrl(workspaceId, {
           ownerUserId: options?.ownerUserId,
         }),
+        resolveEffectivePostScope(data, workspaceId, 'instagram'),
       ]);
 
       return {
         enabled: data.enabled ?? false,
+        postScope: effectivePostScope.postScope,
+        selectedPostIds: effectivePostScope.selectedPostIds,
         autoReplyPositive: data.auto_reply_positive ?? true,
         autoReplyQuestions: data.auto_reply_questions ?? true,
         autoReplyLinkRequests: data.auto_reply_link_requests ?? true,

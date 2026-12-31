@@ -21,8 +21,10 @@ import {
   analyzeMessageLanguage,
   buildMultilingualPromptBlock,
   deriveConversationLanguageContext,
+  getLanguageSpecificWritingGuide,
   normalizeMultilingualPreferences,
 } from '../multilingualEngine';
+import { analyzeReplySlop } from '../commentIntentEngine';
 import { detectReplyNaturalnessIssues, evaluateAiReplyQuality } from '../aiReplyQuality';
 import { lexicalEntropyGuard } from '../lexical';
 import { InstagramCommentAutomation } from '../../InstagramCommentAutomation';
@@ -231,7 +233,7 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
         value: {
           classification: 'positive',
           confidence: 0.94,
-          suggestedReply: 'Thank you so much! ❤️ Ee dress price ₹1,499.',
+          suggestedReply: 'థాంక్స్ అండి! ❤️ ఈ dress price ₹1,499.',
           suggestedDM: null,
           threadHook: 'Interested in ordering?',
           leadScore: 2,
@@ -266,16 +268,16 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       const [promptArg, , optsArg] = mockGenerateObject.mock.calls[0];
       expect(optsArg?.model).toBeUndefined(); // flagship model, NOT gpt-oss-20b fast path
       expect(optsArg?.skipCache).toBe(true);
-      expect(optsArg?.temperature).toBe(0.72);
+      expect(optsArg?.temperature).toBe(0.68);
       expect(optsArg?.systemPrompt).toContain('human-like social media community manager');
       expect(optsArg?.systemPrompt).toContain('Creator Perspective & Regional Word Traps');
       expect(optsArg?.systemPrompt).toContain('Anti-Repetition & Freshness');
-      expect(optsArg?.systemPrompt).toContain('NEVER copy or reuse wording from the examples');
+      expect(optsArg?.systemPrompt).toContain('NEVER reuse wording from the examples');
       expect(optsArg?.systemPrompt).toContain('Do not force a question into every reply');
       expect(promptArg).not.toContain('CIALDINI');
       expect(promptArg).not.toContain('MUST end with a SHORT conversational question');
       expect(promptArg).toContain('MULTILINGUAL CONVERSATIONAL ENGINE');
-      expect(promptArg).toContain('Conversational vibe for THIS reply');
+      expect(promptArg).toContain('Telugu spoken guide');
       expect(promptArg).toContain('Telugu');
       expect(res.detectedLanguage).toBe('te');
       expect(res.detectedScript).toBe('mixed_script');
@@ -348,7 +350,7 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       const [firstPrompt, , firstOpts] = mockGenerateObject.mock.calls[0];
       expect(firstOpts?.model).toBeUndefined();
       expect(firstOpts?.skipCache).toBe(true);
-      expect(firstOpts?.temperature).toBe(0.72);
+      expect(firstOpts?.temperature).toBe(0.68);
       expect(firstOpts?.systemPrompt).toContain('Anti-Repetition & Freshness');
       // Uses newest-first slice(0, 10)
       expect(firstPrompt).toContain('Avunu, chala stylish ga undi!');
@@ -357,7 +359,7 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       const [retryPrompt, , retryOpts] = mockGenerateObject.mock.calls[1];
       expect(retryPrompt).toContain('Refine this social media comment reply');
       expect(retryPrompt).toContain('too similar to recent replies');
-      expect(retryOpts?.temperature).toBe(0.78);
+      expect(retryOpts?.temperature).toBe(0.68);
       expect(retryOpts?.skipCache).toBe(true);
 
       expect(res.detectedLanguage).toBe('te');
@@ -501,9 +503,11 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       );
 
       expect(mockGenerateObject).toHaveBeenCalledTimes(1);
-      const [promptArg] = mockGenerateObject.mock.calls[0];
+      const [promptArg, , optsArg] = mockGenerateObject.mock.calls[0];
       expect(promptArg).toContain('₹999');
-      expect(promptArg).toContain('NEVER invent prices');
+      expect(promptArg).toContain('Never fabricate');
+      expect(optsArg?.systemPrompt).toContain('native multilingual social DM assistant');
+      expect(optsArg?.temperature).toBe(0.68);
       expect(res.detectedLanguage).toBe('hi');
       expect(res.detectedScript).toBe('romanized');
       // Hallucinated ₹499 caught by quality gate because KB states ₹999
@@ -547,6 +551,58 @@ describe('Multilingual AI Engine (Comment & DM Automation)', () => {
       expect(dmRes.shouldAutoReply).toBe(false);
       expect(dmRes.shouldEscalate).toBe(true);
       expect(dmRes.detectedLanguage).toBe('te');
+    });
+
+    it('detects colloquial Romanized Indic & global phrases, catches script leaks, and protects crisp regional replies', () => {
+      expect(analyzeMessageLanguage('baagunnava bro, link pampinchu').primaryLanguage).toBe('te');
+      expect(analyzeMessageLanguage('bhaiyya kitne ka hai bhejdo').primaryLanguage).toBe('hi');
+      expect(analyzeMessageLanguage('vera level bro, DM anupu').primaryLanguage).toBe('ta');
+      expect(analyzeMessageLanguage('sakkath guru, link kalsi').primaryLanguage).toBe('kn');
+      expect(analyzeMessageLanguage('kidilan aliya, price ethra').primaryLanguage).toBe('ml');
+      expect(analyzeMessageLanguage('osadharon dada, link pathao').primaryLanguage).toBe('bn');
+      expect(analyzeMessageLanguage('ekdum bhari tai, price kiti').primaryLanguage).toBe('mr');
+      expect(analyzeMessageLanguage('hola cuanto cuesta').primaryLanguage).toBe('es');
+
+      expect(getLanguageSpecificWritingGuide('te', 'romanized')).toContain('Tenglish');
+      expect(getLanguageSpecificWritingGuide('hi', 'native')).toContain('Hindi spoken guide');
+      expect(getLanguageSpecificWritingGuide('en', 'latin')).toBeNull();
+
+      // Native-script leak when customer wrote Romanized Latin letters is flagged by analyzeReplySlop
+      const scriptLeakReasons = analyzeReplySlop({
+        replyText: 'దీని ధర ₹999',
+        commentText: 'price entha bro?',
+        intent: 'PRICE_INQUIRY',
+        responseStrategy: 'DIRECT_ANSWER',
+        languageCode: 'te',
+        detectedScript: 'romanized',
+        expectedLanguage: 'te',
+        expectedScript: 'romanized',
+      });
+      expect(scriptLeakReasons.some((r) => r.includes('expected Romanized Telugu in English letters'))).toBe(true);
+
+      // Stiff textbook Indic translations are caught
+      expect(
+        analyzeReplySlop({
+          replyText: 'మీ అభిప్రాయానికి ధన్యవాదాలు!',
+          commentText: 'చాలా బాగుంది',
+          intent: 'COMPLIMENT',
+          responseStrategy: 'THANK_AND_ACKNOWLEDGE',
+          languageCode: 'te',
+          detectedScript: 'native',
+          expectedLanguage: 'te',
+          expectedScript: 'native',
+        })
+      ).toContain('stiff textbook Telugu phrasing');
+
+      // Crisp 2-word Romanized regional reply is NOT wrongly flagged as generic filler
+      const crispEval = evaluateAiReplyQuality({
+        replyText: 'Thanks mama! 🔥',
+        inboundText: 'Keka bro!',
+        channel: 'comment',
+        modelConfidence: 0.94,
+        enforceStopOnLowQuality: true,
+      });
+      expect(crispEval.shouldStop).toBe(false);
     });
   });
 });

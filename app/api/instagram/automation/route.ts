@@ -7,6 +7,11 @@ import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import { getPlanContext } from '@/lib/middleware/plan-enforcement-middleware';
 import { normalizeMultilingualPreferences } from '@/lib/services/automation/multilingualEngine';
+import { normalizePostScope, normalizeSelectedPostIds } from '@/lib/services/automation/postScope';
+import {
+  mirrorPostScopeToWorkspaceSettings,
+  resolveEffectivePostScope,
+} from '@/lib/services/automation/postScopeServer';
 
 
 // GET /api/instagram/automation?workspaceId=xxx
@@ -130,6 +135,8 @@ export async function GET(request: NextRequest) {
         dailyDigestHour: 8,
         quietHoursStart: '22:00',
         quietHoursEnd: '08:00',
+        postScope: 'all',
+        selectedPostIds: [],
         usageQuota: quotaSnapshot,
       });
     }
@@ -144,6 +151,8 @@ export async function GET(request: NextRequest) {
     } catch {
       usageQuota = null;
     }
+
+    const effectivePostScope = await resolveEffectivePostScope(data, workspaceId, 'instagram');
 
     return NextResponse.json({
       enabled: data.enabled ?? false,
@@ -190,6 +199,8 @@ export async function GET(request: NextRequest) {
       dailyDigestHour: data.daily_digest_hour ?? 8,
       quietHoursStart: data.quiet_hours_start || '22:00',
       quietHoursEnd: data.quiet_hours_end || '08:00',
+      postScope: effectivePostScope.postScope,
+      selectedPostIds: effectivePostScope.selectedPostIds,
       usageQuota,
     });
   } catch (error) {
@@ -368,6 +379,10 @@ export async function PUT(request: NextRequest) {
         : {}),
       ...(typeof rest.quietHoursStart === 'string' ? { quiet_hours_start: rest.quietHoursStart } : {}),
       ...(typeof rest.quietHoursEnd === 'string' ? { quiet_hours_end: rest.quietHoursEnd } : {}),
+      ...(rest.postScope !== undefined ? { post_scope: normalizePostScope(rest.postScope) } : {}),
+      ...(rest.selectedPostIds !== undefined
+        ? { selected_post_ids: normalizeSelectedPostIds(rest.selectedPostIds) }
+        : {}),
       updated_at: new Date().toISOString(),
     };
 
@@ -377,17 +392,19 @@ export async function PUT(request: NextRequest) {
       .select()
       .single();
 
-    // Backward-compatible retry if the additive multilingual columns migration hasn't been applied yet
+    // Backward-compatible retry if additive columns (multilingual or post_scope) haven't been migrated yet
     if (
       error &&
       (error.code === '42703' ||
         error.code === 'PGRST204' ||
-        /response_language|response_style|writing_script/.test(String(error.message || '')))
+        /response_language|response_style|writing_script|post_scope|selected_post_ids/.test(String(error.message || '')))
     ) {
       const safeUpsert: Record<string, unknown> = { ...upsertData };
       delete safeUpsert.response_language;
       delete safeUpsert.response_style;
       delete safeUpsert.writing_script;
+      delete safeUpsert.post_scope;
+      delete safeUpsert.selected_post_ids;
       const retry = await supabaseAdmin
         .from('instagram_automation_config')
         .upsert(safeUpsert, { onConflict: 'workspace_id' })
@@ -400,6 +417,21 @@ export async function PUT(request: NextRequest) {
     if (error) {
       logger.error('Failed to upsert automation config', { error, workspaceId });
       return NextResponse.json({ error: 'Failed to save config' }, { status: 500 });
+    }
+
+    // Mirror post scope to workspaces.settings so post filtering works immediately even before DB migration
+    if (rest.postScope !== undefined || rest.selectedPostIds !== undefined) {
+      try {
+        await mirrorPostScopeToWorkspaceSettings(workspaceId, 'instagram', {
+          postScope: normalizePostScope(rest.postScope ?? data?.post_scope),
+          selectedPostIds: normalizeSelectedPostIds(rest.selectedPostIds ?? data?.selected_post_ids),
+        });
+      } catch (mirrorErr) {
+        logger.warn('Failed to mirror instagram post scope in workspaces.settings', {
+          workspaceId,
+          error: mirrorErr,
+        });
+      }
     }
 
     logger.info('Automation config updated', { workspaceId, enabled: rest.enabled });

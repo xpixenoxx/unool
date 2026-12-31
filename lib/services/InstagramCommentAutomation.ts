@@ -235,6 +235,9 @@ export interface AutomationConfig {
   // Post-specific mandatory context intelligence (Instagram)
   postContext?: string;
   requirePostContext?: boolean;
+  // Post-level automation scope ('all' vs 'selected' specific posts)
+  postScope?: 'all' | 'selected';
+  selectedPostIds?: string[];
   // Active hours & Human Takeover & Compliance
   activeHoursEnabled?: boolean;
   activeHoursStart?: string;
@@ -870,9 +873,14 @@ Legacy classification: positive|question|link_request|purchase_intent|negative|s
 Return ONLY valid JSON:
 {"language":"English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi","script":"Latin|Romanized|Native|Mixed","classification":"positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated","intent":"APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS","secondary_intent":null,"interpretation":"brief meaning","emotion":"neutral","humor_detected":false,"humor_type":null,"sarcasm_meaning":null,"customer_expectation":"brief","tone":"warm","sentiment":"POSITIVE|NEUTRAL|NEGATIVE|MIXED","is_sarcastic":false,"sarcasm_confidence":0.0,"confidence":0.94,"info_found_in_context":null,"response_strategy":"THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP","action":"AUTO_REPLY|FLAG|SKIP","requires_human_review":false,"review_reason":null,"translated_interpretation":null,"suggestedReply":"plain final reply or empty/SKIP","suggestedDM":"private DM or null","threadHook":null,"leadScore":0,"shouldAutoReply":true,"shouldSendDM":false,"shouldFlagForReview":false,"reasoning":"1 sentence"${promoJsonFields}}`;
 
+    const isNonEnglishComment =
+      langCtx.primary_language !== 'en' ||
+      langCtx.is_code_mixed ||
+      langCtx.has_non_ascii_script ||
+      multilingualPrefs.responseLanguage !== 'auto';
     let result = await this.groq.generateObject(prompt, classificationSchema, {
       systemPrompt,
-      temperature: 0.9,
+      temperature: isNonEnglishComment ? 0.68 : 0.9,
       maxTokens: 2000,
       skipCache: true,
     });
@@ -1220,6 +1228,22 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       sanitizedReply &&
       sanitizedReply !== 'SKIP'
     ) {
+      const effectiveExpectedLanguage =
+        multilingualPrefs.responseLanguage !== 'auto'
+          ? multilingualPrefs.responseLanguage
+          : effectiveLanguageCode;
+      const effectiveExpectedScript: 'native' | 'romanized' | 'latin' =
+        multilingualPrefs.writingScript === 'native'
+          ? 'native'
+          : multilingualPrefs.writingScript === 'romanized'
+            ? 'romanized'
+            : effectiveScript === 'native' || effectiveScript === 'mixed_script'
+              ? 'native'
+              : effectiveScript === 'romanized'
+                ? 'romanized'
+                : effectiveExpectedLanguage === 'en'
+                  ? 'latin'
+                  : 'romanized';
       const deSlopRes = await runDeSlopHumanizationLayer({
         groq: this.groq,
         replyText: sanitizedReply,
@@ -1230,11 +1254,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         responseStrategy: decision.responseStrategy,
         languageCode: effectiveLanguageCode,
         detectedScript: effectiveScript,
-        expectedLanguage:
-          multilingualPrefs.responseLanguage !== 'auto'
-            ? multilingualPrefs.responseLanguage
-            : effectiveLanguageCode,
-        expectedScript: langCtx.preferred_script,
+        expectedLanguage: effectiveExpectedLanguage,
+        expectedScript: effectiveExpectedScript,
         responseStyle: multilingualPrefs.responseStyle,
         brandPersona: config.brandPersona,
         customInstructions: config.customInstructions,
@@ -1792,8 +1813,15 @@ Return ONLY valid JSON:
   "reasoning": "1-sentence explanation"
 }`;
 
+    const isNonEnglishDm =
+      dmLangCtx.primary_language !== 'en' ||
+      dmLangCtx.is_code_mixed ||
+      dmLangCtx.has_non_ascii_script ||
+      multilingualPrefs.responseLanguage !== 'auto';
+    const dmSystemPrompt = `You are ${brandName}'s native multilingual social DM assistant replying like the real creator on ${dmChannelLabel}. Understand regional slang, phonetic SMS spellings, code-switching (Tenglish, Hinglish, Tanglish, Kanglish, Manglish, Banglish, Minglish), and implied intent in "interpretation" BEFORE drafting "suggestedReply". Match the follower's exact language and script naturally (never literal Google-Translate phrasing, never switch script unexpectedly). Output strict JSON only.`;
     const result = await this.groq.generateObject(prompt, dmClassificationSchema, {
-      temperature: 0.9,
+      systemPrompt: dmSystemPrompt,
+      temperature: isNonEnglishDm ? 0.68 : 0.9,
       maxTokens: 1800,
       skipCache: true,
     });
@@ -2131,6 +2159,22 @@ Return ONLY valid JSON:
           : classifiedDm.classification === 'greeting'
             ? 'WARM_GREETING'
             : 'NATURAL_ACKNOWLEDGE';
+      const effectiveDmExpectedLanguage =
+        multilingualPrefs.responseLanguage !== 'auto'
+          ? multilingualPrefs.responseLanguage
+          : effectiveDmLang;
+      const effectiveDmExpectedScript: 'native' | 'romanized' | 'latin' =
+        multilingualPrefs.writingScript === 'native'
+          ? 'native'
+          : multilingualPrefs.writingScript === 'romanized'
+            ? 'romanized'
+            : effectiveDmScript === 'native' || effectiveDmScript === 'mixed_script'
+              ? 'native'
+              : effectiveDmScript === 'romanized'
+                ? 'romanized'
+                : effectiveDmExpectedLanguage === 'en'
+                  ? 'latin'
+                  : 'romanized';
       const dmDeSlop = await runDeSlopHumanizationLayer({
         groq: this.groq,
         replyText: classifiedDm.suggestedReply,
@@ -2141,11 +2185,8 @@ Return ONLY valid JSON:
         responseStrategy: dmStrategy,
         languageCode: effectiveDmLang,
         detectedScript: effectiveDmScript,
-        expectedLanguage:
-          multilingualPrefs.responseLanguage !== 'auto'
-            ? multilingualPrefs.responseLanguage
-            : effectiveDmLang,
-        expectedScript: dmLangCtx.preferred_script,
+        expectedLanguage: effectiveDmExpectedLanguage,
+        expectedScript: effectiveDmExpectedScript,
         responseStyle: multilingualPrefs.responseStyle,
         brandPersona: config.brandPersona,
         customInstructions: config.customInstructions,

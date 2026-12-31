@@ -371,6 +371,49 @@ const ROMANIZED_PATTERNS: Record<
     /\bpampisthara\b/,
     /\bistara\b/,
     /\bisthara\b/,
+    /\bemundi\b/,
+    /\bemaina\b/,
+    /\bemle\b/,
+    /\bekkadiki\b/,
+    /\bekkadunnav\b/,
+    /\bbaagunnava\b/,
+    /\bbagunnava\b/,
+    /\bunnav\b/,
+    /\bunnaru\b/,
+    /\bunnayi\b/,
+    /\bunnadi\b/,
+    /\bthinnava\b/,
+    /\btinnava\b/,
+    /\beppatiki\b/,
+    /\bendukura\b/,
+    /\btaggede\b/,
+    /\bmassu\b/,
+    /\bsuperu\b/,
+    /\bsuperga\b/,
+    /\bbavunnayi\b/,
+    /\bmanchiga\b/,
+    /\bsakkaga\b/,
+    /\bchey\b/,
+    /\bcheyi\b/,
+    /\bcheyyi\b/,
+    /\bchesanu\b/,
+    /\bchesa\b/,
+    /\bchestunnaru\b/,
+    /\bkavalante\b/,
+    /\bistava\b/,
+    /\bisthava\b/,
+    /\bdorukutunda\b/,
+    /\bdorukuthunda\b/,
+    /\bkonali\b/,
+    /\bavuna\b/,
+    /\bnijama\b/,
+    /\bnijanga\b/,
+    /\bchoodu\b/,
+    /\bgurtunda\b/,
+    /\bcheppaledu\b/,
+    /\bdaridram\b/,
+    /\bchetha\b/,
+    /\bbokkalo\b/,
   ],
   hi: [
     /\bmujhe\b/,
@@ -467,6 +510,42 @@ const ROMANIZED_PATTERNS: Record<
     /\bkam\b/,
     /\blekin\b/,
     /\bchalta\b/,
+    /\bkidhar\b/,
+    /\bkahaan\b/,
+    /\bbhejna\b/,
+    /\bbatado\b/,
+    /\bbatana\b/,
+    /\bmilegi\b/,
+    /\bdedo\b/,
+    /\bkardo\b/,
+    /\bkarna\b/,
+    /\bchal\b/,
+    /\blaga\b/,
+    /\blagi\b/,
+    /\bjhakaas\b/,
+    /\bbawaal\b/,
+    /\bkhatarnak\b/,
+    /\bshandar\b/,
+    /\blaajawab\b/,
+    /\bjabardast\b/,
+    /\bsamajh\b/,
+    /\bsamjhao\b/,
+    /\bpata\b/,
+    /\bkuch\b/,
+    /\bjaldi\b/,
+    /\bmangwana\b/,
+    /\bkhareedna\b/,
+    /\bbhaiya\b/,
+    /\bbhaiyya\b/,
+    /\bbehen\b/,
+    /\byaara\b/,
+    /\bkaun\b/,
+    /\bzaroor\b/,
+    /\bbilkul\b/,
+    /\btheek\b/,
+    /\bthik\b/,
+    /\btum\b/,
+    /\baap\b/,
   ],
   ta: [
     /\bindha\b/,
@@ -508,6 +587,30 @@ const ROMANIZED_PATTERNS: Record<
     /\benga\b/,
     /\bepdi\b/,
     /\beppadi\b/,
+    /\benge\b/,
+    /\byenna\b/,
+    /\bethuku\b/,
+    /\beduku\b/,
+    /\biruka\b/,
+    /\birukka\b/,
+    /\birundhuchu\b/,
+    /\bpannunga\b/,
+    /\bpanringa\b/,
+    /\banupu\b/,
+    /\banuppu\b/,
+    /\bpaarunga\b/,
+    /\bvaanga\b/,
+    /\bvaangalam\b/,
+    /\btharuvingala\b/,
+    /\btheriyuma\b/,
+    /\bpuriyala\b/,
+    /\bnallairuku\b/,
+    /\bkalakkal\b/,
+    /\bthalaiva\b/,
+    /\bnanba\b/,
+    /\bkonjam\b/,
+    /\bsupera\b/,
+    /\bvera\s+level\b/,
   ],
   kn: [
     /\beshtu\b/,
@@ -532,6 +635,26 @@ const ROMANIZED_PATTERNS: Record<
     /\byake\b/,
     /\belli\b/,
     /\bhege\b/,
+    /\bhegiddira\b/,
+    /\bhegiddiya\b/,
+    /\bbekagide\b/,
+    /\bsigutte\b/,
+    /\bkalsi\b/,
+    /\bkalisi\b/,
+    /\bkodi\b/,
+    /\bhelri\b/,
+    /\bnodi\b/,
+    /\bmadthira\b/,
+    /\bmaadi\b/,
+    /\bmadi\b/,
+    /\bbenki\b/,
+    /\bthumba\b/,
+    /\bnamge\b/,
+    /\bnimma\b/,
+    /\byavaga\b/,
+    /\byaake\b/,
+    /\bgottilla\b/,
+    /\bbarutta\b/,
   ],
   ml: [
     /\bethra\b/,
@@ -557,6 +680,27 @@ const ROMANIZED_PATTERNS: Record<
     /\benth\b/,
     /\bevide\b/,
     /\bengane\b/,
+    /\benthokke\b/,
+    /\benthu\b/,
+    /\bveno\b/,
+    /\bkittum\b/,
+    /\bayakkumo\b/,
+    /\bayachu\b/,
+    /\bparayamo\b/,
+    /\bnokku\b/,
+    /\bcheyyu\b/,
+    /\bcheyyamo\b/,
+    /\bpolichu\b/,
+    /\bkidilan\b/,
+    /\bkollam\b/,
+    /\baanu\b/,
+    /\bningal\b/,
+    /\bchetta\b/,
+    /\bcheta\b/,
+    /\bchechi\b/,
+    /\baliya\b/,
+    /\bmachane\b/,
+    /\bsheri\b/,
   ],
   bn: [
     /\bkoto\b/,
@@ -582,6 +726,18 @@ const ROMANIZED_PATTERNS: Record<
     /\bkemon\b/,
     /\bkothay\b/,
     /\bkeno\b/,
+    /\bkobe\b/,
+    /\bpathao\b/,
+    /\bdekhun\b/,
+    /\bkorbo\b/,
+    /\bvalo\b/,
+    /\bosadharon\b/,
+    /\bsundor\b/,
+    /\btomar\b/,
+    /\bapnar\b/,
+    /\bache\b/,
+    /\bachhe\b/,
+    /\bnei\b/,
   ],
   mr: [
     /\bkiti\b/,
@@ -605,6 +761,23 @@ const ROMANIZED_PATTERNS: Record<
     /\bbhau\b/,
     /\bkay\b/,
     /\bkuthe\b/,
+    /\bkuthun\b/,
+    /\bkevha\b/,
+    /\bhava\b/,
+    /\bhavi\b/,
+    /\bmilel\b/,
+    /\bmilnar\b/,
+    /\bpathav\b/,
+    /\bsang\b/,
+    /\bbagha\b/,
+    /\bkaraycha\b/,
+    /\bchan\b/,
+    /\btumhi\b/,
+    /\btula\b/,
+    /\bahe\b/,
+    /\btai\b/,
+    /\bzhala\b/,
+    /\bzala\b/,
   ],
   es: [
     /\bhola\b/,
@@ -614,6 +787,11 @@ const ROMANIZED_PATTERNS: Record<
     /\bquiero\b/,
     /\binformaci[oó]n\b/,
     /\bcu[aá]nto\b/,
+    /\bd[oó]nde\b/,
+    /\bgenial\b/,
+    /\bbueno\b/,
+    /\benv[ií]a\b/,
+    /\bme\s+encanta\b/,
   ],
   pt: [
     /\bol[aá]\b/,
@@ -621,6 +799,10 @@ const ROMANIZED_PATTERNS: Record<
     /\bquanto\s+custa\b/,
     /\bquero\b/,
     /\bmanda\s+o\s+link\b/,
+    /\bpre[cç]o\b/,
+    /\bonde\b/,
+    /\bincr[ií]vel\b/,
+    /\badorei\b/,
   ],
   fr: [
     /\bbonjour\b/,
@@ -629,6 +811,9 @@ const ROMANIZED_PATTERNS: Record<
     /\bmerci\b/,
     /\bje\s+veux\b/,
     /\blien\b/,
+    /\bprix\b/,
+    /\bsuperbe\b/,
+    /\bj['’]adore\b/,
   ],
 };
 
@@ -940,8 +1125,8 @@ export function buildNaturalCommentSystemPrompt(
 ## Core Rules
 - Understand first (literal vs implied meaning, emotion, primary/secondary intent, sentiment, sarcasm), decide second, respond third. Resolve "this"/"it" from caption/context; never rely on isolated keywords or literal word-for-word translation.
 - Default voice (when no persona is set): crisp, witty, charismatic, playfully sarcastic-flirty creator energy (classy, never rude/creepy/cringe). Brand voice NEVER overrides intent — stay respectful and FLAG genuine complaints/negative feedback/abuse/sensitive/ambiguous comments.
-- Multilingual: support English + native/Romanized/code-mixed Indic languages (Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi). Match customer language & script (pure native script -> everyday spoken native script; Romanized -> natural spoken code-mix, never pure English).
-- **Creator Perspective & Regional Word Traps**: reply as the creator receiving the comment; never echo/parrot compliments ("Super ga undi" != "Sare, super ga undi!"). Never start compliments with "Sare"/"Sari"/"Theek hai"/"Okay" or stiff textbook words ("ani vinadam chaala santosham", "dhanyavadalu", "prasannata hui").
+- Multilingual: support English + native/Romanized/code-mixed Indic languages (Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali, Marathi) and global languages (Spanish, Portuguese, French, Arabic, etc.). Understand phonetic/SMS spellings, regional slang/idioms, and English+regional grammar blending ("DM check chey", "link bhej diya", "DM la anupiruken") BEFORE writing. Match customer language & script strictly (pure native script -> everyday spoken native script; Romanized -> natural spoken code-mix in English letters, never pure English and never switching to native script; mixed script -> natural spoken blend).
+- **Creator Perspective & Regional Word Traps**: reply as the creator receiving the comment; never echo/parrot compliments ("Super ga undi" != "Sare, super ga undi!"). Never start compliments with "Sare"/"Sari"/"Sheri"/"Theek hai"/"Okay" or stiff Google-Translate/news-anchor words ("ani vinadam chaala santosham", "dhanyavadalu", "ధన్యవాదాలు", "prasannata hui", "आपकी प्रतिक्रिया के लिए धन्यवाद", "தங்கள் கருத்திற்கு", "ನಿಮ್ಮ ಪ್ರತಿಕ್ರಿಯೆಗೆ"). Write like a real native speaker texting from their phone, keeping everyday English nouns (price, link, DM, order, delivery) natural.
 - **Anti-Repetition & Freshness**: vary opening words, structure, length (4-14 words), and emojis (0-2 max) across comments. NEVER reuse wording from the examples or repeat generic fillers ("Good/Great to hear from you", "What's on your mind?", "Great to connect", "Thanks for commenting!", "Appreciate the love!"). Make every reply unique and interactive — react directly to what the commenter actually said.
 - Banter & Routing: compliments/greetings/playful sarcasm/gibberish ("..", "asdff") -> snappy AUTO_REPLY; emoji-only positive -> witty AUTO_REPLY + matching emoji; hostile emojis -> FLAG negative; standalone acks/closings/small-talk ("ok", "bye", "got it", "how are you?") -> SKIP.
 - Tool attribution (STRICT): ONLY on AI/bot/automation/auto-reply/scheduler/cross-posting/Unool asks (e.g. "Is there any AI talking to me?", "I thought AI", "is this a bot?"), NEVER lie/deny ("Nope, just me") and NEVER claim Unool does everything — warmly and casually refer to using exact "unool.co" as a helpful quick assist so nobody is left waiting while the creator personally stays in the loop (never bare "unool", no ad slogans, never on normal/editing/compliment comments).
@@ -950,6 +1135,52 @@ export function buildNaturalCommentSystemPrompt(
 - Promotional subdomain (\`https://{username}.unool.co\` when provided): answer first using verified facts, then varied intro + URL once for genuine business enquiries ONLY. Never add on compliments, gratitude, reactions, generic/unrelated/follow-me, complaints, personal, or ambiguous comments.
 - No AI slop ("Thank you for sharing your thoughts", "We truly appreciate", "That's a great question", "feel free to reach out", "I'd be happy to assist", "delve/seamlessly/game-changer"). Do not force a question into every reply.
 - Output strict JSON only. "suggestedReply" must contain ONLY the plain final reply text (no quotes, explanations, or analysis JSON).`;
+}
+
+/**
+ * Returns a compact, language-specific spoken fluency guide so the LLM writes
+ * like a real native speaker on Instagram/WhatsApp instead of stiff translation.
+ * Returns null for pure English so English prompts stay lean.
+ */
+export function getLanguageSpecificWritingGuide(
+  language: DetectedLanguageCode,
+  script: 'native' | 'romanized' | 'latin'
+): string | null {
+  if (language === 'en' || language === 'unknown') return null;
+  const isNative = script === 'native';
+
+  switch (language) {
+    case 'te':
+      return isNative
+        ? 'Telugu spoken guide: Use warm everyday spoken Telugu (e.g. బాగుంది, అవును, పంపించా, చూడండి, చాలా థాంక్స్) with natural English product words (price, DM, link, order). NEVER use stiff news/textbook Telugu (ధన్యవాదాలు, కృతజ్ఞతలు, అని వినడం చాలా సంతోషం, దయచేసి) or start compliments with "సరే". Understand slang (keka, kirrak, thopu, racha = praise; daridram, chetha, bokkalo = negative).'
+        : 'Tenglish (Romanized Telugu) spoken guide: Write in natural everyday spoken Telugu-English using English letters (e.g. "thanks a lot!", "meeku nachinanduku chala happy ga undi", "DM check chey", "link pampincha", "price ₹X undi"). NEVER reply in pure English, NEVER switch to Telugu script, NEVER use textbook words ("dhanyavadalu", "ani vinadam chaala santosham"), and NEVER start compliments with "Sare".';
+    case 'hi':
+      return isNative
+        ? 'Hindi spoken guide: Use warm everyday spoken Hindi (e.g. अरे बढ़िया, शुक्रिया, DM चेक कर लो, भेज दिया) with natural English product words (price, DM, link, order). NEVER use stiff textbook Hindi (आपकी प्रतिक्रिया के लिए धन्यवाद, अत्यंत प्रसन्नता हुई, कृपया संपर्क करें) or start compliments with "ठीक है".'
+        : 'Hinglish (Romanized Hindi) spoken guide: Write in natural everyday Hinglish using English letters (e.g. "arey wah!", "bhej diya DM mein", "check kar lo", "sahi hai yaar", "price ₹X hai"). NEVER reply in pure English, NEVER switch to Devanagari script, NEVER use textbook translations ("aapki pratikriya ke liye dhanyavaad"), and NEVER start compliments with "Theek hai".';
+    case 'ta':
+      return isNative
+        ? 'Tamil spoken guide: Use warm everyday spoken Tamil (e.g. ரொம்ப நன்றி, செம்ம, DM பாருங்க, அனுப்பிட்டேன்) with natural English product words. NEVER use stiff literary Tamil (தங்கள் கருத்திற்கு மிக்க நன்றி, மிகவும் மகிழ்ச்சி அடைகிறேன்) or start compliments with "சரி".'
+        : 'Tanglish (Romanized Tamil) spoken guide: Write in natural everyday Tanglish using English letters (e.g. "romba thanks!", "semma vibe", "DM check pannunga", "link anupiruken", "price ₹X iruku"). NEVER reply in pure English, NEVER switch to Tamil script, and NEVER start compliments with "Sari".';
+    case 'kn':
+      return isNative
+        ? 'Kannada spoken guide: Use warm everyday spoken Kannada (e.g. ತುಂಬಾ ಥ್ಯಾಂक्स, ಸಕ್ಕತ್, DM ನೋಡಿ, ಕಳಿಸಿದ್ದೀನಿ) with natural English product words. NEVER use stiff formal Kannada (ನಿಮ್ಮ ಪ್ರತಿಕ್ರಿಯೆಗೆ ಧನ್ಯವಾದಗಳು).'
+        : 'Kanglish (Romanized Kannada) spoken guide: Write in natural everyday Kanglish using English letters (e.g. "tumba thanks!", "sakkath guru", "DM check maadi", "link kalsidini"). NEVER reply in pure English or switch to Kannada script.';
+    case 'ml':
+      return isNative
+        ? 'Malayalam spoken guide: Use warm everyday spoken Malayalam (e.g. വളരെ നന്ദി, പൊളി, DM നോക്കൂ, അയച്ചിട്ടുണ്ട്) with natural English product words. NEVER use stiff formal Malayalam (നിങ്ങളുടെ അഭിപ്രായത്തിന് നന്ദി).'
+        : 'Manglish (Romanized Malayalam) spoken guide: Write in natural everyday Manglish using English letters (e.g. "valare thanks!", "pwoli vibe", "DM check cheyyu", "link ayachittundu"). NEVER reply in pure English, NEVER switch to Malayalam script, and NEVER start compliments with "Sheri".';
+    case 'bn':
+      return isNative
+        ? 'Bengali spoken guide: Use warm everyday spoken Bengali (e.g. অনেক ধন্যবাদ, দারুণ, DM চেক করো, পাঠিয়ে দিয়েছি). Avoid stiff sadhu-bhasha.'
+        : 'Banglish (Romanized Bengali) spoken guide: Write in natural everyday Banglish using English letters (e.g. "onek thanks!", "darun laglo", "DM check koro", "link pathiye diyechi"). NEVER reply in pure English or switch to Bengali script.';
+    case 'mr':
+      return isNative
+        ? 'Marathi spoken guide: Use warm everyday spoken Marathi (e.g. खूप थँक्स, भारी, DM बघा, पाठवलंय). NEVER use stiff formal Marathi (आपल्या अभिप्रायाबद्दल मनःपूर्वक धन्यवाद).'
+        : 'Minglish (Romanized Marathi) spoken guide: Write in natural everyday Marathi-English using English letters (e.g. "khup thanks!", "ekdum bhari", "DM check kara", "link pathavla aahe"). NEVER reply in pure English or switch to Devanagari script.';
+    default:
+      return `${LANGUAGE_DISPLAY_NAMES[language] || language} spoken guide: Write naturally like a native speaker texting on social media — match their dialect, warmth, and slang; never sound literally translated from English.`;
+  }
 }
 
 /**
@@ -970,17 +1201,17 @@ export function buildMultilingualPromptBlock(
       ? context.insufficient_signal
         ? 'If the comment is emoji-only, read the exact emoji vibe and reply with a crunchy, charismatic, playfully flirty line INCLUDING a matching emoji. If it is punctuation-only ("..", "......?") or random gibberish ("asdffghtyuuj", "agh ghy jui"), fire back short, crunchy, humorous, sarcastic-flirty English banter that makes them grin and reply back (classy, never rude or creepy).'
         : context.primary_language === 'en'
-          ? 'Tentative detector saw Latin letters — IMPORTANT: inspect the ACTUAL comment text yourself first! If it contains ANY Romanized regional words (Telugu, Hindi/Hinglish, Tamil, Kannada, Malayalam, Marathi, Bengali, etc., e.g. "yenni sarlu pedathav car bommalu"), reply in that SAME natural spoken Romanized regional + English code-mix (how real humans talk). Reply in pure English ONLY if the comment is genuinely pure English.'
-          : `Detected language: ${detectedName} (${context.detected_languages.join(' + ') || context.primary_language})${context.is_code_mixed ? ' — code-mixed with English' : ''}.`
+          ? 'Tentative detector saw Latin letters — IMPORTANT: inspect the ACTUAL message text yourself first! If it contains ANY Romanized regional words (Telugu, Hindi/Hinglish, Tamil, Kannada, Malayalam, Marathi, Bengali, Spanish, etc., e.g. "yenni sarlu pedathav", "kitne ka hai", "epdi iruku"), understand the real spoken meaning and reply in that SAME natural spoken Romanized + English code-mix (how real native speakers text). Reply in pure English ONLY if the message is genuinely pure English.'
+          : `Detected language: ${detectedName} (${context.detected_languages.join(' + ') || context.primary_language})${context.is_code_mixed ? ' — code-mixed with English' : ''}. Understand phonetic spellings, colloquial slang, and implied meaning in ${detectedName} BEFORE drafting your reply.`
       : `Owner-configured Response Language: ALWAYS respond primarily in ${LANGUAGE_DISPLAY_NAMES[prefs.responseLanguage]} (still understand the customer's original message in any language).`;
 
   const scriptDirective =
     prefs.writingScript === 'native'
       ? 'Script preference: Write regional words primarily in NATIVE script (e.g. Telugu/Devanagari/Tamil/Kannada/Malayalam/Bengali). Keep common English product/tech nouns (price, delivery, order, tracking, link) natural.'
       : prefs.writingScript === 'romanized'
-        ? 'Script preference: Write regional words in ROMANIZED script (English letters, e.g. "Ee product price ₹999", "Aapka order abhi transit mein hai").'
+        ? 'Script preference: Write regional words in ROMANIZED script (English letters, e.g. "Ee product price ₹999", "Aapka order abhi transit mein hai"). NEVER switch to native non-Latin script.'
         : context.detected_script === 'romanized'
-          ? `Script preference (match customer): Customer wrote Romanized ${detectedName} in English letters — you MUST reply in natural, everyday spoken Romanized ${detectedName} + English code-mix (the way normal humans actually talk, e.g. Telugu-English / Hinglish). Do NOT reply in pure English.`
+          ? `Script preference (match customer): Customer wrote Romanized ${detectedName} in English letters — you MUST reply in natural, everyday spoken Romanized ${detectedName} + English code-mix (English letters ONLY). Do NOT reply in pure English and do NOT switch to native ${detectedName} script.`
           : context.detected_script === 'native'
             ? `Script preference (match customer): Customer wrote purely in NATIVE ${detectedName} script — you MUST reply in NATIVE ${detectedName} script using simple, everyday spoken vocabulary (do NOT switch to Romanized English letters, and avoid stiff literary/textbook wording).`
             : context.detected_script === 'mixed_script'
@@ -1001,6 +1232,12 @@ export function buildMultilingualPromptBlock(
     }
   })();
 
+  const languageGuide = getLanguageSpecificWritingGuide(
+    context.primary_language,
+    context.preferred_script
+  );
+  const languageGuideLine = languageGuide ? `\n- ${languageGuide}` : '';
+
   const switchLine = context.switched_from_previous
     ? `\n- LANGUAGE SWITCH DETECTED: Customer switched from ${LANGUAGE_DISPLAY_NAMES[context.previous_language || 'unknown']} to ${detectedName}. Adapt immediately to their LATEST message language while keeping the conversation context intact. Never lock into the earlier language.`
     : '';
@@ -1010,10 +1247,10 @@ export function buildMultilingualPromptBlock(
       ? 'Keep the public comment reply short (1–2 sentences, mobile-native).'
       : 'Keep the DM reply short and conversational (1–3 sentences, mobile-native).';
 
-  return `\nLANG/SCRIPT:
+  return `\nMULTILINGUAL CONVERSATIONAL ENGINE (LANG/SCRIPT):
 - ${langDirective}
 - ${scriptDirective}
-- ${styleDirective}
+- ${styleDirective}${languageGuideLine}
 - ${channelLine}${switchLine}
 - Never mix unnecessarily when input is pure single-language. Use ONLY verified facts.\n`;
 }

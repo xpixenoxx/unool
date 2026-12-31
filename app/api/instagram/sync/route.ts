@@ -19,6 +19,8 @@ import {
   runUnifiedMetaCommentPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
 import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
+import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
+import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 import { loadAdaptiveAiContext } from '@/lib/services/automation/voiceContextLoader';
 import {
   formatFollowGatePublicAsk,
@@ -152,7 +154,7 @@ export async function POST(request: NextRequest) {
       .eq('workspace_id', workspaceId)
       .single();
 
-    const [resolvedWorkspaceLinkUrl, promotionalSubdomainUrl] = await Promise.all([
+    const [resolvedWorkspaceLinkUrl, promotionalSubdomainUrl, igPostScope] = await Promise.all([
       resolveCreatorDeliveryLink(workspaceId, {
         configuredLinkUrl: rawConfig?.link_url,
         brandUsername,
@@ -161,6 +163,7 @@ export async function POST(request: NextRequest) {
       resolveWorkspaceSubdomainUrl(workspaceId, {
         ownerUserId: connection.user_id,
       }),
+      resolveEffectivePostScope(rawConfig, workspaceId, 'instagram'),
     ]);
 
     const automationConfig: AutomationConfig = (rawConfig && globalAutomationEnabled)
@@ -449,6 +452,9 @@ export async function POST(request: NextRequest) {
 
     // 5. For each media item, fetch and process comments
     for (const media of mediaItems) {
+      if (!isPostAllowedByAutomationScope(igPostScope, [media.id])) {
+        continue;
+      }
       if (!hasTimeBudget()) {
         partialSync = true;
         diagnostics.push({
@@ -602,9 +608,9 @@ export async function POST(request: NextRequest) {
         }),
         typeof resolvePostAttachedResource === 'function'
           ? resolvePostAttachedResource(workspaceId, {
-              brandUsername,
-              mediaId: media.id,
-            }).catch(() => null)
+            brandUsername,
+            mediaId: media.id,
+          }).catch(() => null)
           : Promise.resolve(null),
       ]);
       const normalizedMediaConfig = normalizeMetaAutomationConfig(rawConfig, 'instagram', {
@@ -616,9 +622,9 @@ export async function POST(request: NextRequest) {
         requirePostContext: false,
         ...(adaptiveCtx?.combinedPromptBlock
           ? {
-              creatorVoiceContext: adaptiveCtx.combinedPromptBlock,
-              allowedFactsText: adaptiveCtx.allowedFactsText,
-            }
+            creatorVoiceContext: adaptiveCtx.combinedPromptBlock,
+            allowedFactsText: adaptiveCtx.allowedFactsText,
+          }
           : {}),
       });
 
@@ -798,27 +804,27 @@ export async function POST(request: NextRequest) {
             hideSpamComment:
               commentId && !commentId.startsWith('test_')
                 ? async () => {
-                    try {
-                      const hideHost = resolveInstagramApiHost(accessToken);
-                      const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
-                      const hideRes = await fetch(
-                        `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
-                        {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                          body: hideParams.toString(),
-                          signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
-                        }
-                      );
-                      if (hideRes.ok) {
-                        logger.info('Spam comment hidden during sync', { commentId });
-                      } else {
-                        logger.warn('Failed to hide spam comment during sync', { commentId, error: await hideRes.text() });
+                  try {
+                    const hideHost = resolveInstagramApiHost(accessToken);
+                    const hideParams = new URLSearchParams({ hide: 'true', access_token: accessToken });
+                    const hideRes = await fetch(
+                      `${hideHost}/${API_VERSIONS.instagram}/${commentId}`,
+                      {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                        body: hideParams.toString(),
+                        signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS),
                       }
-                    } catch (hideErr) {
-                      logger.warn('Error hiding spam comment during sync', { commentId, error: hideErr });
+                    );
+                    if (hideRes.ok) {
+                      logger.info('Spam comment hidden during sync', { commentId });
+                    } else {
+                      logger.warn('Failed to hide spam comment during sync', { commentId, error: await hideRes.text() });
                     }
+                  } catch (hideErr) {
+                    logger.warn('Error hiding spam comment during sync', { commentId, error: hideErr });
                   }
+                }
                 : undefined,
           },
         });
@@ -859,8 +865,8 @@ export async function POST(request: NextRequest) {
           'classified' in pipelineRes ? pipelineRes.classified : null;
         const shouldFlag = Boolean(
           classifiedObj?.shouldFlagForReview ||
-            pipelineRes.outcome === 'flagged_too_similar' ||
-            pipelineRes.outcome === 'public_reply_failed'
+          pipelineRes.outcome === 'flagged_too_similar' ||
+          pipelineRes.outcome === 'public_reply_failed'
         );
 
         if (shouldFlag && classifiedObj) {

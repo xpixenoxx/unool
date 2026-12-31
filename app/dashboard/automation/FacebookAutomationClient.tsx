@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { formatFacebookPostUrl } from '@/lib/platforms/facebookUrl';
 import BrandMaterialsSection from './BrandMaterialsSection';
+import { AutomationPostScopeCard } from './AutomationPostScopeCard';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
@@ -28,6 +29,8 @@ interface FacebookAutomationConfig {
   pageId?: string;
   pageName?: string;
   disabledByAdmin?: boolean;
+  postScope?: 'all' | 'selected';
+  selectedPostIds?: string[];
 }
 
 interface FacebookCommentLog {
@@ -67,6 +70,8 @@ const DEFAULT_CONFIG: FacebookAutomationConfig = {
   dmMaxRepliesPerHour: 20,
   jitterMinSeconds: 20,
   jitterMaxSeconds: 90,
+  postScope: 'all',
+  selectedPostIds: [],
 };
 
 const FACEBOOK_COMMENT_PRESETS = [
@@ -599,6 +604,22 @@ export default function FacebookAutomationClient({
                 </div>
               </label>
             </div>
+
+            {/* Post-Level Automation Scope */}
+            {workspaceId && (
+              <div style={{ marginTop: 22 }}>
+                <AutomationPostScopeCard
+                  platform="facebook"
+                  workspaceId={workspaceId}
+                  postScope={config.postScope}
+                  selectedPostIds={config.selectedPostIds}
+                  disabled={saving || Boolean(config.disabledByAdmin)}
+                  onChange={({ postScope, selectedPostIds }) => {
+                    handleSave({ postScope, selectedPostIds });
+                  }}
+                />
+              </div>
+            )}
 
             {/* Two-Column Grid */}
             <div className="un-grid-2" style={{ marginTop: 22 }}>

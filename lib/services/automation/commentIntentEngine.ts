@@ -13,6 +13,7 @@ export { isToolAttributionQuestion };
 import {
   LANGUAGE_DISPLAY_NAMES,
   analyzeMessageLanguage,
+  getLanguageSpecificWritingGuide,
   type DetectedLanguageCode,
   type DetectedScriptType,
 } from './multilingualEngine';
@@ -1912,6 +1913,12 @@ const SLOP_CORPORATE_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\b(?:delve|tapestry|seamlessly|game[- ]changer|transformative|synergy|holistic|paradigm|supercharge|leverage)\b/i, reason: 'AI slop vocabulary' },
   { pattern: /ani\s+vinadam\s+cha+la\s+santosham/i, reason: 'literal translated Telugu filler' },
   { pattern: /vishayam\s+meeku\s+interest\s+untundi/i, reason: 'forced generic Telugu question' },
+  { pattern: /\b(?:dhanyavadalu|krutagnathalu|dhanyavaadalu)\b|మీ\s+(?:విలువైన\s+)?(?:అభిప్రాయానికి|మద్దతుకు|కామెంట్[‌\u200C]?కు)\s+ధన్యవాదాలు|కృతజ్ఞతలు|వినడం\s+చాలా\s+సంతోషం/i, reason: 'stiff textbook Telugu phrasing' },
+  { pattern: /प्रतिक्रिया\s+के\s+लिए\s+धन्यवाद|अत्यंत\s+प्रसन्नता\s+हुई|कृपया\s+संपर्क\s+करें|\baapki\s+pratikriya\b|\bprasannata\s+hui\b/i, reason: 'stiff textbook Hindi phrasing' },
+  { pattern: /தங்கள்\s+கருத்திற்கு\s+மிக்க\s+நன்றி|மிகவும்\s+மகிழ்ச்சி\s+அடைகிறேன்/i, reason: 'stiff literary Tamil phrasing' },
+  { pattern: /ನಿಮ್ಮ\s+ಪ್ರತಿಕ್ರಿಯೆಗೆ\s+ಧನ್ಯವಾದಗಳು/i, reason: 'stiff formal Kannada phrasing' },
+  { pattern: /നിങ്ങളുടെ\s+അഭിപ്രായത്തിന്\s+നന്ദി/i, reason: 'stiff formal Malayalam phrasing' },
+  { pattern: /आपल्या\s+अभिप्रायाबद्दल\s+मनःपूर्वक\s+धन्यवाद/i, reason: 'stiff formal Marathi phrasing' },
   { pattern: /what\s+else\s+in\s+this\s+post\s+interests\s+you/i, reason: 'forced generic engagement question' },
   { pattern: /\b(?:good|great|nice|awesome|lovely|glad)\s+to\s+hear\s+from\s+you\b/i, reason: 'canned generic greeting "good/great to hear from you"' },
   { pattern: /\bwhat['’]?s\s+on\s+your\s+mind\b/i, reason: 'canned generic prompt "what\'s on your mind"' },
@@ -2070,17 +2077,25 @@ export function analyzeReplySlop(input: AnalyzeReplySlopInput): string[] {
     }
   }
 
-  // Romanized regional language-mismatch check (e.g. Romanized Telugu answered in pure English)
+  // Romanized regional language-mismatch & native-script leak check
+  // (e.g. Romanized Telugu answered in pure English OR in Telugu Unicode script)
   if (targetScript === 'romanized' && targetLang !== 'en' && targetLang !== 'unknown') {
-    const replyLang = analyzeMessageLanguage(reply);
-    const matchesTarget =
-      replyLang.primaryLanguage === targetLang ||
-      replyLang.detectedLanguages.includes(targetLang);
-    if (!matchesTarget) {
-      const targetLabel = formatLanguageLabel(targetLang);
+    const targetLabel = formatLanguageLabel(targetLang);
+    const nativeScriptRegex = NATIVE_SCRIPT_REGEX_BY_LANG[targetLang];
+    if (nativeScriptRegex && nativeScriptRegex.test(reply)) {
       reasons.push(
-        `language mismatch: expected Romanized ${targetLabel} — reply in natural spoken ${targetLabel}+English code-mix, not pure English`
+        `script mismatch: expected Romanized ${targetLabel} in English letters, not native ${targetLabel} script`
       );
+    } else {
+      const replyLang = analyzeMessageLanguage(reply);
+      const matchesTarget =
+        replyLang.primaryLanguage === targetLang ||
+        replyLang.detectedLanguages.includes(targetLang);
+      if (!matchesTarget) {
+        reasons.push(
+          `language mismatch: expected Romanized ${targetLabel} — reply in natural spoken ${targetLabel}+English code-mix, not pure English`
+        );
+      }
     }
   }
 
@@ -2352,6 +2367,8 @@ export async function runDeSlopHumanizationLayer(
     input.threadChainingEnabled === false
       ? '\n- Thread chaining is DISABLED: Do NOT end with a follow-up question or conversation hook.'
       : '';
+  const spokenGuide = getLanguageSpecificWritingGuide(targetLang, targetScript);
+  const spokenGuideLine = spokenGuide ? `\n- ${spokenGuide}` : '';
   const channelLabel =
     input.channel === 'dm' ? 'direct message (DM) reply' : 'social media comment reply';
   const deSlopPrompt = `Refine this ${channelLabel} so it sounds like a real human brand owner typing from their phone.
@@ -2366,19 +2383,20 @@ Recent replies to avoid repeating:
 ${recentBlock}
 
 RULES:
-- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.${toolBrandRule}${personaLine}${boundaryLine}${styleLine}${chainingLine}
+- Keep the EXACT same factual meaning, prices, product details, availability, and URLs. NEVER invent or drop any price/URL/fact.${toolBrandRule}${personaLine}${boundaryLine}${styleLine}${chainingLine}${spokenGuideLine}
 - STRICT UNIQUENESS: NEVER reuse any opening words, sentence structure, phrasing, or question from "Recent replies to avoid repeating". Every reply must feel freshly written for this exact message.
 - ZERO GENERIC GREETINGS/TEMPLATES: NEVER use "Good to hear from you", "Great to hear from you", "What's on your mind?", "Great to connect", "Hey hey! What's up?", or "How can I help you today?".
 - Keep the tone matched to strategy "${input.responseStrategy}". When strategy is PLAYFUL_WITTY_SARCASM, THANK_AND_ACKNOWLEDGE, NATURAL_ACKNOWLEDGE, or WARM_GREETING, keep/elevate crunchy, humorous, charismatic, playfully sarcastic-flirty energy (concise, classy, screenshot-worthy, never insulting, defensive, creepy, or boring corporate fluff)${input.threadChainingEnabled !== false ? ' — and make it genuinely interactive with a fresh, specific, non-generic conversational hook or question' : ''}. For all other strategies, do NOT turn neutral/informational/negative replies sarcastic.
-- Write in ${targetLangLabel} using ${targetScriptLabel} script. If target script is Native, reply in native ${targetLangLabel} script. If target script is Romanized, reply in natural spoken Romanized ${targetLangLabel} + English code-mix — NEVER reply in pure English. If target language is English, reply in natural English (no non-Latin regional script).
-- Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Theek hai/Okay" compliment openers).
+- Write in ${targetLangLabel} using ${targetScriptLabel} script. If target script is Native, reply in native ${targetLangLabel} script. If target script is Romanized, reply in natural spoken Romanized ${targetLangLabel} + English code-mix in English letters ONLY — NEVER reply in pure English and NEVER switch to native script. If target language is English, reply in natural English (no non-Latin regional script).
+- Use simple everyday spoken wording (1–2 short sentences max, 0–2 emojis max, no corporate fluff, no "Thank you for sharing your thoughts", no "We truly appreciate your valuable feedback", no parroting, no "Sare/Sari/Sheri/Theek hai/Okay" compliment openers).
 - Return ONLY valid JSON: { "refinedReply": "the single refined reply text", "preservedMeaning": true }`;
 
+  const deSlopTemp = targetLang !== 'en' && targetLang !== 'unknown' ? 0.68 : 0.78;
   try {
     const refineRes = await input.groq.generateObject(deSlopPrompt, deSlopRefinementSchema, {
       systemPrompt:
-        'You are a human social media editor who removes robotic AI wording while strictly preserving facts, language, script, intent, and safety.',
-      temperature: 0.88,
+        'You are a native multilingual social media editor who rewrites awkward or translated drafts into crisp, everyday spoken replies while strictly preserving facts, language, script, intent, and safety.',
+      temperature: deSlopTemp,
       maxTokens: 800,
       skipCache: true,
     });

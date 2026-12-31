@@ -20,6 +20,8 @@ import {
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
+import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
+import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
@@ -331,6 +333,18 @@ async function handleJob(params: InstagramOutboundJobParams) {
         logger.info('Instagram automation disabled — skipping queued comment_reply job', { workspaceId, commentId });
         await markJobSent(workspaceId, jobType, targetId);
         return NextResponse.json({ success: true, action: 'automation_disabled' }, { status: 200 });
+      }
+
+      // Per-post automation scope check
+      const igPostScope = await resolveEffectivePostScope(cfg, workspaceId, 'instagram');
+      if (!isPostAllowedByAutomationScope(igPostScope, [mediaId])) {
+        logger.info('Instagram queued comment skipped — post not in selected automation scope', {
+          workspaceId,
+          commentId,
+          mediaId,
+        });
+        await markJobSent(workspaceId, jobType, targetId);
+        return NextResponse.json({ success: true, action: 'post_not_selected' }, { status: 200 });
       }
 
       // Respect Audience Vault 24h AI Pause & STOP opt-out on queued comment replies

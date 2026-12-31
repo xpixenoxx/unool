@@ -47,6 +47,8 @@ export interface AutomationConfig {
   dailyDigestHour?: number;
   quietHoursStart?: string | null;
   quietHoursEnd?: string | null;
+  postScope?: 'all' | 'selected';
+  selectedPostIds?: string[];
 }
 
 export interface CommentLog {

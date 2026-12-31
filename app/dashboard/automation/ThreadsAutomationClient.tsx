@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { AutomationPostScopeCard } from './AutomationPostScopeCard';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
@@ -23,6 +24,8 @@ interface ThreadsAutomationConfig {
   jitterMinSeconds: number;
   jitterMaxSeconds: number;
   threadsUserId?: string;
+  postScope?: 'all' | 'selected';
+  selectedPostIds?: string[];
 }
 
 interface ThreadsReplyLog {
@@ -86,6 +89,8 @@ const DEFAULT_CONFIG: ThreadsAutomationConfig = {
   maxRepliesPerHour: 20,
   jitterMinSeconds: 20,
   jitterMaxSeconds: 90,
+  postScope: 'all',
+  selectedPostIds: [],
 };
 
 const THREADS_COMMENT_PRESETS = [
@@ -488,6 +493,23 @@ export default function ThreadsAutomationClient({
                 </div>
               </label>
             </div>
+
+            {/* Post-Level Automation Scope */}
+            {workspaceId && (
+              <div style={{ marginTop: 22 }}>
+                <AutomationPostScopeCard
+                  platform="threads"
+                  workspaceId={workspaceId}
+                  postScope={config.postScope}
+                  selectedPostIds={config.selectedPostIds}
+                  disabled={saving}
+                  onChange={({ postScope, selectedPostIds }) => {
+                    updateConfig({ postScope, selectedPostIds });
+                    handleSave({ postScope, selectedPostIds });
+                  }}
+                />
+              </div>
+            )}
 
             {/* Two-Column Grid */}
             <div className="un-grid-2" style={{ marginTop: 22 }}>

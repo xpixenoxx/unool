@@ -5,6 +5,8 @@ import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import { normalizePostScope, normalizeSelectedPostIds } from '@/lib/services/automation/postScope';
+import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +28,8 @@ const DEFAULT_FACEBOOK_CONFIG = {
   dmMaxRepliesPerHour: 20,
   jitterMinSeconds: 20,
   jitterMaxSeconds: 90,
+  postScope: 'all' as 'all' | 'selected',
+  selectedPostIds: [] as string[],
 };
 
 // GET /api/facebook/automation?workspaceId=xxx
@@ -147,6 +151,8 @@ export async function GET(request: NextRequest) {
         ? connectedPageId
         : storedPageId || connectedPageId;
 
+    const effectivePostScope = await resolveEffectivePostScope(configRow, workspaceId, 'facebook');
+
     return NextResponse.json({
       ...DEFAULT_FACEBOOK_CONFIG,
       enabled: configRow.enabled ?? false,
@@ -166,6 +172,8 @@ export async function GET(request: NextRequest) {
       dmMaxRepliesPerHour: configRow.dm_max_replies_per_hour ?? configRow.dmMaxRepliesPerHour ?? 20,
       jitterMinSeconds: configRow.jitter_min_seconds ?? configRow.jitterMinSeconds ?? 20,
       jitterMaxSeconds: configRow.jitter_max_seconds ?? configRow.jitterMaxSeconds ?? 90,
+      postScope: effectivePostScope.postScope,
+      selectedPostIds: effectivePostScope.selectedPostIds,
       pageId: effectivePageId,
       pageName: connectedPageName,
     });
@@ -292,6 +300,8 @@ export async function PUT(request: NextRequest) {
       dm_max_replies_per_hour: rest.dmMaxRepliesPerHour ?? 20,
       jitter_min_seconds: rest.jitterMinSeconds ?? 20,
       jitter_max_seconds: rest.jitterMaxSeconds ?? 90,
+      post_scope: normalizePostScope(rest.postScope),
+      selected_post_ids: normalizeSelectedPostIds(rest.selectedPostIds),
       updated_at: new Date().toISOString(),
     };
 

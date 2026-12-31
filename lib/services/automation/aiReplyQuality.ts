@@ -474,7 +474,7 @@ function normalizeForNaturalness(text: string): string {
 }
 
 const AWKWARD_COMPLIMENT_OPENER_REGEX =
-  /^(?:sare|sari|theek\s+hai|thik\s+hai|ok|okay|alright|fine)\b/i;
+  /^(?:sare|sari|sheri|theek\s+hai|thik\s+hai|achha\s+theek\s+hai|ok|okay|alright|fine)\b|^(?:సరే|ठीक\s+है|சரி|ಶರಿ|ശരി)\b/i;
 
 /**
  * Detects unnatural comment replies that either parrot the commenter's exact words
@@ -711,7 +711,11 @@ export function evaluateAiReplyQuality(input: ReplyQualityInput): ReplyQualityEv
   const replyLang = analyzeMessageLanguage(cleanedReply);
   const inboundLang = analyzeMessageLanguage(inboundText);
   const isShortRegionalOk =
-    (replyLang.hasNonAsciiScript || inboundLang.hasNonAsciiScript) && replyWordCount >= 2;
+    (replyLang.hasNonAsciiScript ||
+      inboundLang.hasNonAsciiScript ||
+      (replyLang.primaryLanguage !== 'en' && replyLang.primaryLanguage !== 'unknown') ||
+      (inboundLang.primaryLanguage !== 'en' && inboundLang.primaryLanguage !== 'unknown')) &&
+    replyWordCount >= 2;
   if (
     !isLinkDelivery &&
     (PURE_GENERIC_FILLERS.has(normalizedNoEmoji) || (replyWordCount <= 2 && !isShortRegionalOk))
