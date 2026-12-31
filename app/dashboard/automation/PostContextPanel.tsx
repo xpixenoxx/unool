@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { RefreshCw } from 'lucide-react';
 import { registerClientCacheReset } from '@/lib/utils/clientCache';
 import {
   MAX_POST_CONTEXT_LENGTH,
@@ -306,9 +307,11 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
             className="un-btn un-btn-secondary"
             onClick={() => void loadData()}
             disabled={loading}
-            style={{ fontSize: 11.5, padding: '4px 10px' }}
+            title={loading ? 'Refreshing posts…' : 'Refresh Posts'}
+            aria-label={loading ? 'Refreshing posts' : 'Refresh Posts'}
+            style={{ padding: '6px', minWidth: 30, height: 30, justifyContent: 'center' }}
           >
-            {loading ? 'Refreshing…' : 'Refresh Posts'}
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>

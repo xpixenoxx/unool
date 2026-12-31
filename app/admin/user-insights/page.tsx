@@ -1053,8 +1053,8 @@ function UserInsightsDashboard({
             Live · auto-refresh 10s
           </Badge>
           {lastSync && <span className="text-[11px] text-muted-foreground">Last sync: {lastSync}</span>}
-          <Button variant="outline" size="sm" onClick={onRefresh} className="h-8 gap-1.5">
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          <Button variant="outline" size="sm" onClick={onRefresh} className="h-8 w-8 p-0" title="Refresh user insights" aria-label="Refresh user insights">
+            <RefreshCw className="h-3.5 w-3.5" />
           </Button>
         </Flex>
       </Flex>

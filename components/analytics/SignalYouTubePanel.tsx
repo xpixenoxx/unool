@@ -413,10 +413,11 @@ export function SignalYouTubePanel({
             type="button"
             onClick={onSync}
             disabled={syncing}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E8E0D4] text-xs font-semibold text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
+            aria-label={syncing ? 'Refreshing YouTube metrics' : 'Refresh YouTube'}
+            title={syncing ? 'Refreshing YouTube metrics…' : 'Refresh YouTube'}
+            className="inline-flex items-center justify-center p-2 rounded-xl bg-[#FAF7F2] border border-[#E8E0D4] text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#C8613D] ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Refreshing…' : 'Refresh YouTube'}</span>
+            <RefreshCw className={`w-4 h-4 text-[#C8613D] ${syncing ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </section>

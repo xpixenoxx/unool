@@ -200,16 +200,14 @@ export function ReferralDashboard({ workspaceId }: { workspaceId: string }) {
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '0.375rem',
-            fontSize: '0.8125rem',
-            padding: '0.45rem 0.85rem',
+            justifyContent: 'center',
+            padding: '0.5rem',
             cursor: refreshing ? 'not-allowed' : 'pointer',
           }}
           title="Check for new referral points"
           aria-label="Refresh referral stats"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'ref-spinning' : ''}`} />
-          <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
 

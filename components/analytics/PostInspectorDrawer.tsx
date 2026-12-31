@@ -264,10 +264,11 @@ export function PostInspectorDrawer({
                 type="button"
                 onClick={handleRefreshLive}
                 disabled={syncingLive}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white border border-[#E8E0D4] text-xs font-medium text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
+                aria-label={syncingLive ? 'Syncing live post metrics' : 'Sync Live'}
+                title={syncingLive ? 'Syncing live post metrics…' : 'Sync Live'}
+                className="inline-flex items-center justify-center p-2 rounded-xl bg-white border border-[#E8E0D4] text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50"
               >
-                <RefreshCw className={`w-3.5 h-3.5 text-[#C8613D] ${syncingLive ? 'animate-spin' : ''}`} />
-                <span>{syncingLive ? 'Syncing…' : 'Sync Live'}</span>
+                <RefreshCw className={`w-4 h-4 text-[#C8613D] ${syncingLive ? 'animate-spin' : ''}`} />
               </button>
             )}
             <button

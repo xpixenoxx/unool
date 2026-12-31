@@ -301,10 +301,11 @@ export function SignalStoriesPanel({
               type="button"
               onClick={onSync}
               disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E8E0D4] bg-[#FAF7F2] text-xs font-semibold text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50 cursor-pointer"
+              aria-label={isSyncing ? 'Syncing story metrics' : 'Sync Story Metrics'}
+              title={isSyncing ? 'Syncing story metrics…' : 'Sync Story Metrics'}
+              className="inline-flex items-center justify-center p-2 rounded-xl border border-[#E8E0D4] bg-[#FAF7F2] text-[#1A1612] hover:border-[#C8613D] disabled:opacity-50 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#C8613D] ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Syncing…' : 'Sync Story Metrics'}</span>
+              <RefreshCw className={`w-4 h-4 text-[#C8613D] ${isSyncing ? 'animate-spin' : ''}`} />
             </button>
             <Link
               href="/dashboard/stories"

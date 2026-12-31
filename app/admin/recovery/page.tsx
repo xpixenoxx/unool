@@ -176,11 +176,11 @@ export default function AdminRecoveryPage() {
             size="sm"
             onClick={() => fetchItems(true)}
             disabled={refreshing}
-            className="h-9 gap-1.5"
+            className="h-9 w-9 p-0"
             title="Refresh recovery items"
+            aria-label="Refresh recovery items"
           >
             <RefreshCw className={refreshing ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
-            <span>Refresh</span>
           </Button>
         </Flex>
       </Flex>

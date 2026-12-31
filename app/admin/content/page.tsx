@@ -126,8 +126,8 @@ export default function ContentModerationPage() {
               Inspect and moderate posts across all workspaces
             </Text>
           </Box>
-          <Button variant="outline" size="sm" onClick={fetchPosts}>
-            <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+          <Button variant="outline" size="sm" onClick={fetchPosts} className="h-9 w-9 p-0" title="Refresh posts" aria-label="Refresh posts">
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </Flex>
       </MotionBox>

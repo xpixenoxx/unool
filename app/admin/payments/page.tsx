@@ -179,9 +179,8 @@ export default function PaymentsPage() {
             </Flex>
             <Text size="sm" color="muted">Manage Cashfree payment orders, reconcile payments, and audit revenue</Text>
           </Box>
-          <Button variant="outline" size="sm" onClick={() => { fetchOrders(); fetchMetrics(); }}>
-            <RefreshCw className="h-4 w-4 mr-2" />
-            Refresh
+          <Button variant="outline" size="sm" onClick={() => { fetchOrders(); fetchMetrics(); }} className="h-9 w-9 p-0" title="Refresh payments" aria-label="Refresh payments">
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </Flex>
       </MotionBox>

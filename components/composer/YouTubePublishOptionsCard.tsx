@@ -301,11 +301,11 @@ export function YouTubePublishOptionsCard({
           type="button"
           onClick={fetchMetadata}
           disabled={loadingMeta}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#DDD2C0] bg-white px-2 py-1 text-[11px] font-semibold text-[#3D2B1F] hover:bg-[#F3ECE2] disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center justify-center rounded-lg border border-[#DDD2C0] bg-white p-1.5 text-[#3D2B1F] hover:bg-[#F3ECE2] disabled:opacity-50 cursor-pointer"
           title="Refresh YouTube categories and playlists"
+          aria-label="Refresh YouTube categories and playlists"
         >
-          {loadingMeta ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-          <span>Refresh</span>
+          <RefreshCw className={`w-3.5 h-3.5 ${loadingMeta ? 'animate-spin' : ''}`} />
         </button>
       </div>
 

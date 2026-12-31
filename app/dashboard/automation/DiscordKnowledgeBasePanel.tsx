@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface Props {
@@ -387,7 +388,16 @@ export default function DiscordKnowledgeBasePanel({ workspaceId, guildId, availa
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
-                <button type="button" className="un-btn un-btn-secondary" style={{ fontSize: 11.5 }} onClick={() => void reindexSource(s.id)}>Refresh</button>
+                <button
+                  type="button"
+                  className="un-btn un-btn-secondary"
+                  title="Refresh source"
+                  aria-label="Refresh source"
+                  style={{ padding: '6px', minWidth: 28, height: 28, justifyContent: 'center' }}
+                  onClick={() => void reindexSource(s.id)}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
                 <button type="button" className="un-btn un-btn-secondary" style={{ fontSize: 11.5, color: '#B91C1C' }} onClick={() => void deleteItem('source', s.id)}>Delete</button>
               </div>
             </div>

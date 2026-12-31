@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { AutomationPostScopeCard } from './AutomationPostScopeCard';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
@@ -862,9 +863,11 @@ export default function ThreadsAutomationClient({
                   className="un-btn un-btn-secondary"
                   onClick={loadReplies}
                   disabled={loadingReplies}
-                  style={{ fontSize: 12 }}
+                  title={loadingReplies ? 'Refreshing Ledger...' : 'Refresh Ledger'}
+                  aria-label={loadingReplies ? 'Refreshing Ledger' : 'Refresh Ledger'}
+                  style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
                 >
-                  {loadingReplies ? 'Refreshing...' : 'Refresh Ledger'}
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingReplies ? 'animate-spin' : ''}`} />
                 </button>
               </div>
             </div>
@@ -969,9 +972,11 @@ export default function ThreadsAutomationClient({
                 className="un-btn un-btn-secondary"
                 onClick={loadTriage}
                 disabled={loadingTriage}
-                style={{ fontSize: 12 }}
+                title={loadingTriage ? 'Refreshing Queue...' : 'Refresh Queue'}
+                aria-label={loadingTriage ? 'Refreshing Queue' : 'Refresh Queue'}
+                style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
               >
-                {loadingTriage ? 'Loading...' : 'Refresh Queue'}
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingTriage ? 'animate-spin' : ''}`} />
               </button>
             </div>
 

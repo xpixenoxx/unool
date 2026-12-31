@@ -242,9 +242,8 @@ export default function AdminTemplatesPage() {
             </Text>
           </Box>
           <Flex align="center" gap={2}>
-            <Button variant="outline" size="sm" onClick={fetchTemplates} disabled={loading || saving}>
-              <RefreshCw className={cn('mr-2 h-4 w-4', loading && 'animate-spin')} />
-              Refresh
+            <Button variant="outline" size="sm" onClick={fetchTemplates} disabled={loading || saving} className="h-9 w-9 p-0" title="Refresh templates" aria-label="Refresh templates">
+              <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
             </Button>
             <Button
               size="sm"

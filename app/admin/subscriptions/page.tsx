@@ -218,9 +218,8 @@ export default function SubscriptionsPage() {
             </Flex>
             <Text size="sm" color="muted">Manage user subscriptions — cancel, extend, or change plans</Text>
           </Box>
-          <Button variant="outline" size="sm" onClick={fetchSubscriptions}>
-            <RefreshCw className="h-4 w-4 mr-2" />
-            Refresh
+          <Button variant="outline" size="sm" onClick={fetchSubscriptions} className="h-9 w-9 p-0" title="Refresh subscriptions" aria-label="Refresh subscriptions">
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </Flex>
       </MotionBox>

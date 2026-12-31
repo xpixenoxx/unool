@@ -223,8 +223,8 @@ export default function PlatformConnectionsPage() {
               Monitor and manage all connected social media accounts across workspaces
             </Text>
           </Box>
-          <Button variant="outline" size="sm" onClick={fetchConnections}>
-            <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+          <Button variant="outline" size="sm" onClick={fetchConnections} className="h-9 w-9 p-0" title="Refresh connections" aria-label="Refresh connections">
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </Flex>
       </MotionBox>

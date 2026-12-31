@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { RefreshCw } from 'lucide-react';
 import type { DiscordStreamMessage } from '@/lib/platforms/DiscordAdapter';
 import DiscordAIAutomationPanel from './DiscordAIAutomationPanel';
 import DiscordModerationPanel from './DiscordModerationPanel';
@@ -739,15 +740,19 @@ export default function DiscordStreamsClient({
                 type="button"
                 onClick={() => setAutoRefresh((v) => !v)}
                 className="un-btn un-btn-secondary"
+                title={autoRefresh ? 'Auto-Refresh: 15s (click to turn off)' : 'Auto-Refresh: Off (click to enable 15s)'}
+                aria-label={autoRefresh ? 'Auto-Refresh: 15s' : 'Auto-Refresh: Off'}
                 style={{
-                  padding: '6px 12px',
+                  padding: '6px 10px',
                   fontSize: 12,
+                  gap: 5,
                   background: autoRefresh ? '#ECFDF5' : undefined,
                   borderColor: autoRefresh ? '#A7F3D0' : undefined,
                   color: autoRefresh ? '#047857' : undefined,
                 }}
               >
-                {autoRefresh ? 'Auto-Refresh: 15s' : 'Auto-Refresh: Off'}
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{autoRefresh ? '15s' : 'Off'}</span>
               </button>
 
               <button
@@ -755,9 +760,11 @@ export default function DiscordStreamsClient({
                 onClick={refreshAll}
                 disabled={openIds.length === 0}
                 className="un-btn un-btn-secondary"
-                style={{ padding: '6px 12px', fontSize: 12 }}
+                title="Refresh All"
+                aria-label="Refresh All"
+                style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
               >
-                Refresh All
+                <RefreshCw className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -982,9 +989,11 @@ export default function DiscordStreamsClient({
                   onClick={() => void loadManagedServers()}
                   disabled={managerLoading}
                   className="un-btn un-btn-secondary"
-                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                  title={managerLoading ? 'Refreshing list...' : 'Refresh List'}
+                  aria-label={managerLoading ? 'Refreshing list' : 'Refresh List'}
+                  style={{ padding: '6px', minWidth: 30, height: 30, justifyContent: 'center' }}
                 >
-                  {managerLoading ? 'Refreshing...' : 'Refresh List'}
+                  <RefreshCw className={`h-3.5 w-3.5 ${managerLoading ? 'animate-spin' : ''}`} />
                 </button>
                 <a
                   href={buildConnectUrl()}
@@ -1359,10 +1368,11 @@ export default function DiscordStreamsClient({
                         onClick={() => void fetchStream(conn.id)}
                         disabled={st.loading}
                         className="un-btn un-btn-secondary"
-                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        style={{ padding: '5px', minWidth: 26, height: 26, justifyContent: 'center' }}
                         title="Refresh channel"
+                        aria-label="Refresh channel"
                       >
-                        {st.loading ? '...' : 'Refresh'}
+                        <RefreshCw className={`h-3 w-3 ${st.loading ? 'animate-spin' : ''}`} />
                       </button>
                       {conn.channelUrl && (
                         <a

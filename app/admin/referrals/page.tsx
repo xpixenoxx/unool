@@ -181,8 +181,8 @@ export default function ReferralsAdminPage() {
               Track affiliate codes, referral conversions, and rewarded free months
             </Text>
           </Box>
-          <Button variant="outline" size="sm" onClick={() => { fetchCodes(); fetchLog(); }}>
-            <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+          <Button variant="outline" size="sm" onClick={() => { fetchCodes(); fetchLog(); }} className="h-9 w-9 p-0" title="Refresh referrals" aria-label="Refresh referrals">
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </Flex>
       </MotionBox>

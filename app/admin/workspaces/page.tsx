@@ -407,8 +407,8 @@ export default function AdminWorkspacesPage() {
               <span>{lastUpdated.toLocaleTimeString()}</span>
             </Flex>
           )}
-          <Button variant="outline" size="sm" onClick={() => fetchWorkspaces(true)} disabled={loading}>
-            <RefreshCw className={cn("mr-2 h-4 w-4", loading && "animate-spin")} /> Refresh
+          <Button variant="outline" size="sm" onClick={() => fetchWorkspaces(true)} disabled={loading} className="h-9 w-9 p-0" title="Refresh workspaces" aria-label="Refresh workspaces">
+            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
           </Button>
 
           <Button onClick={() => setCreateDialogOpen(true)}>

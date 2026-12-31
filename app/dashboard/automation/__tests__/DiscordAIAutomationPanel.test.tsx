@@ -258,7 +258,7 @@ describe('DiscordAIAutomationPanel server switching', () => {
     });
 
     expect(container.textContent).toContain('Pending AI Reply Suggestions (0)');
-    expect(container.textContent).toContain('Refresh');
+    expect(container.querySelector('button[aria-label="Refresh pending suggestions"]')).not.toBeNull();
     expect(container.textContent).toContain('Recent AI Activity (1)');
     expect(container.textContent).toContain('@Chetna');
     expect(container.textContent).toContain('hey ,whats up?');

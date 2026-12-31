@@ -1870,10 +1870,11 @@ export function SignalClient() {
                   type="button"
                   disabled={isSyncing}
                   onClick={() => void fetchAnalytics({ sync: true })}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A1612] text-white text-xs font-semibold hover:bg-[#3D2B1F] disabled:opacity-50 shrink-0"
+                  aria-label={isSyncing ? 'Syncing audience metrics' : 'Sync Audience Now'}
+                  title={isSyncing ? 'Syncing audience metrics…' : 'Sync Audience Now'}
+                  className="inline-flex items-center justify-center p-2 rounded-xl bg-[#1A1612] text-white hover:bg-[#3D2B1F] disabled:opacity-50 shrink-0"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                  {isSyncing ? 'Syncing…' : 'Sync Audience Now'}
+                  <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
                 </button>
               </div>
             )}

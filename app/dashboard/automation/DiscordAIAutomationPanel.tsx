@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface ChannelOption {
@@ -373,8 +374,16 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
               />
               {serverConfig.enabled ? 'AI Enabled' : 'AI Disabled'}
             </label>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => void runSync()} disabled={syncing}>
-              {syncing ? 'Syncing...' : 'Sync Now'}
+            <button
+              type="button"
+              className="un-btn un-btn-secondary"
+              onClick={() => void runSync()}
+              disabled={syncing}
+              title={syncing ? 'Syncing...' : 'Sync Now'}
+              aria-label={syncing ? 'Syncing' : 'Sync Now'}
+              style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             </button>
             <button type="button" className="un-btn un-btn-primary" onClick={() => void saveServerConfig()} disabled={saving}>
               {saving ? 'Saving...' : 'Save Settings'}
@@ -446,8 +455,15 @@ export default function DiscordAIAutomationPanel({ workspaceId, guildId, guildNa
           <div style={{ fontSize: 15, fontWeight: 700, color: responses.length > 0 ? '#3730A3' : '#3D2B1F' }}>
             Pending AI Reply Suggestions ({responses.length})
           </div>
-          <button type="button" className="un-btn un-btn-secondary" style={{ fontSize: 12, padding: '5px 10px' }} onClick={() => void loadAll()}>
-            Refresh
+          <button
+            type="button"
+            className="un-btn un-btn-secondary"
+            title="Refresh pending suggestions"
+            aria-label="Refresh pending suggestions"
+            style={{ padding: '6px', minWidth: 30, height: 30, justifyContent: 'center' }}
+            onClick={() => void loadAll()}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
           </button>
         </div>
         {responses.length === 0 ? (

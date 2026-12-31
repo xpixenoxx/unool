@@ -202,8 +202,8 @@ export default function AdminSettingsPage() {
               Manage administrator roles, system health, and security controls
             </Text>
           </Box>
-          <Button variant="outline" size="sm" onClick={fetchAdmins}>
-            <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+          <Button variant="outline" size="sm" onClick={fetchAdmins} className="h-9 w-9 p-0" title="Refresh admins" aria-label="Refresh admins">
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </Flex>
       </MotionBox>
@@ -337,9 +337,8 @@ export default function AdminSettingsPage() {
                   ? `Live probe checked at ${new Date(health.checkedAt).toLocaleTimeString()}`
                   : 'Checking infrastructure connectivity...'}
               </Text>
-              <Button variant="outline" size="sm" onClick={fetchHealth} disabled={healthLoading}>
-                <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', healthLoading && 'animate-spin')} />
-                Refresh Health
+              <Button variant="outline" size="sm" onClick={fetchHealth} disabled={healthLoading} className="h-9 w-9 p-0" title="Refresh system health" aria-label="Refresh system health">
+                <RefreshCw className={cn('h-3.5 w-3.5', healthLoading && 'animate-spin')} />
               </Button>
             </Flex>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

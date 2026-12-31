@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { formatFacebookPostUrl } from '@/lib/platforms/facebookUrl';
 import BrandMaterialsSection from './BrandMaterialsSection';
 import { AutomationPostScopeCard } from './AutomationPostScopeCard';
@@ -1001,9 +1002,11 @@ export default function FacebookAutomationClient({
                   className="un-btn un-btn-secondary"
                   onClick={loadComments}
                   disabled={loadingComments}
-                  style={{ fontSize: 12 }}
+                  title={loadingComments ? 'Refreshing Ledger...' : 'Refresh Ledger'}
+                  aria-label={loadingComments ? 'Refreshing Ledger' : 'Refresh Ledger'}
+                  style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
                 >
-                  {loadingComments ? 'Refreshing...' : 'Refresh Ledger'}
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingComments ? 'animate-spin' : ''}`} />
                 </button>
               </div>
             </div>
@@ -1088,9 +1091,11 @@ export default function FacebookAutomationClient({
                 className="un-btn un-btn-secondary"
                 onClick={loadTriage}
                 disabled={loadingTriage}
-                style={{ fontSize: 12 }}
+                title={loadingTriage ? 'Refreshing Queue...' : 'Refresh Queue'}
+                aria-label={loadingTriage ? 'Refreshing Queue' : 'Refresh Queue'}
+                style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
               >
-                {loadingTriage ? 'Loading...' : 'Refresh Queue'}
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingTriage ? 'animate-spin' : ''}`} />
               </button>
             </div>
 

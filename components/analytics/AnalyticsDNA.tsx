@@ -127,10 +127,11 @@ export function AnalyticsDNA({
           type="button"
           onClick={onSync}
           disabled={isSyncing}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E8E0D4] bg-white text-xs font-medium text-[#1A1612] hover:bg-[#FAF7F2] disabled:opacity-50"
+          aria-label={isSyncing ? 'Syncing metrics' : 'Refresh Metrics'}
+          title={isSyncing ? 'Syncing metrics…' : 'Refresh Metrics'}
+          className="inline-flex items-center justify-center p-2 rounded-xl border border-[#E8E0D4] bg-white text-[#1A1612] hover:bg-[#FAF7F2] disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-          <span>{isSyncing ? 'Syncing…' : 'Refresh Metrics'}</span>
         </button>
       </div>
 

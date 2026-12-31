@@ -696,8 +696,8 @@ export default function AdminAuditPage() {
             onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
             className="w-80"
           />
-          <Button variant="outline" size="sm" onClick={fetchData}>
-            <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+          <Button variant="outline" size="sm" onClick={fetchData} className="h-9 w-9 p-0" title="Refresh audit logs" aria-label="Refresh audit logs">
+            <RefreshCw className="h-4 w-4" />
           </Button>
         </Flex>
       </Flex>

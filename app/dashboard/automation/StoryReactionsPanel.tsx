@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { RefreshCw } from 'lucide-react';
 import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 
 export interface StoryActivityEvent {
@@ -218,9 +219,11 @@ export function StoryReactionsPanel({
               className="un-btn un-btn-primary"
               disabled={syncing}
               onClick={handleSyncStories}
-              style={{ fontSize: 12 }}
+              title={syncing ? 'Syncing Story Reactions…' : 'Sync Story Reactions'}
+              aria-label={syncing ? 'Syncing Story Reactions' : 'Sync Story Reactions'}
+              style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
             >
-              {syncing ? 'Syncing…' : 'Sync Story Reactions'}
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
@@ -228,9 +231,11 @@ export function StoryReactionsPanel({
               className="un-btn un-btn-ghost"
               disabled={syncingWebhook}
               onClick={handleResyncWebhooks}
-              style={{ fontSize: 12 }}
+              title={syncingWebhook ? 'Re-syncing All Webhooks…' : 'Re-sync All Webhooks'}
+              aria-label={syncingWebhook ? 'Re-syncing All Webhooks' : 'Re-sync All Webhooks'}
+              style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
             >
-              {syncingWebhook ? 'Subscribing…' : 'Re-sync All Webhooks'}
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingWebhook ? 'animate-spin' : ''}`} />
             </button>
             <Link href="/dashboard/stories" className="un-btn un-btn-ghost" style={{ fontSize: 12 }}>
               Open Stories Studio

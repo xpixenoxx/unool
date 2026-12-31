@@ -287,11 +287,11 @@ export function UserPlanDistributionModal({
                 size="sm"
                 onClick={() => fetchStats(true)}
                 disabled={loading}
-                className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
                 title="Refresh stats immediately"
+                aria-label="Refresh stats"
               >
                 <RefreshCw className={loading ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
-                <span>Refresh</span>
               </Button>
             </Flex>
           </Flex>

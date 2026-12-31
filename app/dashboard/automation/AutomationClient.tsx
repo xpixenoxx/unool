@@ -698,10 +698,20 @@ export default function AutomationClient({
       <path d="M2 4.5l6 4.5 6-4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
-  const SvgRefresh = () => (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-      <path d="M2 8a6 6 0 116 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      <path d="M2 12V8h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+  const SvgRefresh = ({ spinning = false }: { spinning?: boolean }) => (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={spinning ? 'animate-spin' : undefined}
+    >
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <polyline points="21 3 21 9 15 9" />
     </svg>
   );
   const SvgCheck = () => (
@@ -2251,13 +2261,15 @@ export default function AutomationClient({
                           style={{ width: 220, padding: '8px 12px', fontSize: 12.5 }}
                         />
                         <button
+                          type="button"
                           className="un-btn un-btn-secondary"
                           onClick={syncLiveComments}
                           disabled={syncingComments || feedLoading}
-                          style={{ padding: '8px 14px', fontSize: 12 }}
+                          title={syncingComments ? 'Syncing posts...' : 'Sync & Audit Posts'}
+                          aria-label={syncingComments ? 'Syncing posts' : 'Sync & Audit Posts'}
+                          style={{ padding: '7px', minWidth: 34, height: 34, justifyContent: 'center' }}
                         >
-                          <SvgRefresh />
-                          <span>{syncingComments ? 'Syncing...' : 'Audit Posts'}</span>
+                          <SvgRefresh spinning={syncingComments || feedLoading} />
                         </button>
                       </div>
                     </div>
@@ -2312,10 +2324,12 @@ export default function AutomationClient({
                               type="button"
                               onClick={syncWebhook}
                               disabled={syncingWebhook}
+                              title={syncingWebhook ? 'Syncing Webhooks...' : 'Sync Webhooks'}
+                              aria-label={syncingWebhook ? 'Syncing Webhooks' : 'Sync Webhooks'}
                               className="un-btn un-btn-secondary"
-                              style={{ fontSize: 12, padding: '7px 12px' }}
+                              style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
                             >
-                              {syncingWebhook ? 'Syncing...' : 'Sync Webhooks'}
+                              <SvgRefresh spinning={syncingWebhook} />
                             </button>
                           </div>
                         </div>
@@ -2558,9 +2572,15 @@ export default function AutomationClient({
                           VIP contacts appear first, followed by newest items so active 24h DM windows are never buried.
                         </p>
                       </div>
-                      <button className="un-btn un-btn-secondary" onClick={loadFlagged} style={{ fontSize: 12.5 }}>
+                      <button
+                        type="button"
+                        className="un-btn un-btn-secondary"
+                        onClick={loadFlagged}
+                        title="Refresh Queue"
+                        aria-label="Refresh Queue"
+                        style={{ padding: '7px', minWidth: 34, height: 34, justifyContent: 'center' }}
+                      >
                         <SvgRefresh />
-                        <span>Refresh Queue</span>
                       </button>
                       <FeatureDiscoveryCallout
                         visible={triageHint.visible}

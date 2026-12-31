@@ -335,11 +335,11 @@ export default function AdminDashboardClient({ initialData }: AdminDashboardClie
             size="sm"
             onClick={() => refreshAnalytics(true)}
             disabled={isRefreshing}
-            className="h-9 gap-1.5"
+            className="h-9 w-9 p-0"
             title="Refresh analytics data"
+            aria-label="Refresh analytics data"
           >
             <RefreshCw className={isRefreshing ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
-            <span className="hidden sm:inline">Refresh</span>
           </Button>
 
           {/* CTA Button - Opens User Insights Subpage */}
