@@ -1813,7 +1813,7 @@ export default function AutomationClient({
                             <div>
                               <div className="un-rule-name">Soft Follow Reminder (DM)</div>
                               <div className="un-rule-desc">
-                                Sends the AI reply or requested link first, then shows a separate dismissible Follow / Maybe later / Close box for non-followers — never blocks or forces a follow (mutually exclusive with Force-Follow)
+                                Sends the AI reply or requested link first, then shows a separate Follow / Maybe later box for non-followers — once per 24-hour window in direct DMs, and every time on comment-to-DM links (mutually exclusive with Force-Follow)
                               </div>
                             </div>
                             <label className="un-channel-switch">
@@ -1845,7 +1845,7 @@ export default function AutomationClient({
                                   onChange={e => updateConfig({ followReminderMessage: e.target.value || null })}
                                 />
                                 <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
-                                  Works for both comment-to-DM links and direct DM chats (e.g. &ldquo;hi&rdquo;). Sends the reply/link first and the follow box separately whenever they aren&apos;t following. Users can continue chatting up to your DM limit whether they follow or not.
+                                  Direct DMs (e.g. &ldquo;hi&rdquo;) send the Follow / Maybe later box at most once per 24-hour window so ongoing chats are never interrupted. Comment-to-DM links ask every time if they still aren&apos;t following. Users can continue chatting up to your DM limit whether they follow or not.
                                 </div>
                               </div>
                             </div>

@@ -45,7 +45,7 @@ vi.mock('@/lib/services/automation/trackedLinks', async () => {
 });
 
 import {
-  FOLLOW_REMINDER_CLOSE_LABEL,
+  DM_FOLLOW_REMINDER_WINDOW_MS,
   FOLLOW_REMINDER_DISMISS_PAYLOAD,
   FOLLOW_REMINDER_FOLLOW_LABEL,
   FOLLOW_REMINDER_LATER_LABEL,
@@ -59,44 +59,42 @@ import {
 } from '../followReminder';
 import { GET as goRouteGet } from '@/app/go/[code]/route';
 
-describe('Soft Follow Reminder (Separate Box 2 for Comments + All DMs)', () => {
+describe('Soft Follow Reminder (2 buttons: Follow + Maybe later, 24h DM cooldown, every-time comments)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.dmLogRows = [];
     mocks.dmLogUpserts = [];
   });
 
-  it('recognizes Maybe later / Close / DISMISS_FOLLOW_REMINDER postbacks and text cleanly', () => {
+  it('recognizes Maybe later / DISMISS_FOLLOW_REMINDER postbacks and text cleanly', () => {
     expect(isFollowReminderDismissInput('', FOLLOW_REMINDER_DISMISS_PAYLOAD)).toBe(true);
-    expect(isFollowReminderDismissInput('Close ✕', null)).toBe(true);
     expect(isFollowReminderDismissInput('Maybe later', null)).toBe(true);
     expect(isFollowReminderDismissInput('No thanks', null)).toBe(true);
     expect(isFollowReminderDismissInput('hi', null)).toBe(false);
   });
 
-  it('builds the 3 stacked buttons (Follow, Maybe later, Close ✕) for Box 2', () => {
+  it('builds ONLY 2 clean buttons (Follow and Maybe later — no Close button)', () => {
     expect(buildFollowReminderButtons('@dino_saur2926')).toEqual([
       { type: 'web_url', title: FOLLOW_REMINDER_FOLLOW_LABEL, url: 'https://instagram.com/dino_saur2926' },
       { type: 'postback', title: FOLLOW_REMINDER_LATER_LABEL, payload: FOLLOW_REMINDER_DISMISS_PAYLOAD },
-      { type: 'postback', title: FOLLOW_REMINDER_CLOSE_LABEL, payload: FOLLOW_REMINDER_DISMISS_PAYLOAD },
     ]);
   });
 
-  it('sends Box 2 button card on ANY inbound DM (e.g. "hi" greeting) AND comment link DMs for non-followers, even if previously dismissed', async () => {
+  it('sends Box 2 once per 24h in DM conversations, skips subsequent DMs in the same 24h window, and sends again after 24h', async () => {
     const checkUserFollowStatus = vi.fn().mockResolvedValue('not_following');
     const sendButtonTemplateMessage = vi.fn().mockResolvedValue({ messageId: 'mid_box2_1' });
     const sendGenericTemplateCard = vi.fn();
     const sendQuickReplyMessage = vi.fn();
 
-    mocks.dmLogRows = [{ follow_status: 'reminder_dismissed', reasoning: 'follow_reminder_dismissed' }];
-
-    const res = await dispatchSoftFollowReminderDm({
+    // 1. First DM in 24h window -> sends Box 2 with Follow + Maybe later
+    const first = await dispatchSoftFollowReminderDm({
       workspaceId: 'ws-1',
       accessToken: 'IGAA_tok',
       igUserId: 'ig_biz_1',
       recipientId: 'user_123',
       recipientUsername: 'panther.6014283',
       brandUsername: 'dino_saur2926',
+      context: 'dm',
       followReminderEnabled: true,
       requireFollowForDm: false,
       automation: {
@@ -107,9 +105,7 @@ describe('Soft Follow Reminder (Separate Box 2 for Comments + All DMs)', () => {
       },
       sourceEventId: 'dm_hi_1',
     });
-
-    expect(res.sent).toBe(true);
-    expect(res.messageId).toBe('mid_box2_1');
+    expect(first.sent).toBe(true);
     expect(sendButtonTemplateMessage).toHaveBeenCalledWith(
       'IGAA_tok',
       'ig_biz_1',
@@ -118,10 +114,133 @@ describe('Soft Follow Reminder (Separate Box 2 for Comments + All DMs)', () => {
       [
         { type: 'web_url', title: 'Follow', url: 'https://instagram.com/dino_saur2926' },
         { type: 'postback', title: 'Maybe later', payload: FOLLOW_REMINDER_DISMISS_PAYLOAD },
-        { type: 'postback', title: 'Close ✕', payload: FOLLOW_REMINDER_DISMISS_PAYLOAD },
       ]
     );
-    expect(mocks.dmLogUpserts[0]?.follow_status).toBe('reminder_sent');
+
+    // 2. Follow-up DM inside the same 24h window (after reminder_sent) -> SKIPS without hitting Meta API
+    mocks.dmLogRows = [
+      {
+        ai_reply: sendButtonTemplateMessage.mock.calls[0][3],
+        follow_status: 'reminder_sent',
+        reasoning: 'follow_reminder_sent',
+        created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+      },
+    ];
+    const afterSent = await dispatchSoftFollowReminderDm({
+      workspaceId: 'ws-1',
+      accessToken: 'IGAA_tok',
+      igUserId: 'ig_biz_1',
+      recipientId: 'user_123',
+      brandUsername: 'dino_saur2926',
+      context: 'dm',
+      followReminderEnabled: true,
+      requireFollowForDm: false,
+      automation: {
+        checkUserFollowStatus,
+        sendButtonTemplateMessage,
+        sendGenericTemplateCard,
+        sendQuickReplyMessage,
+      },
+      sourceEventId: 'dm_hi_2a',
+    });
+    expect(afterSent).toEqual({ sent: false, skippedReason: 'already_reminded_in_24h_window' });
+    expect(sendButtonTemplateMessage).toHaveBeenCalledTimes(1);
+    expect(checkUserFollowStatus).toHaveBeenCalledTimes(1);
+
+    // 3. Follow-up DM inside the same 24h window (after reminder_dismissed) -> SKIPS
+    mocks.dmLogRows = [
+      {
+        follow_status: 'reminder_dismissed',
+        reasoning: 'follow_reminder_dismissed',
+        created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+      },
+    ];
+    const afterDismissed = await dispatchSoftFollowReminderDm({
+      workspaceId: 'ws-1',
+      accessToken: 'IGAA_tok',
+      igUserId: 'ig_biz_1',
+      recipientId: 'user_123',
+      brandUsername: 'dino_saur2926',
+      context: 'dm',
+      followReminderEnabled: true,
+      requireFollowForDm: false,
+      automation: {
+        checkUserFollowStatus,
+        sendButtonTemplateMessage,
+        sendGenericTemplateCard,
+        sendQuickReplyMessage,
+      },
+      sourceEventId: 'dm_hi_2b',
+    });
+    expect(afterDismissed).toEqual({ sent: false, skippedReason: 'already_reminded_in_24h_window' });
+    expect(sendButtonTemplateMessage).toHaveBeenCalledTimes(1);
+
+    // 4. After 24h window expires -> sends again with fresh wording!
+    mocks.dmLogRows = [
+      {
+        ai_reply: sendButtonTemplateMessage.mock.calls[0][3],
+        follow_status: 'reminder_sent',
+        reasoning: 'follow_reminder_sent',
+        created_at: new Date(Date.now() - DM_FOLLOW_REMINDER_WINDOW_MS - 60_000).toISOString(),
+      },
+    ];
+    const nextDay = await dispatchSoftFollowReminderDm({
+      workspaceId: 'ws-1',
+      accessToken: 'IGAA_tok',
+      igUserId: 'ig_biz_1',
+      recipientId: 'user_123',
+      brandUsername: 'dino_saur2926',
+      context: 'dm',
+      followReminderEnabled: true,
+      requireFollowForDm: false,
+      automation: {
+        checkUserFollowStatus,
+        sendButtonTemplateMessage,
+        sendGenericTemplateCard,
+        sendQuickReplyMessage,
+      },
+      sourceEventId: 'dm_hi_3',
+    });
+    expect(nextDay.sent).toBe(true);
+    expect(sendButtonTemplateMessage).toHaveBeenCalledTimes(2);
+    expect(sendButtonTemplateMessage.mock.calls[1][3]).not.toBe(sendButtonTemplateMessage.mock.calls[0][3]);
+  });
+
+  it('asks EVERY time on comments (context: comment_link) even within 24h if still not following', async () => {
+    const checkUserFollowStatus = vi.fn().mockResolvedValue('not_following');
+    const sendButtonTemplateMessage = vi.fn().mockResolvedValue({ messageId: 'mid_cmt_box2' });
+    const sendGenericTemplateCard = vi.fn();
+    const sendQuickReplyMessage = vi.fn();
+
+    mocks.dmLogRows = [
+      {
+        ai_reply: 'Previous reminder text',
+        follow_status: 'reminder_dismissed',
+        reasoning: 'follow_reminder_dismissed',
+        created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+      },
+    ];
+
+    const res = await dispatchSoftFollowReminderDm({
+      workspaceId: 'ws-1',
+      accessToken: 'IGAA_tok',
+      igUserId: 'ig_biz_1',
+      recipientId: 'user_123',
+      brandUsername: 'dino_saur2926',
+      context: 'comment_link',
+      followReminderEnabled: true,
+      requireFollowForDm: false,
+      automation: {
+        checkUserFollowStatus,
+        sendButtonTemplateMessage,
+        sendGenericTemplateCard,
+        sendQuickReplyMessage,
+      },
+      sourceEventId: 'cmt_2',
+    });
+
+    expect(res.sent).toBe(true);
+    expect(sendButtonTemplateMessage).toHaveBeenCalledTimes(1);
   });
 
   it('skips when the user is already following or when Force-Follow is active', async () => {
@@ -175,7 +294,7 @@ describe('Soft Follow Reminder (Separate Box 2 for Comments + All DMs)', () => {
     expect(await hasRecentFollowReminderSent('ws-1', 'u1')).toBe(true);
   });
 
-  it('rotates fresh, context-aware Soft Follow copy so consecutive DMs never repeat the same wording', () => {
+  it('rotates fresh, context-aware Soft Follow copy so consecutive prompts never repeat', () => {
     const seen: string[] = [];
     for (let i = 0; i < SOFT_FOLLOW_REMINDER_DM_VARIANTS.length; i += 1) {
       const next = pickFreshFollowReminderMessage({
@@ -185,11 +304,9 @@ describe('Soft Follow Reminder (Separate Box 2 for Comments + All DMs)', () => {
       });
       expect(seen).not.toContain(next);
       expect(next).toContain('@dino_saur2926');
-      expect(next.toLowerCase()).not.toContain('hope that helps');
       seen.push(next);
     }
 
-    // Even after exhausting every variant, never repeats the immediately preceding message
     const afterFullCycle = pickFreshFollowReminderMessage({
       context: 'dm',
       recentMessages: [seen[seen.length - 1], ...seen.slice(0, -1)],

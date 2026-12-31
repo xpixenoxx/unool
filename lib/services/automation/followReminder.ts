@@ -9,7 +9,7 @@ import type {
 export const FOLLOW_REMINDER_DISMISS_PAYLOAD = 'DISMISS_FOLLOW_REMINDER';
 export const FOLLOW_REMINDER_FOLLOW_LABEL = 'Follow';
 export const FOLLOW_REMINDER_LATER_LABEL = 'Maybe later';
-export const FOLLOW_REMINDER_CLOSE_LABEL = 'Close ✕';
+export const DM_FOLLOW_REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export const DEFAULT_FOLLOW_REMINDER_MESSAGE =
   "By the way, feel free to follow @{author} if you'd like to catch new updates and drops! 💜";
@@ -186,10 +186,9 @@ export function formatFollowReminderDmMessage(
 }
 
 /**
- * Builds the 3 stacked buttons for the separate Soft Follow Reminder DM card:
+ * Builds the 2 clean stacked buttons for the separate Soft Follow Reminder DM card:
  * - Follow (opens the creator's Instagram profile directly inside the IG app)
- * - Maybe later (postback that closes cleanly without forcing a follow)
- * - Close ✕ (postback that closes cleanly without forcing a follow)
+ * - Maybe later (postback that dismisses the reminder for the 24h DM window without forcing a follow)
  */
 export function buildFollowReminderButtons(brandUsername?: string | null): ButtonTemplateButton[] {
   const cleanHandle = sanitizeInstagramHandle(brandUsername);
@@ -201,19 +200,12 @@ export function buildFollowReminderButtons(brandUsername?: string | null): Butto
       url: `https://instagram.com/${cleanHandle}`,
     });
   }
-  buttons.push(
-    {
-      type: 'postback',
-      title: FOLLOW_REMINDER_LATER_LABEL,
-      payload: FOLLOW_REMINDER_DISMISS_PAYLOAD,
-    },
-    {
-      type: 'postback',
-      title: FOLLOW_REMINDER_CLOSE_LABEL,
-      payload: FOLLOW_REMINDER_DISMISS_PAYLOAD,
-    }
-  );
-  return buttons.slice(0, 3);
+  buttons.push({
+    type: 'postback',
+    title: FOLLOW_REMINDER_LATER_LABEL,
+    payload: FOLLOW_REMINDER_DISMISS_PAYLOAD,
+  });
+  return buttons.slice(0, 2);
 }
 
 /**
@@ -324,42 +316,68 @@ export async function hasRecentFollowReminderSent(
 }
 
 /**
- * Sends the separate Box 2 Soft Follow Reminder card (`Follow` / `Maybe later` / `Close ✕`)
+ * Sends the separate Box 2 Soft Follow Reminder card (`Follow` / `Maybe later`)
  * right AFTER Box 1 (either a comment-triggered link DM OR any inbound DM greeting/reply).
  *
  * Behavior:
  * - Only runs when `followReminderEnabled` is true AND `requireFollowForDm` is false.
- * - Fires for BOTH comment-triggered link DMs AND any inbound DM (e.g. "hi", questions, links).
- * - Appears EVERY time if the user is not following (checked live via Meta `checkUserFollowStatus`).
+ * - In direct DMs (`context: 'dm'`), asks at most once per rolling 24-hour window so
+ *   ongoing conversations are never interrupted again.
+ * - On comment-triggered link DMs (`context: 'comment_link'`), asks every time they
+ *   aren't following (checked live via Meta `checkUserFollowStatus`).
  * - Stops automatically as soon as the user follows (`'following'`).
- * - Whether the user follows, clicks "Maybe later"/"Close ✕", or ignores it, normal DM
+ * - Whether the user follows, clicks "Maybe later", or ignores it, normal DM
  *   conversation continues uninterrupted up to the workspace's 4-DM/24h ceiling.
  * - Never throws or blocks Box 1 delivery.
  */
-export async function loadRecentFollowReminderMessages(
+export async function loadRecentFollowReminderState(
   workspaceId: string,
   senderId: string
-): Promise<string[]> {
-  if (!workspaceId || !senderId) return [];
+): Promise<{ recentMessages: string[]; alreadyRemindedIn24h: boolean }> {
+  if (!workspaceId || !senderId) {
+    return { recentMessages: [], alreadyRemindedIn24h: false };
+  }
   try {
     const { data } = await supabaseAdmin
       .from('instagram_dm_logs')
-      .select('ai_reply, follow_status, reasoning')
+      .select('ai_reply, follow_status, reasoning, created_at')
       .eq('workspace_id', workspaceId)
       .eq('sender_id', senderId)
       .order('created_at', { ascending: false })
       .limit(20);
 
-    return (data || [])
-      .filter((row: any) => {
-        const status = String(row?.follow_status || '').toLowerCase();
-        const reason = String(row?.reasoning || '').toLowerCase();
-        return status === 'reminder_sent' || reason.startsWith('follow_reminder_sent');
-      })
-      .map((row: any) => (typeof row?.ai_reply === 'string' ? row.ai_reply.trim() : ''))
-      .filter(Boolean);
+    const nowMs = Date.now();
+    const recentMessages: string[] = [];
+    let alreadyRemindedIn24h = false;
+
+    for (const row of data || []) {
+      const r = row as {
+        ai_reply?: string | null;
+        follow_status?: string | null;
+        reasoning?: string | null;
+        created_at?: string | null;
+      };
+      if (!isSoftFollowReminderLog(r)) continue;
+
+      const status = String(r.follow_status || '').toLowerCase();
+      const reason = String(r.reasoning || '').toLowerCase();
+      if (
+        (status === 'reminder_sent' || reason.startsWith('follow_reminder_sent')) &&
+        typeof r.ai_reply === 'string' &&
+        r.ai_reply.trim()
+      ) {
+        recentMessages.push(r.ai_reply.trim());
+      }
+
+      const createdMs = r.created_at ? Date.parse(r.created_at) : NaN;
+      if (!Number.isFinite(createdMs) || nowMs - createdMs < DM_FOLLOW_REMINDER_WINDOW_MS) {
+        alreadyRemindedIn24h = true;
+      }
+    }
+
+    return { recentMessages, alreadyRemindedIn24h };
   } catch {
-    return [];
+    return { recentMessages: [], alreadyRemindedIn24h: false };
   }
 }
 
@@ -403,6 +421,15 @@ export async function dispatchSoftFollowReminderDm(params: {
   }
 
   try {
+    const { recentMessages, alreadyRemindedIn24h } = await loadRecentFollowReminderState(
+      workspaceId,
+      recipientId
+    );
+
+    if (context === 'dm' && alreadyRemindedIn24h) {
+      return { sent: false, skippedReason: 'already_reminded_in_24h_window' };
+    }
+
     if (typeof automation.checkUserFollowStatus === 'function') {
       const followStatus = await automation.checkUserFollowStatus(accessToken, recipientId);
       if (followStatus === 'following') {
@@ -410,7 +437,6 @@ export async function dispatchSoftFollowReminderDm(params: {
       }
     }
 
-    const recentMessages = await loadRecentFollowReminderMessages(workspaceId, recipientId);
     const cleanHandle = sanitizeInstagramHandle(brandUsername);
     const reminderText = pickFreshFollowReminderMessage({
       customMessage: followReminderMessage,
@@ -456,10 +482,7 @@ export async function dispatchSoftFollowReminderDm(params: {
         igUserId,
         recipientId,
         fallbackText,
-        [
-          { title: FOLLOW_REMINDER_LATER_LABEL, payload: FOLLOW_REMINDER_DISMISS_PAYLOAD },
-          { title: FOLLOW_REMINDER_CLOSE_LABEL, payload: FOLLOW_REMINDER_DISMISS_PAYLOAD },
-        ]
+        [{ title: FOLLOW_REMINDER_LATER_LABEL, payload: FOLLOW_REMINDER_DISMISS_PAYLOAD }]
       );
     }
 
