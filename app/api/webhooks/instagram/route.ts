@@ -53,7 +53,7 @@ import {
 } from '@/lib/services/automation/followGatePolicy';
 import {
   FOLLOW_REMINDER_DISMISS_PAYLOAD,
-  hasPriorFollowReminderState,
+  hasRecentFollowReminderSent,
   isFollowReminderDismissInput,
   resolveEffectiveFollowReminder,
 } from '@/lib/services/automation/followReminder';
@@ -1596,28 +1596,27 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const hasActiveLeadCapture = Boolean(contactStatus.contact?.lead_capture_state);
 
   // ── Soft Follow Reminder Dismiss Handler ────────────────────────────────────
-  // When a user taps "Close ✕" (DISMISS_FOLLOW_REMINDER) or dismisses a recent
-  // Soft Follow Reminder, record dismissal quietly without forcing follow or nagging.
-  const quickReplyPayload =
-    typeof quickReply?.payload === 'string' ? quickReply.payload.trim() : '';
+  // When a user taps "Maybe later" or "Close ✕" (DISMISS_FOLLOW_REMINDER postback or
+  // quick reply), close quietly without forcing a follow or triggering an AI reply.
+  const normalizedActionPayload = postbackPayload.trim();
   const isExplicitFollowReminderDismiss =
-    quickReplyPayload.toUpperCase() === FOLLOW_REMINDER_DISMISS_PAYLOAD;
+    normalizedActionPayload.toUpperCase() === FOLLOW_REMINDER_DISMISS_PAYLOAD;
   if (
     isExplicitFollowReminderDismiss ||
     (automationConfig.followReminderEnabled &&
-      isFollowReminderDismissInput(dmEvent.text, quickReplyPayload))
+      isFollowReminderDismissInput(dmEvent.text, normalizedActionPayload))
   ) {
-    const priorReminder = isExplicitFollowReminderDismiss
-      ? { alreadyReminded: true, dismissed: false }
-      : await hasPriorFollowReminderState(connection.workspace_id, dmEvent.senderId);
-    if (isExplicitFollowReminderDismiss || priorReminder.alreadyReminded) {
+    const recentlyReminded = isExplicitFollowReminderDismiss
+      ? true
+      : await hasRecentFollowReminderSent(connection.workspace_id, dmEvent.senderId);
+    if (recentlyReminded) {
       await supabaseAdmin.from('instagram_dm_logs').upsert(
         {
           workspace_id: connection.workspace_id,
           message_id: dmEvent.messageId,
           sender_id: dmEvent.senderId,
           sender_username: dmEvent.senderUsername,
-          message_text: dmEvent.text || 'Close',
+          message_text: dmEvent.text || 'Maybe later',
           classification: 'unrelated',
           confidence: 1.0,
           ai_reply: 'SKIP',
@@ -1626,7 +1625,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
           lead_score: 0,
           follow_verified: false,
           follow_status: 'reminder_dismissed',
-          reasoning: 'follow_reminder_dismissed: user closed soft follow reminder — no further prompt',
+          reasoning: 'follow_reminder_dismissed: user closed soft follow reminder — no force-follow prompt',
           created_at: new Date().toISOString(),
         },
         { onConflict: 'message_id', ignoreDuplicates: false }

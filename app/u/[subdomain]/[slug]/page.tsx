@@ -26,7 +26,6 @@ import { sanitizeHref } from '@/lib/validation/profileSchemas';
 import { normalizeFacebookUrl } from '@/lib/platforms/facebookUrl';
 import { SupabasePostRepository } from '@/lib/repositories/supabase/SupabasePostRepository';
 import { SupabasePlatformRepository } from '@/lib/repositories/supabase/SupabasePlatformRepository';
-import { loadWorkspaceFollowReminderConfig } from '@/lib/services/automation/followReminder';
 
 interface PageProps {
   params: Promise<{ subdomain: string; slug: string }>;
@@ -402,15 +401,12 @@ export default async function BrandMaterialsSlugPage({ params, searchParams }: P
   const pageTheme = (pageData.theme && typeof pageData.theme === 'object' ? pageData.theme : {}) as Record<string, any>;
   const linkedPostsRaw = pageTheme.linked_posts ?? pageData.linked_posts ?? [];
 
-  const [livePost, followReminder] = await Promise.all([
-    resolveLivePostForBrandPage({
-      workspaceId: profile.workspace_id,
-      profileId: profile.id,
-      slug,
-      linkedPostsRaw,
-    }),
-    loadWorkspaceFollowReminderConfig(profile.workspace_id),
-  ]);
+  const livePost = await resolveLivePostForBrandPage({
+    workspaceId: profile.workspace_id,
+    profileId: profile.id,
+    slug,
+    linkedPostsRaw,
+  });
 
   const creatorProfile: CreatorProfile = {
     name: profile.name,
@@ -457,7 +453,6 @@ export default async function BrandMaterialsSlugPage({ params, searchParams }: P
       profileColorMode={profileColorMode}
       livePost={livePost}
       searchParams={resolvedSearchParams}
-      followReminder={followReminder}
     />
   );
 }
