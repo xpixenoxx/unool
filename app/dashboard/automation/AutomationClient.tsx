@@ -1813,7 +1813,7 @@ export default function AutomationClient({
                             <div>
                               <div className="un-rule-name">Soft Follow Reminder (DM)</div>
                               <div className="un-rule-desc">
-                                Sends the requested link immediately, then sends a dismissible follow card (Follow / Maybe later / Close) in DM whenever they aren&apos;t following — never forces a follow
+                                Sends the AI reply or requested link first, then shows a separate dismissible Follow / Maybe later / Close box for non-followers — never blocks or forces a follow (mutually exclusive with Force-Follow)
                               </div>
                             </div>
                             <label className="un-channel-switch">
@@ -1845,7 +1845,7 @@ export default function AutomationClient({
                                   onChange={e => updateConfig({ followReminderMessage: e.target.value || null })}
                                 />
                                 <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
-                                  Delivers the requested link first in Instagram DM, then reminds non-followers with Follow, Maybe later, and Close buttons. Appears each time until they follow; closing never blocks or forces a follow.
+                                  Works for both comment-to-DM links and direct DM chats (e.g. &ldquo;hi&rdquo;). Sends the reply/link first and the follow box separately whenever they aren&apos;t following. Users can continue chatting up to your DM limit whether they follow or not.
                                 </div>
                               </div>
                             </div>

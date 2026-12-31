@@ -22,7 +22,10 @@ import {
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
-import { resolveEffectiveFollowReminder } from '@/lib/services/automation/followReminder';
+import {
+  isSoftFollowReminderLog,
+  resolveEffectiveFollowReminder,
+} from '@/lib/services/automation/followReminder';
 import { queueService, type InstagramOutboundJobParams } from '@/lib/services/QueueService';
 import { getPlanContext } from '@/lib/entitlements';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
@@ -812,7 +815,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
           const isStoryLog =
             reasoningStr.startsWith('[Story Reaction]') ||
             reasoningStr.startsWith('[Story Reply');
-          if (isStoryLog) {
+          if (isStoryLog || isSoftFollowReminderLog(l as any)) {
             continue;
           }
           if ((l as any).escalated === true) {

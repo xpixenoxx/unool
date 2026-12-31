@@ -55,6 +55,7 @@ import {
   FOLLOW_REMINDER_DISMISS_PAYLOAD,
   hasRecentFollowReminderSent,
   isFollowReminderDismissInput,
+  isSoftFollowReminderLog,
   resolveEffectiveFollowReminder,
 } from '@/lib/services/automation/followReminder';
 import {
@@ -2506,7 +2507,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       const isStoryLog =
         reasoningStr.startsWith('[Story Reaction]') ||
         reasoningStr.startsWith('[Story Reply');
-      if (isStoryLog) {
+      if (isStoryLog || isSoftFollowReminderLog(log as any)) {
         continue;
       }
       if ((log as any).escalated === true) {
