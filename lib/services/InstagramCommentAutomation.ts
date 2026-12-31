@@ -2551,6 +2551,7 @@ Return ONLY valid JSON:
   ): Promise<{ messageId: string } | null> {
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
+    const targetAccount = apiHost.includes('graph.instagram.com') ? 'me' : igUserId || 'me';
 
     const body = JSON.stringify({
       recipient: { id: recipientIgScopedId },
@@ -2567,7 +2568,7 @@ Return ONLY valid JSON:
 
     try {
       const data = await (await fetchWithRetry(
-        `${apiHost}/${apiVersion}/${igUserId}/messages`,
+        `${apiHost}/${apiVersion}/${targetAccount}/messages`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2612,6 +2613,7 @@ Return ONLY valid JSON:
   ): Promise<{ messageId: string } | null> {
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
+    const targetAccount = apiHost.includes('graph.instagram.com') ? 'me' : igUserId || 'me';
     const cleanButtons = buttons.slice(0, 3).map((b) =>
       b.type === 'web_url'
         ? { type: 'web_url' as const, title: b.title.slice(0, 20), url: b.url || '' }
@@ -2639,7 +2641,7 @@ Return ONLY valid JSON:
 
     try {
       const data = await (
-        await fetchWithRetry(`${apiHost}/${apiVersion}/${igUserId || 'me'}/messages`, {
+        await fetchWithRetry(`${apiHost}/${apiVersion}/${targetAccount}/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body,
@@ -3311,6 +3313,7 @@ Return ONLY valid JSON:
   ): Promise<{ messageId: string; usedFallback?: boolean } | null> {
     const apiHost = resolveInstagramApiHost(accessToken);
     const apiVersion = API_VERSIONS.instagram;
+    const targetAccount = apiHost.includes('graph.instagram.com') ? 'me' : igUserId || 'me';
     const recipientObj = recipient.commentId
       ? { comment_id: recipient.commentId }
       : recipient.id
@@ -3336,7 +3339,7 @@ Return ONLY valid JSON:
 
     try {
       const data = await (
-        await fetchWithRetry(`${apiHost}/${apiVersion}/${igUserId || 'me'}/messages`, {
+        await fetchWithRetry(`${apiHost}/${apiVersion}/${targetAccount}/messages`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

@@ -36,7 +36,10 @@ import {
 } from './voiceContextLoader';
 import { detectConversationStopSignal } from './aiReplyQuality';
 import { ensureFollowerLinkPublicReply } from './followGatePolicy';
-import { dispatchSoftFollowReminderDm } from './followReminder';
+import {
+  dispatchCommentLinkWithSoftFollowReminder,
+  dispatchSoftFollowReminderDm,
+} from './followReminder';
 import {
   loadActiveWorkspaceCampaigns,
   matchCampaignWaterfall,
@@ -1058,35 +1061,54 @@ export async function runUnifiedMetaCommentPipeline(
       }
 
       const sanitizedDm = ContentGuard.sanitizeOutput(dmMsg);
-      const dmRes = await transport.sendCommentPrivateReply(sanitizedDm);
-      if (dmRes.ok) {
-        didSendDm = true;
-        sentDmText = sanitizedDm;
-        if (
-          platform === 'instagram' &&
-          config.followReminderEnabled &&
-          !config.requireFollowForDm &&
-          comment.commenterId &&
-          params.accessToken &&
-          params.platformAccountId
-        ) {
-          await dispatchSoftFollowReminderDm({
-            workspaceId,
-            accessToken: params.accessToken,
-            igUserId: params.platformAccountId,
-            recipientId: comment.commenterId,
-            recipientUsername: comment.commenterUsername,
-            brandUsername,
-            deliveredDmText: sanitizedDm,
-            followReminderEnabled: config.followReminderEnabled,
-            requireFollowForDm: config.requireFollowForDm,
-            followReminderMessage: config.followReminderMessage,
-            automation,
-            sourceEventId: comment.commentId,
-          });
+      const isLeadCaptureFlow = Boolean(
+        resourceForFunnel.funnel?.capture_email || resourceForFunnel.funnel?.capture_phone
+      );
+
+      // For Instagram comments with Soft Follow Reminder ON (and not a lead-capture prompt),
+      // deliver BOTH the requested link and the dismissible Follow / Maybe later card inside
+      // ONE single Comment Private Reply (compliant with Meta's 1-shot Private Reply limit
+      // and avoids Instagram's duplicate OpenGraph preview box above plain-text URLs).
+      let combinedCardHandled = false;
+      if (
+        platform === 'instagram' &&
+        !isLeadCaptureFlow &&
+        config.followReminderEnabled &&
+        !config.requireFollowForDm &&
+        comment.commentId &&
+        params.accessToken &&
+        params.platformAccountId
+      ) {
+        const combinedRes = await dispatchCommentLinkWithSoftFollowReminder({
+          workspaceId,
+          accessToken: params.accessToken,
+          igUserId: params.platformAccountId,
+          commentId: comment.commentId,
+          commenterId: comment.commenterId,
+          commenterUsername: comment.commenterUsername,
+          brandUsername,
+          linkUrl: deliverablePostLinkUrl,
+          baseLinkDmText: sanitizedDm,
+          followReminderEnabled: config.followReminderEnabled,
+          requireFollowForDm: config.requireFollowForDm,
+          followReminderMessage: config.followReminderMessage,
+          automation,
+        });
+        if (combinedRes.handled && combinedRes.ok) {
+          combinedCardHandled = true;
+          didSendDm = true;
+          sentDmText = combinedRes.sentText || sanitizedDm;
         }
-      } else if (dmRes.errorMessage) {
-        dmErrorMessage = dmRes.errorMessage;
+      }
+
+      if (!combinedCardHandled) {
+        const dmRes = await transport.sendCommentPrivateReply(sanitizedDm);
+        if (dmRes.ok) {
+          didSendDm = true;
+          sentDmText = sanitizedDm;
+        } else if (dmRes.errorMessage) {
+          dmErrorMessage = dmRes.errorMessage;
+        }
       }
     } catch (dmErr) {
       dmErrorMessage = safeFormatError(dmErr);

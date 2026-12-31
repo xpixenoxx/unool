@@ -2,10 +2,12 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { logger } from '@/lib/logger';
 import type {
   ButtonTemplateButton,
+  GenericTemplateElement,
   InstagramCommentAutomation,
 } from '@/lib/services/InstagramCommentAutomation';
 
 export const FOLLOW_REMINDER_DISMISS_PAYLOAD = 'DISMISS_FOLLOW_REMINDER';
+export const FOLLOW_REMINDER_OPEN_LINK_LABEL = 'Open Link';
 export const FOLLOW_REMINDER_FOLLOW_LABEL = 'Follow';
 export const FOLLOW_REMINDER_LATER_LABEL = 'Maybe later';
 export const FOLLOW_REMINDER_CLOSE_LABEL = 'Close ✕';
@@ -65,7 +67,7 @@ export function interpolateFollowReminderTemplate(
 }
 
 /**
- * Formats the non-blocking DM reminder text sent right AFTER the requested link.
+ * Formats the non-blocking DM reminder text sent alongside/after the requested link.
  */
 export function formatFollowReminderDmMessage(
   customMessage: string | null | undefined,
@@ -75,9 +77,9 @@ export function formatFollowReminderDmMessage(
 }
 
 /**
- * Builds the native Instagram DM button card actions for the soft follow reminder:
- * - Follow (web_url deep link into the creator's Instagram profile — closest native follow
- *   experience allowed by Meta's Instagram Messaging API)
+ * Builds the Instagram-native Generic Template card buttons for a standalone DM
+ * follow reminder (used when the 24h DM window is already open):
+ * - Follow (opens the creator's Instagram profile natively inside the IG app)
  * - Maybe later (postback that closes cleanly without forcing a follow)
  * - Close ✕ (postback that closes cleanly without forcing a follow)
  */
@@ -104,6 +106,53 @@ export function buildFollowReminderButtons(brandUsername?: string | null): Butto
     }
   );
   return buttons.slice(0, 3);
+}
+
+/**
+ * Builds a single 1-shot Instagram Generic Template Card for Comment Private Replies
+ * that delivers BOTH the requested link (`Open Link`) AND the dismissible soft follow
+ * reminder (`Follow` + `Maybe later`) in ONE message — fully compliant with Meta's
+ * 1-message Comment Private Reply limit and free of Instagram's duplicate OG preview card.
+ */
+export function buildCommentLinkFollowReminderCard(params: {
+  linkUrl: string;
+  brandUsername?: string | null;
+  recipientUsername?: string | null;
+  customMessage?: string | null;
+}): GenericTemplateElement {
+  const cleanHandle = sanitizeInstagramHandle(params.brandUsername);
+  const reminderSubtitle = formatFollowReminderDmMessage(params.customMessage, {
+    username: params.recipientUsername,
+    brandUsername: params.brandUsername,
+  });
+
+  const buttons: NonNullable<GenericTemplateElement['buttons']> = [
+    {
+      type: 'web_url',
+      title: FOLLOW_REMINDER_OPEN_LINK_LABEL,
+      url: params.linkUrl,
+    },
+  ];
+  if (cleanHandle) {
+    buttons.push({
+      type: 'web_url',
+      title: FOLLOW_REMINDER_FOLLOW_LABEL,
+      url: `https://instagram.com/${cleanHandle}`,
+    });
+  }
+  buttons.push({
+    type: 'postback',
+    title: FOLLOW_REMINDER_LATER_LABEL,
+    payload: FOLLOW_REMINDER_DISMISS_PAYLOAD,
+  });
+
+  return {
+    title: cleanHandle
+      ? `Here's your link! Follow @${cleanHandle} 💜`.slice(0, 80)
+      : "Here's your requested link! 💜",
+    subtitle: reminderSubtitle.slice(0, 80),
+    buttons: buttons.slice(0, 3),
+  };
 }
 
 /**
@@ -214,16 +263,151 @@ export async function hasRecentFollowReminderSent(
 }
 
 /**
- * Sends a non-blocking Instagram DM follow reminder card (with `Follow`, `Maybe later`,
- * and `Close ✕` buttons) right AFTER the requested link has already been delivered.
+ * Sends a SINGLE Comment Private Reply card (`recipient: { comment_id }`) containing
+ * BOTH the requested link (`Open Link`) AND the non-blocking follow reminder (`Follow` +
+ * `Maybe later`) when the commenter is not following.
  *
- * Behavior:
- * - Only runs when `followReminderEnabled` is true AND `requireFollowForDm` is false.
- * - Only runs when the delivered DM actually included a link.
- * - Appears EVERY time the user is not following (checked live via Meta `checkUserFollowStatus`).
- * - Stops automatically as soon as the user follows (`'following'`).
- * - Closing / tapping "Maybe later" dismisses cleanly with zero force-follow.
- * - Never throws or blocks link delivery.
+ * Returns `{ handled: false }` if the commenter already follows (caller sends normal link DM)
+ * or if Soft Follow Reminder is off.
+ */
+export async function dispatchCommentLinkWithSoftFollowReminder(params: {
+  workspaceId: string;
+  accessToken: string;
+  igUserId: string;
+  commentId: string;
+  commenterId?: string | null;
+  commenterUsername?: string | null;
+  brandUsername?: string | null;
+  linkUrl: string;
+  baseLinkDmText: string;
+  followReminderEnabled?: boolean;
+  requireFollowForDm?: boolean;
+  followReminderMessage?: string | null;
+  automation: Pick<
+    InstagramCommentAutomation,
+    'checkUserFollowStatus' | 'sendGenericTemplateCard'
+  >;
+}): Promise<{
+  handled: boolean;
+  ok: boolean;
+  sentText?: string;
+  messageId?: string | null;
+  skippedReason?: string;
+}> {
+  const {
+    workspaceId,
+    accessToken,
+    igUserId,
+    commentId,
+    commenterId,
+    commenterUsername,
+    brandUsername,
+    linkUrl,
+    baseLinkDmText,
+    followReminderEnabled,
+    requireFollowForDm,
+    followReminderMessage,
+    automation,
+  } = params;
+
+  if (!followReminderEnabled || requireFollowForDm) {
+    return { handled: false, ok: false, skippedReason: 'disabled_or_force_follow_active' };
+  }
+  if (!commentId || !accessToken || !igUserId || !linkUrl) {
+    return { handled: false, ok: false, skippedReason: 'missing_transport_context' };
+  }
+  if (typeof automation.sendGenericTemplateCard !== 'function') {
+    return { handled: false, ok: false, skippedReason: 'template_helper_unavailable' };
+  }
+
+  try {
+    if (commenterId && typeof automation.checkUserFollowStatus === 'function') {
+      const followStatus = await automation.checkUserFollowStatus(accessToken, commenterId);
+      if (followStatus === 'following') {
+        return { handled: false, ok: false, skippedReason: 'already_following' };
+      }
+    }
+
+    const card = buildCommentLinkFollowReminderCard({
+      linkUrl,
+      brandUsername,
+      recipientUsername: commenterUsername,
+      customMessage: followReminderMessage,
+    });
+    const cleanHandle = sanitizeInstagramHandle(brandUsername);
+    const reminderLine = formatFollowReminderDmMessage(followReminderMessage, {
+      username: commenterUsername,
+      brandUsername,
+    });
+    const fallbackPlainText = cleanHandle
+      ? `${baseLinkDmText}\n\n${reminderLine}\n👉 https://instagram.com/${cleanHandle}`
+      : `${baseLinkDmText}\n\n${reminderLine}`;
+
+    const sendRes = await automation.sendGenericTemplateCard(
+      accessToken,
+      igUserId,
+      { commentId },
+      [card],
+      fallbackPlainText
+    );
+
+    if (!sendRes?.messageId) {
+      return { handled: true, ok: false, skippedReason: 'meta_send_failed' };
+    }
+
+    if (commenterId) {
+      const logId = `follow_remind_${commentId}_${commenterId}`.slice(0, 120);
+      try {
+        await supabaseAdmin.from('instagram_dm_logs').upsert(
+          {
+            workspace_id: workspaceId,
+            message_id: logId,
+            sender_id: commenterId,
+            sender_username: commenterUsername || null,
+            message_text: '[Comment Link + Soft Follow Reminder card sent]',
+            classification: 'link_request',
+            confidence: 1.0,
+            ai_reply: sendRes.usedFallback ? fallbackPlainText : `${card.title} — ${card.subtitle || ''} (${linkUrl})`,
+            auto_replied: true,
+            escalated: false,
+            lead_score: 2,
+            follow_verified: false,
+            follow_status: 'reminder_sent',
+            reasoning: 'follow_reminder_sent: 1-shot comment private reply card with link + follow reminder',
+            reply_sent_at: new Date().toISOString(),
+            created_at: new Date().toISOString(),
+          },
+          { onConflict: 'message_id', ignoreDuplicates: true }
+        );
+      } catch (logErr) {
+        logger.debug('Non-fatal error logging comment soft follow reminder card', {
+          workspaceId,
+          commentId,
+          error: logErr instanceof Error ? logErr.message : String(logErr),
+        });
+      }
+    }
+
+    return {
+      handled: true,
+      ok: true,
+      sentText: sendRes.usedFallback ? fallbackPlainText : baseLinkDmText,
+      messageId: sendRes.messageId,
+    };
+  } catch (err) {
+    logger.warn('Comment link + soft follow reminder card failed — falling back to standard DM', {
+      workspaceId,
+      commentId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { handled: false, ok: false, skippedReason: 'error' };
+  }
+}
+
+/**
+ * Sends a non-blocking Instagram DM follow reminder Generic Template card (with `Follow`,
+ * `Maybe later`, and `Close ✕` buttons) right AFTER the requested link has been delivered
+ * in an active 24h DM conversation.
  */
 export async function dispatchSoftFollowReminderDm(params: {
   workspaceId: string;
@@ -238,7 +422,7 @@ export async function dispatchSoftFollowReminderDm(params: {
   followReminderMessage?: string | null;
   automation: Pick<
     InstagramCommentAutomation,
-    'checkUserFollowStatus' | 'sendButtonTemplateMessage' | 'sendQuickReplyMessage'
+    'checkUserFollowStatus' | 'sendGenericTemplateCard' | 'sendQuickReplyMessage'
   >;
   sourceEventId?: string | null;
 }): Promise<{ sent: boolean; skippedReason?: string; messageId?: string | null }> {
@@ -275,26 +459,35 @@ export async function dispatchSoftFollowReminderDm(params: {
       }
     }
 
+    const cleanHandle = sanitizeInstagramHandle(brandUsername);
     const reminderText = formatFollowReminderDmMessage(followReminderMessage, {
       username: recipientUsername,
       brandUsername,
     });
     const buttons = buildFollowReminderButtons(brandUsername);
+    const fallbackText = cleanHandle
+      ? `${reminderText}\n\n👉 Follow: https://instagram.com/${cleanHandle}`
+      : reminderText;
 
     let sendRes: { messageId: string } | null = null;
-    if (typeof automation.sendButtonTemplateMessage === 'function') {
-      sendRes = await automation.sendButtonTemplateMessage(
+    if (typeof automation.sendGenericTemplateCard === 'function') {
+      const cardElement: GenericTemplateElement = {
+        title: cleanHandle ? `Follow @${cleanHandle} 💜`.slice(0, 80) : 'Stay in the loop 💜',
+        subtitle: reminderText.slice(0, 80),
+        buttons: buttons.map((b) =>
+          b.type === 'web_url'
+            ? { type: 'web_url', title: b.title, url: b.url || '' }
+            : { type: 'postback', title: b.title, payload: b.payload || FOLLOW_REMINDER_DISMISS_PAYLOAD }
+        ),
+      };
+      sendRes = await automation.sendGenericTemplateCard(
         accessToken,
         igUserId,
-        recipientId,
-        reminderText,
-        buttons
+        { id: recipientId },
+        [cardElement],
+        fallbackText
       );
     } else if (typeof automation.sendQuickReplyMessage === 'function') {
-      const cleanHandle = sanitizeInstagramHandle(brandUsername);
-      const fallbackText = cleanHandle
-        ? `${reminderText}\n\n👉 Follow: https://instagram.com/${cleanHandle}`
-        : reminderText;
       sendRes = await automation.sendQuickReplyMessage(
         accessToken,
         igUserId,
