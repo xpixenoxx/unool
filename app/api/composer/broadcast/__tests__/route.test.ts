@@ -83,6 +83,7 @@ describe('Quick Broadcast API — captionless media-only publishing', () => {
     mocks.findByWorkspaceIdPlatforms.mockResolvedValue([
       { id: 'conn-ig', platform: 'instagram', status: 'connected' },
       { id: 'conn-fb', platform: 'facebook', status: 'connected' },
+      { id: 'conn-th', platform: 'threads', status: 'connected' },
     ]);
     mocks.createPost.mockResolvedValue({ id: 'post-media-1', workspaceId: 'ws-1' });
     mocks.updatePostStatus.mockResolvedValue(undefined);
@@ -181,6 +182,32 @@ describe('Quick Broadcast API — captionless media-only publishing', () => {
         platform: 'instagram',
         adaptedContent: '',
         mediaUrls: [{ url: 'https://cdn.example.com/reel.mp4', type: 'video' }],
+      })
+    );
+  });
+
+  it('broadcasts a video post to Threads with publishing status and no error', async () => {
+    const req = new NextRequest('http://localhost:3000/api/composer/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'Threads video launch',
+        mediaItems: [{ url: 'https://cdn.example.com/clip.mp4', type: 'video' }],
+        selectedTargets: [{ platform: 'threads', platformConnectionId: 'conn-th' }],
+      }),
+    });
+
+    const res = await POST(req);
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data).toEqual({ success: true, postId: 'post-media-1' });
+    expect(mocks.createVariant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        platform: 'threads',
+        status: 'publishing',
+        error: null,
+        mediaUrls: [{ url: 'https://cdn.example.com/clip.mp4', type: 'video' }],
       })
     );
   });

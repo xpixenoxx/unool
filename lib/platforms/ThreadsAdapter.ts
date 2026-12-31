@@ -220,10 +220,13 @@ export class ThreadsAdapter implements PlatformAdapter {
 
       if (input.mediaUrls && input.mediaUrls.length > 1) {
         // Carousel logic
-        const childrenIds: string[] = [];
+        const childEntries: Array<{ id: string; isVideo: boolean }> = [];
 
-        for (const url of input.mediaUrls) {
-          const isVideo = /\.(mp4|mov|webm|avi|mkv)(?:\?.*)?$/i.test(url);
+        for (let i = 0; i < input.mediaUrls.length; i++) {
+          const url = input.mediaUrls[i];
+          const isVideo =
+            input.mediaItems?.[i]?.type === 'video' ||
+            /\.(mp4|mov|webm|avi|mkv)(?:\?.*)?$/i.test(url);
           const childParams = new URLSearchParams({
             media_type: isVideo ? 'VIDEO' : 'IMAGE',
             is_carousel_item: 'true',
@@ -249,17 +252,18 @@ export class ThreadsAdapter implements PlatformAdapter {
           }
 
           const childData = await childResponse.json();
-          childrenIds.push(childData.id);
+          childEntries.push({ id: childData.id, isVideo });
         }
 
         // Wait for all children to be ready
-        for (const id of childrenIds) {
-          await this.waitForContainerReady(accessToken, id);
+        for (const child of childEntries) {
+          const delays = child.isVideo ? this.videoPollDelaysMs : this.defaultPollDelaysMs;
+          await this.waitForContainerReady(accessToken, child.id, delays.length, false, delays);
         }
 
         const carouselParams = new URLSearchParams({
           media_type: 'CAROUSEL',
-          children: childrenIds.join(','),
+          children: childEntries.map((c) => c.id).join(','),
           access_token: accessToken,
         });
 

@@ -347,4 +347,71 @@ describe('ThreadsAdapter - getMediaContext', () => {
     expect(res.platformUrl).toBe('https://www.threads.net/@u/post/xyz');
     expect(calledUrls.some((u) => u.endsWith('/me/threads'))).toBe(false);
   });
+
+  it('publishes a carousel with an extensionless video identified via mediaItems[i].type', async () => {
+    const createBodies: URLSearchParams[] = [];
+    let containerSeq = 0;
+
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/me/threads')) {
+        createBodies.push(new URLSearchParams(String(init?.body || '')));
+        containerSeq += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: `th_c_${containerSeq}` }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('?fields=status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'FINISHED' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.endsWith('/me/threads_publish')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'th_carousel_post' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      if (url.includes('/th_carousel_post?fields=permalink')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ permalink: 'https://www.threads.net/@u/post/carousel' }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }
+      return { ok: false, status: 404, headers: new Headers() } as unknown as Response;
+    });
+
+    const adapter = new ThreadsAdapter({ videoPollDelaysMs: [0], defaultPollDelaysMs: [0] });
+    const res = await adapter.publish('th_tok', {
+      content: 'Mixed carousel',
+      mediaUrls: ['https://cdn.unool.co/media/img1', 'https://cdn.unool.co/media/vid123'],
+      mediaItems: [
+        { url: 'https://cdn.unool.co/media/img1', type: 'image' },
+        { url: 'https://cdn.unool.co/media/vid123', type: 'video' },
+      ],
+    });
+
+    expect(res.platformPostId).toBe('th_carousel_post');
+    expect(createBodies).toHaveLength(3);
+    expect(createBodies[0].get('media_type')).toBe('IMAGE');
+    expect(createBodies[0].get('image_url')).toBe('https://cdn.unool.co/media/img1');
+    expect(createBodies[0].get('is_carousel_item')).toBe('true');
+
+    expect(createBodies[1].get('media_type')).toBe('VIDEO');
+    expect(createBodies[1].get('video_url')).toBe('https://cdn.unool.co/media/vid123');
+    expect(createBodies[1].get('is_carousel_item')).toBe('true');
+
+    expect(createBodies[2].get('media_type')).toBe('CAROUSEL');
+    expect(createBodies[2].get('children')).toBe('th_c_1,th_c_2');
+  });
 });

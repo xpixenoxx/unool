@@ -225,10 +225,7 @@ export async function POST(request: NextRequest) {
         const hasVideo = normalizedMedia.some((m) => m.type === 'video');
         const hasImage = normalizedMedia.some((m) => m.type === 'image');
 
-        if (platform === 'threads' && hasVideo) {
-          status = 'failed';
-          errorObj = { code: 'UNSUPPORTED_MEDIA', message: 'Threads does not support video uploads.' };
-        } else if (platform === 'pinterest' && !hasImage && !hasVideo) {
+        if (platform === 'pinterest' && !hasImage && !hasVideo) {
           status = 'failed';
           errorObj = { code: 'MEDIA_REQUIRED', message: 'Pinterest requires at least one image or video to create a Pin.' };
         } else if (platform === 'dribbble' && !hasImage) {

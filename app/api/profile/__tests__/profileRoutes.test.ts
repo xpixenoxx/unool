@@ -444,4 +444,56 @@ describe('Profile & Composer API Contracts (PROF-API)', () => {
     expect(Object.keys(adaptAllBody.variants)).toEqual(['facebook', 'instagram', 'linkedin', 'threads']);
     expect(adaptAllBody.targetVariants).toHaveLength(4);
   });
+
+  it('POST /api/composer/adapt allows video media for Threads without marking it failed', async () => {
+    const { POST: postComposerAdapt } = await import('@/app/api/composer/adapt/route');
+    const { optimizeMediaForPlatform } = await import('@/lib/media/ImageOptimizer');
+
+    vi.mocked(optimizeMediaForPlatform).mockImplementation(async (items) => items);
+    vi.spyOn(authServer, 'getCurrentAuth').mockResolvedValue({
+      userId: 'user-1',
+      workspaceId: 'ws-1',
+      isImpersonated: false,
+    });
+    vi.spyOn(planMiddleware.planEnforcement, 'useAI').mockImplementation(async (req, handler) => {
+      return handler(req, { plan: 'creator' });
+    });
+    mockFindByWorkspaceId.mockResolvedValue({
+      id: 'prof-studio-1',
+      workspaceId: 'ws-1',
+      userId: 'user-1',
+      subdomain: 'shruthi',
+      name: 'Shruthi',
+      studioProfile: null,
+    });
+    mockPlatformFindByWs.mockResolvedValue([
+      { id: 'conn-th', platform: 'threads', status: 'connected' },
+    ]);
+    mockAdaptForPlatforms.mockResolvedValue({
+      threads: { ok: true, value: { content: 'TH video post', characterCount: 13, hashtags: ['#video'] } },
+    });
+    mockPostCreate.mockResolvedValue({ id: 'post-th-vid-1' });
+    mockCreateVariant.mockImplementation(async (v: any) => ({ id: `var-${v.platform}`, ...v }));
+
+    const req = new NextRequest('http://localhost/api/composer/adapt', {
+      method: 'POST',
+      body: JSON.stringify({
+        content: 'Sharing a short clip on Threads',
+        mediaItems: [{ url: 'https://cdn.example.com/clip.mp4', type: 'video' }],
+        selectedPlatforms: ['threads'],
+        selectedTargets: [{ platform: 'threads', platformConnectionId: 'conn-th' }],
+      }),
+    });
+
+    const res = await postComposerAdapt(req);
+    expect(res.status).toBe(200);
+    expect(mockCreateVariant).toHaveBeenCalledWith(
+      expect.objectContaining({
+        platform: 'threads',
+        status: 'draft',
+        error: null,
+        mediaUrls: [{ url: 'https://cdn.example.com/clip.mp4', type: 'video' }],
+      })
+    );
+  });
 });
