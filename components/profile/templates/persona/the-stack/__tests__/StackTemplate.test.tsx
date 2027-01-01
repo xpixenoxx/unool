@@ -421,4 +421,92 @@ describe('StackTemplate navigation & cursorflow', () => {
     expect(styleText).toMatch(/\.stack-portrait img\s*\{[\s\S]*object-fit:\s*cover;[\s\S]*padding:\s*0;/);
     expect(styleText).not.toMatch(/\.stack-portrait img\s*\{[^}]*object-fit:\s*contain/);
   });
+
+  it('wraps from the last card back to Card 1 on mobile touch swipe-up only when at bottom', () => {
+    const createTouchEvent = (type: 'touchstart' | 'touchend', clientX: number, clientY: number) => {
+      const evt = new Event(type, { bubbles: true, cancelable: true });
+      const list = [{ clientX, clientY }];
+      Object.defineProperty(evt, type === 'touchstart' ? 'touches' : 'changedTouches', {
+        value: list,
+        configurable: true,
+      });
+      return evt;
+    };
+
+    const { container } = render(<StackTemplate profile={createBaseProfile()} />);
+    mockAnchorPositions(container, [0, 740, 1480, 2220]);
+
+    const cards = container.querySelectorAll<HTMLElement>('[data-stack-card]');
+    const card0Body = cards[0].querySelector<HTMLElement>('.stack-card-body')!;
+    const card3Body = cards[3].querySelector<HTMLElement>('.stack-card-body')!;
+    card0Body.scrollTop = 180;
+
+    // Navigate to last card (slot 3)
+    fireEvent.click(screen.getByRole('button', { name: 'Next card: Links & Channels' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next card: Highlights & Milestones' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next card: Initiate Contact' }));
+    scrollToSpy.mockClear();
+
+    // Still scrollable inside Card 4 -> swipe-up must NOT wrap to Card 1
+    Object.defineProperty(card3Body, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(card3Body, 'clientHeight', { value: 500, configurable: true });
+    Object.defineProperty(card3Body, 'scrollTop', { value: 0, writable: true, configurable: true });
+
+    act(() => {
+      card3Body.dispatchEvent(createTouchEvent('touchstart', 200, 600));
+      card3Body.dispatchEvent(createTouchEvent('touchend', 200, 500));
+    });
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    // At bottom of Card 4 -> swipe-up wraps cleanly to Card 1 and resets Card 1 scrollTop
+    card3Body.scrollTop = 700;
+    act(() => {
+      card3Body.dispatchEvent(createTouchEvent('touchstart', 200, 600));
+      card3Body.dispatchEvent(createTouchEvent('touchend', 200, 500));
+    });
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    expect(card0Body.scrollTop).toBe(0);
+  });
+
+  it('renders an accessible peeking strip button on Card 1 when on the last card', () => {
+    const { container } = render(<StackTemplate profile={createBaseProfile()} />);
+    mockAnchorPositions(container, [0, 740, 1480, 2220]);
+
+    // Move to Card 4 (slot 3)
+    fireEvent.click(screen.getByRole('button', { name: 'Next card: Links & Channels' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next card: Highlights & Milestones' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next card: Initiate Contact' }));
+    scrollToSpy.mockClear();
+
+    const peekBtn = screen.getByRole('button', { name: 'Back to Identity' });
+    expect(peekBtn.getAttribute('data-stack-peek-trigger')).toBe('0');
+
+    fireEvent.click(peekBtn);
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+  });
+
+  it('skips non-scrolling overflow-y: auto ancestors in getScrollParent and scrolls window', () => {
+    const wrapper = document.createElement('div');
+    wrapper.style.overflowY = 'auto';
+    Object.defineProperty(wrapper, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(wrapper, 'scrollHeight', { value: 800, configurable: true });
+    const wrapperScrollTo = vi.fn();
+    wrapper.scrollTo = wrapperScrollTo;
+    document.body.appendChild(wrapper);
+
+    try {
+      const { container, unmount } = render(<StackTemplate profile={createBaseProfile()} />, {
+        container: wrapper,
+      });
+      mockAnchorPositions(container, [0, 740, 1480, 2220]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next card: Links & Channels' }));
+      expect(wrapperScrollTo).not.toHaveBeenCalled();
+      expect(scrollToSpy).toHaveBeenCalledWith({ top: 700, behavior: 'smooth' });
+      unmount();
+    } finally {
+      wrapper.remove();
+    }
+  });
 });

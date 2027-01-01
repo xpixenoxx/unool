@@ -33,6 +33,8 @@ const WHEEL_END_WRAP_THRESHOLD = 70;
 const WHEEL_COOLDOWN_MS = 560;
 const WHEEL_WRAP_COOLDOWN_MS = 680;
 const WHEEL_IDLE_RESET_MS = 240;
+const TOUCH_SWIPE_WRAP_THRESHOLD_PX = 48;
+const TOUCH_SWIPE_COOLDOWN_MS = 600;
 const MOUSE_UNLOCK_DISTANCE_PX = 10;
 const WRAP_UNLOCK_DISTANCE_PX = 12;
 const DWELL_RING_RADIUS = 21;
@@ -43,7 +45,10 @@ function getScrollParent(el: HTMLElement | null): HTMLElement | Window {
   let parent = el.parentElement;
   while (parent && parent !== document.body && parent !== document.documentElement) {
     const style = window.getComputedStyle(parent);
-    if (/(auto|scroll|overlay)/.test(style.overflowY)) {
+    if (
+      /(auto|scroll|overlay)/.test(style.overflowY) &&
+      (parent.clientHeight === 0 || parent.scrollHeight > parent.clientHeight + 1)
+    ) {
       return parent;
     }
     parent = parent.parentElement;
@@ -93,6 +98,13 @@ export function StackDeck({
   const wheelAccumRef = useRef(0);
   const lastWheelTsRef = useRef(0);
   const wheelCooldownUntilRef = useRef(0);
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    cardIdx: number;
+    wasAtBottom: boolean;
+  } | null>(null);
+  const touchCooldownUntilRef = useRef(0);
   const scrollRafRef = useRef<number | null>(null);
 
   const cardsRef = useRef(cards);
@@ -136,7 +148,7 @@ export function StackDeck({
   const scrollToCard = useCallback(
     (
       targetIndex: number,
-      source?: 'click' | 'hover' | 'wheel' | 'peek' | 'keyboard'
+      source?: 'click' | 'hover' | 'wheel' | 'peek' | 'keyboard' | 'touch'
     ) => {
       if (typeof window === 'undefined') return;
       const total = cardsRef.current.length;
@@ -153,13 +165,18 @@ export function StackDeck({
       const scrollParent = getScrollParent(wrapEl);
 
       const fallbackStickyTop =
-        window.innerWidth <= 640 ? 16 + clampedIndex * 14 : 22 + clampedIndex * 18;
+        window.innerWidth <= 640 ? 16 + clampedIndex * 20 : 22 + clampedIndex * 18;
       const parsedTop = cardEl ? parseFloat(window.getComputedStyle(cardEl).top) : NaN;
       const stickyTop = Number.isFinite(parsedTop) ? parsedTop : fallbackStickyTop;
 
       let targetTop = 0;
       if (isWindowScroll(scrollParent)) {
-        const currentY = window.scrollY || document.documentElement.scrollTop || 0;
+        const currentY =
+          window.scrollY ||
+          window.pageYOffset ||
+          document.documentElement.scrollTop ||
+          document.body.scrollTop ||
+          0;
         if (clampedIndex === 0) {
           const wrapTop = wrapEl ? wrapEl.getBoundingClientRect().top : 0;
           targetTop = Math.max(0, currentY + wrapTop);
@@ -176,6 +193,13 @@ export function StackDeck({
             0,
             scrollParent.scrollTop + (anchorEl.getBoundingClientRect().top - parentRect.top) - stickyTop
           );
+        }
+      }
+
+      if (clampedIndex === 0) {
+        const firstBody = cardRefs.current[0]?.querySelector('.stack-card-body') as HTMLElement | null;
+        if (firstBody) {
+          firstBody.scrollTop = 0;
         }
       }
 
@@ -233,7 +257,7 @@ export function StackDeck({
         if (!anchorEl) continue;
 
         const fallbackStickyTop =
-          window.innerWidth <= 640 ? 16 + i * 14 : 22 + i * 18;
+          window.innerWidth <= 640 ? 16 + i * 20 : 22 + i * 18;
         const parsedTop = cardEl ? parseFloat(window.getComputedStyle(cardEl).top) : NaN;
         const stickyTop = Number.isFinite(parsedTop) ? parsedTop : fallbackStickyTop;
 
@@ -370,6 +394,92 @@ export function StackDeck({
     wrapEl.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
       wrapEl.removeEventListener('wheel', handleWheel);
+    };
+  }, [scrollToCard]);
+
+  // Mobile touch swipe-up wrap at the bottom of the final card back to Card 1
+  useEffect(() => {
+    const wrapEl = wrapRef.current;
+    if (!wrapEl) return;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (disabledRef.current || e.touches.length !== 1) {
+        touchStartRef.current = null;
+        return;
+      }
+
+      const total = cardsRef.current.length;
+      if (total <= 1) {
+        touchStartRef.current = null;
+        return;
+      }
+
+      const touch = e.touches[0];
+      const targetEl = e.target as HTMLElement | null;
+      const cardEl =
+        (targetEl?.closest('[data-stack-card]') as HTMLElement | null) ||
+        cardRefs.current[activeIndexRef.current] ||
+        null;
+
+      const parsedIdx = cardEl?.dataset.stackCard
+        ? Number.parseInt(cardEl.dataset.stackCard, 10)
+        : NaN;
+      const cardIdx =
+        Number.isFinite(parsedIdx) && parsedIdx >= 0 && parsedIdx < total
+          ? parsedIdx
+          : activeIndexRef.current;
+
+      const bodyEl = cardEl?.querySelector('.stack-card-body') as HTMLElement | null;
+      const wasAtBottom = bodyEl
+        ? bodyEl.scrollTop + bodyEl.clientHeight >= bodyEl.scrollHeight - 2
+        : true;
+
+      touchStartRef.current = {
+        x: touch.clientX,
+        y: touch.clientY,
+        cardIdx,
+        wasAtBottom,
+      };
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (disabledRef.current || !start || e.changedTouches.length === 0) return;
+
+      const total = cardsRef.current.length;
+      if (total <= 1) return;
+
+      const endTouch = e.changedTouches[0];
+      const deltaY = start.y - endTouch.clientY;
+      const deltaX = Math.abs(start.x - endTouch.clientX);
+
+      if (Math.abs(deltaY) < TOUCH_SWIPE_WRAP_THRESHOLD_PX || Math.abs(deltaY) <= deltaX * 1.25) {
+        return;
+      }
+      if (Date.now() < touchCooldownUntilRef.current) return;
+
+      if (
+        (start.cardIdx === total - 1 || activeIndexRef.current === total - 1) &&
+        start.wasAtBottom &&
+        deltaY >= TOUCH_SWIPE_WRAP_THRESHOLD_PX
+      ) {
+        touchCooldownUntilRef.current = Date.now() + TOUCH_SWIPE_COOLDOWN_MS;
+        scrollToCard(0, 'touch');
+      }
+    };
+
+    const handleTouchCancel = () => {
+      touchStartRef.current = null;
+    };
+
+    wrapEl.addEventListener('touchstart', handleTouchStart, { passive: true });
+    wrapEl.addEventListener('touchend', handleTouchEnd, { passive: true });
+    wrapEl.addEventListener('touchcancel', handleTouchCancel, { passive: true });
+    return () => {
+      wrapEl.removeEventListener('touchstart', handleTouchStart);
+      wrapEl.removeEventListener('touchend', handleTouchEnd);
+      wrapEl.removeEventListener('touchcancel', handleTouchCancel);
     };
   }, [scrollToCard]);
 
@@ -553,9 +663,22 @@ export function StackDeck({
   const handleCardClick = useCallback(
     (slotIndex: number) => (e: React.MouseEvent<HTMLElement>) => {
       if (disabledRef.current) return;
-      if (slotIndex >= activeIndexRef.current) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('a, button, input, textarea, select')) return;
+
+      let isPeeking = slotIndex < activeIndexRef.current;
+      if (!isPeeking && slotIndex < cardsRef.current.length - 1) {
+        const nextCardEl = cardRefs.current[slotIndex + 1];
+        if (nextCardEl) {
+          const nextRect = nextCardEl.getBoundingClientRect();
+          const currentRect = e.currentTarget.getBoundingClientRect();
+          if (nextRect.top < currentRect.bottom - 12 && e.clientY < nextRect.top) {
+            isPeeking = true;
+          }
+        }
+      }
+
+      if (!isPeeking) return;
       scrollToCard(slotIndex, 'peek');
     },
     [scrollToCard]
@@ -677,13 +800,28 @@ export function StackDeck({
           box-shadow: 0 14px 40px rgba(42, 42, 39, 0.14), 0 2px 10px rgba(0, 0, 0, 0.05);
           transform: translate3d(0, 0, 0);
           will-change: transform;
-          contain: paint layout;
           transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
           min-height: calc(var(--stack-vh, 100dvh) - 44px - var(--n, 0) * 18px);
           max-height: calc(var(--stack-vh, 100dvh) - 44px - var(--n, 0) * 18px);
           overflow: hidden;
           display: flex;
           flex-direction: column;
+        }
+
+        .stack-peek-trigger {
+          position: absolute;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: 28px;
+          z-index: 5;
+          padding: 0;
+          margin: 0;
+          border: 0;
+          background: transparent;
+          cursor: pointer;
+          touch-action: manipulation;
+          -webkit-tap-highlight-color: transparent;
         }
 
         .stack-card[data-last-card="true"] {
@@ -725,19 +863,20 @@ export function StackDeck({
           align-items: center;
           justify-content: center;
           padding-top: 10px;
+          padding-bottom: max(2px, env(safe-area-inset-bottom, 0px));
         }
 
         /* Responsive Mobile Clearance */
         @media (max-width: 640px) {
           .stack-wrap {
-            padding: 16px 8px 24px;
+            padding: 16px 8px calc(24px + env(safe-area-inset-bottom, 0px));
           }
           .stack-card {
-            top: calc(16px + var(--n, 0) * 14px);
+            top: calc(16px + var(--n, 0) * 20px);
             padding: 14px 14px;
             border-radius: 20px;
-            min-height: calc(var(--stack-vh, 100dvh) - 32px - var(--n, 0) * 14px);
-            max-height: calc(var(--stack-vh, 100dvh) - 32px - var(--n, 0) * 14px);
+            min-height: calc(var(--stack-vh, 100dvh) - 32px - env(safe-area-inset-bottom, 0px) - var(--n, 0) * 20px);
+            max-height: calc(var(--stack-vh, 100dvh) - 32px - env(safe-area-inset-bottom, 0px) - var(--n, 0) * 20px);
           }
         }
 
@@ -759,6 +898,8 @@ export function StackDeck({
           -webkit-backdrop-filter: blur(10px);
           cursor: pointer;
           user-select: none;
+          touch-action: manipulation;
+          -webkit-tap-highlight-color: transparent;
           transform: translate3d(var(--mx, 0px), var(--my, 0px), 0);
           transition: background 0.2s ease, border-color 0.2s ease, transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
         }
@@ -880,6 +1021,19 @@ export function StackDeck({
                 onClick={handleCardClick(slotIndex)}
                 aria-label={card.ariaLabel || card.title}
               >
+                {slotIndex < activeIndex && (
+                  <button
+                    type="button"
+                    className="stack-peek-trigger"
+                    data-stack-peek-trigger={slotIndex}
+                    aria-label={`Back to ${card.title}`}
+                    title={`Back to ${card.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      scrollToCard(slotIndex, 'peek');
+                    }}
+                  />
+                )}
                 <div className={bodyClass}>{card.content}</div>
                 {renderCardCue(slotIndex)}
               </section>
