@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Toaster } from 'sonner';
 import { ClientErrorBoundary } from '@/components/ClientErrorBoundary';
@@ -13,6 +13,12 @@ const APP_BASE_URL = (() => {
   }
   return 'https://unool.co';
 })();
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(APP_BASE_URL),

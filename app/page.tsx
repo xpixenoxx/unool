@@ -77,6 +77,7 @@ export default function HomePage() {
   const currentTpl = PROFILE_PREVIEW_TEMPLATES[activeProfileTpl] || PROFILE_PREVIEW_TEMPLATES[0];
 
   const [activeSection, setActiveSection] = useState('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Capture ?ref=CODE on homepage visits (records deduplicated click + stores first-touch attribution)
   useEffect(() => {
@@ -123,6 +124,7 @@ export default function HomePage() {
 
   const scrollToSection = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     e.preventDefault();
+    setMobileNavOpen(false);
     const id = href.replace('#', '');
     const el = document.getElementById(id);
     if (el) {
@@ -589,8 +591,14 @@ export default function HomePage() {
 
       function sizeSphere() {
         if (!st) return;
-        const availableR = Math.min(st.clientWidth * 0.44, st.clientHeight * 0.46, 275);
-        R = Math.max(185, Math.round(availableR));
+        const isNarrow = st.clientWidth < 460;
+        const minR = isNarrow ? 105 : 155;
+        const availableR = Math.min(
+          st.clientWidth * (isNarrow ? 0.36 : 0.44),
+          st.clientHeight * (isNarrow ? 0.38 : 0.46),
+          275
+        );
+        R = Math.max(minR, Math.round(availableR));
         T.forEach(function(d) {
           d.style.transform = 'rotateY(' + d.a + 'rad) rotateX(' + d.b + 'rad) translateZ(' + R + 'px)';
         });
@@ -895,8 +903,61 @@ export default function HomePage() {
             <Link className="btn" href="/signup">
               Get started
             </Link>
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen((prev) => !prev)}
+            >
+              {mobileNavOpen ? (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </svg>
+              )}
+            </button>
           </div>
         </div>
+        {mobileNavOpen && (
+          <div className="mobile-nav-drawer" role="dialog" aria-label="Mobile navigation">
+            <a href="#overview" className={activeSection === 'overview' ? 'active' : ''} onClick={(e) => scrollToSection(e, '#overview')}>
+              Overview
+            </a>
+            <a href="#voices" className={activeSection === 'voices' ? 'active' : ''} onClick={(e) => scrollToSection(e, '#voices')}>
+              Platforms
+            </a>
+            <a href="#features" className={activeSection === 'features' ? 'active' : ''} onClick={(e) => scrollToSection(e, '#features')}>
+              Features
+            </a>
+            <a href="#profile" className={activeSection === 'profile' ? 'active' : ''} onClick={(e) => scrollToSection(e, '#profile')}>
+              Profiles
+            </a>
+            <a href="#analytics" className={activeSection === 'analytics' ? 'active' : ''} onClick={(e) => scrollToSection(e, '#analytics')}>
+              Analytics
+            </a>
+            <a href="#pricing" className={activeSection === 'pricing' ? 'active' : ''} onClick={(e) => scrollToSection(e, '#pricing')}>
+              Pricing
+            </a>
+            <Link href="/templates" onClick={() => setMobileNavOpen(false)}>
+              Templates
+            </Link>
+            <div className="mobile-nav-actions">
+              <Link href="/signin" className="mobile-nav-login" onClick={() => setMobileNavOpen(false)}>
+                Log in
+              </Link>
+              <Link className="btn" href="/signup" onClick={() => setMobileNavOpen(false)}>
+                Get started
+              </Link>
+            </div>
+          </div>
+        )}
       </nav>
 
       <div className="dark">

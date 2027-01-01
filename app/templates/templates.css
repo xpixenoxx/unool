@@ -6,6 +6,7 @@
   background: #0a0a0f;
   color: #f0f0f5;
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 /* Nav */
@@ -516,4 +517,48 @@
 }
 @media (max-width: 500px) {
   .tg-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px) {
+  .tg-nav {
+    padding: 0.875rem 1rem;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .tg-nav-links {
+    gap: 0.875rem;
+    flex-wrap: wrap;
+  }
+  .tg-nav-links a {
+    font-size: 0.8125rem;
+  }
+  .tg-hero {
+    padding: 2.75rem 1rem 1.75rem;
+  }
+  .tg-hero-title {
+    font-size: clamp(2rem, 9vw, 2.75rem);
+  }
+  .tg-hero-stats {
+    gap: 1.25rem;
+  }
+  .tg-stat-divider {
+    display: none;
+  }
+  .tg-filter-bar {
+    padding: 1rem;
+  }
+  .tg-grid {
+    padding: 0 1rem 3rem;
+  }
+  .tg-why-section {
+    padding: 1.5rem 1rem 3rem;
+  }
+  .tg-bottom-cta {
+    padding: 3rem 1rem;
+  }
+  .tg-footer {
+    padding: 1.5rem 1rem;
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

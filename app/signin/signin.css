@@ -18,6 +18,7 @@
   color: var(--ink);
   padding: 20px;
   min-height: 100vh;
+  overflow-x: clip;
   box-sizing: border-box;
 }
 
@@ -548,8 +549,26 @@
     padding: 16px 14px;
   }
 
+  .unool-signin-page .scene {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .unool-signin-page .fc {
+    padding: 20px 16px;
+    border-radius: 20px;
+  }
+
+  .unool-signin-page input[type="email"],
+  .unool-signin-page .f input {
+    font-size: 16px;
+  }
+
   .unool-signin-page h1 {
     font-size: 30px;
+  }
+
+  .unool-signin-page .otp-grid {
+    gap: 6px;
   }
 
   .unool-signin-page .otp-box {

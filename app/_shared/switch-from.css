@@ -6,6 +6,7 @@
   background: #0a0a0f;
   color: #f0f0f5;
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 /* Nav */
@@ -426,8 +427,24 @@
 .sf-footer-links a:hover { color: rgba(255,255,255,0.6); }
 
 /* Responsive */
-@media (max-width: 600px) {
+@media (max-width: 640px) {
+  .sf-nav { padding: 0.875rem 1rem; gap: 0.75rem; flex-wrap: wrap; }
+  .sf-nav-links { gap: 0.75rem; }
+  .sf-nav-links a:not(.sf-nav-cta) { display: none; }
+  .sf-hero { padding: 2.75rem 1rem 2.25rem; }
+  .sf-hero-badge { font-size: 0.75rem; border-radius: 14px; text-align: center; }
+  .sf-hero-title { font-size: clamp(1.85rem, 8.5vw, 2.5rem); }
+  .sf-hero-sub { font-size: 0.95rem; margin-bottom: 1.75rem; }
+  .sf-hero-cta { width: 100%; justify-content: center; }
+  .sf-pains-section,
+  .sf-gains-section,
+  .sf-compare-section,
+  .sf-testimonial-section,
+  .sf-steps-section { padding: 1.5rem 1rem 2.5rem; }
   .sf-pains-grid { grid-template-columns: 1fr; }
   .sf-gain-card { flex-direction: column; gap: 0.75rem; }
-  .sf-nav-links a:not(.sf-nav-cta) { display: none; }
+  .sf-testimonial { padding: 1.5rem 1.25rem; }
+  .sf-bottom-cta { padding: 3rem 1rem; }
+  .sf-bottom-btn { width: 100%; text-align: center; }
+  .sf-footer { padding: 1.5rem 1rem; flex-direction: column; align-items: flex-start; }
 }

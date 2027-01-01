@@ -20,6 +20,7 @@
   color: var(--ink);
   padding: 24px;
   min-height: 100vh;
+  overflow-x: clip;
   box-sizing: border-box;
 }
 
@@ -621,7 +622,22 @@
   .unool-signup-page .sent,
   .unool-signup-page .ms,
   .unool-signup-page input.il {
-    font-size: 22px;
+    font-size: 19px;
+    line-height: 1.5;
+  }
+  .unool-signup-page .rg {
+    flex-wrap: wrap;
+    margin: 6px 0 0;
+  }
+  .unool-signup-page .ln {
+    gap: 10px;
+  }
+  .unool-signup-page .otp-boxes {
+    gap: 6px;
+  }
+  .unool-signup-page .otp-box {
+    height: 46px;
+    font-size: 18px;
   }
   .unool-signup-page input.il {
     min-width: 100px;

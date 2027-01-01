@@ -111,7 +111,7 @@ body:has(.pricing-page),
 }
 
 .pricing-page h1 {
-  font-size: clamp(110px, 26vw, 400px);
+  font-size: clamp(46px, 16vw, 400px);
   margin: clamp(20px, 5vw, 60px) 0 0;
 }
 
@@ -171,7 +171,7 @@ body:has(.pricing-page),
   position: relative;
   display: inline-block;
   margin-top: 34px;
-  font-size: clamp(52px, 6vw, 86px);
+  font-size: clamp(36px, 8vw, 86px);
   opacity: 1;
 }
 
@@ -245,7 +245,7 @@ body:has(.pricing-page),
 }
 
 .pricing-page .big {
-  font-size: clamp(84px, 14vw, 210px);
+  font-size: clamp(44px, 13vw, 210px);
   text-shadow: none;
 }
 
@@ -277,7 +277,7 @@ body:has(.pricing-page),
 }
 
 .pricing-page h2 {
-  font-size: clamp(56px, 10vw, 150px);
+  font-size: clamp(34px, 9.5vw, 150px);
   margin: 0;
 }
 
@@ -361,7 +361,7 @@ body:has(.pricing-page),
 }
 
 .pricing-page .px {
-  font-size: clamp(50px, 6vw, 96px);
+  font-size: clamp(36px, 8vw, 96px);
   margin: 34px 0 4px;
   white-space: nowrap;
 }
@@ -521,7 +521,7 @@ body:has(.pricing-page),
 }
 
 .pricing-page .score {
-  font-size: clamp(64px, 11vw, 160px);
+  font-size: clamp(42px, 11vw, 160px);
   margin: 0 0 26px;
 }
 
@@ -593,7 +593,7 @@ body:has(.pricing-page),
 }
 
 .pricing-page .pt {
-  font-size: clamp(34px, 4vw, 56px);
+  font-size: clamp(22px, 6vw, 56px);
   display: block;
 }
 
@@ -690,7 +690,7 @@ body:has(.pricing-page),
 }
 
 .pricing-page .end h2 {
-  font-size: clamp(100px, 24vw, 360px);
+  font-size: clamp(42px, 14vw, 360px);
 }
 
 .pricing-page .end .row {
@@ -780,4 +780,62 @@ body:has(.pricing-page),
 
 .pricing-page .l2 {
   color: var(--h);
+}
+
+@media (max-width: 640px) {
+  .pricing-page nav {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 14px 0;
+  }
+  .pricing-page .logo {
+    font-size: 26px;
+  }
+  .pricing-page nav a:not(.logo):not(.btn) {
+    margin-right: 12px;
+    font-size: 13.5px;
+  }
+  .pricing-page nav .btn {
+    padding: 10px 16px;
+    font-size: 13.5px;
+  }
+  .pricing-page .pick {
+    flex-wrap: wrap;
+  }
+  .pricing-page .px {
+    white-space: normal;
+  }
+  .pricing-page .hd,
+  .pricing-page .lr {
+    grid-template-columns: 1.2fr 0.9fr 0.9fr;
+  }
+  .pricing-page .hd div {
+    font-size: 13px;
+    padding: 10px 6px;
+  }
+  .pricing-page .lr > div {
+    padding: 10px 6px;
+    font-size: 13px;
+  }
+  .pricing-page .q button {
+    font-size: clamp(18px, 5vw, 26px);
+    padding: 18px 0;
+    gap: 12px;
+  }
+  .pricing-page .a p {
+    font-size: 15px;
+  }
+  .pricing-page .end p {
+    font-size: 16px;
+  }
+  .pricing-page footer a {
+    margin-left: 0;
+    margin-right: 16px;
+  }
+}
+
+@media (max-width: 460px) {
+  .pricing-page .rcs {
+    grid-template-columns: 1fr;
+  }
 }

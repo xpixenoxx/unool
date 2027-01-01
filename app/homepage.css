@@ -18,7 +18,8 @@
   font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
   background: var(--p3);
   color: var(--ink);
-  overflow-x: hidden;
+  overflow-x: clip;
+  max-width: 100%;
   width: 100%;
   min-height: 100vh;
   position: relative;
@@ -194,10 +195,104 @@ html {
   box-shadow: 0 14px 34px -12px var(--terra);
 }
 
-@media(max-width: 760px) {
+.unool-home-page .mobile-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #fff;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.unool-home-page .mobile-nav-drawer {
+  display: none;
+}
+
+@media(max-width: 820px) {
   .unool-home-page .nl,
   .unool-home-page .nr > a:first-child {
     display: none;
+  }
+  .unool-home-page .ni {
+    padding: 0 16px;
+    height: 60px;
+  }
+  .unool-home-page nav .lg .lg-img {
+    height: 34px;
+    max-height: 36px;
+  }
+  .unool-home-page .nr {
+    gap: 10px;
+  }
+  .unool-home-page .nr .btn {
+    padding: 9px 16px;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  .unool-home-page .mobile-menu-btn {
+    display: inline-flex;
+  }
+  .unool-home-page .mobile-nav-drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 16px 18px;
+    background: rgba(45, 9, 20, 0.96);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  }
+  .unool-home-page .mobile-nav-drawer > a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    color: rgba(253, 246, 238, 0.88);
+    text-decoration: none;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .unool-home-page .mobile-nav-drawer > a.active,
+  .unool-home-page .mobile-nav-drawer > a:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-weight: 700;
+  }
+  .unool-home-page .mobile-nav-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 8px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .unool-home-page .mobile-nav-login {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 10px 14px;
+    border-radius: 99px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    color: #fff;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 14px;
+  }
+  .unool-home-page .mobile-nav-actions .btn {
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 14px;
   }
 }
 
@@ -232,10 +327,10 @@ html {
     min-height: 100vh;
     min-height: 100dvh;
     max-height: none;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     text-align: center;
-    padding: calc(66px + 24px) 5vw 40px;
-    gap: 36px;
+    padding: calc(60px + 20px) 16px 36px;
+    gap: 28px;
   }
 }
 
@@ -255,6 +350,7 @@ html {
   justify-content: center;
   align-self: center;
   width: 100%;
+  min-width: 0;
   max-width: 780px;
   z-index: 2;
 }
@@ -262,6 +358,7 @@ html {
 @media(max-width: 980px) {
   .unool-home-page .hero-content {
     margin: 0 auto;
+    max-width: 100%;
     align-items: center;
   }
 }
@@ -270,8 +367,12 @@ html {
 .unool-home-page .hero-pill-badge {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: clamp(7px, 1.1vh, 10px) clamp(16px, 1.4vw, 22px);
+  flex-wrap: wrap;
+  justify-content: center;
+  text-align: center;
+  gap: 4px 6px;
+  max-width: 100%;
+  padding: clamp(7px, 1.1vh, 10px) clamp(14px, 1.4vw, 22px);
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -315,7 +416,8 @@ html {
 }
 
 .unool-home-page h1 {
-  font-size: clamp(56px, min(7.6vw, 9.8vh), 92px);
+  font-size: clamp(36px, min(7.6vw, 9.8vh), 92px);
+  max-width: 100%;
   line-height: 1.01;
   margin: 0 0 clamp(14px, 2.2vh, 22px);
   color: var(--cream);
@@ -652,7 +754,7 @@ html {
 
 
 .unool-home-page h2 {
-  font-size: clamp(38px, 6.4vw, 96px);
+  font-size: clamp(28px, 6.4vw, 96px);
 }
 
 .unool-home-page h2 em {
@@ -4443,5 +4545,281 @@ html {
   .unool-home-page h1 s {
     opacity: 1 !important;
     transform: none !important;
+  }
+}
+
+/* Complete Mobile Optimization (<= 640px) */
+@media(max-width: 640px) {
+  .unool-home-page .hero-pill-badge {
+    padding: 7px 12px;
+    margin-bottom: 14px;
+    border-radius: 16px;
+  }
+  .unool-home-page .hero-pill-tag,
+  .unool-home-page .hero-pill-text {
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+  .unool-home-page h1 {
+    font-size: clamp(34px, 10.5vw, 48px);
+    line-height: 1.04;
+    margin-bottom: 14px;
+    text-shadow: 1px 1px 0 #d9bfb0, 2px 2px 0 #94463f, 3px 4px 0 #3d0c1a, 0 10px 22px rgba(0, 0, 0, .4);
+  }
+  .unool-home-page .sub {
+    font-size: 15px;
+    line-height: 1.55;
+    margin-bottom: 18px;
+    max-width: 100%;
+  }
+  .unool-home-page .go {
+    flex-direction: column;
+    border-radius: 20px;
+    padding: 8px;
+    gap: 8px;
+    max-width: 100%;
+  }
+  .unool-home-page .go input {
+    width: 100%;
+    padding: 10px 14px;
+    font-size: 15px;
+    text-align: center;
+  }
+  .unool-home-page .go .btn {
+    width: 100%;
+    padding: 13px 18px;
+    font-size: 15px;
+    border-radius: 14px;
+  }
+  .unool-home-page #st {
+    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 13px;
+    text-align: center;
+    margin-top: 12px;
+  }
+  .unool-home-page .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    max-width: 100%;
+    margin-top: 18px;
+  }
+  .unool-home-page .stat-card {
+    padding: 12px 10px;
+    border-radius: 14px;
+  }
+  .unool-home-page .stat-card .stat-val {
+    font-size: 26px;
+  }
+  .unool-home-page .stat-card .stat-lbl {
+    font-size: 10.5px;
+  }
+  .unool-home-page .stage {
+    height: 320px;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .unool-home-page .core {
+    width: 96px;
+    height: 96px;
+    margin: -48px;
+  }
+  .unool-home-page .core-img {
+    width: 46px;
+    height: 46px;
+  }
+  .unool-home-page .tl {
+    width: 52px;
+    height: 52px;
+    margin: -26px 0 0 -26px;
+    border-radius: 14px;
+  }
+  .unool-home-page .tl svg {
+    width: 22px;
+    height: 22px;
+  }
+  .unool-home-page .tl small {
+    font-size: 7.5px;
+  }
+
+  /* Marquee bands */
+  .unool-home-page .bands {
+    height: 146px;
+    margin: 0;
+    width: 100%;
+  }
+  .unool-home-page .bd {
+    font-size: 18px;
+    padding: 11px 0;
+  }
+  .unool-home-page .bd.a {
+    top: 24px;
+  }
+  .unool-home-page .bd.b {
+    top: 70px;
+  }
+
+  /* Voices & Interactive Flow */
+  .unool-home-page #voices {
+    padding: 48px 16px 64px;
+  }
+  .unool-home-page .flow-step-pills {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .unool-home-page .flow-step-pill {
+    padding: 8px 14px;
+    font-size: 12.5px;
+  }
+  .unool-home-page .flow-window-dots {
+    display: none;
+  }
+  .unool-home-page .flow-browser-topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .unool-home-page .flow-url-pill {
+    font-size: 11.5px;
+    padding: 4px 12px;
+    max-width: 100%;
+  }
+  .unool-home-page .tabs {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .unool-home-page .tabs button {
+    padding: 9px 14px;
+    font-size: 12.5px;
+  }
+  .unool-home-page .cd,
+  .unool-home-page .cd:first-child,
+  .unool-home-page .cd:last-child {
+    width: min(296px, calc(100vw - 44px));
+    height: 560px;
+    border-radius: 44px;
+  }
+
+  /* Features Bento */
+  .unool-home-page #features {
+    padding: 56px 16px;
+  }
+  .unool-home-page .bento {
+    margin-top: 36px;
+    gap: 14px;
+  }
+  .unool-home-page .bt {
+    padding: 20px 16px;
+    border-radius: 20px;
+    min-height: 0;
+  }
+  .unool-home-page .bt h3 {
+    font-size: 20px;
+  }
+  .unool-home-page .bt p {
+    font-size: 14.5px;
+  }
+  .unool-home-page .bt.w8 {
+    padding: 12px;
+  }
+  .unool-home-page .hvb-card {
+    padding: 18px 14px;
+  }
+  .unool-home-page .hvb-tab {
+    font-size: 12px;
+    padding: 7px 11px;
+  }
+  .unool-home-page .hvb-pane {
+    padding: 14px;
+  }
+
+  /* Analytics Streamgraph */
+  .unool-home-page .an-wrap {
+    margin-top: 40px !important;
+  }
+  .unool-home-page .an {
+    gap: 20px;
+    min-height: 0;
+  }
+  .unool-home-page .kp {
+    gap: 16px;
+  }
+  .unool-home-page .kp b {
+    font-size: 24px;
+  }
+  .unool-home-page .tip {
+    position: relative;
+    top: 0;
+    left: auto !important;
+    transform: none;
+    flex-wrap: wrap;
+    white-space: normal;
+    justify-content: center;
+    gap: 8px 12px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    width: 100%;
+  }
+
+  /* Profile Showcase */
+  .unool-home-page #profile {
+    padding: 56px 16px 64px;
+  }
+  .unool-home-page .split {
+    margin-top: 36px;
+    gap: 32px;
+  }
+  .unool-home-page .split h3 {
+    font-size: clamp(28px, 7.5vw, 40px);
+    margin-bottom: 14px;
+  }
+  .unool-home-page .pst {
+    min-height: 540px;
+    max-width: 100%;
+  }
+  .unool-home-page .pf {
+    width: min(290px, calc(100vw - 44px));
+    height: 540px;
+    border-width: 8px;
+    border-radius: 40px;
+  }
+
+  /* Pricing & CTA */
+  .unool-home-page #pricing {
+    padding: 48px 16px;
+  }
+  .unool-home-page .pricing-sublink a {
+    font-size: 12.5px;
+    padding: 8px 14px;
+    line-height: 1.4;
+  }
+  .unool-home-page .pc {
+    padding: 22px 18px 18px;
+  }
+  .unool-home-page #cta {
+    padding: 64px 16px;
+  }
+  .unool-home-page #cta h2 {
+    font-size: clamp(28px, 8vw, 44px);
+    margin-bottom: 28px;
+  }
+  .unool-home-page #cta .btn {
+    padding: 15px 24px !important;
+    font-size: 16px !important;
+    width: 100%;
+    max-width: 340px;
+  }
+
+  /* Footer */
+  .unool-home-page footer {
+    padding: 40px 16px 32px;
+  }
+  .unool-home-page .footer-inner {
+    gap: 24px;
+  }
+  .unool-home-page .footer-bottom {
+    margin-top: 24px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
   }
 }
