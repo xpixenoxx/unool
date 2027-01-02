@@ -377,16 +377,18 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
 
   return (
     <>
-      {/* ── Compact Visual Context Dock (default view inside Engine Controls) ── */}
+      {/* ── Post Knowledge Notes Dock (default view inside Engine Controls) ── */}
       <div
         style={{
           position: 'relative',
           marginBottom: 20,
-          padding: '12px 16px',
-          borderRadius: 14,
-          border: '1px solid #E8DFCE',
-          background: '#FFFDF9',
-          boxShadow: '0 1px 2px rgba(61, 43, 31, 0.04)',
+          padding: '16px 18px',
+          borderRadius: 16,
+          border: '1px solid #E5D7BF',
+          borderLeft: '4px solid #C88A3B',
+          background: 'linear-gradient(135deg, #FFFDF9 0%, #FAF3E6 100%)',
+          boxShadow: '0 2px 10px rgba(61, 43, 31, 0.05)',
+          overflow: 'visible',
         }}
       >
         <FeatureDiscoveryCallout
@@ -470,201 +472,285 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
             </Link>
           </div>
         ) : (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 12,
-            }}
-          >
-            {/* Left: Icon + Title + Status Pill + Subtitle */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, flex: '1 1 240px' }}>
-              <span
-                aria-hidden="true"
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#FEF3C7',
-                  color: '#B45309',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                  <path d="M2.5 3.5h11v9h-11v-9z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-                  <path d="M5 6.5h6M5 9.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-              </span>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 700, color: '#3D2B1F' }}>
-                    Post-Specific Context
-                  </span>
-                  <span
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                      color: configuredActiveCount > 0 ? '#047857' : '#8B7355',
-                      background: configuredActiveCount > 0 ? '#ECFDF5' : '#FAF6EE',
-                      border: `1px solid ${configuredActiveCount > 0 ? '#A7F3D0' : '#E8DFCE'}`,
-                      padding: '2px 8px',
-                      borderRadius: 999,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {configuredActiveCount > 0
-                      ? `${configuredActiveCount} post${configuredActiveCount === 1 ? '' : 's'} trained`
-                      : 'Optional'}
-                  </span>
+          <div>
+            {/* Top Header Row */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
+              }}
+            >
+              {/* Left: Medallion Icon + Title + Status Pill + Subtitle */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: '1 1 260px' }}>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 11,
+                    background: 'linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%)',
+                    border: '1px solid #F3D58D',
+                    color: '#92400E',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    boxShadow: '0 1px 4px rgba(180, 83, 9, 0.12)',
+                  }}
+                >
+                  <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+                    <path d="M4 4.5h8.5L15 7v8.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                    <path d="M6.5 9.5h6M6.5 12.5h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                    <path d="M15.5 2.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6.6-1.4z" fill="currentColor" />
+                  </svg>
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 15, fontWeight: 700, color: '#3D2B1F', letterSpacing: '-0.01em' }}>
+                      Post Knowledge Notes
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        color: configuredActiveCount > 0 ? '#047857' : '#6E5A47',
+                        background: configuredActiveCount > 0 ? '#ECFDF5' : '#F5EFE2',
+                        border: `1px solid ${configuredActiveCount > 0 ? '#A7F3D0' : '#E5D7BF'}`,
+                        padding: '2px 9px',
+                        borderRadius: 999,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {configuredActiveCount > 0
+                        ? `${configuredActiveCount} post${configuredActiveCount === 1 ? '' : 's'} trained`
+                        : 'Optional'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: '#5D4A3A', marginTop: 3, lineHeight: 1.4 }}>
+                    Tell AI the exact price, link, or FAQ for any post so replies stay accurate — other posts use their caption automatically.
+                  </div>
                 </div>
-                <div style={{ fontSize: 12, color: '#6E5A47', marginTop: 2 }}>
-                  {configuredActiveCount > 0
-                    ? 'AI prioritizes your saved notes when replying on trained posts.'
-                    : 'Teach AI exact prices, offers & FAQs per post.'}
-                </div>
+              </div>
+
+              {/* Right: Refresh + Open Studio Drawer CTA */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="un-btn un-btn-secondary"
+                  onClick={() => void loadData()}
+                  disabled={loading}
+                  title="Refresh Posts"
+                  aria-label="Refresh Posts"
+                  style={{ padding: 6, minWidth: 34, height: 34, justifyContent: 'center', background: '#FFFDF9' }}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-expanded={isDrawerOpen}
+                  onClick={() => openDrawerForPost()}
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: '#FFFDF9',
+                    background: '#3D2B1F',
+                    border: 'none',
+                    borderRadius: 10,
+                    padding: '9px 15px',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    boxShadow: '0 2px 6px rgba(61, 43, 31, 0.16)',
+                  }}
+                >
+                  <span>{configuredActiveCount > 0 ? 'Manage Contexts →' : 'Add Post Notes →'}</span>
+                </button>
               </div>
             </div>
 
-            {/* Center: Overlapping Visual Filmstrip (click any thumbnail to edit that exact post) */}
-            <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center' }} aria-label="Quick-open post context">
-                {filmstripPosts.map((post, idx) => {
-                  const trained = isPostTrained(post.id);
-                  const thumb = post.thumbnail_url || post.media_url;
-                  const title = post.caption?.trim() || `Media ${post.id.slice(-6)}`;
-                  return (
-                    <button
-                      key={post.id}
-                      type="button"
-                      onClick={() => openDrawerForPost(post.id)}
-                      title={`${trained ? 'Trained: ' : 'Edit context: '}${title}`}
-                      aria-label={`Open context for ${title}`}
-                      style={{
-                        position: 'relative',
-                        width: 34,
-                        height: 34,
-                        borderRadius: 10,
-                        padding: 0,
-                        marginLeft: idx > 0 ? -8 : 0,
-                        border: trained ? '2px solid #10B981' : '2px solid #FFFDF9',
-                        boxShadow: '0 1px 4px rgba(61, 43, 31, 0.14)',
-                        background: '#F5EFE2',
-                        cursor: 'pointer',
-                        overflow: 'visible',
-                        zIndex: 10 - idx,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt=""
-                          style={{
-                            width: '100%',
-                            height: '100%',
-                            borderRadius: 8,
-                            objectFit: 'cover',
-                            display: 'block',
-                          }}
-                        />
-                      ) : (
+            {/* Interactive Post Note Cards Preview Strip */}
+            <div
+              aria-label="Quick-open post context"
+              style={{
+                marginTop: 14,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
+                gap: 10,
+              }}
+            >
+              {filmstripPosts.map((post) => {
+                const trained = isPostTrained(post.id);
+                const thumb = post.thumbnail_url || post.media_url;
+                const title = post.caption?.trim() || `Media ${post.id.slice(-6)}`;
+                const noteSnippet = contextsByMedia[post.id]?.post_context?.trim() || '';
+                return (
+                  <button
+                    key={post.id}
+                    type="button"
+                    onClick={() => openDrawerForPost(post.id)}
+                    title={`${trained ? 'Trained: ' : 'Edit context: '}${title}`}
+                    aria-label={`Open context for ${title}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      textAlign: 'left',
+                      width: '100%',
+                      minWidth: 0,
+                      padding: '10px 11px',
+                      borderRadius: 12,
+                      border: trained ? '1px solid #B7E4CE' : '1px dashed #DFD2BC',
+                      background: trained ? '#FFFFFF' : 'rgba(255, 253, 249, 0.85)',
+                      boxShadow: trained ? '0 1px 4px rgba(4, 120, 87, 0.06)' : 'none',
+                      cursor: 'pointer',
+                      transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+                    }}
+                  >
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt=""
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 9,
+                          objectFit: 'cover',
+                          display: 'block',
+                          flexShrink: 0,
+                          background: '#F5EFE2',
+                        }}
+                      />
+                    ) : (
+                      <span
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 9,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 10,
+                          fontWeight: 800,
+                          color: '#6E5A47',
+                          background: '#F5EFE2',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {post.media_type === 'VIDEO' ? 'REEL' : 'POST'}
+                      </span>
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                         <span
                           style={{
-                            width: '100%',
-                            height: '100%',
-                            borderRadius: 8,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: 9,
-                            fontWeight: 800,
-                            color: '#6E5A47',
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            color: '#3D2B1F',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            flex: 1,
                           }}
                         >
-                          {post.media_type === 'VIDEO' ? 'RL' : 'IG'}
+                          {title}
                         </span>
-                      )}
-                      {trained && (
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            position: 'absolute',
-                            top: -3,
-                            right: -3,
-                            width: 9,
-                            height: 9,
-                            borderRadius: '50%',
-                            background: '#10B981',
-                            border: '1.5px solid #FFFDF9',
-                          }}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
+                        {trained && (
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: '50%',
+                              background: '#10B981',
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          marginTop: 2,
+                          fontSize: 11.5,
+                          fontWeight: trained ? 500 : 600,
+                          color: trained ? '#047857' : '#8B6F4E',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {trained ? noteSnippet : '+ Add price, offer or FAQ'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Compact Coverage Footer Bar */}
+            <div
+              style={{
+                marginTop: 12,
+                paddingTop: 10,
+                borderTop: '1px solid #EFE5D3',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    width: 80,
+                    height: 5,
+                    borderRadius: 999,
+                    background: '#EAE0CE',
+                    overflow: 'hidden',
+                    flexShrink: 0,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${posts.length > 0 ? Math.min(100, Math.round((configuredActiveCount / posts.length) * 100)) : 0}%`,
+                      height: '100%',
+                      borderRadius: 999,
+                      background: '#10B981',
+                      transition: 'width 0.2s ease',
+                    }}
+                  />
+                </div>
+                <span style={{ fontSize: 12, color: '#5D4A3A', fontWeight: 500 }}>
+                  <strong style={{ color: '#3D2B1F' }}>{configuredActiveCount}</strong> with custom notes ·{' '}
+                  <strong style={{ color: '#3D2B1F' }}>{defaultAiCount}</strong> using post caption
+                </span>
               </div>
+
               {posts.length > 4 && (
                 <button
                   type="button"
                   onClick={() => openDrawerForPost()}
                   style={{
-                    marginLeft: 6,
-                    fontSize: 11,
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    fontSize: 12,
                     fontWeight: 700,
-                    color: '#6B5A45',
-                    background: '#F5EFE2',
-                    border: '1px solid #E5DCCB',
-                    borderRadius: 999,
-                    padding: '3px 8px',
+                    color: '#92400E',
                     cursor: 'pointer',
+                    whiteSpace: 'nowrap',
                   }}
                 >
-                  +{posts.length - 4}
+                  Browse all {posts.length} posts →
                 </button>
               )}
-            </div>
-
-            {/* Right: Refresh + Open Studio Drawer CTA */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-              <button
-                type="button"
-                className="un-btn un-btn-secondary"
-                onClick={() => void loadData()}
-                disabled={loading}
-                title="Refresh Posts"
-                aria-label="Refresh Posts"
-                style={{ padding: 6, minWidth: 32, height: 32, justifyContent: 'center' }}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              </button>
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded={isDrawerOpen}
-                onClick={() => openDrawerForPost()}
-                style={{
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                  color: '#FFFDF9',
-                  background: '#3D2B1F',
-                  border: 'none',
-                  borderRadius: 10,
-                  padding: '8px 14px',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  boxShadow: '0 2px 6px rgba(61, 43, 31, 0.14)',
-                }}
-              >
-                <span>{configuredActiveCount > 0 ? 'Manage Contexts →' : 'Add Context +'}</span>
-              </button>
             </div>
           </div>
         )}
@@ -747,7 +833,7 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#3D2B1F' }}>
-                      Post-Specific Context Studio
+                      Post Knowledge Studio
                     </h3>
                     <span
                       style={{
@@ -764,7 +850,7 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
                     </span>
                   </div>
                   <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#6E5A47' }}>
-                    Select a post on the left and write exact details AI should reference when replying.
+                    Pick a post on the left and add the exact prices, links, or FAQs AI should use in replies.
                   </p>
                 </div>
               </div>

@@ -5,10 +5,17 @@ import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface LeadsVaultPanelProps {
   workspaceId: string;
+  embedded?: boolean;
+  onCountChange?: (count: number) => void;
   onToast: (message: string, type?: 'success' | 'error') => void;
 }
 
-export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPanelProps) {
+export default function LeadsVaultPanel({
+  workspaceId,
+  embedded = false,
+  onCountChange,
+  onToast,
+}: LeadsVaultPanelProps) {
   const uid = useId();
   const [contacts, setContacts] = useState<any[]>([]);
   const [stats, setStats] = useState({ total: 0, withEmail: 0, withPhone: 0, vip: 0, hot: 0, optedOut: 0 });
@@ -54,7 +61,12 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
       if (cRes.ok) {
         const data = await cRes.json();
         setContacts(data.contacts || []);
-        if (data.stats) setStats(data.stats);
+        if (data.stats) {
+          setStats(data.stats);
+          if (typeof data.stats.total === 'number') {
+            onCountChange?.(data.stats.total);
+          }
+        }
       } else {
         onToast('Failed to load Audience Vault contacts', 'error');
       }
@@ -67,7 +79,7 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, platformFilter, segmentFilter, search, onToast]);
+  }, [workspaceId, platformFilter, segmentFilter, search, onToast, onCountChange]);
 
   useEffect(() => {
     const t = setTimeout(loadContacts, 150);
@@ -280,28 +292,69 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Audience Vault Header & Metrics */}
-      <div className="un-master-hero" style={{ padding: '20px 24px' }}>
-        <div>
-          <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-            Audience Vault CRM (Consented Leads)
-          </h3>
-          <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0' }}>
-            100% Meta-compliant, explicitly consented leads with 0–100 Intent Score, VIP detection, 24h Human Takeover control, and GDPR/DPDP erasure.
-          </p>
+      {/* Header / Section Toolbar */}
+      {embedded ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '2px 2px 0',
+          }}
+        >
+          <div>
+            <h4
+              style={{
+                fontSize: 16,
+                fontWeight: 700,
+                color: '#3D2B1F',
+                margin: 0,
+                lineHeight: 1.3,
+              }}
+            >
+              Captured Leads
+            </h4>
+            <p style={{ fontSize: 13, color: '#6E5A48', margin: '2px 0 0' }}>
+              Contacts who interacted with your campaigns or shared their email or phone.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact((v) => !v)}>
+              {showAddContact ? 'Close Form' : '+ Add Contact'}
+            </button>
+            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowWebhooks((v) => !v)}>
+              {showWebhooks ? 'Hide Webhooks' : `Webhooks (${webhooks.length})`}
+            </button>
+            <button type="button" className="un-btn un-btn-primary" onClick={exportCsv}>
+              Export CSV
+            </button>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact((v) => !v)}>
-            {showAddContact ? 'Close Form' : '+ Add Contact'}
-          </button>
-          <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowWebhooks((v) => !v)}>
-            {showWebhooks ? 'Hide CRM Webhooks' : `CRM Webhooks (${webhooks.length})`}
-          </button>
-          <button type="button" className="un-btn un-btn-primary" onClick={exportCsv}>
-            Export CSV
-          </button>
+      ) : (
+        <div className="un-master-hero" style={{ padding: '20px 24px', marginBottom: 0 }}>
+          <div>
+            <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
+              Captured Leads
+            </h3>
+            <p style={{ fontSize: 13, color: '#6E5A48', margin: '4px 0 0' }}>
+              Contacts who interacted with your campaigns or shared their email or phone.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact((v) => !v)}>
+              {showAddContact ? 'Close Form' : '+ Add Contact'}
+            </button>
+            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowWebhooks((v) => !v)}>
+              {showWebhooks ? 'Hide Webhooks' : `Webhooks (${webhooks.length})`}
+            </button>
+            <button type="button" className="un-btn un-btn-primary" onClick={exportCsv}>
+              Export CSV
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* KPI Strip */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
@@ -313,7 +366,7 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
           { label: 'Hot Intent (60+)', value: stats.hot, color: '#C8613D' },
         ].map((item) => (
           <div key={item.label} className="un-card" style={{ padding: '14px 16px', margin: 0 }}>
-            <div style={{ fontSize: 11.5, color: '#8B7355', fontWeight: 600 }}>{item.label}</div>
+            <div style={{ fontSize: 12, color: '#5D4330', fontWeight: 700 }}>{item.label}</div>
             <div style={{ fontSize: 22, fontWeight: 800, color: item.color, marginTop: 4 }}>{item.value}</div>
           </div>
         ))}
@@ -471,12 +524,12 @@ export default function LeadsVaultPanel({ workspaceId, onToast }: LeadsVaultPane
             Audience Vault consented leads directory
           </caption>
           <thead>
-            <tr style={{ background: '#FAF7F2', textAlign: 'left', color: '#8B7355', fontSize: 11.5 }}>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8E0D4' }}>Contact</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8E0D4' }}>Consented Lead Info</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8E0D4' }}>Intent Score</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8E0D4' }}>Activity</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8E0D4' }}>Controls</th>
+            <tr style={{ background: '#FAF6EE', textAlign: 'left', color: '#5D4330', fontSize: 12, fontWeight: 700 }}>
+              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Contact</th>
+              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Consented Lead Info</th>
+              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Intent Score</th>
+              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Activity</th>
+              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Controls</th>
             </tr>
           </thead>
           <tbody>

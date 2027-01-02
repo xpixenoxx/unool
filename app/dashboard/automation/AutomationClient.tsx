@@ -9,8 +9,7 @@ import FacebookAutomationClient from './FacebookAutomationClient';
 import ThreadsAutomationClient from './ThreadsAutomationClient';
 import DiscordStreamsClient from './DiscordStreamsClient';
 import BrandMaterialsSection from './BrandMaterialsSection';
-import CampaignsPanel from './CampaignsPanel';
-import LeadsVaultPanel from './LeadsVaultPanel';
+import CampaignsAndLeadsPanel from './CampaignsAndLeadsPanel';
 import './automation.css';
 import { StoryReactionsPanel } from './StoryReactionsPanel';
 import { PostContextPanel } from './PostContextPanel';
@@ -148,7 +147,13 @@ export default function AutomationClient({
       if (t === 'dms') {
         setActiveTab('feed');
         setLedgerType('dms');
-      } else if (t && ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'stories'].includes(t)) {
+      } else if (t === 'leads') {
+        setActiveTab('campaigns');
+        setCampaignsSubView('leads');
+      } else if (t === 'campaigns') {
+        setActiveTab('campaigns');
+        setCampaignsSubView(params.get('view') === 'leads' ? 'leads' : 'campaigns');
+      } else if (t && ['control', 'materials', 'simulator', 'feed', 'inbox', 'stories'].includes(t)) {
         setActiveTab(t as AutomationTabId);
       }
     }
@@ -163,18 +168,27 @@ export default function AutomationClient({
     }
   };
 
-  type AutomationTabId = 'control' | 'campaigns' | 'leads' | 'materials' | 'simulator' | 'feed' | 'inbox' | 'stories';
+  type AutomationTabId = 'control' | 'campaigns' | 'materials' | 'simulator' | 'feed' | 'inbox' | 'stories';
   const handleTabChange = (tabId: AutomationTabId) => {
     setActiveTab(tabId);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.set('tab', tabId);
+      if (tabId !== 'campaigns') {
+        url.searchParams.delete('view');
+      }
       window.history.replaceState({}, '', url.toString());
     }
   };
 
   const [activeTab, setActiveTab] = useState<AutomationTabId>('control');
-  const [engineArea, setEngineArea] = useState<'all' | 'comments' | 'dms' | 'ai'>('all');
+  const [campaignsSubView, setCampaignsSubView] = useState<'campaigns' | 'leads'>('campaigns');
+  const [engineArea, setEngineArea] = useState<'comments' | 'dms' | 'ai'>('comments');
+  const commentsSectionRef = useRef<HTMLDivElement | null>(null);
+  const dmsSectionRef = useRef<HTMLDivElement | null>(null);
+  const aiSectionRef = useRef<HTMLDivElement | null>(null);
+  const pendingEngineScrollRef = useRef<'comments' | 'dms' | 'ai' | null>(null);
+  const navClickLockUntilRef = useRef(0);
   const [config, setConfig] = useState<AutomationConfig | null>(() => memoryAutomationConfig);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -495,6 +509,49 @@ export default function AutomationClient({
       if (savedResetTimerRef.current) clearTimeout(savedResetTimerRef.current);
     };
   }, []);
+
+  const scrollToEngineArea = useCallback((area: 'comments' | 'dms' | 'ai') => {
+    navClickLockUntilRef.current = Date.now() + 700;
+    setEngineArea(area);
+    const targetRef =
+      area === 'comments' ? commentsSectionRef : area === 'dms' ? dmsSectionRef : aiSectionRef;
+    targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'control' || !pendingEngineScrollRef.current) return;
+    const area = pendingEngineScrollRef.current;
+    pendingEngineScrollRef.current = null;
+    const raf = requestAnimationFrame(() => {
+      scrollToEngineArea(area);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeTab, config, scrollToEngineArea]);
+
+  useEffect(() => {
+    if (activeTab !== 'control' || !config || typeof IntersectionObserver === 'undefined') return;
+    const sections: Array<{ id: 'comments' | 'dms' | 'ai'; el: HTMLDivElement | null }> = [
+      { id: 'comments', el: commentsSectionRef.current },
+      { id: 'dms', el: dmsSectionRef.current },
+      { id: 'ai', el: aiSectionRef.current },
+    ];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (Date.now() < navClickLockUntilRef.current) return;
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length === 0) return;
+        const matched = sections.find((s) => s.el === visible[0].target);
+        if (matched) setEngineArea(matched.id);
+      },
+      { rootMargin: '-120px 0px -55% 0px', threshold: [0, 0.15] }
+    );
+    sections.forEach((s) => {
+      if (s.el) observer.observe(s.el);
+    });
+    return () => observer.disconnect();
+  }, [activeTab, config]);
 
   const persistConfig = useCallback(
     async (
@@ -855,7 +912,7 @@ export default function AutomationClient({
                     role="tablist"
                     aria-label="SignalDM Workspace Sections"
                     onKeyDown={(e) => {
-                      const order: AutomationTabId[] = ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'stories'];
+                      const order: AutomationTabId[] = ['control', 'campaigns', 'materials', 'simulator', 'feed', 'inbox', 'stories'];
                       const idx = order.indexOf(activeTab);
                       if (e.key === 'ArrowRight') {
                         e.preventDefault();
@@ -874,8 +931,7 @@ export default function AutomationClient({
                   >
                     {[
                       { id: 'control' as const, label: 'Engine Controls', icon: <SvgGrid /> },
-                      { id: 'campaigns' as const, label: 'Campaigns', icon: <SvgSignal /> },
-                      { id: 'leads' as const, label: 'Leads CRM', icon: <SvgStar /> },
+                      { id: 'campaigns' as const, label: 'Campaigns & Leads', icon: <SvgSignal /> },
                       { id: 'materials' as const, label: 'Brand & Materials' },
                       { id: 'simulator' as const, label: 'Intent Lab', icon: <SvgPlay /> },
                       { id: 'feed' as const, label: 'Dispatch Ledger', icon: <SvgMessage />, badge: commentStats?.total },
@@ -1003,26 +1059,29 @@ export default function AutomationClient({
                       />
                     )}
 
-                    {/* 3-Area Segmented Navigation Bar */}
-                    <div
-                      role="tablist"
-                      aria-label="Engine control areas"
+                    {/* 3-Area Underline Navigation Bar */}
+                    <nav
+                      aria-label="Jump to Engine Controls section"
                       style={{
-                        display: 'inline-flex',
+                        position: 'sticky',
+                        top: 12,
+                        zIndex: 20,
+                        display: 'flex',
                         flexWrap: 'wrap',
                         alignItems: 'center',
-                        gap: 6,
-                        padding: 5,
+                        gap: 8,
+                        padding: '0 12px',
                         borderRadius: 14,
-                        background: '#FAF6EE',
+                        background: 'rgba(255, 253, 249, 0.96)',
+                        backdropFilter: 'blur(8px)',
                         border: '1px solid #E8DFCE',
+                        boxShadow: '0 4px 14px rgba(61, 43, 31, 0.06)',
                         marginBottom: 18,
                         width: '100%',
                       }}
                     >
                       {(
                         [
-                          { id: 'all', label: 'All Areas', badge: null as string | null, badgeTone: 'neutral' as const },
                           {
                             id: 'comments',
                             label: '1. Comments',
@@ -1049,70 +1108,78 @@ export default function AutomationClient({
                         const isActive = engineArea === tab.id;
                         const badgeColors =
                           tab.badgeTone === 'green'
-                            ? isActive
-                              ? { bg: 'rgba(16,185,129,0.22)', color: '#A7F3D0' }
-                              : { bg: '#ECFDF5', color: '#047857' }
+                            ? { bg: '#ECFDF5', color: '#047857' }
                             : tab.badgeTone === 'blue'
-                              ? isActive
-                                ? { bg: 'rgba(96,165,250,0.24)', color: '#DBEAFE' }
-                                : { bg: '#EFF6FF', color: '#1D4ED8' }
+                              ? { bg: '#EFF6FF', color: '#1D4ED8' }
                               : tab.badgeTone === 'violet'
-                                ? isActive
-                                  ? { bg: 'rgba(167,139,250,0.26)', color: '#EDE9FE' }
-                                  : { bg: '#F5F3FF', color: '#6D28D9' }
-                                : isActive
-                                  ? { bg: 'rgba(255,255,255,0.16)', color: '#F5EFE2' }
-                                  : { bg: '#EFE7DA', color: '#6E5A47' };
+                                ? { bg: '#F5F3FF', color: '#6D28D9' }
+                                : { bg: '#EFE7DA', color: '#6E5A47' };
                         return (
                           <button
                             key={tab.id}
                             type="button"
-                            role="tab"
-                            aria-selected={isActive}
-                            onClick={() => setEngineArea(tab.id)}
+                            aria-current={isActive ? 'location' : undefined}
+                            onClick={() => scrollToEngineArea(tab.id)}
                             style={{
                               flex: '1 1 auto',
                               display: 'inline-flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              gap: 8,
-                              padding: '8px 14px',
-                              borderRadius: 10,
+                              padding: '12px 16px 10px',
+                              position: 'relative',
+                              borderRadius: 0,
                               border: 'none',
+                              background: 'transparent',
+                              boxShadow: 'none',
                               cursor: 'pointer',
-                              fontSize: 13,
-                              fontWeight: 700,
+                              fontSize: 13.5,
+                              fontWeight: isActive ? 700 : 600,
                               whiteSpace: 'nowrap',
-                              transition: 'all 0.16s ease',
-                              background: isActive ? '#3D2B1F' : 'transparent',
-                              color: isActive ? '#FFFDF9' : '#5D4A3A',
-                              boxShadow: isActive ? '0 2px 8px rgba(61, 43, 31, 0.16)' : 'none',
+                              color: isActive ? '#3D2B1F' : '#7A6654',
+                              transition: 'color 0.18s ease',
                             }}
                           >
-                            <span>{tab.label}</span>
-                            {tab.badge && (
-                              <span
-                                style={{
-                                  fontSize: 10.5,
-                                  fontWeight: 700,
-                                  padding: '2px 7px',
-                                  borderRadius: 999,
-                                  background: badgeColors.bg,
-                                  color: badgeColors.color,
-                                }}
-                              >
-                                {tab.badge}
-                              </span>
-                            )}
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                paddingBottom: 6,
+                                borderBottom: isActive
+                                  ? '2.5px solid #3D2B1F'
+                                  : '2.5px solid transparent',
+                                transition: 'border-color 0.18s ease, color 0.18s ease',
+                              }}
+                            >
+                              <span>{tab.label}</span>
+                              {tab.badge && (
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    padding: '2px 7px',
+                                    borderRadius: 999,
+                                    background: badgeColors.bg,
+                                    color: badgeColors.color,
+                                  }}
+                                >
+                                  {tab.badge}
+                                </span>
+                              )}
+                            </span>
                           </button>
                         );
                       })}
-                    </div>
+                    </nav>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                       {/* ── AREA 1: COMMENTS ── */}
-                      {(engineArea === 'all' || engineArea === 'comments') && (
-                        <div className="un-card" style={{ marginBottom: 0 }}>
+                      <div
+                        id="engine-area-comments"
+                        ref={commentsSectionRef}
+                        className="un-card"
+                        style={{ marginBottom: 0, scrollMarginTop: 84 }}
+                      >
                           <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
                             <div className="un-card-title">
                               <div className="un-card-title-icon" style={{ background: '#EFF6FF', color: '#2563EB' }}><SvgMessage /></div>
@@ -1259,11 +1326,13 @@ export default function AutomationClient({
                             </div>
                           </div>
                         </div>
-                      )}
-
                       {/* ── AREA 2: DIRECT MESSAGES (DMs) ── */}
-                      {(engineArea === 'all' || engineArea === 'dms') && (
-                        <div className="un-card" style={{ marginBottom: 0 }}>
+                      <div
+                        id="engine-area-dms"
+                        ref={dmsSectionRef}
+                        className="un-card"
+                        style={{ marginBottom: 0, scrollMarginTop: 84 }}
+                      >
                           <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
                             <div className="un-card-title">
                               <div className="un-card-title-icon" style={{ background: '#ECFDF5', color: '#047857' }}><SvgMail /></div>
@@ -1518,11 +1587,13 @@ export default function AutomationClient({
                             </div>
                           </div>
                         </div>
-                      )}
-
                       {/* ── AREA 3: HOW AI REPLIES ── */}
-                      {(engineArea === 'all' || engineArea === 'ai') && (
-                        <div className="un-card" style={{ marginBottom: 0 }}>
+                      <div
+                        id="engine-area-ai"
+                        ref={aiSectionRef}
+                        className="un-card"
+                        style={{ marginBottom: 0, scrollMarginTop: 84 }}
+                      >
                           <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
                             <div className="un-card-title">
                               <div className="un-card-title-icon" style={{ background: '#F5F3FF', color: '#7C3AED' }}>
@@ -2010,7 +2081,6 @@ export default function AutomationClient({
                             </div>
                           </div>
                         </div>
-                      )}
                     </div>
 
                     {/* Persistent Save Station */}
@@ -2049,19 +2119,21 @@ export default function AutomationClient({
                   </div>
                 )}
 
-                {/* ════ TAB: KEYWORD CAMPAIGNS & PLAYBOOKS ════ */}
+                {/* ════ TAB: CAMPAIGNS & LEADS ════ */}
                 {activeTab === 'campaigns' && (
-                  <CampaignsPanel
+                  <CampaignsAndLeadsPanel
                     workspaceId={workspaceId}
                     defaultLinkUrl={config.linkUrl}
-                    onToast={showToast}
-                  />
-                )}
-
-                {/* ════ TAB: AUDIENCE VAULT LEADS CRM ════ */}
-                {activeTab === 'leads' && (
-                  <LeadsVaultPanel
-                    workspaceId={workspaceId}
+                    initialView={campaignsSubView}
+                    onViewChange={(view) => {
+                      setCampaignsSubView(view);
+                      if (typeof window !== 'undefined') {
+                        const url = new URL(window.location.href);
+                        url.searchParams.set('tab', 'campaigns');
+                        url.searchParams.set('view', view);
+                        window.history.replaceState({}, '', url.toString());
+                      }
+                    }}
                     onToast={showToast}
                   />
                 )}
@@ -2560,8 +2632,9 @@ export default function AutomationClient({
                           type="button"
                           className="un-btn un-btn-primary"
                           onClick={() => {
-                            handleTabChange('control');
+                            pendingEngineScrollRef.current = 'dms';
                             setEngineArea('dms');
+                            handleTabChange('control');
                           }}
                           style={{ fontSize: 12 }}
                         >
