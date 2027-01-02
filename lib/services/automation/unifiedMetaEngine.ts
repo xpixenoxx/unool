@@ -35,7 +35,10 @@ import {
   recordAiReplyFeedback,
 } from './voiceContextLoader';
 import { detectConversationStopSignal } from './aiReplyQuality';
-import { ensureFollowerLinkPublicReply } from './followGatePolicy';
+import {
+  ensureFollowerLinkPublicReply,
+  isExplicitCommentLinkOrResourceRequest,
+} from './followGatePolicy';
 import { dispatchSoftFollowReminderDm } from './followReminder';
 import {
   loadActiveWorkspaceCampaigns,
@@ -821,11 +824,13 @@ export async function runUnifiedMetaCommentPipeline(
     quotaReservationKey = quota.reservationKey;
   }
 
+  const isExplicitTextLinkAsk = isExplicitCommentLinkOrResourceRequest(comment.text);
   const effectiveConfig: AutomationConfig = {
     ...config,
     platform,
     linkUrl: deliverablePostLinkUrl,
-    promotionalSubdomainUrl: deliverablePostLinkUrl ? promotionalSubdomainUrl || null : null,
+    promotionalSubdomainUrl:
+      deliverablePostLinkUrl && !isExplicitTextLinkAsk ? promotionalSubdomainUrl || null : null,
     brandName: config.brandName ?? brandUsername ?? null,
     postContext: resolvedPostContext,
     requirePostContext: false,
@@ -942,7 +947,9 @@ export async function runUnifiedMetaCommentPipeline(
 
   // 12. Post-attached resource Auto-DM eligibility
   const isExplicitLinkRequest =
-    classified.classification === 'link_request' || Boolean(classified.shouldSendDM);
+    classified.classification === 'link_request' ||
+    Boolean(classified.shouldSendDM) ||
+    isExplicitTextLinkAsk;
   const shouldSendPostResourceDm =
     allowCommentPrivateReply &&
     Boolean(deliverablePostLinkUrl) &&

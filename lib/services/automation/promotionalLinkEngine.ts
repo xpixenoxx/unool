@@ -1026,14 +1026,20 @@ export function composeEligiblePromotionalReply(
       ? input.promotionalSubdomainUrl.trim().replace(/\/+$/, '')
       : null;
 
-  // Ineligible or empty/SKIP: remove stray promotional subdomain URLs
+  // Ineligible or empty/SKIP: remove stray promotional subdomain URLs (and ANY URL on IG/FB DM link-delivery flow).
+  // Threads has no DM API, so preserve its explicitly configured linkUrl when replying publicly.
   if (!input.classification.link_sharing_eligible || !validSubdomainUrl || !raw || raw === 'SKIP') {
-    const preserveUrl =
-      input.classification.exclusion_reason === 'dm_link_delivery_flow'
-        ? input.configuredLinkUrl
-        : null;
-    const cleaned =
-      raw && raw !== 'SKIP' ? stripPromotionalSubdomainLinks(raw, preserveUrl) : raw;
+    const preserveUrl = input.platform === 'threads' ? input.configuredLinkUrl : null;
+    let cleaned = raw && raw !== 'SKIP' ? stripPromotionalSubdomainLinks(raw, preserveUrl) : raw;
+    if (cleaned && cleaned !== 'SKIP' && input.classification.exclusion_reason === 'dm_link_delivery_flow') {
+      cleaned = cleaned
+        .replace(/https?:\/\/[^\s)"'<>]+|www\.[^\s)"'<>]+/gi, '')
+        .replace(DANGLING_ARROW_URL_REGEX, '')
+        .replace(/[:\-—–]+\s*$/g, '')
+        .replace(/\s+([.,!?])/g, '$1')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+    }
     return {
       replyText: cleaned,
       result: {

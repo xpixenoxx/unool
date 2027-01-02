@@ -48,6 +48,43 @@ const BANNED_BOT_CUE_REGEX =
 const ALREADY_SAYS_INBOX_REGEX =
   /\binbox\b|\b(?:pampincha|share\s+chesanu|pettanu|share\s+kar\s+di|drop\s+kar\s+diya|share\s+panniruken|anuppi\s+vachiruken)\b/i;
 
+export const PUBLIC_REPLY_URL_REGEX =
+  /https?:\/\/[^\s)"'<>]+|www\.[^\s)"'<>]+|\b[a-z0-9-]+\.unool\.co(?:\/[^\s)"'<>]*)?/i;
+
+const BARE_RESOURCE_COMMENT_REGEX =
+  /^(?:(?:hi|hey|hello|yo|pls|plz|please|bro|sis|bhai|yaar|boss|sir|mam|maam|dude|friend|need|want|send|share|drop|give|dm|inbox|me|the|this|that|your|for|a|an|in|commenting|here|please|link|resource)\s+)*(?:links?|resources?|guides?|pdfs?|templates?|checklists?|materials?|kits?|ebooks?|cheatsheets?|cheat\s+sheet|notes|slides)(?:\s+(?:pls|plz|please|bro|sis|bhai|yaar|boss|sir|mam|maam|dude|friend|too|now|dm|inbox|in\s+dm|asap|pampinchu|pampandi|pampu|bhejo|bhej\s*do|de\s*do|dedo|chahiye|kavali|anuppu|anuppunga|kudu|kodi))*$/i;
+
+const EXPLICIT_ASK_RESOURCE_REGEX =
+  /\b(?:send|share|drop|give|dm|inbox|post|provide|need|want|get|where(?:'s|\s+is|\s+are)|can\s+(?:i|you)\s+(?:get|have|send|share)|could\s+you\s+(?:send|share)|(?:pls|plz|please)\s+(?:send|share)|commenting\s+for|here\s+for)\s+(?:me\s+|us\s+)?(?:the\s+|a\s+|that\s+|this\s+|your\s+)?(?:links?|resources?|pdf(?:\s+guide)?|guides?|templates?|checklists?|materials?|kits?|ebooks?|cheatsheets?|cheat\s+sheet)\b|\bfor\s+(?:the\s+)?(?:links?|resources?)\b/i;
+
+const RESOURCE_WITH_REQUEST_CUE_REGEX =
+  /\b(?:links?|resources?|pdf(?:\s+guide)?|guides?|templates?|checklists?|materials?|kits?|ebooks?|cheatsheets?|cheat\s+sheet)(?:\s+(?:please|pls|plz|bro|bhai|yaar|boss|sir|mam|maam|pampinchu|pampandi|pampu|bhejo|bhej\s*do|de\s*do|dedo|chahiye|kavali|anuppu|anuppunga|kudu|kodi|send|share|in\s+dm|dm|inbox)\b|\s*\?+)/i;
+
+/**
+ * Detects explicit comment requests asking for a post's link or downloadable resource
+ * (English + Romanized Hindi/Telugu/Tamil/Kannada) without colliding with general
+ * business/contact/store/product enquiries.
+ */
+export function isExplicitCommentLinkOrResourceRequest(text: string | null | undefined): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  const cleaned = raw
+    .replace(/@[\w.]+/g, ' ')
+    .replace(/[!.,;:()[\]{}"'`]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return false;
+
+  const bareCandidate = cleaned.replace(/\?+/g, '').trim();
+  if (bareCandidate && BARE_RESOURCE_COMMENT_REGEX.test(bareCandidate)) {
+    return true;
+  }
+  if (EXPLICIT_ASK_RESOURCE_REGEX.test(cleaned)) {
+    return true;
+  }
+  return RESOURCE_WITH_REQUEST_CUE_REGEX.test(cleaned);
+}
+
 const UNIQUE_REPLY_OPENERS = [
   'Done!',
   'Sent!',
@@ -155,6 +192,7 @@ export function ensureFollowerLinkPublicReply(
   if (
     trimmed &&
     trimmed !== 'SKIP' &&
+    !PUBLIC_REPLY_URL_REGEX.test(trimmed) &&
     !ASK_TO_DM_OR_FOLLOW_REGEX.test(trimmed) &&
     !BANNED_BOT_CUE_REGEX.test(trimmed) &&
     ALREADY_SAYS_INBOX_REGEX.test(trimmed) &&

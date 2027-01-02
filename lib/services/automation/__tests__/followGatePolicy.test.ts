@@ -39,6 +39,7 @@ vi.mock('@/lib/logger', () => ({
 import {
   formatFollowGatePublicAsk,
   ensureFollowerLinkPublicReply,
+  isExplicitCommentLinkOrResourceRequest,
   resolveCommenterFollowStatus,
 } from '../followGatePolicy';
 
@@ -119,6 +120,49 @@ describe('followGatePolicy — Commenter follower verification & link replies', 
     expect(
       ensureFollowerLinkPublicReply('Details mee inbox lo share chesanu 📩', [], 'link pampinchu bro')
     ).toBe('Details mee inbox lo share chesanu 📩');
+  });
+
+  it('detects explicit comment link and resource requests without matching business enquiries', () => {
+    for (const req of [
+      'link',
+      'Link please',
+      'send me the resource',
+      'where is the link?',
+      'link pampinchu bro',
+      'link bhejo',
+      'can you share the pdf guide?',
+    ]) {
+      expect(isExplicitCommentLinkOrResourceRequest(req), `expected true for "${req}"`).toBe(true);
+    }
+
+    for (const nonReq of [
+      'WhatsApp number please',
+      'Where is your store?',
+      'do you have more shirts like this?',
+      'Contact details?',
+      'Product details please',
+      'Nice post!',
+    ]) {
+      expect(isExplicitCommentLinkOrResourceRequest(nonReq), `expected false for "${nonReq}"`).toBe(false);
+    }
+  });
+
+  it('rejects and replaces any inbox reply that contains a URL', () => {
+    const withUnool = ensureFollowerLinkPublicReply(
+      'Dropped the link in your inbox: https://usha.unool.co/kit 📩',
+      [],
+      'link'
+    );
+    expect(withUnool).toMatch(/inbox/i);
+    expect(withUnool).not.toMatch(/https?:\/\/|www\.|unool\.co/i);
+
+    const withExternal = ensureFollowerLinkPublicReply(
+      'Sent to your inbox https://notion.so/guide',
+      [],
+      'send me the resource'
+    );
+    expect(withExternal).toMatch(/inbox/i);
+    expect(withExternal).not.toMatch(/https?:\/\/|www\.|notion\.so/i);
   });
 
   it('returns meta_live following when checkUserFollowStatus confirms follower', async () => {

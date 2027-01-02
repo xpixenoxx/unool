@@ -62,6 +62,11 @@ import {
   evaluatePromotionalLinkEligibility,
   type PromotionalLinkResult,
 } from '@/lib/services/automation/promotionalLinkEngine';
+import {
+  PUBLIC_REPLY_URL_REGEX,
+  ensureFollowerLinkPublicReply,
+  isExplicitCommentLinkOrResourceRequest,
+} from '@/lib/services/automation/followGatePolicy';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -763,12 +768,14 @@ export class InstagramCommentAutomation {
         },
       };
     }
+    const explicitLinkOrResourceAsk =
+      !isThreads && isExplicitCommentLinkOrResourceRequest(comment.text);
     const linkInstruction = isThreads
       ? config.linkUrl
         ? `Public link/resource URL (share directly inside the public reply ONLY when the user asks for it): ${config.linkUrl}`
         : 'No link URL configured — do not promise to send a link.'
       : config.linkUrl
-        ? `The link/resource URL to DM is: ${config.linkUrl}`
+        ? `DM-only URL: ${config.linkUrl} (NEVER put URLs in suggestedReply; put ONLY in suggestedDM).`
         : 'No link URL configured — do not promise to send a link.';
     const multilingualPrefs = normalizeMultilingualPreferences({
       responseLanguage: config.responseLanguage,
@@ -801,9 +808,10 @@ export class InstagramCommentAutomation {
       preliminaryPromoSignals.primaryCategory !== 'none' &&
       !preliminaryPromoSignals.isAmbiguousLocationOrAvailability &&
       !preliminaryPromoSignals.isPureExcludedType;
-    const promotionalSubdomainBlock = validPromotionalSubdomainUrl
-      ? `\nPROMO LINK: ${validPromotionalSubdomainUrl}${config.brandName?.trim() ? ` (${config.brandName.trim()})` : ''} — add ONCE after answering first for business enquiries (contact_info|product_info|location_store|purchase_ordering|service_enquiry|business_collaboration|general_business_info|availability|pricing_offers|delivery_shipping|appointment_reservation|other_business_enquiry). Exclude compliments, gratitude, reactions, generic/unrelated, complaints, personal, ambiguous. Set optional promotional_intent_category, link_sharing_eligible, detected_entities, required_business_information, promotional_exclusion_reason.\n`
-      : '';
+    const promotionalSubdomainBlock =
+      validPromotionalSubdomainUrl && !(explicitLinkOrResourceAsk && Boolean(config.linkUrl))
+        ? `\nPROMO LINK: ${validPromotionalSubdomainUrl}${config.brandName?.trim() ? ` (${config.brandName.trim()})` : ''} — add ONCE after answering first for business enquiries (contact_info|product_info|location_store|purchase_ordering|service_enquiry|business_collaboration|general_business_info|availability|pricing_offers|delivery_shipping|appointment_reservation|other_business_enquiry). Exclude compliments, gratitude, reactions, generic/unrelated, complaints, personal, ambiguous. Set optional promotional_intent_category, link_sharing_eligible, detected_entities, required_business_information, promotional_exclusion_reason.\n`
+        : '';
     const threadContextBlock =
       threadContext && threadContext.length > 0
         ? `\nPrevious conversation in this thread:\n${threadContext
@@ -872,7 +880,7 @@ Vibe: ${replyAngle}
 Recent (STRICTLY DO NOT repeat any opening words, structure, phrase, or question): ${recentRepliesBlock}
 Make the reply genuinely unique and interactive — react directly to this commenter's exact wording. NEVER use canned fillers ("Good/Great to hear from you", "What's on your mind?", "Thanks for commenting!", "Appreciate the love!").
 ${intentAnalysisBlock}
-${commentPlatformShort}: If Post Context / verified business info has requested phone/address/email/price, include it directly in suggestedReply (no "DM us"). On link_request/purchase_intent with configured URL, say "Check your DM!" + put URL in suggestedDM. 1-2 short sentences, 0-2 emojis. ${instagramChainingRule}
+${commentPlatformShort}: If context has phone/address/email/price, include it directly in suggestedReply. On link/resource asks with a configured URL: classification="link_request", shouldSendDM=true, URL ONLY in suggestedDM, natural inbox handoff in suggestedReply with ZERO URLs. 1-2 short sentences, 0-2 emojis. ${instagramChainingRule}
 Legacy classification: positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated. Lead score: 0 none, 1 warm, 2 hot, 3 buyer.
 Return ONLY valid JSON:
 {"language":"English|Telugu|Hindi|Tamil|Kannada|Malayalam|Bengali|Marathi","script":"Latin|Romanized|Native|Mixed","classification":"positive|question|link_request|purchase_intent|negative|spam|harmful|unrelated","intent":"APPRECIATION|COMPLIMENT|QUESTION|PRODUCT_INQUIRY|PRICE_INQUIRY|PURCHASE_INTENT|INFORMATION_SEEKING|GREETING|GENERAL_OBSERVATION|GENERAL_CONVERSATION|HUMOR|SARCASM|CONSTRUCTIVE_FEEDBACK|NEGATIVE_FEEDBACK|COMPLAINT|FRUSTRATION|PROVOCATION|SPAM|ABUSE_OR_HARASSMENT|SENSITIVE_ISSUE|AMBIGUOUS","secondary_intent":null,"interpretation":"brief meaning","emotion":"neutral","humor_detected":false,"humor_type":null,"sarcasm_meaning":null,"customer_expectation":"brief","tone":"warm","sentiment":"POSITIVE|NEUTRAL|NEGATIVE|MIXED","is_sarcastic":false,"sarcasm_confidence":0.0,"confidence":0.94,"info_found_in_context":null,"response_strategy":"THANK_AND_ACKNOWLEDGE|WARM_GREETING|DIRECT_ANSWER|PROVIDE_INFO|PLAYFUL_WITTY_SARCASM|NATURAL_ACKNOWLEDGE|LINK_OR_BUYER_ASSIST|HUMAN_REVIEW|SKIP","action":"AUTO_REPLY|FLAG|SKIP","requires_human_review":false,"review_reason":null,"translated_interpretation":null,"suggestedReply":"plain final reply or empty/SKIP","suggestedDM":"private DM or null","threadHook":null,"leadScore":0,"shouldAutoReply":true,"shouldSendDM":false,"shouldFlagForReview":false,"reasoning":"1 sentence"${promoJsonFields}}`;
@@ -1159,11 +1167,24 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
     }
 
     // ── Intent-Based Promotional Link Eligibility ─────────────────────────
+    if (
+      explicitLinkOrResourceAsk &&
+      decision.action === 'AUTO_REPLY' &&
+      Boolean(config.linkUrl) &&
+      config.autoReplyLinkRequests !== false &&
+      decision.classification !== 'spam' &&
+      decision.classification !== 'negative' &&
+      decision.classification !== 'harmful'
+    ) {
+      decision.classification = 'link_request';
+    }
+
     const isDmLinkDeliveryFlow =
       !isThreads &&
       decision.action === 'AUTO_REPLY' &&
       Boolean(config.linkUrl) &&
-      ((decision.classification === 'link_request' && config.autoReplyLinkRequests !== false) ||
+      (explicitLinkOrResourceAsk ||
+        (decision.classification === 'link_request' && config.autoReplyLinkRequests !== false) ||
         (Boolean(raw.shouldSendDM) &&
           (decision.classification !== 'link_request' || config.autoReplyLinkRequests !== false)));
 
@@ -1198,11 +1219,19 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         ? [validPromotionalSubdomainUrl]
         : []),
     ];
+    const publicReplyAllowedSources = isDmLinkDeliveryFlow
+      ? allowedSources.filter((src) => src !== config.linkUrl)
+      : allowedSources;
+    const publicReplyFallbackUrl = isDmLinkDeliveryFlow
+      ? undefined
+      : promoClassification.link_sharing_eligible
+        ? validPromotionalSubdomainUrl
+        : config.linkUrl;
     const strictUnoolHosts = Boolean(validPromotionalSubdomainUrl);
     let sanitizedReply = sanitizeOutboundLinks(
       decision.suggestedReply,
-      allowedSources,
-      promoClassification.link_sharing_eligible ? validPromotionalSubdomainUrl : config.linkUrl,
+      publicReplyAllowedSources,
+      publicReplyFallbackUrl,
       { strictUnoolHosts }
     );
     const sanitizedDM = raw.suggestedDM
@@ -1270,8 +1299,8 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
         sanitizeLinks: (text) =>
           sanitizeOutboundLinks(
             text,
-            allowedSources,
-            promoClassification.link_sharing_eligible ? validPromotionalSubdomainUrl : config.linkUrl,
+            publicReplyAllowedSources,
+            publicReplyFallbackUrl,
             { strictUnoolHosts }
           ),
       });
@@ -1306,6 +1335,19 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
     sanitizedReply = composedPromo.replyText;
     const promotionalLinkResult: PromotionalLinkResult = composedPromo.result;
 
+    if (
+      isDmLinkDeliveryFlow &&
+      sanitizedReply &&
+      sanitizedReply !== 'SKIP' &&
+      PUBLIC_REPLY_URL_REGEX.test(sanitizedReply)
+    ) {
+      sanitizedReply = ensureFollowerLinkPublicReply(
+        sanitizedReply,
+        newestRecentReplies,
+        comment.text
+      );
+    }
+
     // Apply auto-reply & review flags deterministically
     const classified: ClassifiedComment = {
       ...raw,
@@ -1315,13 +1357,7 @@ Carefully re-read the post caption, verified business info, emojis, cultural/reg
       suggestedDM: sanitizedDM,
       threadHook: threadChainingEnabled ? raw.threadHook : null,
       shouldAutoReply: decision.shouldAutoReply,
-      shouldSendDM: isThreads
-        ? false
-        : decision.action === 'AUTO_REPLY' &&
-        Boolean(config.linkUrl) &&
-        ((decision.classification === 'link_request' && config.autoReplyLinkRequests !== false) ||
-          (Boolean(raw.shouldSendDM) &&
-            (decision.classification !== 'link_request' || config.autoReplyLinkRequests !== false))),
+      shouldSendDM: isDmLinkDeliveryFlow,
       shouldFlagForReview: decision.shouldFlagForReview,
       detectedLanguage: effectiveLanguageCode,
       detectedScript: effectiveScript,

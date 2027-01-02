@@ -467,4 +467,43 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
       expect(sendDirectMessage).toHaveBeenCalledTimes(1);
     }
   );
+
+  it.each<MetaAutomationPlatform>(['instagram', 'facebook'])(
+    'strips leaked URLs from public comment reply while sending the resource URL via DM on "link" / resource asks for %s',
+    async (platform) => {
+      const cfg = normalizeMetaAutomationConfig({}, platform);
+      const postPublicReply = vi.fn().mockResolvedValue({ ok: true, replyId: 'rep_link_1' });
+      const sendCommentPrivateReply = vi.fn().mockResolvedValue({ ok: true, messageId: 'dm_link_1' });
+
+      mockAutomation.classifyAndGenerateReply.mockResolvedValueOnce({
+        classification: 'link_request',
+        confidence: 0.96,
+        suggestedReply: 'Dropped it in your inbox https://creator.unool.co/kit',
+        suggestedDM: null,
+        shouldAutoReply: true,
+        shouldSendDM: true,
+        shouldFlagForReview: false,
+        reasoning: 'User asked for link',
+        leadScore: 2,
+      });
+
+      const res = await runUnifiedMetaCommentPipeline({
+        platform,
+        workspaceId: WS_ID,
+        connectionId: 'conn_1',
+        brandUsername: 'unool',
+        automation: mockAutomation,
+        config: cfg,
+        comment: { commentId: 'c_link_1', mediaId: 'm_1', text: 'link', commenterId: 'u_link' },
+        transport: { postPublicReply, sendCommentPrivateReply },
+      });
+
+      expect(res.outcome).toBe('replied');
+      expect(postPublicReply).toHaveBeenCalledTimes(1);
+      const sentPublic = postPublicReply.mock.calls[0][0] as string;
+      expect(sentPublic).toMatch(/inbox/i);
+      expect(sentPublic).not.toMatch(/https?:\/\/|www\.|unool\.co/i);
+      expect(sendCommentPrivateReply).toHaveBeenCalledWith('Resource: https://creator.unool.co/kit');
+    }
+  );
 });

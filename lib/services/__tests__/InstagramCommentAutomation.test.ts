@@ -1595,5 +1595,72 @@ describe('InstagramCommentAutomation', () => {
       expect(dmRes.shouldAutoReply).toBe(false);
       expect(dmRes.suggestedReply).toBe('SKIP');
     });
+
+    it('strips URLs from public IG/FB replies on "link" or resource asks even when LLM hallucinates a URL or flags question', async () => {
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'question',
+        intent: 'INFORMATION_SEEKING',
+        sentiment: 'NEUTRAL',
+        confidence: 0.95,
+        suggestedReply: 'Dropped it in your inbox: https://usha.unool.co/kit',
+        suggestedDM: 'Here is your kit: https://usha.unool.co/kit',
+        threadHook: null,
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        promotional_intent_category: 'product_info',
+        link_sharing_eligible: true,
+        reasoning: 'User asked for the resource',
+      });
+
+      const igRes = await automation.classifyAndGenerateReply(
+        makeCommentEvent('can you send the resource?'),
+        'Grab the resource below',
+        {
+          ...baseConfig,
+          platform: 'instagram',
+          autoReplyLinkRequests: true,
+          linkUrl: 'https://usha.unool.co/kit',
+          promotionalSubdomainUrl: 'https://usha.unool.co',
+        }
+      );
+
+      expect(igRes.shouldAutoReply).toBe(true);
+      expect(igRes.shouldSendDM).toBe(true);
+      expect(igRes.suggestedReply).not.toMatch(/https?:\/\/|www\.|unool\.co/i);
+      expect(igRes.promotionalLink?.shared).toBe(false);
+      expect(igRes.suggestedDM).toContain('https://usha.unool.co/kit');
+
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        intent: 'INFORMATION_SEEKING',
+        sentiment: 'NEUTRAL',
+        confidence: 0.96,
+        suggestedReply: 'Here is the link: https://usha.unool.co/kit',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Threads has no DMs so link goes in public reply',
+      });
+
+      const threadsRes = await automation.classifyAndGenerateReply(
+        makeCommentEvent('link please'),
+        'Resource drop',
+        {
+          ...baseConfig,
+          platform: 'threads',
+          autoReplyLinkRequests: true,
+          linkUrl: 'https://usha.unool.co/kit',
+        }
+      );
+
+      expect(threadsRes.shouldAutoReply).toBe(true);
+      expect(threadsRes.shouldSendDM).toBe(false);
+      expect(threadsRes.suggestedReply).toContain('https://usha.unool.co/kit');
+    });
   });
 });
