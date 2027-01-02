@@ -506,6 +506,7 @@ const DEICTIC_SUBSTANTIVE_STOPWORDS = new Set([
   'show', 'tell', 'check', 'interested', 'looking', 'help', 'let', 'know', 'got', 'here', 'there',
   'this', 'that', 'these', 'those', 'it', 'one', 'ones', 'same', 'also', 'just', 'still', 'really',
   'the', 'a', 'an', 'for', 'of', 'to', 'in', 'on', 'at', 'by', 'with', 'about', 'from', 'and', 'or', 'but',
+  'dm', 'pm', 'inbox', 'msg', 'message',
   'link', 'links', 'url', 'website', 'site', 'page', 'price', 'pricing', 'cost', 'rate', 'rates', 'mrp',
   'details', 'detail', 'info', 'kitna', 'kitne', 'entha', 'enta', 'dhara', 'evlo', 'eshtu', 'ethra',
   'koto', 'kiti', 'kavali', 'chahiye', 'venum', 'beku', 'venam', 'lagbe', 'pahije',
@@ -517,6 +518,11 @@ const DEICTIC_REQUEST_VERB_REGEX =
 
 const DEICTIC_DEMONSTRATIVE_REGEX =
   /\b(?:that(?:\s+one)?|this(?:\s+one)?|it|the\s+one|same(?:\s+one)?|adi|idi|woh?|yeh?)\b|(?:అది|ఇది|वो|ये)/i;
+
+const BARE_UNSPECIFIED_LINK_REQUEST_REGEX = /\b(?:link|links|url)\b|(?:లింక్|लिंक)/i;
+
+const EXPLICIT_MAIN_SITE_ASK_REGEX =
+  /\b(?:website|site|store|shop|bio|profile|catalog|catalogue|homepage|main\s+page)\b/i;
 
 const FABRICATED_CONVERSATION_REF_REGEX =
   /\b(?:you\s+(?:described|mentioned|shared|specified|told\s+me\s+about)|details\s+you\s+shared|specs?\s+we(?:'ve|\s+have)?\s+discussed|what\s+we(?:'ve|\s+have)?\s+discussed|as\s+we\s+discussed|based\s+on\s+(?:the\s+details\s+)?you\s+(?:shared|described|mentioned))\b/i;
@@ -568,6 +574,26 @@ export function isUnspecifiedDeicticProductRequest(
   if (!raw) return false;
   if (!DEICTIC_REQUEST_VERB_REGEX.test(raw)) return false;
   if (!DEICTIC_DEMONSTRATIVE_REGEX.test(raw)) return false;
+  if (extractSubstantiveTokens(raw).length > 0) return false;
+  if (hasSubstantiveConversationContext(conversationHistory)) return false;
+  return true;
+}
+
+/**
+ * Returns true when an inbound DM is a standalone bare link request (e.g. "link",
+ * "send link", "url pls") with no named product/post, no explicit main-site ask
+ * ("website", "store", "bio"), no substantive prior DM context, and no attached post/story.
+ */
+export function isBareUnspecifiedLinkRequest(
+  text: string,
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>,
+  options?: { hasAttachedPostOrStoryContext?: boolean }
+): boolean {
+  if (options?.hasAttachedPostOrStoryContext) return false;
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (!BARE_UNSPECIFIED_LINK_REQUEST_REGEX.test(raw)) return false;
+  if (EXPLICIT_MAIN_SITE_ASK_REGEX.test(raw)) return false;
   if (extractSubstantiveTokens(raw).length > 0) return false;
   if (hasSubstantiveConversationContext(conversationHistory)) return false;
   return true;

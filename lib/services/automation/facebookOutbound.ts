@@ -10,12 +10,14 @@ import { facebookAdapter } from '@/lib/platforms/FacebookAdapter';
 import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import {
   DM_LOG_WINDOW_MS,
+  DM_TURN_LIMIT_REASON,
   getMetaVelocityKey,
   isInFlightProcessingJob,
   normalizeMetaAutomationConfig,
   runUnifiedMetaCommentPipeline,
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
@@ -595,6 +597,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           autoReplied: true,
           deliveryStatus: 'sent',
           escalated: false,
+          reasoning: `Lead capture turn (${lr.status})`,
           replySentAt: new Date().toISOString(),
         });
         await markJobSent(workspaceId, jobType, targetId);
@@ -617,6 +620,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           autoReplied: true,
           deliveryStatus: 'sent',
           escalated: false,
+          reasoning: `Matched campaign "${dmRes.matchedCampaign.campaign.name}" (${dmRes.matchedCampaign.matchType})`,
           replySentAt: new Date().toISOString(),
         });
         await markJobSent(workspaceId, jobType, targetId);
@@ -636,6 +640,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           autoReplied: dmRes.handoffSent,
           deliveryStatus: 'needs_review',
           escalated: true,
+          reasoning: DM_TURN_LIMIT_REASON,
           ...(dmRes.handoffSent ? { replySentAt: new Date().toISOString() } : {}),
         });
         await markJobSent(workspaceId, jobType, targetId);
@@ -655,6 +660,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           autoReplied: false,
           deliveryStatus: dmRes.escalate ? 'needs_review' : 'skipped',
           escalated: dmRes.escalate,
+          reasoning: dmRes.explanation || dmRes.reason || 'Conversation stopped by safety gate',
         });
         await markJobSent(workspaceId, jobType, targetId);
         return NextResponse.json({ success: true, stopped: true, reason: dmRes.reason });
@@ -669,6 +675,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           autoReplied: dmRes.handoffSent,
           deliveryStatus: dmRes.classified.shouldEscalate ? 'needs_review' : 'skipped',
           escalated: dmRes.classified.shouldEscalate,
+          reasoning: dmRes.classified.reviewReason || dmRes.classified.reasoning || null,
           ...(dmRes.handoffSent ? { replySentAt: new Date().toISOString() } : {}),
         });
         await markJobSent(workspaceId, jobType, targetId);
@@ -684,6 +691,7 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
           autoReplied: true,
           deliveryStatus: 'sent',
           escalated: false,
+          reasoning: dmRes.classified.reasoning || null,
           replySentAt: new Date().toISOString(),
         });
         await markJobSent(workspaceId, jobType, targetId);
@@ -800,10 +808,17 @@ async function upsertDmLog(
     autoReplied: boolean;
     deliveryStatus: string;
     escalated: boolean;
+    reasoning?: string | null;
     replySentAt?: string;
   }
 ) {
   const now = new Date().toISOString();
+  const sanitizedReasoning = fields.reasoning
+    ? sanitizeTriageRationale(fields.reasoning, {
+        channel: 'dm',
+        classification: fields.classification,
+      })
+    : null;
   const corePayload = {
     workspace_id: workspaceId,
     page_id: pageId,
@@ -820,13 +835,29 @@ async function upsertDmLog(
     created_at: now,
   };
 
+  const payloadWithName = {
+    ...corePayload,
+    sender_name: fields.senderName || null,
+  };
+  const fullPayload = sanitizedReasoning
+    ? { ...payloadWithName, reasoning: sanitizedReasoning }
+    : payloadWithName;
+
   let { error } = await supabaseAdmin.from('facebook_dm_logs').upsert(
-    {
-      ...corePayload,
-      sender_name: fields.senderName || null,
-    },
+    fullPayload,
     { onConflict: 'message_id' }
   );
+
+  if (
+    sanitizedReasoning &&
+    error &&
+    (error.code === 'PGRST204' || error.code === '42703' || error.message?.includes('column'))
+  ) {
+    const retryWithName = await supabaseAdmin
+      .from('facebook_dm_logs')
+      .upsert(payloadWithName, { onConflict: 'message_id' });
+    error = retryWithName.error;
+  }
 
   if (error && (error.code === 'PGRST204' || error.code === '42703' || error.message?.includes('column'))) {
     const retry = await supabaseAdmin

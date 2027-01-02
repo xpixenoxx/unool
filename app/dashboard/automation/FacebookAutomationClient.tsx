@@ -1140,14 +1140,12 @@ export default function FacebookAutomationClient({
                         <div style={{ fontSize: 14, color: '#3D2B1F', lineHeight: 1.5, marginBottom: 8 }}>
                           &ldquo;{item.comment_text}&rdquo;
                         </div>
-                        {item.reasoning && (
-                          <div style={{ fontSize: 12, color: '#8B7355', fontStyle: 'italic' }}>
-                            AI Reasoning: {sanitizeTriageRationale(item.reasoning, {
-                              channel: item.item_type === 'dm' ? 'dm' : 'comment',
-                              classification: item.classification,
-                            })}
-                          </div>
-                        )}
+                        <div style={{ fontSize: 12, color: '#8B7355', fontStyle: 'italic' }}>
+                          AI Reasoning: {sanitizeTriageRationale(item.reasoning, {
+                            channel: item.item_type === 'dm' ? 'dm' : 'comment',
+                            classification: item.classification,
+                          })}
+                        </div>
                       </div>
                       <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <a

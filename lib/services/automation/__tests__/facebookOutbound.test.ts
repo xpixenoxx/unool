@@ -969,4 +969,38 @@ describe('Facebook automation fixes', () => {
     );
     expect(mockClassifyAndReplyDM).not.toHaveBeenCalled();
   });
+
+  it('persists sanitized reasoning in facebook_dm_logs without updated_at when a Messenger DM is escalated', async () => {
+    mockClassifyAndReplyDM.mockResolvedValueOnce({
+      classification: 'link_request',
+      confidence: 0.9,
+      suggestedReply: '',
+      leadScore: 2,
+      shouldAutoReply: false,
+      shouldEscalate: true,
+      requiresHumanReview: true,
+      reviewReason: 'Requested product detail is not in verified context — routed for review.',
+      reasoning: 'Missing context',
+    });
+
+    const res = await processFacebookOutboundJob({
+      jobId: 'job_dm_esc_reason',
+      jobType: 'messenger_reply',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      pageId: 'page_123',
+      messageId: 'mid_esc_reason_1',
+      senderId: 'psid_esc_1',
+      dmText: 'Can you share the custom quote?',
+    });
+
+    expect(res.status).toBe(200);
+    const dmUpsert = supabaseCalls.find((c) => c.table === 'facebook_dm_logs' && c.op === 'upsert');
+    expect(dmUpsert).toBeDefined();
+    expect((dmUpsert?.data as any)?.escalated).toBe(true);
+    expect((dmUpsert?.data as any)?.updated_at).toBeUndefined();
+    expect((dmUpsert?.data as any)?.reasoning).toBe(
+      'Requested product detail is not in verified context — routed for review.'
+    );
+  });
 });

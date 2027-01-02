@@ -1358,6 +1358,97 @@ describe('InstagramCommentAutomation', () => {
       expect(res.reasoning).toContain('Clarification Guard');
     });
 
+    it('asks for clarification with no URL when standalone DM says bare "link" without prior product context', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        intent: 'INFORMATION_SEEKING',
+        confidence: 0.9,
+        info_found_in_context: false,
+        requires_human_review: true,
+        review_reason: 'No specific post or item named in DM',
+        suggestedReply: '',
+        leadScore: 2,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        reasoning: 'Flagged because no specific link was identified',
+      });
+
+      const res = await automation.classifyAndReplyDM(
+        makeDmEvent('link'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          linkUrl: 'https://usha.unool.co/checkout-this-materials',
+        },
+        [],
+        1
+      );
+
+      expect(res.shouldAutoReply).toBe(true);
+      expect(res.shouldEscalate).toBe(false);
+      expect(res.requiresHumanReview).toBe(false);
+      expect(res.intent).toBe('AMBIGUOUS');
+      expect(res.suggestedReply).not.toMatch(/https?:\/\//i);
+      expect(res.suggestedReply.toLowerCase()).toMatch(/which post|which item|which product/);
+      expect(res.reasoning).toContain('Clarification Guard');
+    });
+
+    it('does NOT intercept explicit main-site link asks or "link" after prior product context', async () => {
+      mockClassifyAndGenerate.mockClear();
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        intent: 'PRODUCT_INQUIRY',
+        confidence: 0.96,
+        info_found_in_context: true,
+        suggestedReply: 'Here is our website: https://usha.unool.co/checkout-this-materials',
+        leadScore: 2,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Explicit website link request',
+      });
+
+      const siteRes = await automation.classifyAndReplyDM(
+        makeDmEvent('Send me your website link'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          linkUrl: 'https://usha.unool.co/checkout-this-materials',
+        },
+        [],
+        1
+      );
+      expect(siteRes.shouldAutoReply).toBe(true);
+      expect(siteRes.suggestedReply).toContain('https://usha.unool.co/checkout-this-materials');
+      expect(siteRes.reasoning).not.toContain('Clarification Guard');
+
+      mockClassifyAndGenerate.mockResolvedValueOnce({
+        classification: 'link_request',
+        intent: 'PRODUCT_INQUIRY',
+        confidence: 0.96,
+        info_found_in_context: true,
+        suggestedReply: 'Here is the link for the linen shirt: https://usha.unool.co/checkout-this-materials',
+        leadScore: 3,
+        shouldAutoReply: true,
+        shouldEscalate: false,
+        reasoning: 'Product already mentioned in history',
+      });
+
+      const followUpRes = await automation.classifyAndReplyDM(
+        makeDmEvent('link'),
+        {
+          ...baseConfig,
+          dmAutoReplyEnabled: true,
+          linkUrl: 'https://usha.unool.co/checkout-this-materials',
+        },
+        [{ role: 'user', text: 'I love the linen shirt' }],
+        2
+      );
+      expect(followUpRes.shouldAutoReply).toBe(true);
+      expect(followUpRes.suggestedReply).toContain('https://usha.unool.co/checkout-this-materials');
+      expect(followUpRes.reasoning).not.toContain('Clarification Guard');
+    });
+
     it('allows grounded link delivery once the follower has clarified a specific product in history', async () => {
       mockClassifyAndGenerate.mockClear();
       mockClassifyAndGenerate.mockResolvedValueOnce({

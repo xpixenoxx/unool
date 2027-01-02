@@ -33,6 +33,7 @@ import {
   hasFabricatedConversationReference,
   hasGenuineComplaintOrNegativeCue,
   hasSubstantiveConversationContext,
+  isBareUnspecifiedLinkRequest,
   isCollabOrPromotionInquiry,
   isExplicitDmLinkOrPurchaseAsk,
   isOffContextDefinitionQuestion,
@@ -1802,7 +1803,7 @@ STRICT GROUNDING & ANTI-HALLUCINATION RULES (NON-NEGOTIABLE)
 - If the DM asks a personal question about the creator (where they are, which studio/city/country, what they're doing, biography, age, personal life), an informational/factual question (product specs, location, contact info, shipping, pricing, availability, schedule), OR a general textbook/encyclopedia definition ("define X", "what is X", "X means") whose answer is NOT explicitly present in the supplied Knowledge Repository or Post Context:
   * Set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "", "review_reason": "<short reason>".
 - If the answer IS explicitly present in the supplied Knowledge Repository or Post Context, set "info_found_in_context": true and answer using only those exact facts.
-- CLARIFICATION BEFORE LINK RULE: If the follower uses a vague/unspecified reference like "I need that one", "I want this", or "send me that" WITHOUT naming which product/item/service they want (and Recent Conversation History does not already identify a specific item), DO NOT share ${hasLink ? targetLink : 'any link'} or guess a product. Ask ONE short, warm clarifying question first (no URL) asking which specific item/product they mean. Once they clarify: if that item/detail IS explicitly in DM Knowledge Repository or Account Post Context, answer/share the relevant link; if it is NOT in your knowledge base, DO NOT guess — set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "".
+- CLARIFICATION BEFORE LINK RULE: If the follower uses a vague/unspecified reference like "I need that one", "I want this", "send me that", or a standalone bare "link" / "send link" WITHOUT naming which product/post/item they want (and Recent Conversation History does not already identify a specific item), DO NOT share ${hasLink ? targetLink : 'any link'}, guess a product, or flag for review. Ask ONE short, warm clarifying question first (no URL) asking which specific post/item/product they mean. Once they clarify: if that item/detail IS explicitly in DM Knowledge Repository or Account Post Context, answer/share the relevant link; if it is NOT in your knowledge base, DO NOT guess — set "info_found_in_context": false, "requires_human_review": true, "shouldAutoReply": false, "shouldEscalate": true, "suggestedReply": "".
 - STRICT HISTORY TRUTH RULE: NEVER claim the follower "described", "mentioned", "shared details about", or "discussed" any item or spec unless those exact details literally appear in Recent Conversation History above.
 
 ═══════════════════════════════════════════════════════════
@@ -2100,14 +2101,21 @@ Return ONLY valid JSON:
     const isUnspecifiedRef = isUnspecifiedDeicticProductRequest(dm.text, conversationHistory, {
       hasAttachedPostOrStoryContext: hasAttachedContext,
     });
+    const isBareLinkAsk =
+      !isUnspecifiedRef &&
+      isBareUnspecifiedLinkRequest(dm.text, conversationHistory, {
+        hasAttachedPostOrStoryContext: hasAttachedContext,
+      });
     const hasPriorProductCtx = hasSubstantiveConversationContext(conversationHistory);
 
     // Deterministic Clarification-Before-Link Guard:
-    // When a DM says "I need that one" / "send me that" with no product named in the message,
-    // no substantive prior DM context, and no attached post/story, ALWAYS ask for clarification
-    // first instead of guessing a link, fabricating prior context, or prematurely flagging.
+    // - For vague demonstrative asks ("I need that one", "send me that"), always ask for
+    //   clarification instead of guessing a link, fabricating context, or flagging.
+    // - For bare standalone link asks ("link", "send link"), if the LLM refused/skipped/flagged
+    //   or fabricated prior context, ask which post/item they want instead of silently flagging SKIP.
+    //   If the LLM returned a grounded configured link (shouldAutoReply=true), let it deliver.
     if (
-      isUnspecifiedRef &&
+      (isUnspecifiedRef || isBareLinkAsk) &&
       !isDmToolAsk &&
       classifiedDm.classification !== 'spam' &&
       classifiedDm.classification !== 'harmful' &&
@@ -2122,15 +2130,38 @@ Return ONLY valid JSON:
       const hasFabricatedRef = hasFabricatedConversationReference(replyText);
       const isEmptyOrFlagged = !replyText || replyText === 'SKIP' || !classifiedDm.shouldAutoReply;
 
-      if (hasUrlOrLinkPitch || hasFabricatedRef || isEmptyOrFlagged) {
+      const shouldClarify = isUnspecifiedRef
+        ? hasUrlOrLinkPitch || hasFabricatedRef || isEmptyOrFlagged
+        : isEmptyOrFlagged || hasFabricatedRef;
+
+      if (shouldClarify) {
         classifiedDm.classification = 'question';
         classifiedDm.intent = 'AMBIGUOUS';
         classifiedDm.shouldAutoReply = true;
         classifiedDm.shouldEscalate = false;
         classifiedDm.requiresHumanReview = false;
         classifiedDm.leadScore = Math.min(classifiedDm.leadScore ?? 1, 1);
-        classifiedDm.suggestedReply =
-          'Which item or product are you looking for? Tell me the name or share the post so I can help with the right one 😊';
+        const isBareLinkMsg = /\b(?:link|links|url)\b|(?:లింక్|लिंक)/i.test(dm.text);
+        if (isBareLinkMsg) {
+          const linkClarifyOptions = [
+            "Which post or item are you looking for the link to? Tell me the name or share the post and I'll send the right one over 😊",
+            'Happy to send it over! Which post or product link are you looking for?',
+            "Sure thing — which post or item's link do you need?",
+            "Got you! Just let me know which post or product you're after so I send the right link 😊",
+          ];
+          const recentLower = new Set(allRecentDmReplies.map((r) => r.trim().toLowerCase()));
+          const unusedOptions = linkClarifyOptions.filter((opt) => !recentLower.has(opt.toLowerCase()));
+          const pool = unusedOptions.length > 0 ? unusedOptions : linkClarifyOptions;
+          const seed = `${dm.messageId || ''}:${dm.text}`;
+          let hash = 0;
+          for (let i = 0; i < seed.length; i++) {
+            hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+          }
+          classifiedDm.suggestedReply = pool[hash % pool.length];
+        } else {
+          classifiedDm.suggestedReply =
+            'Which item or product are you looking for? Tell me the name or share the post so I can help with the right one 😊';
+        }
         classifiedDm.reasoning = `${classifiedDm.reasoning} [Clarification Guard: unspecified reference — asked for clarification before sharing any link]`;
       }
     }
@@ -2140,6 +2171,7 @@ Return ONLY valid JSON:
     // no substantive prior product context in the conversation history.
     if (
       !isUnspecifiedRef &&
+      !isBareLinkAsk &&
       !hasPriorProductCtx &&
       !hasAttachedContext &&
       classifiedDm.shouldAutoReply &&

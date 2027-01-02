@@ -276,4 +276,54 @@ describe('GET /api/facebook/comments', () => {
     );
     expect(dmUpdates).toContainEqual({ sender_name: 'Priya Sharma' });
   });
+
+  it('fills a brand-safe fallback reasoning for flagged Messenger DMs with null reasoning while leaving non-flagged rows null', async () => {
+    const dmRows = [
+      {
+        id: 'dm-flagged-null',
+        page_id: '1312602685275570',
+        message_id: 'm_flagged_null',
+        sender_id: '111111222222',
+        sender_name: 'Twiha',
+        message_text: 'link',
+        classification: 'link_request',
+        ai_reply: 'SKIP',
+        auto_replied: false,
+        escalated: true,
+        reasoning: null,
+        created_at: '2027-01-02T06:28:00.000Z',
+      },
+      {
+        id: 'dm-ok-null',
+        page_id: '1312602685275570',
+        message_id: 'm_ok_null',
+        sender_id: '111111333333',
+        sender_name: 'Sam',
+        message_text: 'hi',
+        classification: 'greeting',
+        ai_reply: 'Hey!',
+        auto_replied: true,
+        escalated: false,
+        reasoning: null,
+        created_at: '2027-01-02T06:27:00.000Z',
+      },
+    ];
+
+    mockSupabaseFrom.mockImplementation((table: string) => {
+      if (table === 'facebook_dm_logs') return makeQueryChain({ data: dmRows });
+      return makeQueryChain({ data: [] });
+    });
+
+    const { GET } = await import('../route');
+    const res = await GET(new NextRequest('http://localhost:3000/api/facebook/comments?workspaceId=ws-1'));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.comments[0].id).toBe('dm-flagged-null');
+    expect(json.comments[0].reasoning).toBe(
+      'Routed to your inbox for a personal reply so this conversation gets the best touch.'
+    );
+    expect(json.comments[1].id).toBe('dm-ok-null');
+    expect(json.comments[1].reasoning).toBeNull();
+  });
 });

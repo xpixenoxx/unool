@@ -160,7 +160,12 @@ export async function GET(request: NextRequest) {
               channel: 'comment',
               classification: row.classification ? String(row.classification) : null,
             })
-          : null,
+          : row.flagged_for_review
+            ? sanitizeTriageRationale('', {
+                channel: 'comment',
+                classification: row.classification ? String(row.classification) : null,
+              })
+            : null,
         created_at: String(row.created_at),
       })
     );
@@ -284,7 +289,12 @@ export async function GET(request: NextRequest) {
               channel: 'dm',
               classification: row.classification ? String(row.classification) : null,
             })
-          : null,
+          : row.escalated
+            ? sanitizeTriageRationale('', {
+                channel: 'dm',
+                classification: row.classification ? String(row.classification) : null,
+              })
+            : null,
         dm_sent: Boolean(row.auto_replied),
         created_at: String(row.created_at),
       };
