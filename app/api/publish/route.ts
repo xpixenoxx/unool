@@ -192,7 +192,7 @@ export async function POST(request: NextRequest) {
               : undefined;
 
           const draftBrandSlug =
-            d.platform === 'instagram' || d.platform === 'facebook'
+            d.platform === 'instagram' || d.platform === 'facebook' || d.platform === 'threads'
               ? (typeof d.brandMaterialsSlug === 'string' && d.brandMaterialsSlug.trim()
                   ? d.brandMaterialsSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
                   : sanitizedBrandMaterialsSlug)
@@ -275,7 +275,8 @@ export async function POST(request: NextRequest) {
               ? defaultRedditOptions
               : undefined;
           const variantBrandSlug =
-            (v.platform === 'instagram' || v.platform === 'facebook') && sanitizedBrandMaterialsSlug
+            (v.platform === 'instagram' || v.platform === 'facebook' || v.platform === 'threads') &&
+            sanitizedBrandMaterialsSlug
               ? sanitizedBrandMaterialsSlug
               : undefined;
           const mergedMetadata =

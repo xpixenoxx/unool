@@ -8,6 +8,9 @@ const { state } = vi.hoisted(() => ({
     igCommentLogs: [] as any[],
     fbCommentLogs: [] as any[],
     updatedPayloads: [] as Array<{ table: string; data: any }>,
+    rpcMock: null as ((fn: string, args: Record<string, any>) => Promise<{ data: any; error: any }>) | null,
+    casConflictAttempts: 0,
+    selectCallCount: 0,
   },
 }));
 
@@ -24,13 +27,37 @@ vi.mock('@/lib/config/schema', () => ({
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
+    rpc: (fn: string, args: Record<string, any>) => {
+      if (state.rpcMock) {
+        return state.rpcMock(fn, args);
+      }
+      return Promise.resolve({
+        data: null,
+        error: { code: '42883', message: 'function does not exist' },
+      });
+    },
     from: (table: string) => {
       let filterCol = '';
+      let isUpdate = false;
+      let hasUpdatedAtEq = false;
       const chain: any = {
-        select: () => chain,
+        select: () => {
+          if (isUpdate && table === 'brand_materials_pages' && hasUpdatedAtEq) {
+            if (state.casConflictAttempts > 0) {
+              state.casConflictAttempts -= 1;
+              return Promise.resolve({ data: [], error: null });
+            }
+            return Promise.resolve({ data: [{ id: state.brandPages[0]?.id ?? 'page_1' }], error: null });
+          }
+          state.selectCallCount += 1;
+          return chain;
+        },
         eq: (col: string) => {
           if (col === 'workspace_id' || col === 'user_id') {
             filterCol = col;
+          }
+          if (isUpdate && col === 'updated_at') {
+            hasUpdatedAtEq = true;
           }
           return chain;
         },
@@ -41,10 +68,14 @@ vi.mock('@supabase/supabase-js', () => ({
           return Promise.resolve({ data: row, error: null });
         },
         update: (data: any) => {
+          isUpdate = true;
           state.updatedPayloads.push({ table, data });
           return chain;
         },
         then: (resolve: (v: any) => any, reject?: (e: any) => any) => {
+          if (isUpdate) {
+            return Promise.resolve({ data: null, error: null }).then(resolve, reject);
+          }
           let data: any[] = [];
           if (table === 'profiles') {
             data = filterCol === 'user_id' ? state.profilesByUser : state.profilesByWorkspace;
@@ -75,6 +106,7 @@ import {
   resolveWorkspaceSubdomainUrl,
   rewriteStaleUnoolSubdomainUrl,
   rewriteStaleUnoolSubdomainsInText,
+  supportsBrandMaterialsAutoLink,
 } from '../linkResolver';
 
 describe('linkResolver', () => {
@@ -86,6 +118,9 @@ describe('linkResolver', () => {
     state.igCommentLogs = [];
     state.fbCommentLogs = [];
     state.updatedPayloads = [];
+    state.rpcMock = null;
+    state.casConflictAttempts = 0;
+    state.selectCallCount = 0;
   });
 
   it('builds root URL for showcase slug and path URL for named slugs', () => {
@@ -385,6 +420,56 @@ describe('linkResolver', () => {
     });
 
     expect(await resolvePostAttachedResource('ws_1', { mediaId: 'media_other' })).toBeNull();
+  });
+
+  it('uses atomic append_brand_materials_linked_post RPC when available', async () => {
+    const rpcSpy = vi.fn().mockResolvedValue({ data: true, error: null });
+    state.rpcMock = rpcSpy;
+
+    const ok = await linkPublishedMediaToBrandMaterialsPage({
+      workspaceId: 'ws_1',
+      slug: '/My-Kit/',
+      mediaId: 'ig_media_123',
+    });
+
+    expect(ok).toBe(true);
+    expect(rpcSpy).toHaveBeenCalledWith('append_brand_materials_linked_post', {
+      p_workspace_id: 'ws_1',
+      p_slug: 'my-kit',
+      p_media_id: 'ig_media_123',
+    });
+    expect(state.updatedPayloads).toHaveLength(0);
+  });
+
+  it('retries CAS fallback on updated_at conflict when RPC is unavailable', async () => {
+    state.rpcMock = null;
+    state.casConflictAttempts = 1;
+    state.brandPages = [
+      {
+        id: 'page_1',
+        slug: 'my-kit',
+        theme: { accentColor: '#8B5CF6', linked_posts: ['ig_first'] },
+        updated_at: '2027-01-02T00:00:00.000Z',
+      },
+    ];
+
+    const ok = await linkPublishedMediaToBrandMaterialsPage({
+      workspaceId: 'ws_1',
+      slug: 'my-kit',
+      mediaId: 'fb_second',
+    });
+
+    expect(ok).toBe(true);
+    expect(state.updatedPayloads).toHaveLength(2);
+  });
+
+  it('supportsBrandMaterialsAutoLink returns true only for Meta trio (ig, fb, threads)', () => {
+    expect(supportsBrandMaterialsAutoLink('instagram')).toBe(true);
+    expect(supportsBrandMaterialsAutoLink('facebook')).toBe(true);
+    expect(supportsBrandMaterialsAutoLink('threads')).toBe(true);
+    expect(supportsBrandMaterialsAutoLink('linkedin')).toBe(false);
+    expect(supportsBrandMaterialsAutoLink('youtube')).toBe(false);
+    expect(supportsBrandMaterialsAutoLink('x')).toBe(false);
   });
 });
 

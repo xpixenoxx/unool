@@ -606,10 +606,35 @@ export async function resolveCreatorDeliveryLink(
   return undefined;
 }
 
+export const BRAND_MATERIALS_AUTO_LINK_PLATFORMS = new Set([
+  'instagram',
+  'facebook',
+  'threads',
+] as const);
+
 /**
- * Links a newly published Instagram/Facebook mediaId to a specific `brand_materials_pages`
+ * Returns true when a platform supports post-publish Brand & Materials auto-linking
+ * into `brand_materials_pages.theme.linked_posts`.
+ */
+export function supportsBrandMaterialsAutoLink(platform?: string | null): boolean {
+  return platform === 'instagram' || platform === 'facebook' || platform === 'threads';
+}
+
+function isMissingRpcError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === '42883' || err.code === 'PGRST202') return true;
+  const msg = (err.message || '').toLowerCase();
+  return msg.includes('does not exist') || msg.includes('could not find the function');
+}
+
+/**
+ * Links a newly published Instagram/Facebook/Threads mediaId to a specific `brand_materials_pages`
  * row (deduplicated inside `theme.linked_posts`) so future comment/DM link lookups on that
  * post deterministically return that post's own Brand Materials page instead of a global fallback.
+ *
+ * Uses the row-locking `append_brand_materials_linked_post` RPC when available to eliminate
+ * parallel publish race conditions, falling back to an optimistic-concurrency (`updated_at`)
+ * retry loop in unmigrated environments.
  */
 export async function linkPublishedMediaToBrandMaterialsPage(params: {
   workspaceId: string;
@@ -627,48 +652,117 @@ export async function linkPublishedMediaToBrandMaterialsPage(params: {
   }
 
   try {
-    const { data: page, error: fetchErr } = await supabaseAdmin
-      .from('brand_materials_pages')
-      .select('id, theme')
-      .eq('workspace_id', params.workspaceId)
-      .eq('slug', cleanSlug)
-      .maybeSingle();
+    if (typeof (supabaseAdmin as any).rpc === 'function') {
+      const { data: rpcData, error: rpcErr } = await (supabaseAdmin as any).rpc(
+        'append_brand_materials_linked_post',
+        {
+          p_workspace_id: params.workspaceId,
+          p_slug: cleanSlug,
+          p_media_id: cleanMediaId,
+        }
+      );
 
-    if (fetchErr || !page?.id) {
-      return false;
+      if (!rpcErr) {
+        return Boolean(rpcData);
+      }
+
+      if (isMissingRpcError(rpcErr)) {
+        logger.debug('append_brand_materials_linked_post RPC unavailable; using CAS fallback', {
+          workspaceId: params.workspaceId,
+          slug: cleanSlug,
+          mediaId: cleanMediaId,
+          code: rpcErr.code,
+        });
+      } else {
+        logger.warn('append_brand_materials_linked_post RPC failed; using CAS fallback', {
+          workspaceId: params.workspaceId,
+          slug: cleanSlug,
+          mediaId: cleanMediaId,
+          code: rpcErr.code,
+          error: rpcErr.message,
+        });
+      }
     }
 
-    const theme = (page.theme && typeof page.theme === 'object' ? page.theme : {}) as Record<
-      string,
-      any
-    >;
-    const existingLinked = Array.isArray(theme.linked_posts) ? theme.linked_posts : [];
-    const alreadyLinked = existingLinked.some((lp: any) =>
-      typeof lp === 'string' ? lp.trim() === cleanMediaId : lp?.id === cleanMediaId
-    );
-    if (alreadyLinked) {
+    const MAX_ATTEMPTS = 3;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+      const { data: page, error: fetchErr } = await supabaseAdmin
+        .from('brand_materials_pages')
+        .select('id, theme, updated_at')
+        .eq('workspace_id', params.workspaceId)
+        .eq('slug', cleanSlug)
+        .maybeSingle();
+
+      if (fetchErr || !page?.id) {
+        return false;
+      }
+
+      const theme = (page.theme && typeof page.theme === 'object' ? page.theme : {}) as Record<
+        string,
+        any
+      >;
+      const existingLinked = Array.isArray(theme.linked_posts) ? theme.linked_posts : [];
+      const alreadyLinked = existingLinked.some((lp: any) =>
+        typeof lp === 'string' ? lp.trim() === cleanMediaId : lp?.id === cleanMediaId
+      );
+      if (alreadyLinked) {
+        return true;
+      }
+
+      const nextUpdatedAt = new Date().toISOString();
+      const hasUpdatedAtCas = typeof page.updated_at === 'string' && page.updated_at.length > 0;
+
+      let updateQuery: any = supabaseAdmin
+        .from('brand_materials_pages')
+        .update({
+          theme: { ...theme, linked_posts: [cleanMediaId, ...existingLinked] },
+          updated_at: nextUpdatedAt,
+        })
+        .eq('id', page.id)
+        .eq('workspace_id', params.workspaceId);
+
+      if (hasUpdatedAtCas) {
+        updateQuery = updateQuery.eq('updated_at', page.updated_at);
+      }
+
+      const updateResult =
+        hasUpdatedAtCas && typeof updateQuery.select === 'function'
+          ? await updateQuery.select('id')
+          : await updateQuery;
+
+      const updateErr = updateResult?.error;
+      if (updateErr) {
+        logger.warn('Failed to link published mediaId to brand materials page', {
+          workspaceId: params.workspaceId,
+          slug: cleanSlug,
+          mediaId: cleanMediaId,
+          error: updateErr.message,
+        });
+        return false;
+      }
+
+      if (hasUpdatedAtCas && Array.isArray(updateResult?.data) && updateResult.data.length === 0) {
+        if (attempt < MAX_ATTEMPTS) {
+          logger.debug('Brand materials CAS conflict detected; retrying', {
+            workspaceId: params.workspaceId,
+            slug: cleanSlug,
+            mediaId: cleanMediaId,
+            attempt,
+          });
+          continue;
+        }
+        logger.warn('Brand materials CAS retry budget exhausted', {
+          workspaceId: params.workspaceId,
+          slug: cleanSlug,
+          mediaId: cleanMediaId,
+        });
+        return false;
+      }
+
       return true;
     }
 
-    const { error: updateErr } = await supabaseAdmin
-      .from('brand_materials_pages')
-      .update({
-        theme: { ...theme, linked_posts: [cleanMediaId, ...existingLinked] },
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', page.id);
-
-    if (updateErr) {
-      logger.warn('Failed to link published mediaId to brand materials page', {
-        workspaceId: params.workspaceId,
-        slug: cleanSlug,
-        mediaId: cleanMediaId,
-        error: updateErr.message,
-      });
-      return false;
-    }
-
-    return true;
+    return false;
   } catch (err) {
     logger.warn('linkPublishedMediaToBrandMaterialsPage threw', {
       workspaceId: params.workspaceId,

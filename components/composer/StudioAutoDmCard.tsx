@@ -37,7 +37,7 @@ export function StudioAutoDmCard({ value, onChange }: StudioAutoDmCardProps) {
             Auto-DM Commenters on Publish (SignalDM)
           </div>
           <p className="text-[11px] text-[#6E5A48] mt-0.5">
-            Automatically binds a post-specific keyword → DM campaign the moment Instagram publishes.
+            Automatically binds a post-specific keyword → DM campaign the moment Instagram or Facebook publishes.
           </p>
         </div>
         <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3D2B1F] cursor-pointer">

@@ -663,7 +663,11 @@ export class PublishService {
         }
 
         // Non-blocking Studio Auto-Attach: if creator attached a SignalDM keyword rule to this post, bind it live now!
-        if (input.platform === 'instagram' && result.platformPostId && variant.postId) {
+        if (
+          (input.platform === 'instagram' || input.platform === 'facebook') &&
+          result.platformPostId &&
+          variant.postId
+        ) {
           try {
             const { bindStudioAutomationRuleOnPublish } = await import(
               '@/lib/services/automation/studioAutoAttach'
@@ -672,9 +676,11 @@ export class PublishService {
               workspaceId: input.workspaceId,
               postId: variant.postId,
               platformPostId: result.platformPostId,
+              platform: input.platform,
             });
           } catch (attachErr) {
             logger.warn('Studio SignalDM auto-attach failed (non-blocking)', {
+              platform: input.platform,
               postId: variant.postId,
               platformPostId: result.platformPostId,
               error: attachErr,
@@ -688,7 +694,9 @@ export class PublishService {
             ? String((variant.platformMetadata as Record<string, unknown>).brandMaterialsSlug).trim()
             : '';
         if (
-          (input.platform === 'instagram' || input.platform === 'facebook') &&
+          (input.platform === 'instagram' ||
+            input.platform === 'facebook' ||
+            input.platform === 'threads') &&
           result.platformPostId &&
           attachedBrandSlug
         ) {
@@ -703,6 +711,7 @@ export class PublishService {
             });
           } catch (linkErr) {
             logger.warn('Failed to link published mediaId to brand materials page (non-blocking)', {
+              platform: input.platform,
               postId: variant.postId,
               platformPostId: result.platformPostId,
               brandMaterialsSlug: attachedBrandSlug,

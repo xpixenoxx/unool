@@ -211,4 +211,46 @@ describe('Quick Broadcast API — captionless media-only publishing', () => {
       })
     );
   });
+
+  it('attaches brandMaterialsSlug to Instagram, Facebook, and Threads variants only', async () => {
+    mocks.findByWorkspaceIdPlatforms.mockResolvedValue([
+      { id: 'conn-ig', platform: 'instagram', status: 'connected' },
+      { id: 'conn-fb', platform: 'facebook', status: 'connected' },
+      { id: 'conn-th', platform: 'threads', status: 'connected' },
+      { id: 'conn-li', platform: 'linkedin', status: 'connected' },
+    ]);
+
+    const req = new NextRequest('http://localhost:3000/api/composer/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: 'Cross-platform launch with brand page',
+        brandMaterialsSlug: 'Launch-Kit',
+        selectedTargets: [
+          { platform: 'instagram', platformConnectionId: 'conn-ig' },
+          { platform: 'facebook', platformConnectionId: 'conn-fb' },
+          { platform: 'threads', platformConnectionId: 'conn-th' },
+          { platform: 'linkedin', platformConnectionId: 'conn-li' },
+        ],
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+
+    for (const metaPlatform of ['instagram', 'facebook', 'threads']) {
+      expect(mocks.createVariant).toHaveBeenCalledWith(
+        expect.objectContaining({
+          platform: metaPlatform,
+          platformMetadata: { brandMaterialsSlug: 'launch-kit' },
+        })
+      );
+    }
+
+    const linkedinCall = mocks.createVariant.mock.calls.find(
+      (call: any[]) => call[0]?.platform === 'linkedin'
+    );
+    expect(linkedinCall).toBeTruthy();
+    expect(linkedinCall![0].platformMetadata).toBeUndefined();
+  });
 });

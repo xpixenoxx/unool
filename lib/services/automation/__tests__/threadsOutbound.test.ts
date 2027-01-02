@@ -38,6 +38,8 @@ const {
       },
     ],
     replyLog: null as any,
+    profiles: [] as any[],
+    brandPages: [] as any[],
   };
 
   return {
@@ -132,6 +134,8 @@ vi.mock('@/lib/supabase/admin', () => ({
         },
         then: (resolve: (val: any) => void) => {
           if (table === 'platform_connections') return resolve({ data: dbState.connections, error: null });
+          if (table === 'profiles') return resolve({ data: dbState.profiles, error: null });
+          if (table === 'brand_materials_pages') return resolve({ data: dbState.brandPages, error: null });
           return resolve({ data: [], error: null });
         },
       };
@@ -158,6 +162,9 @@ describe('processThreadsOutboundJob', () => {
     dbState.threadsConfig.auto_hide_spam = true;
     dbState.threadsConfig.flag_negative = true;
     dbState.threadsConfig.flag_spam = true;
+    dbState.threadsConfig.link_url = undefined;
+    dbState.profiles = [];
+    dbState.brandPages = [];
   });
 
   it('calls threadsAdapter.hideReply for spam even when shouldAutoReply is false', async () => {
@@ -397,5 +404,61 @@ describe('processThreadsOutboundJob', () => {
     const passedContext = mockClassifyAndGenerateReply.mock.calls[0][1];
     expect(passedContext).toContain('Original Threads post by @bob: "Comparing Supabase vs Neon for edge apps."');
     expect(passedContext).toContain('Parent comment by @carol: "Does connection pooling work on Cloudflare Workers?"');
+  });
+
+  it('passes post-attached Brand & Materials URL as linkUrl for Threads replies over global link_url', async () => {
+    dbState.threadsConfig.link_url = 'https://usha.unool.co/global-fallback';
+    dbState.profiles = [{ subdomain: 'usha', deleted_at: null }];
+    dbState.brandPages = [
+      {
+        slug: 'threads-launch-kit',
+        title: 'Threads Launch Kit',
+        is_published: true,
+        theme: { linked_posts: ['root_threads_post_99'] },
+      },
+    ];
+    mockGetMediaContext.mockImplementation(async (_token: string, id: string) => {
+      if (id === 'root_threads_post_99') {
+        return { id: 'root_threads_post_99', username: 'usha', text: 'Dropped my launch kit!' };
+      }
+      return null;
+    });
+    mockClassifyAndGenerateReply.mockResolvedValue({
+      classification: 'link_request',
+      confidence: 0.95,
+      suggestedReply: 'Here is the launch kit: https://usha.unool.co/threads-launch-kit',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 2,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Link requested on post with attached Brand & Materials',
+    });
+
+    const res = await processThreadsOutboundJob({
+      jobId: 'job-brand-link-th-1',
+      jobType: 'reply',
+      workspaceId: 'ws_1',
+      connectionId: 'conn_th_1',
+      threadsUserId: 'th_user_1',
+      replyId: 'reply_th_99',
+      postId: 'root_threads_post_99',
+      rootPostId: 'root_threads_post_99',
+      replyText: 'Link please!',
+      replierId: 'fan_threads',
+      eventType: 'reply',
+    });
+
+    expect((await res.json()).success).toBe(true);
+    expect(mockClassifyAndGenerateReply).toHaveBeenCalledWith(
+      expect.objectContaining({ commentId: 'reply_th_99' }),
+      expect.stringContaining('Dropped my launch kit!'),
+      expect.objectContaining({
+        platform: 'threads',
+        linkUrl: 'https://usha.unool.co/threads-launch-kit',
+      }),
+      []
+    );
   });
 });

@@ -212,7 +212,7 @@ export async function POST(request: NextRequest) {
                   ? sanitizeVideoCoverOptions(pf.videoCover ?? p.videoCover)
                   : undefined,
               brandMaterialsSlug:
-                pf.platform === 'instagram' || pf.platform === 'facebook'
+                pf.platform === 'instagram' || pf.platform === 'facebook' || pf.platform === 'threads'
                   ? (typeof (pf.brandMaterialsSlug ?? p.brandMaterialsSlug) === 'string'
                       ? String(pf.brandMaterialsSlug ?? p.brandMaterialsSlug).trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
                       : undefined)
@@ -317,7 +317,7 @@ export async function POST(request: NextRequest) {
               ? sanitizeVideoCoverOptions(p.videoCover ?? singlePost.videoCover)
               : undefined,
           brandMaterialsSlug:
-            p.platform === 'instagram' || p.platform === 'facebook'
+            p.platform === 'instagram' || p.platform === 'facebook' || p.platform === 'threads'
               ? (typeof (p.brandMaterialsSlug ?? singlePost.brandMaterialsSlug) === 'string'
                   ? String(p.brandMaterialsSlug ?? singlePost.brandMaterialsSlug).trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
                   : undefined)

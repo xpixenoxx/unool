@@ -62,18 +62,23 @@ export async function saveStudioAutomationRule(
 }
 
 /**
- * Non-blocking post-publish hook called by `PublishService` when an Instagram variant
- * publishes successfully and receives its live `platformPostId`.
- * Automatically binds any pending `studio_post_automation_rules` row to a live `instagram_campaigns` row.
+ * Non-blocking post-publish hook called by `PublishService` when an Instagram or Facebook
+ * variant publishes successfully and receives its live `platformPostId`.
+ * Automatically binds any pending/bound `studio_post_automation_rules` row to a live
+ * `instagram_campaigns` row scoped to that specific platform post ID.
  */
 export async function bindStudioAutomationRuleOnPublish(params: {
   workspaceId: string;
   postId: string;
   platformPostId: string;
+  platform?: 'instagram' | 'facebook';
 }): Promise<{ bound: boolean; campaignId?: string }> {
   if (!params.workspaceId || !params.postId || !params.platformPostId) {
     return { bound: false };
   }
+
+  const platform = params.platform ?? 'instagram';
+  const isFacebook = platform === 'facebook';
 
   try {
     const { data: rule } = await supabaseAdmin
@@ -81,17 +86,35 @@ export async function bindStudioAutomationRuleOnPublish(params: {
       .select('*')
       .eq('workspace_id', params.workspaceId)
       .eq('post_id', params.postId)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'bound'])
       .maybeSingle();
 
     if (!rule) return { bound: false };
 
+    // Idempotency guard: avoid creating a duplicate campaign if this platformPostId was already bound
+    const { data: existingCampaign } = await supabaseAdmin
+      .from('instagram_campaigns')
+      .select('id')
+      .eq('workspace_id', params.workspaceId)
+      .eq('post_id', params.postId)
+      .eq('media_id', params.platformPostId)
+      .maybeSingle();
+
+    if (existingCampaign?.id) {
+      return { bound: true, campaignId: existingCampaign.id };
+    }
+
     const keywords: string[] = Array.isArray(rule.keywords) ? rule.keywords : [];
+    const requireFollow = isFacebook ? false : Boolean(rule.require_follow);
+    const dmOpeningEnabled = isFacebook
+      ? Boolean(rule.capture_email || rule.capture_phone)
+      : Boolean(rule.require_follow || rule.capture_email || rule.capture_phone);
+
     const { data: campaign, error: campErr } = await supabaseAdmin
       .from('instagram_campaigns')
       .insert({
         workspace_id: params.workspaceId,
-        name: `Auto-DM (${keywords[0] || 'Any Comment'})`,
+        name: `Auto-DM (${keywords[0] || 'Any Comment'})${isFacebook ? ' · FB' : ''}`,
         trigger_surface: 'comment',
         media_id: params.platformPostId,
         post_id: params.postId,
@@ -107,10 +130,10 @@ export async function bindStudioAutomationRuleOnPublish(params: {
         dm_message: rule.dm_message,
         dm_cta_url: rule.dm_cta_url || null,
         dm_cta_title: rule.dm_cta_title || 'Open Link',
-        require_follow: Boolean(rule.require_follow),
+        require_follow: requireFollow,
         capture_email: Boolean(rule.capture_email),
         capture_phone: Boolean(rule.capture_phone),
-        dm_opening_enabled: Boolean(rule.require_follow || rule.capture_email || rule.capture_phone),
+        dm_opening_enabled: dmOpeningEnabled,
         is_active: true,
         priority: 50,
       })
@@ -118,24 +141,28 @@ export async function bindStudioAutomationRuleOnPublish(params: {
       .single();
 
     if (campErr || !campaign?.id) {
-      await supabaseAdmin
-        .from('studio_post_automation_rules')
-        .update({ status: 'failed', updated_at: new Date().toISOString() })
-        .eq('id', rule.id);
+      // Never regress an already-bound rule to 'failed' if a second platform insert fails
+      if (rule.status !== 'bound') {
+        await supabaseAdmin
+          .from('studio_post_automation_rules')
+          .update({ status: 'failed', updated_at: new Date().toISOString() })
+          .eq('id', rule.id);
+      }
       return { bound: false };
     }
 
     await supabaseAdmin
       .from('studio_post_automation_rules')
       .update({
-        bound_campaign_id: campaign.id,
-        bound_platform_post_id: params.platformPostId,
+        bound_campaign_id: rule.bound_campaign_id || campaign.id,
+        bound_platform_post_id: rule.bound_platform_post_id || params.platformPostId,
         status: 'bound',
         updated_at: new Date().toISOString(),
       })
       .eq('id', rule.id);
 
     logger.info('Studio post auto-attached SignalDM campaign on publish', {
+      platform,
       postId: params.postId,
       platformPostId: params.platformPostId,
       campaignId: campaign.id,
@@ -143,6 +170,7 @@ export async function bindStudioAutomationRuleOnPublish(params: {
     return { bound: true, campaignId: campaign.id };
   } catch (err) {
     logger.debug('bindStudioAutomationRuleOnPublish skipped cleanly', {
+      platform,
       postId: params.postId,
       error: err instanceof Error ? err.message : String(err),
     });

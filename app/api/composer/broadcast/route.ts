@@ -253,7 +253,7 @@ export async function POST(request: NextRequest) {
         const variantMetadata: Record<string, unknown> = {
           ...(platform === 'pinterest' && sanitizedPinterestOptions ? { pinterest: sanitizedPinterestOptions } : {}),
           ...((platform === 'instagram' || platform === 'facebook') && sanitizedVideoCover ? { videoCover: sanitizedVideoCover } : {}),
-          ...((platform === 'instagram' || platform === 'facebook') && sanitizedBrandMaterialsSlug
+          ...((platform === 'instagram' || platform === 'facebook' || platform === 'threads') && sanitizedBrandMaterialsSlug
             ? { brandMaterialsSlug: sanitizedBrandMaterialsSlug }
             : {}),
           ...(platform === 'youtube' && sanitizedYouTubeOptions ? { youtube: sanitizedYouTubeOptions } : {}),

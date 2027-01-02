@@ -11,6 +11,7 @@ import { resolveCommentReviewFlag } from '@/lib/services/automation/reviewPolicy
 import { queueService, type ThreadsOutboundJobParams } from '@/lib/services/QueueService';
 import { threadsAdapter, clampThreadsText } from '@/lib/platforms/ThreadsAdapter';
 import {
+  resolveCreatorDeliveryLink,
   resolveWorkspaceSubdomainUrl,
   rewriteWorkspaceUnoolSubdomainUrl,
 } from '@/lib/services/automation/linkResolver';
@@ -226,13 +227,36 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
       return NextResponse.json({ success: true, deferred: true, delaySeconds });
     }
 
-    // Resolve parent / root Threads post context & workspace promotional subdomain
-    const [postContext, promotionalSubdomainUrl] = await Promise.all([
+    // Resolve parent / root Threads post context, candidate media IDs & workspace promotional subdomain
+    const [{ postContext, candidateMediaIds }, promotionalSubdomainUrl] = await Promise.all([
       resolveThreadsPostContext(accessToken, params),
       resolveWorkspaceSubdomainUrl(workspaceId, {
         ownerUserId: connection.user_id,
       }),
     ]);
+
+    // Strictly resolve post-attached Brand & Materials link (never falls back to unrelated global pages)
+    let postAttachedLinkUrl: string | undefined;
+    if (typeof resolveCreatorDeliveryLink === 'function') {
+      for (const candidateMediaId of candidateMediaIds) {
+        const resolvedUrl = await resolveCreatorDeliveryLink(workspaceId, {
+          brandUsername: connection.username || undefined,
+          mediaId: candidateMediaId,
+          userId: connection.user_id || undefined,
+          strictPostAttached: true,
+        }).catch(() => undefined);
+        if (resolvedUrl) {
+          postAttachedLinkUrl = resolvedUrl;
+          break;
+        }
+      }
+    }
+
+    const effectiveLinkUrl =
+      postAttachedLinkUrl ||
+      (cfg?.link_url
+        ? await rewriteWorkspaceUnoolSubdomainUrl(workspaceId, cfg.link_url)
+        : undefined);
 
     // AI classification
     const recentReplies = await lexicalEntropyGuard.getRecentReplies(`threads:${workspaceId}`, 15);
@@ -253,9 +277,7 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
         autoReplyQuestions: cfg?.auto_reply_questions ?? true,
         autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
         autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
-        linkUrl: cfg?.link_url
-          ? await rewriteWorkspaceUnoolSubdomainUrl(workspaceId, cfg.link_url)
-          : undefined,
+        linkUrl: effectiveLinkUrl,
         promotionalSubdomainUrl: promotionalSubdomainUrl || null,
         brandName: connection.username || null,
         customInstructions: cfg?.custom_instructions || undefined,
@@ -408,7 +430,7 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
 async function resolveThreadsPostContext(
   accessToken: string,
   params: ThreadsOutboundJobParams
-): Promise<string> {
+): Promise<{ postContext: string; candidateMediaIds: string[] }> {
   const inlineContext = params.postContextText?.trim() || '';
   let rootPostId = params.rootPostId || (params.eventType === 'reply' ? params.postId : undefined);
   let parentReplyId = params.parentReplyId;
@@ -506,7 +528,15 @@ async function resolveThreadsPostContext(
     }
   }
 
-  return resolved.slice(0, 1200);
+  const candidateMediaIds = Array.from(
+    new Set(
+      [rootPostId, params.postId, parentReplyId]
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter(Boolean)
+    )
+  );
+
+  return { postContext: resolved.slice(0, 1200), candidateMediaIds };
 }
 
 async function markJobSent(workspaceId: string, jobType: string, targetId: string) {

@@ -237,7 +237,9 @@ export class ScheduleService {
             ? sanitizeVideoCoverOptions(platformInput.videoCover)
             : undefined;
         const brandMaterialsSlug =
-          (platformInput.platform === 'instagram' || platformInput.platform === 'facebook') &&
+          (platformInput.platform === 'instagram' ||
+            platformInput.platform === 'facebook' ||
+            platformInput.platform === 'threads') &&
           typeof platformInput.brandMaterialsSlug === 'string' &&
           platformInput.brandMaterialsSlug.trim()
             ? platformInput.brandMaterialsSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '') || undefined
