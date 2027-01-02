@@ -442,99 +442,66 @@ export default function CampaignsPanel({
   };
 
   const presetsVisible = showPresets === null ? campaigns.length === 0 : showPresets;
+  const activeCount = campaigns.filter((c) => c.is_active).length;
+  const couponTargetCampaign = campaigns.find((c) => c.id === couponTargetId);
+  const winnerTargetCampaign = campaigns.find((c) => c.id === winnerTargetId);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div className="cl-root">
       {/* Header / Section Toolbar */}
       <div style={{ position: 'relative' }}>
-        {embedded ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-              padding: '2px 2px 0',
-            }}
-          >
-            <div>
-              <h4
-                style={{
-                  fontSize: 16,
-                  fontWeight: 700,
-                  color: '#3D2B1F',
-                  margin: 0,
-                  lineHeight: 1.3,
-                }}
-              >
-                Keyword Campaigns
-              </h4>
-              <p style={{ fontSize: 13, color: '#6E5A48', margin: '2px 0 0' }}>
-                Reply automatically to comments, story replies, and DMs.
-              </p>
+        <div className={embedded ? 'cl-subbar' : 'cl-header'}>
+          <div>
+            <div className="cl-subbar-heading">
+              {embedded ? (
+                <h4 className="cl-subbar-title">Keyword Campaigns</h4>
+              ) : (
+                <h3 className="cl-header-title un-editorial-font">Keyword Campaigns</h3>
+              )}
+              {campaigns.length > 0 && (
+                <span className="cl-pill live dot">
+                  {activeCount} active
+                </span>
+              )}
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="un-btn un-btn-secondary"
-                onClick={() => {
-                  setShowMessengerProfile((v) => !v);
-                }}
-              >
-                {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
-              </button>
-              <button
-                type="button"
-                className="un-btn un-btn-primary"
-                onClick={() => {
-                  campaignsHint.complete();
-                  setEditingCampaignId(null);
-                  setShowAdvanced(false);
-                  setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
-                  setShowBuilder((v) => !v);
-                }}
-              >
-                {showBuilder ? 'Close Builder' : '+ New Campaign'}
-              </button>
-            </div>
+            <p className="cl-subbar-desc">
+              Reply automatically to comments, story replies, and DMs with your keywords.
+            </p>
           </div>
-        ) : (
-          <div className="un-master-hero" style={{ padding: '20px 24px', marginBottom: 0 }}>
-            <div>
-              <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-                Keyword Campaigns
-              </h3>
-              <p style={{ fontSize: 13, color: '#6E5A48', margin: '4px 0 0' }}>
-                Reply automatically to comments, story replies, and DMs — AI fills in when no keyword matches.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <div className="cl-subbar-actions">
+            <button
+              type="button"
+              className="cl-btn-secondary"
+              onClick={() => {
+                setShowMessengerProfile((v) => !v);
+              }}
+            >
+              {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
+            </button>
+            {presets.length > 0 && campaigns.length > 0 && (
               <button
                 type="button"
-                className="un-btn un-btn-secondary"
-                onClick={() => {
-                  setShowMessengerProfile((v) => !v);
-                }}
+                className="cl-btn-secondary"
+                onClick={() => setShowPresets(!presetsVisible)}
               >
-                {showMessengerProfile ? 'Hide Ice Breakers & Menu' : 'Ice Breakers & Menu'}
+                {presetsVisible ? 'Hide Templates' : 'Templates'}
               </button>
-              <button
-                type="button"
-                className="un-btn un-btn-primary"
-                onClick={() => {
-                  campaignsHint.complete();
-                  setEditingCampaignId(null);
-                  setShowAdvanced(false);
-                  setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
-                  setShowBuilder((v) => !v);
-                }}
-              >
-                {showBuilder ? 'Close Builder' : '+ New Campaign'}
-              </button>
-            </div>
+            )}
+            <button
+              type="button"
+              className="cl-btn-primary"
+              onClick={() => {
+                campaignsHint.complete();
+                setEditingCampaignId(null);
+                setShowAdvanced(false);
+                setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
+                setShowBuilder((v) => !v);
+              }}
+            >
+              {showBuilder ? 'Close Builder' : '+ New Campaign'}
+            </button>
           </div>
-        )}
+        </div>
 
         {/* Floating Obsidian Coach Pills */}
         {!loading && !showMessengerProfile && iceBreakersHint.visible && (
@@ -574,15 +541,15 @@ export default function CampaignsPanel({
           aria-label="Campaign Doctor diagnostics"
           style={{
             background: '#FFFBEB',
-            border: '1.5px solid #FDE68A',
+            border: '1px solid #F3D999',
             borderRadius: 16,
-            padding: '14px 18px',
+            padding: '13px 16px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 10,
+            gap: 8,
           }}
         >
-          <div style={{ fontSize: 12, fontWeight: 700, color: '#92400E', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+          <div style={{ fontSize: 11, fontWeight: 800, color: '#92400E', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
             Campaign Doctor — {diagnostics.length} Actionable Finding{diagnostics.length > 1 ? 's' : ''}
           </div>
           {diagnostics.map((d) => (
@@ -595,16 +562,16 @@ export default function CampaignsPanel({
                 gap: 12,
                 flexWrap: 'wrap',
                 background: '#FFFFFF',
-                borderRadius: 12,
-                padding: '10px 14px',
-                border: '1px solid #FDE68A',
+                borderRadius: 11,
+                padding: '10px 13px',
+                border: '1px solid #F3E4BB',
               }}
             >
               <div>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#3D2B1F' }}>{d.headline}</div>
-                <div style={{ fontSize: 12, color: '#6E5A48', marginTop: 2 }}>{d.detail}</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#3D2B1F' }}>{d.headline}</div>
+                <div style={{ fontSize: 12, color: '#6B5641', marginTop: 2 }}>{d.detail}</div>
               </div>
-              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#B45309', background: '#FEF3C7', padding: '4px 10px', borderRadius: 20 }}>
+              <span className="cl-pill surface" style={{ color: '#92400E', background: '#FEF3C7', borderColor: '#F3D999' }}>
                 {d.suggestedAction}
               </span>
             </div>
@@ -614,16 +581,26 @@ export default function CampaignsPanel({
 
       {/* Ice Breakers (max 4) & Persistent Menu Studio */}
       {showMessengerProfile && (
-        <div className="un-card">
-          <div className="un-card-header">
-            <div className="un-card-title">
-              <span>Instagram DM Ice Breakers (Max 4) &amp; Persistent Menu</span>
+        <div className="cl-studio-card">
+          <div className="cl-studio-head">
+            <div>
+              <h4 className="cl-studio-title un-editorial-font">
+                Instagram DM Ice Breakers &amp; Menu
+              </h4>
+              <p className="cl-studio-sub">
+                Add up to 4 starter questions and 5 persistent menu buttons inside your DM chat.
+              </p>
             </div>
-            <button type="button" className="un-btn un-btn-primary" onClick={saveMessengerProfile} disabled={savingProfile}>
-              {savingProfile ? 'Syncing to Meta...' : 'Save & Push to Instagram'}
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="cl-btn-secondary" onClick={() => setShowMessengerProfile(false)}>
+                Close
+              </button>
+              <button type="button" className="cl-btn-primary" onClick={saveMessengerProfile} disabled={savingProfile}>
+                {savingProfile ? 'Syncing to Meta...' : 'Save & Push to Instagram'}
+              </button>
+            </div>
           </div>
-          <div className="un-grid-2">
+          <div className="un-grid-2" style={{ gap: 20 }}>
             <div style={{ position: 'relative' }}>
               <FeatureDiscoveryCallout
                 visible={!loading && iceBreakers.length === 0 && iceBreakersHint.visible}
@@ -637,7 +614,7 @@ export default function CampaignsPanel({
                 onAction={() => setIceBreakers((prev) => (prev.length === 0 ? [{ question: '', payload: '' }] : prev))}
                 onDismiss={iceBreakersHint.dismiss}
               />
-              <div className="un-label" style={{ marginBottom: 8 }}>DM Starter Questions (Shown before a follower types)</div>
+              <div className="un-label" style={{ marginBottom: 8 }}>DM Starter Questions (max 4)</div>
               {iceBreakers.map((ib, idx) => (
                 <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
                   <input
@@ -654,7 +631,7 @@ export default function CampaignsPanel({
                   />
                   <button
                     type="button"
-                    className="un-btn un-btn-secondary"
+                    className="cl-btn-secondary"
                     onClick={() => setIceBreakers(iceBreakers.filter((_, i) => i !== idx))}
                   >
                     Remove
@@ -664,7 +641,7 @@ export default function CampaignsPanel({
               {iceBreakers.length < 4 && (
                 <button
                   type="button"
-                  className="un-btn un-btn-secondary"
+                  className="cl-btn-secondary"
                   onClick={() => {
                     iceBreakersHint.complete();
                     setIceBreakers([...iceBreakers, { question: '', payload: '' }]);
@@ -675,7 +652,7 @@ export default function CampaignsPanel({
               )}
             </div>
             <div>
-              <div className="un-label" style={{ marginBottom: 8 }}>Persistent DM Menu (Up to 5 links or quick triggers)</div>
+              <div className="un-label" style={{ marginBottom: 8 }}>Persistent DM Menu (max 5)</div>
               {persistentMenu.map((item, idx) => (
                 <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <input
@@ -707,21 +684,14 @@ export default function CampaignsPanel({
                     }}
                   />
                   <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: '4px 8px',
-                      borderRadius: 999,
-                      background: item.type === 'web_url' ? '#EEF2FF' : '#FEF3C7',
-                      color: item.type === 'web_url' ? '#3730A3' : '#92400E',
-                      whiteSpace: 'nowrap',
-                    }}
+                    className={`cl-pill ${item.type === 'web_url' ? 'feature' : 'surface'}`}
                   >
                     {item.type === 'web_url' ? 'URL' : 'Trigger'}
                   </span>
                   <button
                     type="button"
-                    className="un-btn un-btn-secondary"
+                    className="cl-btn-secondary"
+                    style={{ padding: '7px 10px' }}
                     onClick={() => setPersistentMenu(persistentMenu.filter((_, i) => i !== idx))}
                   >
                     ×
@@ -731,7 +701,7 @@ export default function CampaignsPanel({
               {persistentMenu.length < 5 && (
                 <button
                   type="button"
-                  className="un-btn un-btn-secondary"
+                  className="cl-btn-secondary"
                   onClick={() =>
                     setPersistentMenu([
                       ...persistentMenu,
@@ -749,107 +719,21 @@ export default function CampaignsPanel({
         </div>
       )}
 
-      {/* Quick-Start Templates (Playbooks) */}
-      {presets.length > 0 && (
-        <div
-          style={{
-            background: '#FFFDF9',
-            border: '1px solid #E8DFCE',
-            borderRadius: 16,
-            padding: '14px 18px',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-              marginBottom: presetsVisible ? 12 : 0,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <h4 style={{ fontSize: 14.5, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-                Quick-Start Templates
-              </h4>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  padding: '2px 8px',
-                  borderRadius: 999,
-                  background: '#F5EFE4',
-                  color: '#5D4330',
-                }}
-              >
-                {presets.length}
-              </span>
-              <span style={{ fontSize: 12.5, color: '#6E5A48' }}>
-                Pick a template to prefill a campaign in seconds.
-              </span>
-            </div>
-            {campaigns.length > 0 && (
-              <button
-                type="button"
-                className="un-btn un-btn-secondary"
-                style={{ padding: '5px 12px', fontSize: 12 }}
-                onClick={() => setShowPresets(!presetsVisible)}
-              >
-                {presetsVisible ? 'Hide templates' : 'Show templates'}
-              </button>
-            )}
-          </div>
-
-          {presetsVisible && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
-              {presets.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => applyPreset(p)}
-                  style={{
-                    textAlign: 'left',
-                    padding: '13px 15px',
-                    borderRadius: 12,
-                    border: '1px solid #E8DFCE',
-                    background: '#FFFFFF',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    minHeight: 48,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 13.5, fontWeight: 700, color: '#3D2B1F' }}>{p.title}</span>
-                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 8px', borderRadius: 20, background: '#FAF4E8', color: '#7C5A10', whiteSpace: 'nowrap' }}>
-                      {p.badge}
-                    </span>
-                  </div>
-                  <span style={{ fontSize: 12, color: '#5D4330', lineHeight: 1.4 }}>{p.tagline}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Campaign Builder Form */}
       {showBuilder && (
-        <form className="un-card" onSubmit={handleSaveCampaign} aria-labelledby={`${formUid}-heading`} style={{ margin: 0 }}>
-          <div className="un-card-header">
+        <form className="cl-studio-card" onSubmit={handleSaveCampaign} aria-labelledby={`${formUid}-heading`}>
+          <div className="cl-studio-head">
             <div>
-              <h4 id={`${formUid}-heading`} style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>
+              <h4 id={`${formUid}-heading`} className="cl-studio-title un-editorial-font">
                 {editingCampaignId ? 'Edit Campaign' : 'Create Campaign'}
               </h4>
-              <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#6E5A48' }}>
-                Set the trigger keyword, write the DM reply, and pick any optional add-ons.
+              <p className="cl-studio-sub">
+                Set the trigger keyword, write the DM reply, and pick optional add-ons.
               </p>
             </div>
             <button
               type="button"
-              className="un-btn un-btn-secondary"
+              className="cl-btn-secondary"
               onClick={() => {
                 setEditingCampaignId(null);
                 setShowBuilder(false);
@@ -860,23 +744,15 @@ export default function CampaignsPanel({
           </div>
 
           <div className="un-grid-2" style={{ gap: 22 }}>
-            {/* Column 1: 1. Trigger */}
+            {/* Column 1: 01 Trigger */}
             <div>
-              <div
-                style={{
-                  fontSize: 13.5,
-                  fontWeight: 700,
-                  color: '#3D2B1F',
-                  paddingBottom: 8,
-                  marginBottom: 14,
-                  borderBottom: '1px solid #EFE7D8',
-                }}
-              >
-                1. Trigger
+              <div className="cl-step-label">
+                <span className="cl-step-num" aria-hidden="true">01</span>
+                <span>Trigger</span>
               </div>
 
               <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-name`} style={{ color: '#3D2B1F' }}>Campaign Name *</label>
+                <label className="un-label" htmlFor={`${formUid}-name`}>Campaign Name *</label>
                 <input
                   id={`${formUid}-name`}
                   name="name"
@@ -888,27 +764,17 @@ export default function CampaignsPanel({
                 />
               </div>
 
-              <fieldset className="un-field" style={{ border: '1px solid #E8DFCE', borderRadius: 12, padding: '10px 12px', background: '#FAF8F4' }}>
-                <legend className="un-label" style={{ padding: '0 6px', marginBottom: 0, color: '#3D2B1F' }}>
+              <fieldset className="un-field" style={{ border: 'none', padding: 0, margin: '0 0 16px' }}>
+                <legend className="un-label" style={{ marginBottom: 7 }}>
                   Where should this trigger?
                 </legend>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 6, marginTop: 6, fontSize: 12.5 }}>
+                <div className="cl-check-grid">
                   {ALL_CAMPAIGN_TRIGGER_SURFACES.map((surface) => {
                     const checked = form.trigger_surfaces.includes(surface);
                     return (
                       <label
                         key={surface}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 7,
-                          cursor: 'pointer',
-                          padding: '5px 8px',
-                          borderRadius: 8,
-                          color: '#3D2B1F',
-                          fontWeight: checked ? 600 : 500,
-                          background: checked ? '#EFE6D5' : 'transparent',
-                        }}
+                        className={`cl-check-pill ${checked ? 'checked' : ''}`}
                       >
                         <input
                           type="checkbox"
@@ -922,13 +788,13 @@ export default function CampaignsPanel({
                     );
                   })}
                 </div>
-                <div style={{ fontSize: 11.5, color: '#6E5A48', marginTop: 8, lineHeight: 1.35 }}>
-                  Shared posts, shared reels, and story mentions trigger even without typed text.
+                <div style={{ fontSize: 11.5, color: '#6B5641', marginTop: 7 }}>
+                  Shared posts, reels, and story mentions trigger even without text.
                 </div>
               </fieldset>
 
               <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-mode`} style={{ color: '#3D2B1F' }}>Match Mode</label>
+                <label className="un-label" htmlFor={`${formUid}-mode`}>Match Mode</label>
                 <UnoolSelect
                   id={`${formUid}-mode`}
                   name="trigger_mode"
@@ -947,7 +813,7 @@ export default function CampaignsPanel({
 
               {form.trigger_mode !== 'any' && (
                 <div className="un-field">
-                  <label className="un-label" htmlFor={`${formUid}-kws`} style={{ color: '#3D2B1F' }}>Trigger Keywords (comma-separated)</label>
+                  <label className="un-label" htmlFor={`${formUid}-kws`}>Trigger Keywords (comma-separated)</label>
                   <input
                     id={`${formUid}-kws`}
                     name="keywords"
@@ -959,8 +825,8 @@ export default function CampaignsPanel({
                 </div>
               )}
 
-              <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-excl`} style={{ color: '#3D2B1F' }}>Exclude Keywords (skip if present)</label>
+              <div className="un-field" style={{ marginBottom: 0 }}>
+                <label className="un-label" htmlFor={`${formUid}-excl`}>Exclude Keywords (skip if present)</label>
                 <input
                   id={`${formUid}-excl`}
                   name="exclude_keywords"
@@ -972,25 +838,15 @@ export default function CampaignsPanel({
               </div>
             </div>
 
-            {/* Column 2: 2. Reply & Link + 3. Optional Add-Ons */}
+            {/* Column 2: 02 Reply & Link + 03 Optional Add-Ons */}
             <div>
-              <div
-                style={{
-                  fontSize: 13.5,
-                  fontWeight: 700,
-                  color: '#3D2B1F',
-                  paddingBottom: 8,
-                  marginBottom: 14,
-                  borderBottom: '1px solid #EFE7D8',
-                }}
-              >
-                2. Reply &amp; Link
+              <div className="cl-step-label">
+                <span className="cl-step-num" aria-hidden="true">02</span>
+                <span>Reply &amp; Link</span>
               </div>
 
               <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-dm`} style={{ color: '#3D2B1F' }}>
-                  Primary DM Message <span style={{ fontWeight: 500, color: '#6E5A48' }}>(&#123;username&#125;, &#123;link&#125;, &#123;&#123;coupon&#125;&#125;)</span>
-                </label>
+                <label className="un-label" htmlFor={`${formUid}-dm`}>Primary DM Message</label>
                 <textarea
                   id={`${formUid}-dm`}
                   name="dm_message"
@@ -999,12 +855,15 @@ export default function CampaignsPanel({
                   value={form.dm_message}
                   onChange={(e) => setForm({ ...form, dm_message: e.target.value })}
                 />
+                <div className="ec-token-row">
+                  {['{username}', '{link}', '{{coupon}}'].map((tok) => (
+                    <span key={tok} className="ec-token-chip">{tok}</span>
+                  ))}
+                </div>
               </div>
 
               <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-url`} style={{ color: '#3D2B1F' }}>
-                  Tracked Link URL <span style={{ fontWeight: 500, color: '#6E5A48' }}>(tracks clicks via /go/)</span>
-                </label>
+                <label className="un-label" htmlFor={`${formUid}-url`}>Tracked Link URL</label>
                 <input
                   id={`${formUid}-url`}
                   type="url"
@@ -1016,91 +875,73 @@ export default function CampaignsPanel({
                 />
               </div>
 
-              <div className="un-field" style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 10, padding: '10px 12px', marginBottom: 14 }}>
+              <div className="un-field" style={{ background: '#F4FBF6', border: '1px solid #C6EAD1', borderRadius: 12, padding: '10px 12px', marginBottom: 14 }}>
                 <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={form.humanize_opening !== false}
                     onChange={(e) => setForm({ ...form, humanize_opening: e.target.checked })}
-                    style={{ marginTop: 3 }}
+                    style={{ marginTop: 3, accentColor: '#059669' }}
                   />
                   <span>
-                    <strong style={{ display: 'block', fontSize: 12.5, color: '#14532D' }}>
-                      Anti-&ldquo;Check DM&rdquo; Human Starter Mode (Recommended)
+                    <strong style={{ display: 'block', fontSize: 12.5, color: '#065F46' }}>
+                      Human Starter Mode (Recommended)
                     </strong>
-                    <span style={{ fontSize: 11.5, color: '#166534', lineHeight: 1.35, display: 'block', marginTop: 2 }}>
-                      Writes a unique public reply and natural DM intro around your link, falling back to the lines below only if AI is paused.
+                    <span style={{ fontSize: 11.5, color: '#047857', lineHeight: 1.35, display: 'block', marginTop: 2 }}>
+                      Writes a fresh reply &amp; intro around your link instead of repeating &ldquo;Check DM&rdquo;.
                     </span>
                   </span>
                 </label>
               </div>
 
               <div className="un-field">
-                <label className="un-label" htmlFor={`${formUid}-pub`} style={{ color: '#3D2B1F' }}>Fallback Public Comment Replies (1 per line)</label>
+                <label className="un-label" htmlFor={`${formUid}-pub`}>Fallback Public Replies (1 per line)</label>
                 <textarea
                   id={`${formUid}-pub`}
                   name="public_replies"
                   className="un-input un-textarea"
+                  style={{ minHeight: 74 }}
                   value={form.public_replies}
                   onChange={(e) => setForm({ ...form, public_replies: e.target.value })}
                 />
               </div>
 
-              <div
-                style={{
-                  fontSize: 13.5,
-                  fontWeight: 700,
-                  color: '#3D2B1F',
-                  paddingBottom: 8,
-                  marginTop: 18,
-                  marginBottom: 12,
-                  borderBottom: '1px solid #EFE7D8',
-                }}
-              >
-                3. Optional Add-Ons
+              <div className="cl-step-label" style={{ marginTop: 18 }}>
+                <span className="cl-step-num" aria-hidden="true">03</span>
+                <span>Optional Add-Ons</span>
               </div>
 
-              <fieldset style={{ border: '1px solid #E8DFCE', borderRadius: 12, padding: 12, marginBottom: 12, background: '#FAF8F4' }}>
+              <fieldset style={{ border: 'none', padding: 0, margin: '0 0 12px' }}>
                 <legend className="sr-only">Optional Add-Ons</legend>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12.5, color: '#3D2B1F' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.dm_opening_enabled} onChange={(e) => setForm({ ...form, dm_opening_enabled: e.target.checked })} />
-                    <span>Opening DM Button</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.require_follow} onChange={(e) => setForm({ ...form, require_follow: e.target.checked })} />
-                    <span>Follow-to-Unlock Gate</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.capture_email} onChange={(e) => setForm({ ...form, capture_email: e.target.checked })} />
-                    <span>Capture Email in DM</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.capture_phone} onChange={(e) => setForm({ ...form, capture_phone: e.target.checked })} />
-                    <span>Capture Phone / WhatsApp</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.send_email_delivery} onChange={(e) => setForm({ ...form, send_email_delivery: e.target.checked })} />
-                    <span>Auto-Send Email Copy</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.nudge_enabled} onChange={(e) => setForm({ ...form, nudge_enabled: e.target.checked })} />
-                    <span>3h Unclicked Nudge</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.ignore_tag_only_comments} onChange={(e) => setForm({ ...form, ignore_tag_only_comments: e.target.checked })} />
-                    <span>Ignore @Tag-Only</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={form.ignore_sub_comments} onChange={(e) => setForm({ ...form, ignore_sub_comments: e.target.checked })} />
-                    <span>Ignore Sub-Replies</span>
-                  </label>
+                <div className="cl-check-grid">
+                  {[
+                    { key: 'dm_opening_enabled', label: 'Opening DM Button' },
+                    { key: 'require_follow', label: 'Follow-to-Unlock Gate' },
+                    { key: 'capture_email', label: 'Capture Email in DM' },
+                    { key: 'capture_phone', label: 'Capture Phone / WhatsApp' },
+                    { key: 'send_email_delivery', label: 'Auto-Send Email Copy' },
+                    { key: 'nudge_enabled', label: '3h Unclicked Nudge' },
+                    { key: 'ignore_tag_only_comments', label: 'Ignore @Tag-Only' },
+                    { key: 'ignore_sub_comments', label: 'Ignore Sub-Replies' },
+                  ].map((opt) => {
+                    const checked = Boolean((form as any)[opt.key]);
+                    return (
+                      <label key={opt.key} className={`cl-check-pill ${checked ? 'checked' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => setForm({ ...form, [opt.key]: e.target.checked })}
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    );
+                  })}
                 </div>
               </fieldset>
 
               {(form.capture_email || form.capture_phone) && (
-                <div className="un-field">
-                  <label className="un-label" htmlFor={`${formUid}-cap`} style={{ color: '#3D2B1F' }}>Lead Capture Prompt</label>
+                <div className="un-field" style={{ marginBottom: 0 }}>
+                  <label className="un-label" htmlFor={`${formUid}-cap`}>Lead Capture Prompt</label>
                   <input
                     id={`${formUid}-cap`}
                     className="un-input"
@@ -1113,35 +954,22 @@ export default function CampaignsPanel({
           </div>
 
           {/* Collapsible Advanced Options */}
-          <div style={{ marginTop: 8, paddingTop: 14, borderTop: '1px solid #EFE7D8' }}>
+          <div style={{ marginTop: 12, paddingTop: 14, borderTop: '1px solid #EFE7D8' }}>
             <button
               type="button"
               onClick={() => setShowAdvanced((v) => !v)}
               aria-expanded={showAdvanced}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                background: 'none',
-                border: 'none',
-                padding: '4px 0',
-                cursor: 'pointer',
-                fontSize: 13,
-                fontWeight: 700,
-                color: '#5D4330',
-              }}
+              className="cl-btn-ghost"
             >
               <span>{showAdvanced ? '▾ Hide Advanced Options' : '▸ Advanced Options'}</span>
-              <span style={{ fontWeight: 500, fontSize: 12, color: '#6E5A48' }}>
-                (Post ID, Ad ID, Rich Card &amp; A/B Test)
-              </span>
+              <span style={{ opacity: 0.75 }}>(Post ID, Ad ID, Rich Card &amp; A/B Test)</span>
             </button>
 
             {showAdvanced && (
               <div className="un-grid-2" style={{ marginTop: 14, gap: 18 }}>
                 <div>
                   <div className="un-field">
-                    <label className="un-label" htmlFor={`${formUid}-media`} style={{ color: '#3D2B1F' }}>Specific Instagram Post / Media ID (optional)</label>
+                    <label className="un-label" htmlFor={`${formUid}-media`}>Specific Instagram Post / Media ID (optional)</label>
                     <input
                       id={`${formUid}-media`}
                       name="media_id"
@@ -1150,14 +978,14 @@ export default function CampaignsPanel({
                       onChange={(e) => setForm({ ...form, media_id: e.target.value })}
                       placeholder="Leave blank to apply to all posts"
                     />
-                    <p style={{ fontSize: 11.5, color: '#6E5A48', marginTop: 4 }}>
-                      Post-specific campaigns override Brand &amp; Materials. All-posts campaigns skip posts that already have Brand &amp; Materials attached.
+                    <p style={{ fontSize: 11.5, color: '#6B5641', marginTop: 4 }}>
+                      Post-specific campaigns override Brand &amp; Materials.
                     </p>
                   </div>
 
                   {form.trigger_surfaces.includes('ad_referral') && (
-                    <div className="un-field">
-                      <label className="un-label" htmlFor={`${formUid}-ad-id`} style={{ color: '#3D2B1F' }}>Click-to-DM Ad ID (optional)</label>
+                    <div className="un-field" style={{ marginBottom: 0 }}>
+                      <label className="un-label" htmlFor={`${formUid}-ad-id`}>Click-to-DM Ad ID (optional)</label>
                       <input
                         id={`${formUid}-ad-id`}
                         name="ad_id"
@@ -1172,7 +1000,7 @@ export default function CampaignsPanel({
 
                 <div>
                   <div className="un-field">
-                    <label className="un-label" htmlFor={`${formUid}-card`} style={{ color: '#3D2B1F' }}>Optional Rich CTA Card Title</label>
+                    <label className="un-label" htmlFor={`${formUid}-card`}>Optional Rich CTA Card Title</label>
                     <input
                       id={`${formUid}-card`}
                       name="dm_card_title"
@@ -1183,8 +1011,8 @@ export default function CampaignsPanel({
                     />
                   </div>
 
-                  <div className="un-field">
-                    <label className="un-label" htmlFor={`${formUid}-ab`} style={{ color: '#3D2B1F' }}>Optional A/B Variant B DM Copy (50/50 split)</label>
+                  <div className="un-field" style={{ marginBottom: 0 }}>
+                    <label className="un-label" htmlFor={`${formUid}-ab`}>Optional A/B Variant B DM Copy</label>
                     <textarea
                       id={`${formUid}-ab`}
                       name="ab_variant_b_dm"
@@ -1200,8 +1028,8 @@ export default function CampaignsPanel({
             )}
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 14, marginTop: 10, borderTop: '1px solid #EFE7D8' }}>
-            <button type="submit" className="un-btn un-btn-primary" disabled={saving}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 14, marginTop: 14, borderTop: '1px solid #EFE7D8' }}>
+            <button type="submit" className="cl-btn-primary" disabled={saving}>
               {saving ? 'Saving...' : editingCampaignId ? 'Save Changes' : 'Launch Live Campaign'}
             </button>
           </div>
@@ -1209,28 +1037,32 @@ export default function CampaignsPanel({
       )}
 
       {keywordWarnings.length > 0 && (
-        <div role="status" aria-live="polite" style={{ padding: '12px 16px', borderRadius: 12, background: '#FEF3C7', color: '#92400E', fontSize: 12.5 }}>
+        <div role="status" aria-live="polite" style={{ padding: '12px 16px', borderRadius: 12, background: '#FEF3C7', border: '1px solid #F3D999', color: '#92400E', fontSize: 12.5 }}>
           <strong>Keyword Health Notice:</strong> {keywordWarnings.join(' · ')}
         </div>
       )}
 
-      {/* Coupon Pool Modal-Inline Panel */}
+      {/* Coupon Pool Studio */}
       {couponTargetId && (
-        <div className="un-card" style={{ borderColor: '#C4A265' }}>
-          <div className="un-card-header">
-            <div className="un-card-title">
-              <span>Unique Coupon Code Pool</span>
-              {couponStats && (
-                <span style={{ fontSize: 12, color: '#047857', background: '#ECFDF5', padding: '2px 10px', borderRadius: 20 }}>
-                  {couponStats.available} available / {couponStats.total} total
-                </span>
-              )}
+        <div className="cl-studio-card" style={{ borderColor: '#D8B98A' }}>
+          <div className="cl-studio-head">
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <h4 className="cl-studio-title un-editorial-font">
+                  Coupon Code Pool{couponTargetCampaign ? ` — ${couponTargetCampaign.name}` : ''}
+                </h4>
+                {couponStats && (
+                  <span className="cl-pill lead">
+                    {couponStats.available} available / {couponStats.total} total
+                  </span>
+                )}
+              </div>
+              <p className="cl-studio-sub">
+                Paste one unique code per line and include <code>&#123;&#123;coupon&#125;&#125;</code> in your DM.
+              </p>
             </div>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setCouponTargetId(null)}>Close</button>
+            <button type="button" className="cl-btn-secondary" onClick={() => setCouponTargetId(null)}>Close</button>
           </div>
-          <p style={{ fontSize: 12.5, color: '#6E5A48', marginTop: 0 }}>
-            Paste one unique code per line. Include <code>&#123;&#123;coupon&#125;&#125;</code> in your campaign DM — Postgres atomically locks and assigns one unique code per follower with zero duplicates.
-          </p>
           <textarea
             className="un-input un-textarea"
             rows={4}
@@ -1238,29 +1070,36 @@ export default function CampaignsPanel({
             value={couponCodesText}
             onChange={(e) => setCouponCodesText(e.target.value)}
           />
-          <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="button" className="un-btn un-btn-primary" onClick={uploadCoupons}>Upload Promo Codes</button>
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className="cl-btn-primary" onClick={uploadCoupons}>Upload Promo Codes</button>
           </div>
         </div>
       )}
 
-      {/* Fair Giveaway Winner Picker Panel */}
+      {/* Fair Giveaway Winner Picker Studio */}
       {winnerTargetId && (
-        <div className="un-card" style={{ borderColor: '#C4A265' }}>
-          <div className="un-card-header">
-            <div className="un-card-title"><span>Fair Giveaway Winner Picker</span></div>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => { setWinnerTargetId(null); setWinnerResult(null); }}>Close</button>
+        <div className="cl-studio-card" style={{ borderColor: '#D8B98A' }}>
+          <div className="cl-studio-head">
+            <div>
+              <h4 className="cl-studio-title un-editorial-font">
+                Giveaway Winner Picker{winnerTargetCampaign ? ` — ${winnerTargetCampaign.name}` : ''}
+              </h4>
+              <p className="cl-studio-sub">
+                Pick a fair, random winner from unique entries matching your rules.
+              </p>
+            </div>
+            <button type="button" className="cl-btn-secondary" onClick={() => { setWinnerTargetId(null); setWinnerResult(null); }}>Close</button>
           </div>
-          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+            <label className={`cl-check-pill ${winnerReqFollow ? 'checked' : ''}`}>
               <input type="checkbox" checked={winnerReqFollow} onChange={(e) => setWinnerReqFollow(e.target.checked)} />
-              <span>Must be Verified Follower</span>
+              <span>Verified Follower</span>
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <label className={`cl-check-pill ${winnerReqEmail ? 'checked' : ''}`}>
               <input type="checkbox" checked={winnerReqEmail} onChange={(e) => setWinnerReqEmail(e.target.checked)} />
-              <span>Must have Submitted Email</span>
+              <span>Submitted Email</span>
             </label>
-            <button type="button" className="un-btn un-btn-primary" onClick={() => drawWinners(winnerTargetId)}>
+            <button type="button" className="cl-btn-primary" onClick={() => drawWinners(winnerTargetId)}>
               Draw Random Winner
             </button>
           </div>
@@ -1283,119 +1122,198 @@ export default function CampaignsPanel({
         </div>
       )}
 
-      {/* Active Campaigns List */}
+      {/* Active Campaigns List (Primary Focus — Placed First) */}
       {loading ? (
-        <div className="un-card" style={{ textAlign: 'center', padding: 40, color: '#5D4330', margin: 0 }}>Loading campaigns...</div>
+        <div className="cl-camp-list" aria-busy="true">
+          {[0, 1].map((idx) => (
+            <div key={idx} className="cl-camp-card">
+              <div className="bm-skeleton-block" style={{ height: 24, width: '42%' }} />
+              <div className="bm-skeleton-block" style={{ height: 58, width: '100%', borderRadius: 13 }} />
+            </div>
+          ))}
+        </div>
       ) : campaigns.length === 0 ? (
-        <div className="un-card" style={{ textAlign: 'center', padding: 42, margin: 0 }}>
-          <div className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F' }}>No Keyword Campaigns Yet</div>
-          <p style={{ fontSize: 13, color: '#6E5A48', maxWidth: 440, margin: '6px auto 0' }}>
-            Click a quick-start template above or select <strong>+ New Campaign</strong> to start replying automatically.
+        <div className="cl-empty">
+          <div className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F' }}>
+            No Keyword Campaigns Yet
+          </div>
+          <p style={{ fontSize: 13, color: '#6B5641', maxWidth: 420, margin: '6px auto 14px' }}>
+            Click <strong>+ New Campaign</strong> or pick a quick-start template below to start replying automatically.
           </p>
+          <button
+            type="button"
+            className="cl-btn-primary"
+            onClick={() => {
+              campaignsHint.complete();
+              setEditingCampaignId(null);
+              setShowAdvanced(false);
+              setForm({ ...EMPTY_FORM, dm_cta_url: defaultLinkUrl || '' });
+              setShowBuilder(true);
+            }}
+          >
+            + New Campaign
+          </button>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="cl-camp-list">
           {campaigns.map((camp) => {
             const m = metrics[camp.id];
             const ctr = m && m.dmSent > 0 ? Math.min(100, Math.round((m.linkClicks / m.dmSent) * 100)) : 0;
             return (
-              <div key={camp.id} className="un-card" style={{ padding: '18px 20px', margin: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>{camp.name}</span>
-                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 9px', borderRadius: 20, background: camp.is_active ? '#ECFDF5' : '#F1F5F9', color: camp.is_active ? '#047857' : '#475569' }}>
+              <div key={camp.id} className="cl-camp-card">
+                <div className="cl-camp-top">
+                  <div style={{ minWidth: 0, flex: '1 1 280px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+                      <span className={`cl-pill dot ${camp.is_active ? 'live' : 'paused'}`}>
                         {camp.is_active ? 'LIVE' : 'PAUSED'}
                       </span>
+                      <h5 className="cl-camp-title un-editorial-font">{camp.name}</h5>
+                    </div>
+                    <div className="cl-camp-meta">
+                      <strong>Keywords ({camp.trigger_mode}):</strong>{' '}
+                      {camp.trigger_mode === 'any' ? 'All interactions' : (camp.keywords || []).join(', ') || 'None'}
+                      {' · '}
+                      {camp.media_id ? `Post ${camp.media_id}` : 'All posts'}
+                    </div>
+                    <div className="cl-camp-chips">
                       {getCampaignSurfaces(camp).map((s) => (
-                        <span
-                          key={s}
-                          style={{ fontSize: 11, fontWeight: 600, padding: '2px 9px', borderRadius: 20, background: '#FAF4E8', color: '#7C5A10' }}
-                        >
+                        <span key={s} className="cl-pill surface">
                           {SURFACE_LABELS[s]}
                         </span>
                       ))}
-                      {camp.require_follow && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: '#EFF6FF', color: '#1D4ED8' }}>Follow-Gate</span>}
-                      {(camp.capture_email || camp.capture_phone) && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: '#F5F3FF', color: '#6D28D9' }}>Lead Capture</span>}
-                    </div>
-                    <div style={{ fontSize: 12.5, color: '#5D4330', marginTop: 6 }}>
-                      <strong>Triggers ({camp.trigger_mode}):</strong>{' '}
-                      {camp.trigger_mode === 'any' ? 'All interactions' : (camp.keywords || []).join(', ') || 'None'}
-                      {camp.media_id ? ` · Bound to Post ${camp.media_id}` : ' · All posts'}
+                      {camp.require_follow && <span className="cl-pill feature">Follow-Gate</span>}
+                      {(camp.capture_email || camp.capture_phone) && <span className="cl-pill lead">Lead Capture</span>}
                     </div>
                   </div>
+
                   {/* Primary Actions */}
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => startEditCampaign(camp)}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', flexShrink: 0 }}>
+                    <button type="button" className="cl-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => startEditCampaign(camp)}>
                       Edit
                     </button>
-                    <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => toggleCampaign(camp)}>
+                    <button type="button" className="cl-btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => toggleCampaign(camp)}>
                       {camp.is_active ? 'Pause' : 'Activate'}
                     </button>
-                    <button type="button" className="un-btn un-btn-secondary" style={{ padding: '6px 12px', fontSize: 12, color: '#B91C1C' }} onClick={() => deleteCampaign(camp)}>
+                    <button type="button" className="cl-btn-secondary danger" style={{ padding: '6px 12px', fontSize: 12 }} onClick={() => deleteCampaign(camp)}>
                       Delete
                     </button>
                   </div>
                 </div>
 
-                {/* Live Funnel Metrics Strip */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10, marginTop: 14, paddingTop: 12, borderTop: '1px solid #EFE7D8' }}>
-                  <div><div style={{ fontSize: 11.5, fontWeight: 600, color: '#6E5A48' }}>Triggered</div><div style={{ fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>{m?.triggered ?? camp.total_sends ?? 0}</div></div>
-                  <div><div style={{ fontSize: 11.5, fontWeight: 600, color: '#6E5A48' }}>DMs Sent</div><div style={{ fontSize: 16, fontWeight: 700, color: '#3D2B1F' }}>{m?.dmSent ?? 0}</div></div>
-                  <div><div style={{ fontSize: 11.5, fontWeight: 600, color: '#6E5A48' }}>Follow Unlocks</div><div style={{ fontSize: 16, fontWeight: 700, color: '#1D4ED8' }}>{m?.followVerified ?? 0}</div></div>
-                  <div><div style={{ fontSize: 11.5, fontWeight: 600, color: '#6E5A48' }}>Leads Captured</div><div style={{ fontSize: 16, fontWeight: 700, color: '#047857' }}>{m?.leadsCaptured ?? 0}</div></div>
-                  <div>
-                    <div style={{ fontSize: 11.5, fontWeight: 600, color: '#6E5A48' }}>Link Clicks (CTR)</div>
+                {/* Unified 5-Column Funnel Strip */}
+                <div className="cl-funnel-strip">
+                  <div className="cl-funnel-cell">
+                    <div className="cl-funnel-label">Triggered</div>
+                    <div className="cl-funnel-value">{m?.triggered ?? camp.total_sends ?? 0}</div>
+                  </div>
+                  <div className="cl-funnel-cell">
+                    <div className="cl-funnel-label">DMs Sent</div>
+                    <div className="cl-funnel-value">{m?.dmSent ?? 0}</div>
+                  </div>
+                  <div className="cl-funnel-cell">
+                    <div className="cl-funnel-label">Follow Unlocks</div>
+                    <div className="cl-funnel-value" style={{ color: '#1D4ED8' }}>{m?.followVerified ?? 0}</div>
+                  </div>
+                  <div className="cl-funnel-cell">
+                    <div className="cl-funnel-label">Leads Captured</div>
+                    <div className="cl-funnel-value" style={{ color: '#047857' }}>{m?.leadsCaptured ?? 0}</div>
+                  </div>
+                  <div className="cl-funnel-cell">
+                    <div className="cl-funnel-label">Link Clicks (CTR)</div>
                     <div
-                      style={{ fontSize: 16, fontWeight: 700, color: '#C8613D' }}
+                      className="cl-funnel-value"
+                      style={{ color: '#9F3C16' }}
                       title={
                         m && (m.totalLinkClicks ?? 0) > m.linkClicks
                           ? `${m.totalLinkClicks} total human clicks · ${m.linkClicks} unique`
                           : undefined
                       }
                     >
-                      {m?.linkClicks ?? 0} ({ctr}%)
+                      {m?.linkClicks ?? 0} <span style={{ fontSize: 12.5, fontWeight: 600, color: '#6B5641' }}>({ctr}%)</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Campaign Tools Row */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12, paddingTop: 10, borderTop: '1px solid #F5EFE4' }}>
-                  <span style={{ fontSize: 11.5, fontWeight: 600, color: '#6E5A48', marginRight: 2 }}>Tools:</span>
+                {/* Subtle Tools Bar */}
+                <div className="cl-tools-bar">
                   {getCampaignSurfaces(camp).includes('comment') && (
                     <button
                       type="button"
-                      className="un-btn un-btn-secondary"
-                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      className="cl-btn-ghost"
                       disabled={backfillBusyId === camp.id}
                       onClick={() => runBackfill(camp)}
                     >
                       {backfillBusyId === camp.id ? 'Scanning 7d...' : '7-Day Backfill'}
                     </button>
                   )}
-                  <button type="button" className="un-btn un-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => openCoupons(camp.id)}>
+                  <button type="button" className="cl-btn-ghost" onClick={() => openCoupons(camp.id)}>
                     Coupons {m?.totalCoupons ? `(${m.availableCoupons}/${m.totalCoupons})` : ''}
                   </button>
-                  <button type="button" className="un-btn un-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => { setWinnerTargetId(camp.id); setWinnerResult(null); }}>
+                  <button type="button" className="cl-btn-ghost" onClick={() => { setWinnerTargetId(camp.id); setWinnerResult(null); }}>
                     Pick Winner
                   </button>
                 </div>
 
                 {/* A/B Split Comparison */}
                 {camp.ab_variant_b_dm && m && (
-                  <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 10, background: '#FAF7F2', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, fontSize: 12, color: '#3D2B1F' }}>
+                  <div style={{ padding: '10px 13px', borderRadius: 11, background: '#FAF7F2', border: '1px solid #ECE3D6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, fontSize: 12, color: '#3D2B1F' }}>
                     <span>
                       <strong>A/B Split:</strong> Variant A: {m.variantAClicks}/{m.variantASends} clicks · Variant B: {m.variantBClicks}/{m.variantBSends} clicks
                     </span>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="un-btn un-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => promoteWinner(camp.id, 'A')}>Promote A</button>
-                      <button type="button" className="un-btn un-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => promoteWinner(camp.id, 'B')}>Promote B</button>
+                      <button type="button" className="cl-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => promoteWinner(camp.id, 'A')}>Promote A</button>
+                      <button type="button" className="cl-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => promoteWinner(camp.id, 'B')}>Promote B</button>
                     </div>
                   </div>
                 )}
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Quick-Start Templates Strip (Placed Cleanly Below Active Campaigns) */}
+      {presets.length > 0 && (
+        <div className="cl-presets-card">
+          <div className="cl-presets-head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+              <h4 className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
+                Quick-Start Templates
+              </h4>
+              <span className="cl-seg-count">{presets.length}</span>
+              <span style={{ fontSize: 12.5, color: '#6B5641' }}>
+                One-click playbooks to prefill a campaign fast.
+              </span>
+            </div>
+            {campaigns.length > 0 && (
+              <button
+                type="button"
+                className="cl-btn-ghost"
+                onClick={() => setShowPresets(!presetsVisible)}
+              >
+                {presetsVisible ? 'Hide templates' : 'Show templates'}
+              </button>
+            )}
+          </div>
+
+          {presetsVisible && (
+            <div className="cl-preset-grid">
+              {presets.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPreset(p)}
+                  className="cl-preset-tile"
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 13.5, fontWeight: 700, color: '#3D2B1F' }}>{p.title}</span>
+                    <span className="cl-pill surface">{p.badge}</span>
+                  </div>
+                  <span style={{ fontSize: 12, color: '#6B5641', lineHeight: 1.4 }}>{p.tagline}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

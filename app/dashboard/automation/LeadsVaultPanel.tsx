@@ -290,96 +290,65 @@ export default function LeadsVaultPanel({
     return idStr ? `${prefix} User #${idStr.slice(-6)}` : 'Unknown Contact';
   };
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Header / Section Toolbar */}
-      {embedded ? (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap',
-            padding: '2px 2px 0',
-          }}
-        >
-          <div>
-            <h4
-              style={{
-                fontSize: 16,
-                fontWeight: 700,
-                color: '#3D2B1F',
-                margin: 0,
-                lineHeight: 1.3,
-              }}
-            >
-              Captured Leads
-            </h4>
-            <p style={{ fontSize: 13, color: '#6E5A48', margin: '2px 0 0' }}>
-              Contacts who interacted with your campaigns or shared their email or phone.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact((v) => !v)}>
-              {showAddContact ? 'Close Form' : '+ Add Contact'}
-            </button>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowWebhooks((v) => !v)}>
-              {showWebhooks ? 'Hide Webhooks' : `Webhooks (${webhooks.length})`}
-            </button>
-            <button type="button" className="un-btn un-btn-primary" onClick={exportCsv}>
-              Export CSV
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="un-master-hero" style={{ padding: '20px 24px', marginBottom: 0 }}>
-          <div>
-            <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-              Captured Leads
-            </h3>
-            <p style={{ fontSize: 13, color: '#6E5A48', margin: '4px 0 0' }}>
-              Contacts who interacted with your campaigns or shared their email or phone.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact((v) => !v)}>
-              {showAddContact ? 'Close Form' : '+ Add Contact'}
-            </button>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowWebhooks((v) => !v)}>
-              {showWebhooks ? 'Hide Webhooks' : `Webhooks (${webhooks.length})`}
-            </button>
-            <button type="button" className="un-btn un-btn-primary" onClick={exportCsv}>
-              Export CSV
-            </button>
-          </div>
-        </div>
-      )}
+  const getInitials = (c: any) => {
+    const label = formatHandle(c).replace(/^@/, '');
+    return label.slice(0, 2).toUpperCase() || 'LD';
+  };
 
-      {/* KPI Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
+  return (
+    <div className="cl-root">
+      {/* Header / Section Toolbar */}
+      <div className={embedded ? 'cl-subbar' : 'cl-header'}>
+        <div>
+          {embedded ? (
+            <h4 className="cl-subbar-title">Captured Leads</h4>
+          ) : (
+            <h3 className="cl-header-title un-editorial-font">Captured Leads</h3>
+          )}
+          <p className="cl-subbar-desc">
+            Contacts who interacted with your campaigns or shared their email or phone.
+          </p>
+        </div>
+        <div className="cl-subbar-actions">
+          <button type="button" className="cl-btn-secondary" onClick={() => setShowAddContact((v) => !v)}>
+            {showAddContact ? 'Close Form' : '+ Add Contact'}
+          </button>
+          <button type="button" className="cl-btn-secondary" onClick={() => setShowWebhooks((v) => !v)}>
+            {showWebhooks ? 'Hide Webhooks' : `Webhooks (${webhooks.length})`}
+          </button>
+          <button type="button" className="cl-btn-primary" onClick={exportCsv}>
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      {/* Unified 5-Column KPI Strip */}
+      <div className="cl-kpi-strip">
         {[
           { label: 'Total Contacts', value: stats.total, color: '#3D2B1F' },
           { label: 'Verified Emails', value: stats.withEmail, color: '#047857' },
           { label: 'WhatsApp / Phones', value: stats.withPhone, color: '#1D4ED8' },
-          { label: 'VIP Creators', value: stats.vip, color: '#B45309' },
-          { label: 'Hot Intent (60+)', value: stats.hot, color: '#C8613D' },
+          { label: 'VIP Creators', value: stats.vip, color: '#92400E' },
+          { label: 'Hot Intent (60+)', value: stats.hot, color: '#9F3C16' },
         ].map((item) => (
-          <div key={item.label} className="un-card" style={{ padding: '14px 16px', margin: 0 }}>
-            <div style={{ fontSize: 12, color: '#5D4330', fontWeight: 700 }}>{item.label}</div>
-            <div style={{ fontSize: 22, fontWeight: 800, color: item.color, marginTop: 4 }}>{item.value}</div>
+          <div key={item.label} className="cl-kpi-cell">
+            <div className="cl-kpi-label">{item.label}</div>
+            <div className="cl-kpi-value" style={{ color: item.color }}>{item.value}</div>
           </div>
         ))}
       </div>
 
-      {/* Manual Add Contact Drawer */}
+      {/* Manual Add Contact Studio */}
       {showAddContact && (
-        <form className="un-card" onSubmit={addContact}>
-          <div className="un-card-header">
-            <div className="un-card-title"><span>Add Consented Contact</span></div>
-            <button type="button" className="un-btn un-btn-secondary" onClick={() => setShowAddContact(false)}>Cancel</button>
+        <form className="cl-studio-card" onSubmit={addContact}>
+          <div className="cl-studio-head">
+            <div>
+              <h4 className="cl-studio-title un-editorial-font">Add Consented Contact</h4>
+              <p className="cl-studio-sub">Manually add a contact with explicit permission.</p>
+            </div>
+            <button type="button" className="cl-btn-secondary" onClick={() => setShowAddContact(false)}>Cancel</button>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, alignItems: 'flex-end' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 10, alignItems: 'flex-end' }}>
             <div>
               <label className="un-label" htmlFor={`${uid}-cplat`}>Channel</label>
               <UnoolSelect
@@ -411,19 +380,22 @@ export default function LeadsVaultPanel({
               <label className="un-label" htmlFor={`${uid}-ctags`}>Tags (comma-separated)</label>
               <input id={`${uid}-ctags`} className="un-input" placeholder="buyer, waitlist" value={newTags} onChange={(e) => setNewTags(e.target.value)} />
             </div>
-            <button type="submit" className="un-btn un-btn-primary" disabled={addingContact}>
+            <button type="submit" className="cl-btn-primary" style={{ height: 42 }} disabled={addingContact}>
               {addingContact ? 'Saving...' : 'Save Contact'}
             </button>
           </div>
         </form>
       )}
 
-      {/* Outbound HMAC Webhooks */}
+      {/* Outbound HMAC Webhooks Studio */}
       {showWebhooks && (
-        <div className="un-card">
-          <div className="un-card-header">
-            <div className="un-card-title"><span>Outbound HMAC Webhooks (Zapier / Make / n8n / Custom CRM)</span></div>
-            <button type="button" className="un-btn un-btn-secondary" onClick={sendTestWebhook}>Send Test Event</button>
+        <div className="cl-studio-card">
+          <div className="cl-studio-head">
+            <div>
+              <h4 className="cl-studio-title un-editorial-font">Outbound Webhooks</h4>
+              <p className="cl-studio-sub">Send signed lead events to Zapier, Make, n8n, or your CRM.</p>
+            </div>
+            <button type="button" className="cl-btn-secondary" onClick={sendTestWebhook}>Send Test Event</button>
           </div>
           <form onSubmit={addWebhook} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
             <div style={{ flex: 1, minWidth: 160 }}>
@@ -434,7 +406,7 @@ export default function LeadsVaultPanel({
               <label className="un-label" htmlFor={`${uid}-hurl`}>Endpoint URL (https://)</label>
               <input id={`${uid}-hurl`} type="url" required className="un-input" value={hookUrl} onChange={(e) => setHookUrl(e.target.value)} placeholder="https://hooks.zapier.com/..." />
             </div>
-            <button type="submit" className="un-btn un-btn-primary">Add Webhook</button>
+            <button type="submit" className="cl-btn-primary" style={{ height: 42 }}>Add Webhook</button>
           </form>
 
           {createdSecret && (
@@ -446,12 +418,12 @@ export default function LeadsVaultPanel({
           {webhooks.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {webhooks.map((w) => (
-                <div key={w.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 12px', borderRadius: 10, background: '#FAF7F2', fontSize: 12.5, gap: 10, flexWrap: 'wrap' }}>
+                <div key={w.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 13px', borderRadius: 11, background: '#FAF7F2', border: '1px solid #ECE3D6', fontSize: 12.5, gap: 10, flexWrap: 'wrap' }}>
                   <div>
                     <strong>{w.name}</strong> — <code>{w.url}</code>
                     {w.last_status_code ? <span style={{ marginLeft: 8, color: w.last_status_code < 300 ? '#047857' : '#B91C1C' }}>Last HTTP {w.last_status_code}</span> : null}
                   </div>
-                  <button type="button" className="un-btn un-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => deleteWebhook(w.id)}>Remove</button>
+                  <button type="button" className="cl-btn-secondary" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => deleteWebhook(w.id)}>Remove</button>
                 </div>
               ))}
             </div>
@@ -459,16 +431,16 @@ export default function LeadsVaultPanel({
         </div>
       )}
 
-      {/* Search & Filters */}
-      <search>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flex: 1 }}>
+      {/* Unified CRM Directory Card */}
+      <div className="cl-directory-shell">
+        <div role="search" className="cl-directory-bar">
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flex: '1 1 280px', alignItems: 'center' }}>
             <label htmlFor={`${uid}-search`} className="sr-only">Search leads by handle, email, phone, or tag</label>
             <input
               id={`${uid}-search`}
               type="search"
               className="un-input"
-              style={{ maxWidth: 280 }}
+              style={{ maxWidth: 270, background: '#FFFFFF', padding: '8px 12px', fontSize: 12.5 }}
               placeholder="Search @handle, email, phone, tag..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -501,241 +473,205 @@ export default function LeadsVaultPanel({
                 type="button"
                 aria-pressed={segmentFilter === pill.id}
                 onClick={() => setSegmentFilter(pill.id)}
-                className={segmentFilter === pill.id ? 'un-btn un-btn-primary' : 'un-btn un-btn-secondary'}
-                style={{ padding: '6px 12px', fontSize: 12 }}
+                className={`cl-filter-pill ${segmentFilter === pill.id ? 'active' : ''}`}
               >
                 {pill.label}
               </button>
             ))}
           </div>
         </div>
-      </search>
 
-      {/* Accessible Responsive Contacts Table */}
-      <div
-        tabIndex={0}
-        role="region"
-        aria-labelledby={`${uid}-caption`}
-        className="un-card"
-        style={{ padding: 0, overflowX: 'auto' }}
-      >
-        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 }}>
-          <caption id={`${uid}-caption`} className="sr-only">
-            Audience Vault consented leads directory
-          </caption>
-          <thead>
-            <tr style={{ background: '#FAF6EE', textAlign: 'left', color: '#5D4330', fontSize: 12, fontWeight: 700 }}>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Contact</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Consented Lead Info</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Intent Score</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Activity</th>
-              <th scope="col" style={{ padding: '12px 14px', borderBottom: '1px solid #E8DFCE', fontWeight: 700 }}>Controls</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan={5} style={{ padding: 32, textAlign: 'center', color: '#8B7355' }}>Loading Audience Vault...</td></tr>
-            ) : contacts.length === 0 ? (
+        <div tabIndex={0} role="region" aria-labelledby={`${uid}-caption`} className="cl-table-scroll">
+          <table className="cl-table">
+            <caption id={`${uid}-caption`} className="sr-only">
+              Audience Vault consented leads directory
+            </caption>
+            <thead>
               <tr>
-                <td colSpan={5} style={{ padding: 36, textAlign: 'center', color: '#8B7355' }}>
-                  No contacts yet. As followers comment, DM, or share their email/phone via SignalDM campaigns, they appear here automatically.
-                </td>
+                <th scope="col">Contact</th>
+                <th scope="col">Lead Info</th>
+                <th scope="col">Intent</th>
+                <th scope="col">Activity</th>
+                <th scope="col">Actions</th>
               </tr>
-            ) : (
-              contacts.map((c) => {
-                const aiPaused = Boolean(c.ai_paused_until && Date.parse(c.ai_paused_until) > Date.now());
-                const score = Number(c.intent_score || 0);
-                const tags: string[] = Array.isArray(c.tags) ? c.tags : [];
-                return (
-                  <tr key={c.id} style={{ borderBottom: '1px solid #F0EAE0' }}>
-                    <th scope="row" style={{ padding: '12px 14px', fontWeight: 600, color: '#3D2B1F', textAlign: 'left', borderBottom: '1px solid #F0EAE0' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {c.profile_pic_url ? (
-                          <img src={c.profile_pic_url} alt="" width={28} height={28} style={{ borderRadius: '50%', objectFit: 'cover' }} />
-                        ) : null}
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span title={c.platform_user_id ? `ID: ${c.platform_user_id}` : undefined}>
-                              {formatHandle(c)}
-                            </span>
-                            {c.is_vip && (
-                              <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 12, background: '#FEF3C7', color: '#B45309', fontWeight: 700 }}>
-                                VIP
-                              </span>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={5} style={{ padding: 34, textAlign: 'center', color: '#6B5641' }}>Loading Audience Vault...</td></tr>
+              ) : contacts.length === 0 ? (
+                <tr>
+                  <td colSpan={5} style={{ padding: 38, textAlign: 'center', color: '#6B5641' }}>
+                    No contacts yet. As followers interact with your campaigns or share their email/phone, they appear here automatically.
+                  </td>
+                </tr>
+              ) : (
+                contacts.map((c) => {
+                  const aiPaused = Boolean(c.ai_paused_until && Date.parse(c.ai_paused_until) > Date.now());
+                  const score = Number(c.intent_score || 0);
+                  const tags: string[] = Array.isArray(c.tags) ? c.tags : [];
+                  return (
+                    <tr key={c.id}>
+                      <th scope="row" style={{ fontWeight: 600, color: '#3D2B1F', textAlign: 'left' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <span className="cl-avatar" aria-hidden="true">
+                            {c.profile_pic_url ? (
+                              <img src={c.profile_pic_url} alt="" />
+                            ) : (
+                              getInitials(c)
                             )}
-                            {c.opted_out && (
-                              <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 12, background: '#FEE2E2', color: '#B91C1C', fontWeight: 700 }}>
-                                Opted Out
+                          </span>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span title={c.platform_user_id ? `ID: ${c.platform_user_id}` : undefined}>
+                                {formatHandle(c)}
                               </span>
-                            )}
-                            {aiPaused && (
-                              <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 12, background: '#EFF6FF', color: '#1D4ED8', fontWeight: 700 }}>
-                                AI Paused
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: 11, color: '#8B7355', fontWeight: 500 }}>
-                            {c.platform}{c.follower_count ? ` · ${c.follower_count.toLocaleString()} followers` : ''}
-                            {c.is_following_business === true ? ' · Following' : ''}
-                          </div>
-                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4, alignItems: 'center' }}>
-                            {tags.map((t) => (
-                              <span
-                                key={t}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  fontSize: 10.5,
-                                  padding: '1px 7px',
-                                  borderRadius: 10,
-                                  background: '#FAF4E8',
-                                  color: '#6E5A48',
-                                  border: '1px solid #E8E0D4',
-                                }}
-                              >
-                                {t}
-                                <button
-                                  type="button"
-                                  aria-label={`Remove tag ${t}`}
-                                  onClick={() => updateTags(c, tags.filter((x) => x !== t))}
-                                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#8B7355', fontSize: 11, lineHeight: 1 }}
+                              {c.is_vip && <span className="cl-pill surface" style={{ color: '#92400E', background: '#FEF3C7', borderColor: '#F3D999', padding: '1px 7px', fontSize: 10 }}>VIP</span>}
+                              {c.opted_out && <span className="cl-pill" style={{ background: '#FEE2E2', color: '#B91C1C', padding: '1px 7px', fontSize: 10 }}>Opted Out</span>}
+                              {aiPaused && <span className="cl-pill feature" style={{ padding: '1px 7px', fontSize: 10 }}>AI Paused</span>}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#6B5641', fontWeight: 500, marginTop: 1 }}>
+                              {c.platform}{c.follower_count ? ` · ${c.follower_count.toLocaleString()} followers` : ''}
+                              {c.is_following_business === true ? ' · Following' : ''}
+                            </div>
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4, alignItems: 'center' }}>
+                              {tags.map((t) => (
+                                <span
+                                  key={t}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontSize: 10.5,
+                                    padding: '1px 7px',
+                                    borderRadius: 9999,
+                                    background: '#FAF4E8',
+                                    color: '#5D4330',
+                                    border: '1px solid #E5DBCB',
+                                  }}
                                 >
-                                  ×
-                                </button>
-                              </span>
-                            ))}
-                            {tagInputContactId === c.id ? (
-                              <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-                                <input
-                                  type="text"
-                                  aria-label="New tag name"
-                                  className="un-input"
-                                  style={{ width: 90, padding: '2px 6px', fontSize: 11, height: 22 }}
-                                  value={tagDraft}
-                                  placeholder="tag..."
-                                  autoFocus
-                                  onChange={(e) => setTagDraft(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
+                                  {t}
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove tag ${t}`}
+                                    onClick={() => updateTags(c, tags.filter((x) => x !== t))}
+                                    style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#6B5641', fontSize: 11, lineHeight: 1 }}
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                              {tagInputContactId === c.id ? (
+                                <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                                  <input
+                                    type="text"
+                                    aria-label="New tag name"
+                                    className="un-input"
+                                    style={{ width: 90, padding: '2px 6px', fontSize: 11, height: 22 }}
+                                    value={tagDraft}
+                                    placeholder="tag..."
+                                    autoFocus
+                                    onChange={(e) => setTagDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        const next = tagDraft.trim();
+                                        if (next) updateTags(c, Array.from(new Set([...tags, next])));
+                                      } else if (e.key === 'Escape') {
+                                        setTagInputContactId(null);
+                                        setTagDraft('');
+                                      }
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="cl-btn-ghost"
+                                    style={{ padding: '1px 7px', fontSize: 10.5 }}
+                                    onClick={() => {
                                       const next = tagDraft.trim();
                                       if (next) updateTags(c, Array.from(new Set([...tags, next])));
-                                    } else if (e.key === 'Escape') {
-                                      setTagInputContactId(null);
-                                      setTagDraft('');
-                                    }
-                                  }}
-                                />
+                                      else setTagInputContactId(null);
+                                    }}
+                                  >
+                                    Save
+                                  </button>
+                                </span>
+                              ) : (
                                 <button
                                   type="button"
-                                  className="un-btn un-btn-secondary"
-                                  style={{ padding: '1px 6px', fontSize: 10.5 }}
                                   onClick={() => {
-                                    const next = tagDraft.trim();
-                                    if (next) updateTags(c, Array.from(new Set([...tags, next])));
-                                    else setTagInputContactId(null);
+                                    setTagInputContactId(c.id);
+                                    setTagDraft('');
+                                  }}
+                                  style={{
+                                    fontSize: 10,
+                                    padding: '1px 7px',
+                                    borderRadius: 9999,
+                                    border: '1px dashed #D5C8B5',
+                                    background: 'transparent',
+                                    color: '#6B5641',
+                                    cursor: 'pointer',
                                   }}
                                 >
-                                  Save
+                                  + Tag
                                 </button>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setTagInputContactId(c.id);
-                                  setTagDraft('');
-                                }}
-                                style={{
-                                  fontSize: 10,
-                                  padding: '1px 6px',
-                                  borderRadius: 10,
-                                  border: '1px dashed #D6CBB8',
-                                  background: 'transparent',
-                                  color: '#8B7355',
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                + Tag
-                              </button>
-                            )}
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </th>
-                    <td style={{ padding: '12px 14px', borderBottom: '1px solid #F0EAE0' }}>
-                      {c.email && <div style={{ color: '#047857', fontWeight: 600 }}>{c.email}</div>}
-                      {c.phone && <div style={{ color: '#1D4ED8', fontWeight: 600 }}>{c.phone}</div>}
-                      {!c.email && !c.phone && <span style={{ color: '#A69279', fontSize: 12 }}>No email/phone yet</span>}
-                      {c.consent_at && <div style={{ fontSize: 10.5, color: '#8B7355' }}>Opt-in: {new Date(c.consent_at).toLocaleDateString()}</div>}
-                    </td>
-                    <td style={{ padding: '12px 14px', borderBottom: '1px solid #F0EAE0' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <strong style={{ color: score >= 70 ? '#047857' : score >= 45 ? '#B45309' : '#64748B' }}>{score}</strong>
-                        <div style={{ width: 64, height: 6, borderRadius: 4, background: '#F0EAE0', overflow: 'hidden' }}>
-                          <div style={{ width: `${score}%`, height: '100%', background: score >= 70 ? '#10B981' : score >= 45 ? '#F59E0B' : '#94A3B8' }} />
+                      </th>
+                      <td>
+                        {c.email && <div style={{ color: '#047857', fontWeight: 600 }}>{c.email}</div>}
+                        {c.phone && <div style={{ color: '#1D4ED8', fontWeight: 600 }}>{c.phone}</div>}
+                        {!c.email && !c.phone && <span style={{ color: '#846E57', fontSize: 12 }}>No email/phone yet</span>}
+                        {c.consent_at && <div style={{ fontSize: 10.5, color: '#6B5641' }}>Opt-in: {new Date(c.consent_at).toLocaleDateString()}</div>}
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <strong style={{ color: score >= 70 ? '#047857' : score >= 45 ? '#9F3C16' : '#5D4330', fontVariantNumeric: 'tabular-nums' }}>{score}</strong>
+                          <div style={{ width: 64, height: 6, borderRadius: 9999, background: '#EDE5D8', overflow: 'hidden' }}>
+                            <div style={{ width: `${Math.min(100, score)}%`, height: '100%', background: score >= 70 ? '#10B981' : score >= 45 ? '#C85A32' : '#B8A996' }} />
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td style={{ padding: '12px 14px', borderBottom: '1px solid #F0EAE0', fontSize: 12, color: '#6E5A48' }}>
-                      {c.total_comments || 0} cmts · {c.total_dms || 0} DMs · {c.total_clicks || 0} clicks
-                    </td>
-                    <td style={{ padding: '12px 14px', borderBottom: '1px solid #F0EAE0' }}>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="un-btn un-btn-secondary"
-                          style={{ padding: '5px 9px', fontSize: 11.5 }}
-                          onClick={() => toggleVip(c)}
-                        >
-                          {c.is_vip ? 'Unmark VIP' : '☆ VIP'}
-                        </button>
-                        <button
-                          type="button"
-                          className="un-btn un-btn-secondary"
-                          style={{ padding: '5px 10px', fontSize: 11.5 }}
-                          onClick={() => toggleAiPause(c)}
-                        >
-                          {aiPaused ? 'Resume AI' : 'Pause AI 24h'}
-                        </button>
-                        {confirmEraseId === c.id ? (
-                          <>
-                            <button
-                              type="button"
-                              className="un-btn un-btn-secondary"
-                              style={{ padding: '5px 10px', fontSize: 11.5, background: '#FEE2E2', borderColor: '#FCA5A5', color: '#991B1B', fontWeight: 700 }}
-                              onClick={() => eraseContact(c)}
-                            >
-                              Confirm Erase
-                            </button>
-                            <button
-                              type="button"
-                              className="un-btn un-btn-secondary"
-                              style={{ padding: '5px 8px', fontSize: 11.5 }}
-                              onClick={() => setConfirmEraseId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            className="un-btn un-btn-secondary"
-                            style={{ padding: '5px 10px', fontSize: 11.5, color: '#B91C1C' }}
-                            onClick={() => setConfirmEraseId(c.id)}
-                          >
-                            Erase
+                      </td>
+                      <td style={{ fontSize: 12, color: '#6B5641', whiteSpace: 'nowrap' }}>
+                        {c.total_comments || 0} cmts · {c.total_dms || 0} DMs · {c.total_clicks || 0} clicks
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                          <button type="button" className="cl-btn-secondary" style={{ padding: '4.5px 9px', fontSize: 11.5 }} onClick={() => toggleVip(c)}>
+                            {c.is_vip ? 'Unmark VIP' : 'VIP'}
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                          <button type="button" className="cl-btn-secondary" style={{ padding: '4.5px 9px', fontSize: 11.5 }} onClick={() => toggleAiPause(c)}>
+                            {aiPaused ? 'Resume AI' : 'Pause AI 24h'}
+                          </button>
+                          {confirmEraseId === c.id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="cl-btn-secondary danger"
+                                style={{ padding: '4.5px 9px', fontSize: 11.5, fontWeight: 700 }}
+                                onClick={() => eraseContact(c)}
+                              >
+                                Confirm Erase
+                              </button>
+                              <button type="button" className="cl-btn-secondary" style={{ padding: '4.5px 8px', fontSize: 11.5 }} onClick={() => setConfirmEraseId(null)}>
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button type="button" className="cl-btn-secondary danger" style={{ padding: '4.5px 9px', fontSize: 11.5 }} onClick={() => setConfirmEraseId(c.id)}>
+                              Erase
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

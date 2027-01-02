@@ -74,60 +74,23 @@ export default function CampaignsAndLeadsPanel({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Clean Unified Header Card */}
-      <div
-        className="un-card"
-        style={{
-          padding: '18px 22px',
-          margin: 0,
-          background: '#FFFDF9',
-          border: '1px solid #E8DFCE',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 16,
-          flexWrap: 'wrap',
-        }}
-      >
+    <div className="cl-root">
+      {/* Unified Workspace Header */}
+      <div className="cl-header">
         <div style={{ minWidth: 220, flex: 1 }}>
-          <h3
-            className="un-editorial-font"
-            style={{
-              fontSize: 18,
-              fontWeight: 700,
-              color: '#3D2B1F',
-              margin: 0,
-              lineHeight: 1.25,
-            }}
-          >
+          <h3 className="cl-header-title un-editorial-font">
             Campaigns &amp; Leads
           </h3>
-          <p
-            style={{
-              fontSize: 13,
-              color: '#6E5A48',
-              margin: '4px 0 0',
-              lineHeight: 1.45,
-            }}
-          >
-            Auto-DM people who comment a keyword, then manage and export the leads you capture.
+          <p className="cl-header-sub">
+            Auto-DM followers from keywords, then manage and export leads.
           </p>
         </div>
 
-        {/* High-Contrast 2-Option Segmented Switcher */}
+        {/* Sleek 2-Option Segmented Switcher */}
         <div
           role="tablist"
           aria-label="Campaigns and Leads sections"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 4,
-            padding: 4,
-            borderRadius: 12,
-            background: '#F5EFE4',
-            border: '1px solid #E2D7C8',
-          }}
+          className="cl-seg-tabs"
         >
           {(
             [
@@ -144,36 +107,11 @@ export default function CampaignsAndLeadsPanel({
                 id={`cal-tab-${item.id}`}
                 aria-selected={isActive}
                 onClick={() => handleSelectView(item.id)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 7,
-                  padding: '8px 16px',
-                  borderRadius: 9,
-                  border: isActive ? '1px solid #3D2B1F' : '1px solid transparent',
-                  background: isActive ? '#3D2B1F' : 'transparent',
-                  color: isActive ? '#FAF6EE' : '#5D4330',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  transition: 'all 0.15s ease',
-                }}
+                className={`cl-seg-tab ${isActive ? 'active' : ''}`}
               >
                 <span>{item.label}</span>
                 {typeof item.count === 'number' && (
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: '1px 7px',
-                      borderRadius: 999,
-                      background: isActive ? 'rgba(250, 246, 238, 0.2)' : '#E8DFCE',
-                      color: isActive ? '#FAF6EE' : '#3D2B1F',
-                    }}
-                  >
-                    {item.count}
-                  </span>
+                  <span className="cl-seg-count">{item.count}</span>
                 )}
               </button>
             );
