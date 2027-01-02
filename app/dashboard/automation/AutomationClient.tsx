@@ -1759,46 +1759,228 @@ export default function AutomationClient({
                           </div>
                         </div>
 
-                        {/* Clean Editorial Upcoming Safeguards Card */}
-                        <div className="ec-coming-soon">
-                          <div className="ec-coming-head">
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                              <div className="ec-coming-icon" aria-hidden="true">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                                  <path
-                                    d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"
-                                    stroke="currentColor"
-                                    strokeWidth="1.8"
-                                    strokeLinejoin="round"
-                                  />
-                                  <circle cx="12" cy="15" r="1.4" fill="currentColor" />
-                                </svg>
+                        {/* Upcoming Smart Safeguards Preview (Blurred Controls + Lock Overlay) */}
+                        <div
+                          style={{
+                            position: 'relative',
+                            borderRadius: 16,
+                            border: '1.5px solid #E5BC8B',
+                            background: '#FCF9F4',
+                            overflow: 'hidden',
+                            minHeight: 330,
+                          }}
+                        >
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              filter: 'blur(4.5px)',
+                              opacity: 0.5,
+                              pointerEvents: 'none',
+                              userSelect: 'none',
+                              padding: '16px 18px',
+                            }}
+                          >
+                            <div className="un-rule-row" style={{ paddingTop: 0 }}>
+                              <div style={{ paddingRight: 16 }}>
+                                <div className="un-rule-name">Meta HUMAN_AGENT 7-Day Triage Tag</div>
+                                <div className="un-rule-desc">
+                                  Enable ONLY if Meta App Review approved HUMAN_AGENT for your app to reply in Triage after 24h
+                                </div>
                               </div>
-                              <div>
-                                <h4 className="ec-card-title un-editorial-font" style={{ fontSize: 18 }}>
-                                  Smart Safeguards
-                                </h4>
-                                <p className="ec-card-sub" style={{ marginTop: 1 }}>
-                                  Extra protection coming soon.
-                                </p>
+                              <label className="un-capsule-toggle color-amber">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(config.humanAgentTagApproved)}
+                                  disabled
+                                  tabIndex={-1}
+                                  readOnly
+                                />
+                                <div className="un-capsule-track" />
+                                <div className="un-capsule-thumb" />
+                              </label>
+                            </div>
+
+                            <div className="un-field" style={{ marginTop: 14 }}>
+                              <label className="un-label">Minimum AI Confidence Threshold (0% = Off, pauses &amp; escalates below threshold)</label>
+                              <div className="un-slider-container">
+                                <input
+                                  type="range"
+                                  className="un-slider"
+                                  min={0}
+                                  max={90}
+                                  step={5}
+                                  value={
+                                    (config.aiConfidenceThreshold ?? 0) > 1
+                                      ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                      : Math.round((config.aiConfidenceThreshold ?? 0) * 100)
+                                  }
+                                  disabled
+                                  tabIndex={-1}
+                                  readOnly
+                                />
+                                <span className="un-slider-pill">
+                                  {(() => {
+                                    const confPct =
+                                      (config.aiConfidenceThreshold ?? 0) > 1
+                                        ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                        : Math.round((config.aiConfidenceThreshold ?? 0) * 100);
+                                    return confPct === 0 ? 'Off' : `${confPct}%`;
+                                  })()}
+                                </span>
                               </div>
                             </div>
-                            <span className="ec-tab-pill terracotta">On its Way</span>
+
+                            <div className="un-field">
+                              <label className="un-label">DM Rapid-Burst Coalesce Window (Combines rapid multi-bubble messages)</label>
+                              <div className="un-slider-container">
+                                <input
+                                  type="range"
+                                  className="un-slider"
+                                  min={0}
+                                  max={8}
+                                  step={1}
+                                  value={config.dmDebounceSeconds ?? 0}
+                                  disabled
+                                  tabIndex={-1}
+                                  readOnly
+                                />
+                                <span className="un-slider-pill">
+                                  {(config.dmDebounceSeconds ?? 0) === 0 ? 'Instant' : `${config.dmDebounceSeconds}s`}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 10 }}>
+                              <div className="un-field" style={{ marginBottom: 0 }}>
+                                <label className="un-label">Human Takeover Pause (hrs)</label>
+                                <input
+                                  type="number"
+                                  className="un-input"
+                                  value={config.humanTakeoverHours ?? 24}
+                                  disabled
+                                  tabIndex={-1}
+                                  readOnly
+                                />
+                              </div>
+                              <div className="un-field" style={{ marginBottom: 0 }}>
+                                <label className="un-label">VIP Auto-Alert Follower Floor</label>
+                                <input
+                                  type="number"
+                                  className="un-input"
+                                  value={config.vipFollowerThreshold ?? 10000}
+                                  disabled
+                                  tabIndex={-1}
+                                  readOnly
+                                />
+                              </div>
+                            </div>
+
+                            <div className="un-rule-row" style={{ marginTop: 12, paddingBottom: 0, borderBottom: 'none' }}>
+                              <div style={{ paddingRight: 16 }}>
+                                <div className="un-rule-name">Active Hours Schedule</div>
+                                <div className="un-rule-desc">Only auto-dispatch during your configured business hours</div>
+                              </div>
+                              <label className="un-capsule-toggle color-sapphire">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(config.activeHoursEnabled)}
+                                  disabled
+                                  tabIndex={-1}
+                                  readOnly
+                                />
+                                <div className="un-capsule-track" />
+                                <div className="un-capsule-thumb" />
+                              </label>
+                            </div>
                           </div>
 
-                          <ul className="ec-coming-list">
-                            {[
-                              'Reply to Triage DMs up to 7 days with Meta HUMAN_AGENT',
-                              'AI confidence floor & rapid DM burst batching',
-                              'Auto-pause on manual replies & VIP follower alerts',
-                              'Schedule replies strictly within active business hours',
-                            ].map((point) => (
-                              <li key={point} className="ec-coming-item">
-                                <span className="ec-coming-bullet" aria-hidden="true" />
-                                <span>{point}</span>
-                              </li>
-                            ))}
-                          </ul>
+                          <div
+                            style={{
+                              position: 'absolute',
+                              inset: 0,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              padding: '20px 24px',
+                              background: 'rgba(252, 249, 244, 0.45)',
+                              textAlign: 'center',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: 72,
+                                height: 72,
+                                borderRadius: '50%',
+                                background: '#FBF7F0',
+                                border: '1px solid #EFE4D2',
+                                boxShadow: '0 6px 20px rgba(61, 43, 31, 0.08)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                marginBottom: 14,
+                              }}
+                            >
+                              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                <path
+                                  d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"
+                                  fill="#4B3621"
+                                />
+                                <circle cx="12" cy="15" r="1.6" fill="#FBF7F0" />
+                                <path d="M12 16v2.2" stroke="#FBF7F0" strokeWidth="1.5" strokeLinecap="round" />
+                              </svg>
+                            </div>
+
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '5px 14px',
+                                borderRadius: 999,
+                                background: '#F5F3FF',
+                                border: '1px solid #DDD6FE',
+                                color: '#6D28D9',
+                                fontSize: 12,
+                                fontWeight: 700,
+                                letterSpacing: '0.02em',
+                                marginBottom: 16,
+                              }}
+                            >
+                              On its Way
+                            </span>
+
+                            <ul
+                              style={{
+                                listStyle: 'none',
+                                margin: 0,
+                                padding: 0,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                gap: 9,
+                              }}
+                            >
+                              {[
+                                'Reply to Triage DMs up to 7 days with Meta HUMAN_AGENT',
+                                'Set AI confidence thresholds & combine rapid DM bursts',
+                                'Auto-pause AI on manual replies & alert on VIP followers',
+                                'Schedule replies strictly within your active business hours',
+                              ].map((point) => (
+                                <li
+                                  key={point}
+                                  style={{
+                                    color: '#2E1A47',
+                                    fontSize: 13.5,
+                                    fontWeight: 500,
+                                    lineHeight: 1.4,
+                                  }}
+                                >
+                                  {point}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
                         </div>
                       </div>
                     )}
