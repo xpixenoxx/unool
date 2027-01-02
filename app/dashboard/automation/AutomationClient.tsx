@@ -18,7 +18,7 @@ import { AutomationPostScopeCard } from './AutomationPostScopeCard';
 import { CustomCommentTemplatesControl } from './CustomCommentTemplatesControl';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { FeatureDiscoveryCallout, useFeatureHint, useFeatureHintStatus } from './FeatureDiscoveryCallout';
-import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
+import type { AutomationConfig, CommentLog, FlaggedComment, SimulateResult } from './types';
 
 // ─── Semantic Style Tokens (Light Premium Biscuit & Champagne) ───────────────
 
@@ -145,8 +145,11 @@ export default function AutomationClient({
         setPlatform(p);
       }
       const t = params.get('tab');
-      if (t && ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'dms', 'stories'].includes(t)) {
-        setActiveTab(t as any);
+      if (t === 'dms') {
+        setActiveTab('feed');
+        setLedgerType('dms');
+      } else if (t && ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'stories'].includes(t)) {
+        setActiveTab(t as AutomationTabId);
       }
     }
   }, []);
@@ -160,7 +163,7 @@ export default function AutomationClient({
     }
   };
 
-  type AutomationTabId = 'control' | 'campaigns' | 'leads' | 'materials' | 'simulator' | 'feed' | 'inbox' | 'dms' | 'stories';
+  type AutomationTabId = 'control' | 'campaigns' | 'leads' | 'materials' | 'simulator' | 'feed' | 'inbox' | 'stories';
   const handleTabChange = (tabId: AutomationTabId) => {
     setActiveTab(tabId);
     if (typeof window !== 'undefined') {
@@ -171,6 +174,7 @@ export default function AutomationClient({
   };
 
   const [activeTab, setActiveTab] = useState<AutomationTabId>('control');
+  const [engineArea, setEngineArea] = useState<'all' | 'comments' | 'dms' | 'ai'>('all');
   const [config, setConfig] = useState<AutomationConfig | null>(() => memoryAutomationConfig);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -183,13 +187,12 @@ export default function AutomationClient({
   const [igConnection, setIgConnection] = useState<{ status: 'connected' | 'not_connected' | 'expired'; username?: string } | null>(() => memoryIgConnection);
   const [comments, setComments] = useState<CommentLog[]>([]);
   const [commentStats, setCommentStats] = useState<any>(null);
+  const [ledgerType, setLedgerType] = useState<'all' | 'comments' | 'dms'>('all');
+  const [ledgerPagination, setLedgerPagination] = useState<{ page: number; limit: number; total: number; totalPages: number } | null>(null);
   const [commentFilter, setCommentFilter] = useState('all');
   const [commentSearch, setCommentSearch] = useState('');
   const [commentPage, setCommentPage] = useState(1);
   const [feedLoading, setFeedLoading] = useState(false);
-  const [dms, setDms] = useState<DmLog[]>([]);
-  const [dmStats, setDmStats] = useState<any>(null);
-  const [dmsLoading, setDmsLoading] = useState(false);
   const [storyEventCount, setStoryEventCount] = useState<number>(0);
   const [flagged, setFlagged] = useState<FlaggedComment[]>([]);
   const [statusFilter, setStatusFilter] = useState('pending');
@@ -397,6 +400,7 @@ export default function AutomationClient({
         page: String(commentPage),
         limit: '25',
         classification: commentFilter,
+        type: ledgerType,
       });
       const q = commentSearchRef.current.trim();
       if (q) {
@@ -409,10 +413,11 @@ export default function AutomationClient({
       const data = await res.json();
       setComments(data.comments || []);
       setCommentStats(data.stats || null);
+      setLedgerPagination(data.pagination || null);
     } finally {
       setFeedLoading(false);
     }
-  }, [workspaceId, commentPage, commentFilter]);
+  }, [workspaceId, commentPage, commentFilter, ledgerType]);
 
   const loadFlagged = useCallback(async () => {
     if (!workspaceId) return;
@@ -439,25 +444,10 @@ export default function AutomationClient({
     }
   }, [workspaceId, statusFilter, flaggedType]);
 
-  const loadDms = useCallback(async () => {
-    if (!workspaceId) return;
-    setDmsLoading(true);
-    try {
-      const res = await fetch(`/api/instagram/dms?workspaceId=${workspaceId}`);
-      const data = await res.json();
-      setDms(data.dms || []);
-      setDmStats(data.stats || null);
-    } finally {
-      setDmsLoading(false);
-    }
-  }, [workspaceId]);
-
   const loadCommentsRef = useRef(loadComments);
   const loadFlaggedRef = useRef(loadFlagged);
-  const loadDmsRef = useRef(loadDms);
   loadCommentsRef.current = loadComments;
   loadFlaggedRef.current = loadFlagged;
-  loadDmsRef.current = loadDms;
 
   useEffect(() => { if (activeTab === 'feed') loadComments(); }, [activeTab, loadComments]);
   useEffect(() => {
@@ -468,7 +458,6 @@ export default function AutomationClient({
     return () => clearTimeout(timer);
   }, [commentSearch, activeTab]);
   useEffect(() => { if (activeTab === 'inbox') loadFlagged(); }, [activeTab, loadFlagged]);
-  useEffect(() => { if (activeTab === 'dms') loadDms(); }, [activeTab, loadDms]);
 
   useEffect(() => {
     if (!workspaceId) return;
@@ -480,7 +469,7 @@ export default function AutomationClient({
         channel = supabase.channel(`signaldm-live-${workspaceId}`)
           .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'instagram_comment_logs', filter: `workspace_id=eq.${workspaceId}` }, () => { loadCommentsRef.current(); })
           .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'instagram_flagged_comments', filter: `workspace_id=eq.${workspaceId}` }, () => { loadFlaggedRef.current(); })
-          .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'instagram_dm_logs', filter: `workspace_id=eq.${workspaceId}` }, () => { loadDmsRef.current(); })
+          .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'instagram_dm_logs', filter: `workspace_id=eq.${workspaceId}` }, () => { loadCommentsRef.current(); })
           .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'instagram_flagged_dms', filter: `workspace_id=eq.${workspaceId}` }, () => { loadFlaggedRef.current(); })
           .subscribe((status: string) => { if (status === 'SUBSCRIBED') console.log('[SignalDM] Realtime connected'); });
       } catch (err) {
@@ -866,7 +855,7 @@ export default function AutomationClient({
                     role="tablist"
                     aria-label="SignalDM Workspace Sections"
                     onKeyDown={(e) => {
-                      const order: AutomationTabId[] = ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'dms', 'stories'];
+                      const order: AutomationTabId[] = ['control', 'campaigns', 'leads', 'materials', 'simulator', 'feed', 'inbox', 'stories'];
                       const idx = order.indexOf(activeTab);
                       if (e.key === 'ArrowRight') {
                         e.preventDefault();
@@ -891,7 +880,6 @@ export default function AutomationClient({
                       { id: 'simulator' as const, label: 'Intent Lab', icon: <SvgPlay /> },
                       { id: 'feed' as const, label: 'Dispatch Ledger', icon: <SvgMessage />, badge: commentStats?.total },
                       { id: 'inbox' as const, label: 'Triage Queue', icon: <SvgStar />, badge: pendingCount || undefined },
-                      { id: 'dms' as const, label: 'DM Concierge', icon: <SvgMail />, badge: dmStats?.total },
                       { id: 'stories' as const, label: 'Story Reactions', badge: storyEventCount || undefined },
                     ].map(tab => (
                       <button
@@ -1015,537 +1003,527 @@ export default function AutomationClient({
                       />
                     )}
 
-                    {/* 2-Column Rules Architecture */}
-                    <div className="un-grid-2">
-                      {/* Column 1: Comment Trigger Rules */}
-                      <div>
-                        <div className="un-card">
-                          <div className="un-card-header">
-                            <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#EFF6FF', color: '#2563EB' }}><SvgMessage /></div>
-                              <span>Comment Intent Recognition Protocols</span>
-                            </div>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: '#8B7355', background: '#F5EFE2', padding: '2px 8px', borderRadius: 6 }}>Bespoke Rocker Controls</span>
-                          </div>
-
-                          {[
-                            { key: 'flagNegative', color: 'color-coral', label: 'Flag Negative Sentiment', desc: 'Route dissatisfied remarks directly to human triage inbox' },
-                            { key: 'flagSpam', color: 'color-coral', label: 'Filter Spam & Crypto Bots', desc: 'Auto-quarantine repetitive scams, bots, and malicious links' },
-                            { key: 'threadChainingEnabled', color: 'color-gold', label: 'Thread Continuity Chaining', desc: 'Conclude replies with conversation hooks to boost algorithmic reach' },
-                          ].map(({ key, color, label, desc }) => (
-                            <div className="un-rule-row" key={key}>
-                              <div style={{ paddingRight: 16 }}>
-                                <div className="un-rule-name">{label}</div>
-                                <div className="un-rule-desc">{desc}</div>
-                              </div>
-                              <label className={`un-capsule-toggle ${color}`}>
-                                <input
-                                  type="checkbox"
-                                  checked={!!(config as any)[key]}
-                                  onChange={e => updateConfig({ [key]: e.target.checked } as any, 'immediate')}
-                                />
-                                <div className="un-capsule-track" />
-                                <div className="un-capsule-thumb" />
-                              </label>
-                            </div>
-                          ))}
-                          <CustomCommentTemplatesControl
-                            platform="instagram"
-                            enabled={Boolean(config.customCommentRepliesEnabled)}
-                            templates={config.customCommentReplyTemplates || []}
-                            disabled={saving}
-                            onSave={(next) => updateConfig(next, 'immediate')}
-                          />
-                        </div>
-
-                        {/* Intelligent Adaptive AI & Quality-Stop Gate */}
-                        <div className="un-card">
-                          <div className="un-card-header">
-                            <div className="un-card-title">
-                              <span>Intelligent Adaptive AI &amp; Quality-Stop Gate</span>
-                            </div>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: '#6D28D9', background: '#F5F3FF', padding: '2px 8px', borderRadius: 6 }}>Zero AI Slop</span>
-                          </div>
-
-                          {(config as any)?.usageQuota && (
-                            <div
-                              role="status"
-                              style={{
-                                margin: '0 0 12px',
-                                padding: '10px 12px',
-                                borderRadius: 10,
-                                background: (config as any).usageQuota.unavailable ? '#FFFBEB' : '#F8FAFC',
-                                border: (config as any).usageQuota.unavailable ? '1px solid #FCD34D' : '1px solid #E2E8F0',
-                                fontSize: 12,
-                                color: '#334155',
-                                display: 'flex',
-                                flexWrap: 'wrap',
-                                justifyContent: 'space-between',
-                                gap: 8,
-                              }}
-                            >
-                              {(config as any).usageQuota.unavailable ? (
-                                <span>Monthly AI &amp; voice quota telemetry temporarily unavailable — new enquiries route safely to Triage Review.</span>
-                              ) : (
-                                <>
-                                  <span>
-                                    <strong>Human AI Replies (this month):</strong>{' '}
-                                    {(config as any).usageQuota.humanAiRepliesUsed ?? 0}
-                                    {(config as any).usageQuota.humanAiRepliesLimit != null && (config as any).usageQuota.humanAiRepliesLimit >= 0
-                                      ? ` / ${(config as any).usageQuota.humanAiRepliesLimit}`
-                                      : ' (unlimited)'}
-                                  </span>
-                                  <span>
-                                    <strong>Voice Notes:</strong>{' '}
-                                    {(config as any).usageQuota.voiceNotesUsed ?? 0}
-                                    {(config as any).usageQuota.voiceNotesLimit != null && (config as any).usageQuota.voiceNotesLimit >= 0
-                                      ? ` / ${(config as any).usageQuota.voiceNotesLimit}`
-                                      : ' (unlimited)'}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          )}
-
-                          {[
-                            {
-                              key: 'voiceNoteTranscriptionEnabled',
-                              color: 'color-sapphire',
-                              label: 'DM Voice Note Transcription (Whisper)',
-                              desc: 'Transcribes incoming Instagram audio messages into text before classifying and replying',
-                            },
-                            {
-                              key: 'dailyDigestEnabled',
-                              color: 'color-gold',
-                              label: 'Morning "While You Slept" Wins Digest',
-                              desc: 'Daily email summary of DMs handled, leads captured, clicks, and expiring 24h buyers',
-                            },
-                          ].map(({ key, color, label, desc }) => (
-                            <Fragment key={key}>
-                              <div className="un-rule-row">
-                                <div style={{ paddingRight: 16 }}>
-                                  <div className="un-rule-name">{label}</div>
-                                  <div className="un-rule-desc">{desc}</div>
-                                </div>
-                                <label className={`un-capsule-toggle ${color}`}>
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean((config as any)[key])}
-                                    onChange={e => {
-                                      const checked = e.target.checked;
-                                      if (key === 'dailyDigestEnabled' && checked) {
-                                        let detectedTz = config.activeHoursTimezone || 'UTC';
-                                        if (!config.activeHoursTimezone || config.activeHoursTimezone === 'UTC') {
-                                          try {
-                                            const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-                                            if (browserTz) detectedTz = browserTz;
-                                          } catch {
-                                            // keep UTC fallback
-                                          }
-                                        }
-                                        updateConfig(
-                                          { dailyDigestEnabled: true, activeHoursTimezone: detectedTz },
-                                          'immediate'
-                                        );
-                                        return;
-                                      }
-                                      updateConfig({ [key]: checked } as any, 'immediate');
-                                    }}
-                                  />
-                                  <div className="un-capsule-track" />
-                                  <div className="un-capsule-thumb" />
-                                </label>
-                              </div>
-
-                              {key === 'dailyDigestEnabled' && config.dailyDigestEnabled && (
-                                <div
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: '1fr 1.3fr auto',
-                                    gap: 10,
-                                    alignItems: 'end',
-                                    padding: '10px 12px',
-                                    borderRadius: 10,
-                                    background: '#FAF6EE',
-                                    border: '1px solid #E8DFCE',
-                                    marginTop: 8,
-                                    marginBottom: 8,
-                                  }}
-                                >
-                                  <div>
-                                    <label className="un-label" style={{ marginBottom: 4 }}>Delivery Hour</label>
-                                    <UnoolSelect
-                                      value={String(config.dailyDigestHour ?? 8)}
-                                      onValueChange={(next) =>
-                                        updateConfig({ dailyDigestHour: Number(next) }, 'immediate')
-                                      }
-                                      aria-label="Delivery Hour"
-                                      size="md"
-                                      options={Array.from({ length: 24 }, (_, hour) => {
-                                        const label12 =
-                                          hour === 0
-                                            ? '12:00 AM'
-                                            : hour < 12
-                                              ? `${hour}:00 AM`
-                                              : hour === 12
-                                                ? '12:00 PM'
-                                                : `${hour - 12}:00 PM`;
-                                        return { value: String(hour), label: label12 };
-                                      })}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="un-label" style={{ marginBottom: 4 }}>Timezone (IANA)</label>
-                                    <UnoolSelect
-                                      value={config.activeHoursTimezone || 'UTC'}
-                                      onValueChange={(next) =>
-                                        updateConfig(
-                                          { activeHoursTimezone: next || 'UTC' },
-                                          'immediate'
-                                        )
-                                      }
-                                      aria-label="Timezone (IANA)"
-                                      searchPlaceholder="Filter timezones…"
-                                      size="md"
-                                      options={getTimezoneSelectOptions(config.activeHoursTimezone || 'UTC')}
-                                    />
-                                  </div>
-                                  <button
-                                    type="button"
-                                    disabled={sendingDigest || !workspaceId}
-                                    onClick={sendDigestNow}
-                                    style={{
-                                      padding: '9px 14px',
-                                      borderRadius: 9,
-                                      border: '1px solid #D9CBB5',
-                                      background: '#3D2B1F',
-                                      color: '#FFFFFF',
-                                      fontSize: 12,
-                                      fontWeight: 600,
-                                      cursor: sendingDigest || !workspaceId ? 'not-allowed' : 'pointer',
-                                      opacity: sendingDigest || !workspaceId ? 0.65 : 1,
-                                      whiteSpace: 'nowrap',
-                                    }}
-                                  >
-                                    {sendingDigest ? 'Sending...' : 'Send Now'}
-                                  </button>
-                                </div>
-                              )}
-                            </Fragment>
-                          ))}
-
-                          {/* Locked "Available Soon" Preview for Upcoming Meta & Advanced Controls */}
-                          <div
+                    {/* 3-Area Segmented Navigation Bar */}
+                    <div
+                      role="tablist"
+                      aria-label="Engine control areas"
+                      style={{
+                        display: 'inline-flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: 5,
+                        borderRadius: 14,
+                        background: '#FAF6EE',
+                        border: '1px solid #E8DFCE',
+                        marginBottom: 18,
+                        width: '100%',
+                      }}
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'All Areas', badge: null as string | null, badgeTone: 'neutral' as const },
+                          {
+                            id: 'comments',
+                            label: '1. Comments',
+                            badge: config.customCommentRepliesEnabled ? 'Templates' : null,
+                            badgeTone: 'blue' as const,
+                          },
+                          {
+                            id: 'dms',
+                            label: '2. Direct Messages',
+                            badge: config.dmAutoReplyEnabled ? 'On' : 'Off',
+                            badgeTone: config.dmAutoReplyEnabled ? ('green' as const) : ('neutral' as const),
+                          },
+                          {
+                            id: 'ai',
+                            label: '3. How AI Replies',
+                            badge:
+                              !config.responseLanguage || config.responseLanguage === 'auto'
+                                ? 'Auto'
+                                : config.responseLanguage.toUpperCase(),
+                            badgeTone: 'violet' as const,
+                          },
+                        ] as const
+                      ).map((tab) => {
+                        const isActive = engineArea === tab.id;
+                        const badgeColors =
+                          tab.badgeTone === 'green'
+                            ? isActive
+                              ? { bg: 'rgba(16,185,129,0.22)', color: '#A7F3D0' }
+                              : { bg: '#ECFDF5', color: '#047857' }
+                            : tab.badgeTone === 'blue'
+                              ? isActive
+                                ? { bg: 'rgba(96,165,250,0.24)', color: '#DBEAFE' }
+                                : { bg: '#EFF6FF', color: '#1D4ED8' }
+                              : tab.badgeTone === 'violet'
+                                ? isActive
+                                  ? { bg: 'rgba(167,139,250,0.26)', color: '#EDE9FE' }
+                                  : { bg: '#F5F3FF', color: '#6D28D9' }
+                                : isActive
+                                  ? { bg: 'rgba(255,255,255,0.16)', color: '#F5EFE2' }
+                                  : { bg: '#EFE7DA', color: '#6E5A47' };
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            onClick={() => setEngineArea(tab.id)}
                             style={{
-                              position: 'relative',
-                              marginTop: 14,
-                              borderRadius: 16,
-                              border: '1.5px solid #E5BC8B',
-                              background: '#FCF9F4',
-                              overflow: 'hidden',
+                              flex: '1 1 auto',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 8,
+                              padding: '8px 14px',
+                              borderRadius: 10,
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontSize: 13,
+                              fontWeight: 700,
+                              whiteSpace: 'nowrap',
+                              transition: 'all 0.16s ease',
+                              background: isActive ? '#3D2B1F' : 'transparent',
+                              color: isActive ? '#FFFDF9' : '#5D4A3A',
+                              boxShadow: isActive ? '0 2px 8px rgba(61, 43, 31, 0.16)' : 'none',
                             }}
                           >
+                            <span>{tab.label}</span>
+                            {tab.badge && (
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  padding: '2px 7px',
+                                  borderRadius: 999,
+                                  background: badgeColors.bg,
+                                  color: badgeColors.color,
+                                }}
+                              >
+                                {tab.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                      {/* ── AREA 1: COMMENTS ── */}
+                      {(engineArea === 'all' || engineArea === 'comments') && (
+                        <div className="un-card" style={{ marginBottom: 0 }}>
+                          <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+                            <div className="un-card-title">
+                              <div className="un-card-title-icon" style={{ background: '#EFF6FF', color: '#2563EB' }}><SvgMessage /></div>
+                              <div>
+                                <span>1. Comments</span>
+                                <div style={{ fontSize: 11.5, fontWeight: 500, color: '#7A6B60', marginTop: 2 }}>
+                                  Moderation, custom comment templates, and public reply speed.
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="un-grid-2" style={{ gap: 20, marginBottom: 0 }}>
+                            {/* Left: Moderation & Custom Templates */}
+                            <div>
+                              {[
+                                { key: 'flagNegative', color: 'color-coral', label: 'Flag Negative Sentiment', desc: 'Route dissatisfied remarks directly to human triage inbox' },
+                                { key: 'flagSpam', color: 'color-coral', label: 'Filter Spam & Crypto Bots', desc: 'Auto-quarantine repetitive scams, bots, and malicious links' },
+                                { key: 'threadChainingEnabled', color: 'color-gold', label: 'Thread Continuity Chaining', desc: 'Conclude replies with conversation hooks to boost algorithmic reach' },
+                              ].map(({ key, color, label, desc }) => (
+                                <div className="un-rule-row" key={key}>
+                                  <div style={{ paddingRight: 16 }}>
+                                    <div className="un-rule-name">{label}</div>
+                                    <div className="un-rule-desc">{desc}</div>
+                                  </div>
+                                  <label className={`un-capsule-toggle ${color}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={!!(config as any)[key]}
+                                      onChange={e => updateConfig({ [key]: e.target.checked } as any, 'immediate')}
+                                    />
+                                    <div className="un-capsule-track" />
+                                    <div className="un-capsule-thumb" />
+                                  </label>
+                                </div>
+                              ))}
+                              <CustomCommentTemplatesControl
+                                platform="instagram"
+                                enabled={Boolean(config.customCommentRepliesEnabled)}
+                                templates={config.customCommentReplyTemplates || []}
+                                disabled={saving}
+                                onSave={(next) => updateConfig(next, 'immediate')}
+                              />
+                            </div>
+
+                            {/* Right: Reply Speed & Human Timing */}
                             <div
-                              aria-hidden="true"
                               style={{
-                                filter: 'blur(4.5px)',
-                                opacity: 0.5,
-                                pointerEvents: 'none',
-                                userSelect: 'none',
-                                padding: '14px 16px',
+                                padding: '16px 18px',
+                                borderRadius: 14,
+                                background: '#FCF9F3',
+                                border: '1px solid #EFE7DA',
+                                alignSelf: 'start',
                               }}
                             >
-                              <div className="un-rule-row" style={{ paddingTop: 0 }}>
-                                <div style={{ paddingRight: 16 }}>
-                                  <div className="un-rule-name">Meta HUMAN_AGENT 7-Day Triage Tag</div>
-                                  <div className="un-rule-desc">
-                                    Enable ONLY if Meta App Review approved HUMAN_AGENT for your app to reply in Triage after 24h
-                                  </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                                <div
+                                  style={{
+                                    width: 28,
+                                    height: 28,
+                                    borderRadius: 8,
+                                    background: '#FEF3C7',
+                                    color: '#D97706',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                  }}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.6" /><path d="M8 4.5V8l2.5 2.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
                                 </div>
-                                <label className="un-capsule-toggle color-amber">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(config.humanAgentTagApproved)}
-                                    disabled
-                                    tabIndex={-1}
-                                    readOnly
-                                  />
-                                  <div className="un-capsule-track" />
-                                  <div className="un-capsule-thumb" />
-                                </label>
-                              </div>
-
-                              <div className="un-field" style={{ marginTop: 14 }}>
-                                <label className="un-label">Minimum AI Confidence Threshold (0% = Off, pauses &amp; escalates below threshold)</label>
-                                <div className="un-slider-container">
-                                  <input
-                                    type="range"
-                                    className="un-slider"
-                                    min={0}
-                                    max={90}
-                                    step={5}
-                                    value={
-                                      (config.aiConfidenceThreshold ?? 0) > 1
-                                        ? Math.round(config.aiConfidenceThreshold ?? 0)
-                                        : Math.round((config.aiConfidenceThreshold ?? 0) * 100)
-                                    }
-                                    disabled
-                                    tabIndex={-1}
-                                    readOnly
-                                  />
-                                  <span className="un-slider-pill">
-                                    {(() => {
-                                      const confPct =
-                                        (config.aiConfidenceThreshold ?? 0) > 1
-                                          ? Math.round(config.aiConfidenceThreshold ?? 0)
-                                          : Math.round((config.aiConfidenceThreshold ?? 0) * 100);
-                                      return confPct === 0 ? 'Off' : `${confPct}%`;
-                                    })()}
-                                  </span>
-                                </div>
+                                <span style={{ fontSize: 13.5, fontWeight: 700, color: '#231C16' }}>
+                                  Reply Speed &amp; Human Timing
+                                </span>
                               </div>
 
                               <div className="un-field">
-                                <label className="un-label">DM Rapid-Burst Coalesce Window (Combines rapid multi-bubble messages)</label>
+                                <label className="un-label">Maximum Hourly Response Velocity</label>
                                 <div className="un-slider-container">
                                   <input
                                     type="range"
                                     className="un-slider"
-                                    min={0}
-                                    max={8}
-                                    step={1}
-                                    value={config.dmDebounceSeconds ?? 0}
-                                    disabled
-                                    tabIndex={-1}
-                                    readOnly
+                                    min={5}
+                                    max={60}
+                                    value={config.maxRepliesPerHour}
+                                    onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value, 10) }, 'debounced')}
+                                    onMouseUp={flushPendingSave}
+                                    onTouchEnd={flushPendingSave}
+                                    onBlur={flushPendingSave}
                                   />
-                                  <span className="un-slider-pill">
-                                    {(config.dmDebounceSeconds ?? 0) === 0 ? 'Instant' : `${config.dmDebounceSeconds}s`}
-                                  </span>
+                                  <span className="un-slider-pill">{config.maxRepliesPerHour} / hr</span>
                                 </div>
                               </div>
 
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 10 }}>
-                                <div className="un-field" style={{ marginBottom: 0 }}>
-                                  <label className="un-label">Human Takeover Pause (hrs)</label>
+                              <div className="un-field" style={{ marginBottom: 0 }}>
+                                <label className="un-label">Human Timing Variance (Poisson Latency)</label>
+                                <div className="un-slider-container">
                                   <input
-                                    type="number"
-                                    className="un-input"
-                                    value={config.humanTakeoverHours ?? 24}
-                                    disabled
-                                    tabIndex={-1}
-                                    readOnly
+                                    type="range"
+                                    className="un-slider"
+                                    min={5}
+                                    max={60}
+                                    value={config.jitterMinSeconds}
+                                    onChange={e => {
+                                      const nextMin = parseInt(e.target.value, 10);
+                                      updateConfig(
+                                        {
+                                          jitterMinSeconds: nextMin,
+                                          jitterMaxSeconds: Math.max(nextMin, config.jitterMaxSeconds ?? 120),
+                                        },
+                                        'debounced'
+                                      );
+                                    }}
+                                    onMouseUp={flushPendingSave}
+                                    onTouchEnd={flushPendingSave}
+                                    onBlur={flushPendingSave}
                                   />
+                                  <span className="un-slider-pill">{config.jitterMinSeconds}s</span>
+                                  <span style={{ color: '#A69279', fontWeight: 700 }}>–</span>
+                                  <input
+                                    type="range"
+                                    className="un-slider"
+                                    min={60}
+                                    max={300}
+                                    value={config.jitterMaxSeconds}
+                                    onChange={e => {
+                                      const nextMax = parseInt(e.target.value, 10);
+                                      updateConfig(
+                                        {
+                                          jitterMaxSeconds: Math.max(nextMax, config.jitterMinSeconds ?? 5),
+                                        },
+                                        'debounced'
+                                      );
+                                    }}
+                                    onMouseUp={flushPendingSave}
+                                    onTouchEnd={flushPendingSave}
+                                    onBlur={flushPendingSave}
+                                  />
+                                  <span className="un-slider-pill">{config.jitterMaxSeconds}s</span>
                                 </div>
-                                <div className="un-field" style={{ marginBottom: 0 }}>
-                                  <label className="un-label">VIP Auto-Alert Follower Floor</label>
-                                  <input
-                                    type="number"
-                                    className="un-input"
-                                    value={config.vipFollowerThreshold ?? 10000}
-                                    disabled
-                                    tabIndex={-1}
-                                    readOnly
-                                  />
+                                <div style={{ fontSize: 12, color: '#8B7355', marginTop: 8, lineHeight: 1.45 }}>
+                                  Introduces randomized delay between detection and posting via non-blocking QStash scheduling, preserving natural creator timing profiles.
                                 </div>
                               </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
-                              <div className="un-rule-row" style={{ marginTop: 12, paddingBottom: 0, borderBottom: 'none' }}>
+                      {/* ── AREA 2: DIRECT MESSAGES (DMs) ── */}
+                      {(engineArea === 'all' || engineArea === 'dms') && (
+                        <div className="un-card" style={{ marginBottom: 0 }}>
+                          <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+                            <div className="un-card-title">
+                              <div className="un-card-title-icon" style={{ background: '#ECFDF5', color: '#047857' }}><SvgMail /></div>
+                              <div>
+                                <span>2. Direct Messages (DMs)</span>
+                                <div style={{ fontSize: 11.5, fontWeight: 500, color: '#7A6B60', marginTop: 2 }}>
+                                  Inbound DM auto-replies, voice notes, follow gates, and FAQ knowledge.
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: config.dmAutoReplyEnabled ? '#047857' : '#64748B',
+                                background: config.dmAutoReplyEnabled ? '#ECFDF5' : '#F1F5F9',
+                                border: `1px solid ${config.dmAutoReplyEnabled ? '#A7F3D0' : '#E2E8F0'}`,
+                                padding: '3px 10px',
+                                borderRadius: 999,
+                              }}
+                            >
+                              {config.dmAutoReplyEnabled ? 'Active' : 'Paused'}
+                            </span>
+                          </div>
+
+                          <div className="un-grid-2" style={{ gap: 20, marginBottom: 0 }}>
+                            {/* Left: DM Controls & Follow Growth */}
+                            <div>
+                              <div className="un-rule-row">
+                                <div>
+                                  <div className="un-rule-name">Autonomous DM Auto-Responder</div>
+                                  <div className="un-rule-desc">Instantly address inbound private messages based on knowledge base</div>
+                                </div>
+                                <label className="un-channel-switch">
+                                  <input
+                                    type="checkbox"
+                                    checked={config.dmAutoReplyEnabled}
+                                    onChange={e => updateConfig({ dmAutoReplyEnabled: e.target.checked })}
+                                  />
+                                  <div className="un-channel-track" />
+                                  <div className="un-channel-thumb">
+                                    <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
+                                  </div>
+                                </label>
+                              </div>
+
+                              <div className="un-rule-row">
+                                <div>
+                                  <div className="un-rule-name">Human Escalation Routing</div>
+                                  <div className="un-rule-desc">Flag nuanced or high-stakes inquiries for direct owner reply</div>
+                                </div>
+                                <label className="un-channel-switch">
+                                  <input
+                                    type="checkbox"
+                                    checked={config.dmEscalationEnabled}
+                                    onChange={e => updateConfig({ dmEscalationEnabled: e.target.checked })}
+                                  />
+                                  <div className="un-channel-track" />
+                                  <div className="un-channel-thumb">
+                                    <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
+                                  </div>
+                                </label>
+                              </div>
+
+                              <div className="un-rule-row">
                                 <div style={{ paddingRight: 16 }}>
-                                  <div className="un-rule-name">Active Hours Schedule</div>
-                                  <div className="un-rule-desc">Only auto-dispatch during your configured business hours</div>
+                                  <div className="un-rule-name">DM Voice Note Transcription (Whisper)</div>
+                                  <div className="un-rule-desc">Transcribes incoming Instagram audio messages into text before classifying and replying</div>
                                 </div>
                                 <label className="un-capsule-toggle color-sapphire">
                                   <input
                                     type="checkbox"
-                                    checked={Boolean(config.activeHoursEnabled)}
-                                    disabled
-                                    tabIndex={-1}
-                                    readOnly
+                                    checked={Boolean(config.voiceNoteTranscriptionEnabled)}
+                                    onChange={e => updateConfig({ voiceNoteTranscriptionEnabled: e.target.checked }, 'immediate')}
                                   />
                                   <div className="un-capsule-track" />
                                   <div className="un-capsule-thumb" />
                                 </label>
                               </div>
+
+                              <div style={{ position: 'relative' }}>
+                                <FeatureDiscoveryCallout
+                                  visible={followGateHint.visible && Boolean(config.enabled) && postContextStatus !== null}
+                                  testId="hint-force-follow-dm"
+                                  icon="lock"
+                                  eyebrow="Turn Comments Into Followers"
+                                  message={'Gate your link behind a live "I\'ve Followed!" check inside DM.'}
+                                  pointer="bottom-right"
+                                  placement="above-right"
+                                  onDismiss={followGateHint.dismiss}
+                                />
+
+                                <div className="un-rule-row">
+                                  <div>
+                                    <div className="un-rule-name">Force-Follow Before Unlocking Link</div>
+                                    <div className="un-rule-desc">Check whether each DM sender follows you before delivering your link &amp; page details</div>
+                                  </div>
+                                  <label className="un-channel-switch">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(config.requireFollowForDm)}
+                                      onChange={e => {
+                                        if (e.target.checked) followGateHint.complete();
+                                        updateConfig({
+                                          requireFollowForDm: e.target.checked,
+                                          ...(e.target.checked ? { followReminderEnabled: false } : {}),
+                                        });
+                                      }}
+                                    />
+                                    <div className="un-channel-track" />
+                                    <div className="un-channel-thumb">
+                                      <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
+                                    </div>
+                                  </label>
+                                </div>
+                              </div>
+
+                              {config.requireFollowForDm && (
+                                <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 14 }}>
+                                  <div className="un-field">
+                                    <label className="un-label">Follow Prompt Message (Sent when not following — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
+                                    <textarea
+                                      className="un-input un-textarea"
+                                      placeholder={"Hey @{username}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following {author} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!"}
+                                      value={config.followAskMessage || ''}
+                                      onChange={e => updateConfig({ followAskMessage: e.target.value || null })}
+                                    />
+                                  </div>
+                                  <div className="un-field" style={{ marginBottom: 4 }}>
+                                    <label className="un-label">Unlocked Details Message (Sent once follow is verified — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;, &#123;link&#125;)</label>
+                                    <textarea
+                                      className="un-input un-textarea"
+                                      placeholder={"Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, @{username}! Your follow is verified, and the good stuff is officially unlocked. 🔓\n\n{link}"}
+                                      value={config.followVerifiedMessage || ''}
+                                      onChange={e => updateConfig({ followVerifiedMessage: e.target.value || null })}
+                                    />
+                                    <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
+                                      Automatically sends your Canonical Resource Link or your UNOOL subdomain/page slug (e.g. https://subdomain.unool.co/slug).
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="un-rule-row" style={{ borderBottom: 'none' }}>
+                                <div>
+                                  <div className="un-rule-name">Soft Follow Reminder (DM)</div>
+                                  <div className="un-rule-desc">
+                                    Sends the AI reply or requested link first, then shows a separate Follow / Maybe later box for non-followers — once per 24-hour window in direct DMs, and every time on comment-to-DM links (mutually exclusive with Force-Follow)
+                                  </div>
+                                </div>
+                                <label className="un-channel-switch">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(config.followReminderEnabled) && !Boolean(config.requireFollowForDm)}
+                                    onChange={e => {
+                                      updateConfig({
+                                        followReminderEnabled: e.target.checked,
+                                        ...(e.target.checked ? { requireFollowForDm: false } : {}),
+                                      });
+                                    }}
+                                  />
+                                  <div className="un-channel-track" />
+                                  <div className="un-channel-thumb">
+                                    <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
+                                  </div>
+                                </label>
+                              </div>
+
+                              {config.followReminderEnabled && !config.requireFollowForDm && (
+                                <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 4 }}>
+                                  <div className="un-field" style={{ marginBottom: 4 }}>
+                                    <label className="un-label">Soft Follow Reminder Message (Optional — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
+                                    <textarea
+                                      className="un-input un-textarea"
+                                      placeholder={"Hope that helps! 🙌 If you enjoy content like this, follow @{author} so you don't miss the next drop. 💜"}
+                                      value={config.followReminderMessage || ''}
+                                      onChange={e => updateConfig({ followReminderMessage: e.target.value || null })}
+                                    />
+                                    <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
+                                      Direct DMs (e.g. &ldquo;hi&rdquo;) send the Follow / Maybe later box at most once per 24-hour window so ongoing chats are never interrupted. Comment-to-DM links ask every time if they still aren&apos;t following. Users can continue chatting up to your DM limit whether they follow or not.
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
                             </div>
 
+                            {/* Right: DM Pacing, Greeting & Knowledge */}
                             <div
                               style={{
-                                position: 'absolute',
-                                inset: 0,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                padding: '20px 24px',
-                                background: 'rgba(252, 249, 244, 0.45)',
-                                textAlign: 'center',
+                                padding: '16px 18px',
+                                borderRadius: 14,
+                                background: '#FCF9F3',
+                                border: '1px solid #EFE7DA',
+                                alignSelf: 'start',
                               }}
                             >
-                              <div
-                                style={{
-                                  width: 72,
-                                  height: 72,
-                                  borderRadius: '50%',
-                                  background: '#FBF7F0',
-                                  border: '1px solid #EFE4D2',
-                                  boxShadow: '0 6px 20px rgba(61, 43, 31, 0.08)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  marginBottom: 14,
-                                }}
-                              >
-                                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                  <path
-                                    d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"
-                                    fill="#4B3621"
+                              <div className="un-field">
+                                <label className="un-label">Hourly DM Reply Ceiling</label>
+                                <div className="un-slider-container">
+                                  <input
+                                    type="range"
+                                    className="un-slider"
+                                    min={5}
+                                    max={50}
+                                    value={config.dmMaxRepliesPerHour}
+                                    onChange={e => updateConfig({ dmMaxRepliesPerHour: parseInt(e.target.value) })}
                                   />
-                                  <circle cx="12" cy="15" r="1.6" fill="#FBF7F0" />
-                                  <path d="M12 16v2.2" stroke="#FBF7F0" strokeWidth="1.5" strokeLinecap="round" />
-                                </svg>
+                                  <span className="un-slider-pill">{config.dmMaxRepliesPerHour} / hr</span>
+                                </div>
                               </div>
 
-                              <span
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 6,
-                                  padding: '5px 14px',
-                                  borderRadius: 999,
-                                  background: '#F5F3FF',
-                                  border: '1px solid #DDD6FE',
-                                  color: '#6D28D9',
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  letterSpacing: '0.02em',
-                                  marginBottom: 16,
-                                }}
-                              >
-                                On its Way
-                              </span>
+                              <div className="un-field">
+                                <label className="un-label">First-Contact Welcome Greeting</label>
+                                <textarea
+                                  className="un-input un-textarea"
+                                  style={{ background: '#FFFFFF' }}
+                                  placeholder="Hello! Thanks for reaching out. What can our team assist you with today?"
+                                  value={config.dmWelcomeMessage || ''}
+                                  onChange={e => updateConfig({ dmWelcomeMessage: e.target.value || null })}
+                                />
+                              </div>
 
-                              <ul
-                                style={{
-                                  listStyle: 'none',
-                                  margin: 0,
-                                  padding: 0,
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  gap: 9,
-                                }}
-                              >
-                                {[
-                                  'Reply to Triage DMs up to 7 days with Meta HUMAN_AGENT',
-                                  'Set AI confidence thresholds & combine rapid DM bursts',
-                                  'Auto-pause AI on manual replies & alert on VIP followers',
-                                  'Schedule replies strictly within your active business hours',
-                                ].map((point) => (
-                                  <li
-                                    key={point}
-                                    style={{
-                                      color: '#2E1A47',
-                                      fontSize: 13.5,
-                                      fontWeight: 500,
-                                      lineHeight: 1.4,
-                                    }}
-                                  >
-                                    {point}
-                                  </li>
-                                ))}
-                              </ul>
+                              <div className="un-field" style={{ position: 'relative', marginBottom: 0 }}>
+                                <FeatureDiscoveryCallout
+                                  visible={dmFaqHint.visible && !(powerHint.visible && !config.enabled)}
+                                  testId="hint-dm-faq"
+                                  icon="book"
+                                  eyebrow="Train Your DM Brain"
+                                  message="Add pricing, refund & offer FAQs so AI answers DMs accurately with zero guessing."
+                                  pointer="bottom-left"
+                                  placement="above-left"
+                                  actionLabel="Write"
+                                  onAction={() => {
+                                    dmFaqTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                    dmFaqTextareaRef.current?.focus();
+                                  }}
+                                  onDismiss={dmFaqHint.dismiss}
+                                />
+                                <label className="un-label">DM Knowledge Repository (FAQ &amp; Product Truths)</label>
+                                <textarea
+                                  ref={dmFaqTextareaRef}
+                                  className="un-input un-textarea"
+                                  style={{ minHeight: 118, background: '#FFFFFF' }}
+                                  placeholder={"Product FAQs:\n- Enterprise package includes 1-on-1 team onboarding\n- Next cohort enrollment opens on the 1st\n- Refund policy: 14-day complete satisfaction guarantee"}
+                                  value={config.dmKnowledgeBase || ''}
+                                  onChange={e => {
+                                    if (e.target.value.trim().length > 0) dmFaqHint.complete();
+                                    updateConfig({ dmKnowledgeBase: e.target.value || null });
+                                  }}
+                                />
+                              </div>
                             </div>
                           </div>
                         </div>
-                      </div>
+                      )}
 
-                      {/* Column 2: Delivery Safeguards, Multilingual AI & DM Operations */}
-                      <div>
-                        {/* Rate Limiting & Natural Jitter */}
-                        <div className="un-card">
-                          <div className="un-card-header">
-                            <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#FEF3C7', color: '#D97706' }}>
-                                <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.6" /><path d="M8 4.5V8l2.5 2.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
-                              </div>
-                              <span>Delivery Rate Safeguards &amp; Natural Jitter</span>
-                            </div>
-                          </div>
-
-                          <div className="un-field">
-                            <label className="un-label">Maximum Hourly Response Velocity</label>
-                            <div className="un-slider-container">
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={5}
-                                max={60}
-                                value={config.maxRepliesPerHour}
-                                onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value, 10) }, 'debounced')}
-                                onMouseUp={flushPendingSave}
-                                onTouchEnd={flushPendingSave}
-                                onBlur={flushPendingSave}
-                              />
-                              <span className="un-slider-pill">{config.maxRepliesPerHour} / hr</span>
-                            </div>
-                          </div>
-
-                          <div className="un-field" style={{ marginBottom: 4 }}>
-                            <label className="un-label">Human Timing Variance (Poisson Latency)</label>
-                            <div className="un-slider-container">
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={5}
-                                max={60}
-                                value={config.jitterMinSeconds}
-                                onChange={e => {
-                                  const nextMin = parseInt(e.target.value, 10);
-                                  updateConfig(
-                                    {
-                                      jitterMinSeconds: nextMin,
-                                      jitterMaxSeconds: Math.max(nextMin, config.jitterMaxSeconds ?? 120),
-                                    },
-                                    'debounced'
-                                  );
-                                }}
-                                onMouseUp={flushPendingSave}
-                                onTouchEnd={flushPendingSave}
-                                onBlur={flushPendingSave}
-                              />
-                              <span className="un-slider-pill">{config.jitterMinSeconds}s</span>
-                              <span style={{ color: '#A69279', fontWeight: 700 }}>–</span>
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={60}
-                                max={300}
-                                value={config.jitterMaxSeconds}
-                                onChange={e => {
-                                  const nextMax = parseInt(e.target.value, 10);
-                                  updateConfig(
-                                    {
-                                      jitterMaxSeconds: Math.max(nextMax, config.jitterMinSeconds ?? 5),
-                                    },
-                                    'debounced'
-                                  );
-                                }}
-                                onMouseUp={flushPendingSave}
-                                onTouchEnd={flushPendingSave}
-                                onBlur={flushPendingSave}
-                              />
-                              <span className="un-slider-pill">{config.jitterMaxSeconds}s</span>
-                            </div>
-                            <div style={{ fontSize: 12, color: '#8B7355', marginTop: 8 }}>
-                              Introduces randomized delay between detection and posting via non-blocking QStash scheduling, preserving natural creator timing profiles.
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Multilingual AI Response Preferences */}
-                        <div className="un-card">
-                          <div className="un-card-header">
+                      {/* ── AREA 3: HOW AI REPLIES ── */}
+                      {(engineArea === 'all' || engineArea === 'ai') && (
+                        <div className="un-card" style={{ marginBottom: 0 }}>
+                          <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
                             <div className="un-card-title">
                               <div className="un-card-title-icon" style={{ background: '#F5F3FF', color: '#7C3AED' }}>
                                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
@@ -1553,290 +1531,486 @@ export default function AutomationClient({
                                   <path d="M2 8h12M8 2c1.8 2 1.8 10 0 12M8 2c-1.8 2-1.8 10 0 12" stroke="currentColor" strokeWidth="1.3" />
                                 </svg>
                               </div>
-                              <span>Multilingual AI Response Preferences</span>
+                              <div>
+                                <span>3. How AI Replies</span>
+                                <div style={{ fontSize: 11.5, fontWeight: 500, color: '#7A6B60', marginTop: 2 }}>
+                                  Language, tone, script, monthly AI usage, and daily performance summaries.
+                                </div>
+                              </div>
                             </div>
+                            <span style={{ fontSize: 11, fontWeight: 700, color: '#6D28D9', background: '#F5F3FF', padding: '2px 8px', borderRadius: 6 }}>Zero AI Slop</span>
                           </div>
 
-                          <div style={{ fontSize: 12, color: '#7A6B60', marginBottom: 12, lineHeight: 1.45 }}>
-                            Understands English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali &amp; Marathi in native script, Romanized text, or mixed-language conversations.
-                          </div>
+                          <div className="un-grid-2" style={{ gap: 20, marginBottom: 0 }}>
+                            {/* Left: Language/Tone/Script, Usage & Daily Digest */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                              <div
+                                style={{
+                                  padding: '14px 16px',
+                                  borderRadius: 14,
+                                  background: '#FCF9F3',
+                                  border: '1px solid #EFE7DA',
+                                }}
+                              >
+                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#231C16', marginBottom: 4 }}>
+                                  Multilingual AI Response Preferences
+                                </div>
+                                <div style={{ fontSize: 11.5, color: '#7A6B60', marginBottom: 12, lineHeight: 1.45 }}>
+                                  Understands English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali &amp; Marathi in native script, Romanized text, or mixed-language conversations.
+                                </div>
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                                    gap: 10,
+                                  }}
+                                >
+                                  <div className="un-field" style={{ marginBottom: 0 }}>
+                                    <label className="un-label">Response Language</label>
+                                    <UnoolSelect
+                                      value={config.responseLanguage || 'auto'}
+                                      onValueChange={(next) =>
+                                        updateConfig({ responseLanguage: next as AutomationConfig['responseLanguage'] }, 'immediate')
+                                      }
+                                      aria-label="Response Language"
+                                      searchPlaceholder="Filter languages…"
+                                      size="md"
+                                      options={[
+                                        { value: 'auto', label: 'Automatic detection' },
+                                        { value: 'en', label: 'English' },
+                                        { value: 'te', label: 'Telugu', description: 'తెలుగు / Tenglish' },
+                                        { value: 'hi', label: 'Hindi', description: 'हिंदी / Hinglish' },
+                                        { value: 'ta', label: 'Tamil', description: 'தமிழ் / Tanglish' },
+                                        { value: 'kn', label: 'Kannada', description: 'ಕನ್ನಡ / Kanglish' },
+                                        { value: 'ml', label: 'Malayalam', description: 'മലയാളം / Manglish' },
+                                        { value: 'bn', label: 'Bengali', description: 'বাংলা / Banglish' },
+                                        { value: 'mr', label: 'Marathi', description: 'मराठी' },
+                                      ]}
+                                    />
+                                  </div>
+
+                                  <div className="un-field" style={{ marginBottom: 0 }}>
+                                    <label className="un-label">Response Style</label>
+                                    <UnoolSelect
+                                      value={config.responseStyle || 'natural_code_mixed'}
+                                      onValueChange={(next) =>
+                                        updateConfig({ responseStyle: next as AutomationConfig['responseStyle'] }, 'immediate')
+                                      }
+                                      aria-label="Response Style"
+                                      searchable={false}
+                                      size="md"
+                                      options={[
+                                        { value: 'natural_code_mixed', label: 'Natural mixed language' },
+                                        { value: 'simple_native', label: 'Simple native language' },
+                                        { value: 'casual_friendly', label: 'Casual & friendly' },
+                                        { value: 'professional', label: 'Professional' },
+                                      ]}
+                                    />
+                                  </div>
+
+                                  <div className="un-field" style={{ marginBottom: 0 }}>
+                                    <label className="un-label">Writing Script</label>
+                                    <UnoolSelect
+                                      value={config.writingScript || 'match_customer'}
+                                      onValueChange={(next) =>
+                                        updateConfig({ writingScript: next as AutomationConfig['writingScript'] }, 'immediate')
+                                      }
+                                      aria-label="Writing Script"
+                                      searchable={false}
+                                      size="md"
+                                      options={[
+                                        { value: 'match_customer', label: 'Match customer style' },
+                                        { value: 'romanized', label: 'Romanized (English letters)' },
+                                        { value: 'native', label: 'Native script' },
+                                      ]}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              {(config as any)?.usageQuota && (
+                                <div
+                                  role="status"
+                                  style={{
+                                    padding: '11px 14px',
+                                    borderRadius: 10,
+                                    background: (config as any).usageQuota.unavailable ? '#FFFBEB' : '#F8FAFC',
+                                    border: (config as any).usageQuota.unavailable ? '1px solid #FCD34D' : '1px solid #E2E8F0',
+                                    fontSize: 12,
+                                    color: '#334155',
+                                    display: 'flex',
+                                    flexWrap: 'wrap',
+                                    justifyContent: 'space-between',
+                                    gap: 8,
+                                  }}
+                                >
+                                  {(config as any).usageQuota.unavailable ? (
+                                    <span>Monthly AI &amp; voice quota telemetry temporarily unavailable — new enquiries route safely to Triage Review.</span>
+                                  ) : (
+                                    <>
+                                      <span>
+                                        <strong>Human AI Replies (this month):</strong>{' '}
+                                        {(config as any).usageQuota.humanAiRepliesUsed ?? 0}
+                                        {(config as any).usageQuota.humanAiRepliesLimit != null && (config as any).usageQuota.humanAiRepliesLimit >= 0
+                                          ? ` / ${(config as any).usageQuota.humanAiRepliesLimit}`
+                                          : ' (unlimited)'}
+                                      </span>
+                                      <span>
+                                        <strong>Voice Notes:</strong>{' '}
+                                        {(config as any).usageQuota.voiceNotesUsed ?? 0}
+                                        {(config as any).usageQuota.voiceNotesLimit != null && (config as any).usageQuota.voiceNotesLimit >= 0
+                                          ? ` / ${(config as any).usageQuota.voiceNotesLimit}`
+                                          : ' (unlimited)'}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+
+                              <div
+                                style={{
+                                  padding: '2px 14px 10px',
+                                  borderRadius: 14,
+                                  border: '1px solid #EFE7DA',
+                                  background: '#FFFFFF',
+                                }}
+                              >
+                                <div className="un-rule-row" style={{ borderBottom: 'none' }}>
+                                  <div style={{ paddingRight: 16 }}>
+                                    <div className="un-rule-name">Morning &ldquo;While You Slept&rdquo; Wins Digest</div>
+                                    <div className="un-rule-desc">Daily email summary of DMs handled, leads captured, clicks, and expiring 24h buyers</div>
+                                  </div>
+                                  <label className="un-capsule-toggle color-gold">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(config.dailyDigestEnabled)}
+                                      onChange={e => {
+                                        const checked = e.target.checked;
+                                        if (checked) {
+                                          let detectedTz = config.activeHoursTimezone || 'UTC';
+                                          if (!config.activeHoursTimezone || config.activeHoursTimezone === 'UTC') {
+                                            try {
+                                              const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                                              if (browserTz) detectedTz = browserTz;
+                                            } catch {
+                                              // keep UTC fallback
+                                            }
+                                          }
+                                          updateConfig(
+                                            { dailyDigestEnabled: true, activeHoursTimezone: detectedTz },
+                                            'immediate'
+                                          );
+                                          return;
+                                        }
+                                        updateConfig({ dailyDigestEnabled: false }, 'immediate');
+                                      }}
+                                    />
+                                    <div className="un-capsule-track" />
+                                    <div className="un-capsule-thumb" />
+                                  </label>
+                                </div>
+
+                                {config.dailyDigestEnabled && (
+                                  <div
+                                    style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: '1fr 1.3fr auto',
+                                      gap: 10,
+                                      alignItems: 'end',
+                                      padding: '10px 12px',
+                                      borderRadius: 10,
+                                      background: '#FAF6EE',
+                                      border: '1px solid #E8DFCE',
+                                      marginTop: 4,
+                                    }}
+                                  >
+                                    <div>
+                                      <label className="un-label" style={{ marginBottom: 4 }}>Delivery Hour</label>
+                                      <UnoolSelect
+                                        value={String(config.dailyDigestHour ?? 8)}
+                                        onValueChange={(next) =>
+                                          updateConfig({ dailyDigestHour: Number(next) }, 'immediate')
+                                        }
+                                        aria-label="Delivery Hour"
+                                        size="md"
+                                        options={Array.from({ length: 24 }, (_, hour) => {
+                                          const label12 =
+                                            hour === 0
+                                              ? '12:00 AM'
+                                              : hour < 12
+                                                ? `${hour}:00 AM`
+                                                : hour === 12
+                                                  ? '12:00 PM'
+                                                  : `${hour - 12}:00 PM`;
+                                          return { value: String(hour), label: label12 };
+                                        })}
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="un-label" style={{ marginBottom: 4 }}>Timezone (IANA)</label>
+                                      <UnoolSelect
+                                        value={config.activeHoursTimezone || 'UTC'}
+                                        onValueChange={(next) =>
+                                          updateConfig(
+                                            { activeHoursTimezone: next || 'UTC' },
+                                            'immediate'
+                                          )
+                                        }
+                                        aria-label="Timezone (IANA)"
+                                        searchPlaceholder="Filter timezones…"
+                                        size="md"
+                                        options={getTimezoneSelectOptions(config.activeHoursTimezone || 'UTC')}
+                                      />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={sendingDigest || !workspaceId}
+                                      onClick={sendDigestNow}
+                                      style={{
+                                        padding: '9px 14px',
+                                        borderRadius: 9,
+                                        border: '1px solid #D9CBB5',
+                                        background: '#3D2B1F',
+                                        color: '#FFFFFF',
+                                        fontSize: 12,
+                                        fontWeight: 600,
+                                        cursor: sendingDigest || !workspaceId ? 'not-allowed' : 'pointer',
+                                        opacity: sendingDigest || !workspaceId ? 0.65 : 1,
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {sendingDigest ? 'Sending...' : 'Send Now'}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Right: Upcoming Smart Safeguards Preview */}
                             <div
                               style={{
-                                display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-                                gap: 10,
+                                position: 'relative',
+                                borderRadius: 16,
+                                border: '1.5px solid #E5BC8B',
+                                background: '#FCF9F4',
+                                overflow: 'hidden',
                               }}
                             >
-                              <div className="un-field" style={{ marginBottom: 0 }}>
-                                <label className="un-label">Response Language</label>
-                                <UnoolSelect
-                                  value={config.responseLanguage || 'auto'}
-                                  onValueChange={(next) =>
-                                    updateConfig({ responseLanguage: next as AutomationConfig['responseLanguage'] }, 'immediate')
-                                  }
-                                  aria-label="Response Language"
-                                  searchPlaceholder="Filter languages…"
-                                  size="md"
-                                  options={[
-                                    { value: 'auto', label: 'Automatic detection' },
-                                    { value: 'en', label: 'English' },
-                                    { value: 'te', label: 'Telugu', description: 'తెలుగు / Tenglish' },
-                                    { value: 'hi', label: 'Hindi', description: 'हिंदी / Hinglish' },
-                                    { value: 'ta', label: 'Tamil', description: 'தமிழ் / Tanglish' },
-                                    { value: 'kn', label: 'Kannada', description: 'ಕನ್ನಡ / Kanglish' },
-                                    { value: 'ml', label: 'Malayalam', description: 'മലയാളം / Manglish' },
-                                    { value: 'bn', label: 'Bengali', description: 'বাংলা / Banglish' },
-                                    { value: 'mr', label: 'Marathi', description: 'मराठी' },
-                                  ]}
-                                />
-                              </div>
-
-                              <div className="un-field" style={{ marginBottom: 0 }}>
-                                <label className="un-label">Response Style</label>
-                                <UnoolSelect
-                                  value={config.responseStyle || 'natural_code_mixed'}
-                                  onValueChange={(next) =>
-                                    updateConfig({ responseStyle: next as AutomationConfig['responseStyle'] }, 'immediate')
-                                  }
-                                  aria-label="Response Style"
-                                  searchable={false}
-                                  size="md"
-                                  options={[
-                                    { value: 'natural_code_mixed', label: 'Natural mixed language' },
-                                    { value: 'simple_native', label: 'Simple native language' },
-                                    { value: 'casual_friendly', label: 'Casual & friendly' },
-                                    { value: 'professional', label: 'Professional' },
-                                  ]}
-                                />
-                              </div>
-
-                              <div className="un-field" style={{ marginBottom: 0 }}>
-                                <label className="un-label">Writing Script</label>
-                                <UnoolSelect
-                                  value={config.writingScript || 'match_customer'}
-                                  onValueChange={(next) =>
-                                    updateConfig({ writingScript: next as AutomationConfig['writingScript'] }, 'immediate')
-                                  }
-                                  aria-label="Writing Script"
-                                  searchable={false}
-                                  size="md"
-                                  options={[
-                                    { value: 'match_customer', label: 'Match customer style' },
-                                    { value: 'romanized', label: 'Romanized (English letters)' },
-                                    { value: 'native', label: 'Native script' },
-                                  ]}
-                                />
-                              </div>
-                            </div>
-                        </div>
-
-                        {/* Inbound Direct Messaging Concierge */}
-                        <div className="un-card">
-                          <div className="un-card-header">
-                            <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#ECFDF5', color: '#047857' }}><SvgMail /></div>
-                              <span>Inbound Direct Messaging (DM) Protocols</span>
-                            </div>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: '#8B7355', background: '#F5EFE2', padding: '2px 8px', borderRadius: 6 }}>Channel Switches</span>
-                          </div>
-
-                          <div className="un-rule-row">
-                            <div>
-                              <div className="un-rule-name">Autonomous DM Auto-Responder</div>
-                              <div className="un-rule-desc">Instantly address inbound private messages based on knowledge base</div>
-                            </div>
-                            <label className="un-channel-switch">
-                              <input
-                                type="checkbox"
-                                checked={config.dmAutoReplyEnabled}
-                                onChange={e => updateConfig({ dmAutoReplyEnabled: e.target.checked })}
-                              />
-                              <div className="un-channel-track" />
-                              <div className="un-channel-thumb">
-                                <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                              </div>
-                            </label>
-                          </div>
-
-                          <div className="un-rule-row">
-                            <div>
-                              <div className="un-rule-name">Human Escalation Routing</div>
-                              <div className="un-rule-desc">Flag nuanced or high-stakes inquiries for direct owner reply</div>
-                            </div>
-                            <label className="un-channel-switch">
-                              <input
-                                type="checkbox"
-                                checked={config.dmEscalationEnabled}
-                                onChange={e => updateConfig({ dmEscalationEnabled: e.target.checked })}
-                              />
-                              <div className="un-channel-track" />
-                              <div className="un-channel-thumb">
-                                <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                              </div>
-                            </label>
-                          </div>
-
-                          <div style={{ position: 'relative' }}>
-                            <FeatureDiscoveryCallout
-                              visible={followGateHint.visible && Boolean(config.enabled) && postContextStatus !== null}
-                              testId="hint-force-follow-dm"
-                              icon="lock"
-                              eyebrow="Turn Comments Into Followers"
-                              message={'Gate your link behind a live "I\'ve Followed!" check inside DM.'}
-                              pointer="bottom-right"
-                              placement="above-right"
-                              onDismiss={followGateHint.dismiss}
-                            />
-
-                            <div className="un-rule-row">
-                              <div>
-                                <div className="un-rule-name">Force-Follow Before Unlocking Link</div>
-                                <div className="un-rule-desc">Check whether each DM sender follows you before delivering your link &amp; page details</div>
-                              </div>
-                              <label className="un-channel-switch">
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(config.requireFollowForDm)}
-                                  onChange={e => {
-                                    if (e.target.checked) followGateHint.complete();
-                                    updateConfig({
-                                      requireFollowForDm: e.target.checked,
-                                      ...(e.target.checked ? { followReminderEnabled: false } : {}),
-                                    });
-                                  }}
-                                />
-                                <div className="un-channel-track" />
-                                <div className="un-channel-thumb">
-                                  <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                                </div>
-                              </label>
-                            </div>
-                          </div>
-
-                          {config.requireFollowForDm && (
-                            <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 14 }}>
-                              <div className="un-field">
-                                <label className="un-label">Follow Prompt Message (Sent when not following — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
-                                <textarea
-                                  className="un-input un-textarea"
-                                  placeholder={"Hey @{username}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following {author} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!"}
-                                  value={config.followAskMessage || ''}
-                                  onChange={e => updateConfig({ followAskMessage: e.target.value || null })}
-                                />
-                              </div>
-                              <div className="un-field" style={{ marginBottom: 4 }}>
-                                <label className="un-label">Unlocked Details Message (Sent once follow is verified — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;, &#123;link&#125;)</label>
-                                <textarea
-                                  className="un-input un-textarea"
-                                  placeholder={"Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, @{username}! Your follow is verified, and the good stuff is officially unlocked. 🔓\n\n{link}"}
-                                  value={config.followVerifiedMessage || ''}
-                                  onChange={e => updateConfig({ followVerifiedMessage: e.target.value || null })}
-                                />
-                                <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
-                                  Automatically sends your Canonical Resource Link or your UNOOL subdomain/page slug (e.g. https://subdomain.unool.co/slug).
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          <div className="un-rule-row">
-                            <div>
-                              <div className="un-rule-name">Soft Follow Reminder (DM)</div>
-                              <div className="un-rule-desc">
-                                Sends the AI reply or requested link first, then shows a separate Follow / Maybe later box for non-followers — once per 24-hour window in direct DMs, and every time on comment-to-DM links (mutually exclusive with Force-Follow)
-                              </div>
-                            </div>
-                            <label className="un-channel-switch">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(config.followReminderEnabled) && !Boolean(config.requireFollowForDm)}
-                                onChange={e => {
-                                  updateConfig({
-                                    followReminderEnabled: e.target.checked,
-                                    ...(e.target.checked ? { requireFollowForDm: false } : {}),
-                                  });
+                              <div
+                                aria-hidden="true"
+                                style={{
+                                  filter: 'blur(4.5px)',
+                                  opacity: 0.5,
+                                  pointerEvents: 'none',
+                                  userSelect: 'none',
+                                  padding: '14px 16px',
                                 }}
-                              />
-                              <div className="un-channel-track" />
-                              <div className="un-channel-thumb">
-                                <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                              </div>
-                            </label>
-                          </div>
+                              >
+                                <div className="un-rule-row" style={{ paddingTop: 0 }}>
+                                  <div style={{ paddingRight: 16 }}>
+                                    <div className="un-rule-name">Meta HUMAN_AGENT 7-Day Triage Tag</div>
+                                    <div className="un-rule-desc">
+                                      Enable ONLY if Meta App Review approved HUMAN_AGENT for your app to reply in Triage after 24h
+                                    </div>
+                                  </div>
+                                  <label className="un-capsule-toggle color-amber">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(config.humanAgentTagApproved)}
+                                      disabled
+                                      tabIndex={-1}
+                                      readOnly
+                                    />
+                                    <div className="un-capsule-track" />
+                                    <div className="un-capsule-thumb" />
+                                  </label>
+                                </div>
 
-                          {config.followReminderEnabled && !config.requireFollowForDm && (
-                            <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 14 }}>
-                              <div className="un-field" style={{ marginBottom: 4 }}>
-                                <label className="un-label">Soft Follow Reminder Message (Optional — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
-                                <textarea
-                                  className="un-input un-textarea"
-                                  placeholder={"Hope that helps! 🙌 If you enjoy content like this, follow @{author} so you don't miss the next drop. 💜"}
-                                  value={config.followReminderMessage || ''}
-                                  onChange={e => updateConfig({ followReminderMessage: e.target.value || null })}
-                                />
-                                <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
-                                  Direct DMs (e.g. &ldquo;hi&rdquo;) send the Follow / Maybe later box at most once per 24-hour window so ongoing chats are never interrupted. Comment-to-DM links ask every time if they still aren&apos;t following. Users can continue chatting up to your DM limit whether they follow or not.
+                                <div className="un-field" style={{ marginTop: 14 }}>
+                                  <label className="un-label">Minimum AI Confidence Threshold (0% = Off, pauses &amp; escalates below threshold)</label>
+                                  <div className="un-slider-container">
+                                    <input
+                                      type="range"
+                                      className="un-slider"
+                                      min={0}
+                                      max={90}
+                                      step={5}
+                                      value={
+                                        (config.aiConfidenceThreshold ?? 0) > 1
+                                          ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                          : Math.round((config.aiConfidenceThreshold ?? 0) * 100)
+                                      }
+                                      disabled
+                                      tabIndex={-1}
+                                      readOnly
+                                    />
+                                    <span className="un-slider-pill">
+                                      {(() => {
+                                        const confPct =
+                                          (config.aiConfidenceThreshold ?? 0) > 1
+                                            ? Math.round(config.aiConfidenceThreshold ?? 0)
+                                            : Math.round((config.aiConfidenceThreshold ?? 0) * 100);
+                                        return confPct === 0 ? 'Off' : `${confPct}%`;
+                                      })()}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="un-field">
+                                  <label className="un-label">DM Rapid-Burst Coalesce Window (Combines rapid multi-bubble messages)</label>
+                                  <div className="un-slider-container">
+                                    <input
+                                      type="range"
+                                      className="un-slider"
+                                      min={0}
+                                      max={8}
+                                      step={1}
+                                      value={config.dmDebounceSeconds ?? 0}
+                                      disabled
+                                      tabIndex={-1}
+                                      readOnly
+                                    />
+                                    <span className="un-slider-pill">
+                                      {(config.dmDebounceSeconds ?? 0) === 0 ? 'Instant' : `${config.dmDebounceSeconds}s`}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 10 }}>
+                                  <div className="un-field" style={{ marginBottom: 0 }}>
+                                    <label className="un-label">Human Takeover Pause (hrs)</label>
+                                    <input
+                                      type="number"
+                                      className="un-input"
+                                      value={config.humanTakeoverHours ?? 24}
+                                      disabled
+                                      tabIndex={-1}
+                                      readOnly
+                                    />
+                                  </div>
+                                  <div className="un-field" style={{ marginBottom: 0 }}>
+                                    <label className="un-label">VIP Auto-Alert Follower Floor</label>
+                                    <input
+                                      type="number"
+                                      className="un-input"
+                                      value={config.vipFollowerThreshold ?? 10000}
+                                      disabled
+                                      tabIndex={-1}
+                                      readOnly
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="un-rule-row" style={{ marginTop: 12, paddingBottom: 0, borderBottom: 'none' }}>
+                                  <div style={{ paddingRight: 16 }}>
+                                    <div className="un-rule-name">Active Hours Schedule</div>
+                                    <div className="un-rule-desc">Only auto-dispatch during your configured business hours</div>
+                                  </div>
+                                  <label className="un-capsule-toggle color-sapphire">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(config.activeHoursEnabled)}
+                                      disabled
+                                      tabIndex={-1}
+                                      readOnly
+                                    />
+                                    <div className="un-capsule-track" />
+                                    <div className="un-capsule-thumb" />
+                                  </label>
                                 </div>
                               </div>
+
+                              <div
+                                style={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  padding: '20px 24px',
+                                  background: 'rgba(252, 249, 244, 0.45)',
+                                  textAlign: 'center',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: 72,
+                                    height: 72,
+                                    borderRadius: '50%',
+                                    background: '#FBF7F0',
+                                    border: '1px solid #EFE4D2',
+                                    boxShadow: '0 6px 20px rgba(61, 43, 31, 0.08)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    marginBottom: 14,
+                                  }}
+                                >
+                                  <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                    <path
+                                      d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"
+                                      fill="#4B3621"
+                                    />
+                                    <circle cx="12" cy="15" r="1.6" fill="#FBF7F0" />
+                                    <path d="M12 16v2.2" stroke="#FBF7F0" strokeWidth="1.5" strokeLinecap="round" />
+                                  </svg>
+                                </div>
+
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '5px 14px',
+                                    borderRadius: 999,
+                                    background: '#F5F3FF',
+                                    border: '1px solid #DDD6FE',
+                                    color: '#6D28D9',
+                                    fontSize: 12,
+                                    fontWeight: 700,
+                                    letterSpacing: '0.02em',
+                                    marginBottom: 16,
+                                  }}
+                                >
+                                  On its Way
+                                </span>
+
+                                <ul
+                                  style={{
+                                    listStyle: 'none',
+                                    margin: 0,
+                                    padding: 0,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    gap: 9,
+                                  }}
+                                >
+                                  {[
+                                    'Reply to Triage DMs up to 7 days with Meta HUMAN_AGENT',
+                                    'Set AI confidence thresholds & combine rapid DM bursts',
+                                    'Auto-pause AI on manual replies & alert on VIP followers',
+                                    'Schedule replies strictly within your active business hours',
+                                  ].map((point) => (
+                                    <li
+                                      key={point}
+                                      style={{
+                                        color: '#2E1A47',
+                                        fontSize: 13.5,
+                                        fontWeight: 500,
+                                        lineHeight: 1.4,
+                                      }}
+                                    >
+                                      {point}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
                             </div>
-                          )}
-
-                          <div className="un-field" style={{ marginTop: 14 }}>
-                            <label className="un-label">Hourly DM Reply Ceiling</label>
-                            <div className="un-slider-container">
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={5}
-                                max={50}
-                                value={config.dmMaxRepliesPerHour}
-                                onChange={e => updateConfig({ dmMaxRepliesPerHour: parseInt(e.target.value) })}
-                              />
-                              <span className="un-slider-pill">{config.dmMaxRepliesPerHour} / hr</span>
-                            </div>
-                          </div>
-
-                          <div className="un-field">
-                            <label className="un-label">First-Contact Welcome Greeting</label>
-                            <textarea
-                              className="un-input un-textarea"
-                              placeholder="Hello! Thanks for reaching out. What can our team assist you with today?"
-                              value={config.dmWelcomeMessage || ''}
-                              onChange={e => updateConfig({ dmWelcomeMessage: e.target.value || null })}
-                            />
-                          </div>
-
-                          <div className="un-field" style={{ position: 'relative' }}>
-                            <FeatureDiscoveryCallout
-                              visible={dmFaqHint.visible && !(powerHint.visible && !config.enabled)}
-                              testId="hint-dm-faq"
-                              icon="book"
-                              eyebrow="Train Your DM Brain"
-                              message="Add pricing, refund & offer FAQs so AI answers DMs accurately with zero guessing."
-                              pointer="bottom-left"
-                              placement="above-left"
-                              actionLabel="Write"
-                              onAction={() => {
-                                dmFaqTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                dmFaqTextareaRef.current?.focus();
-                              }}
-                              onDismiss={dmFaqHint.dismiss}
-                            />
-                            <label className="un-label">DM Knowledge Repository (FAQ &amp; Product Truths)</label>
-                            <textarea
-                              ref={dmFaqTextareaRef}
-                              className="un-input un-textarea"
-                              style={{ minHeight: 110 }}
-                              placeholder={"Product FAQs:\n- Enterprise package includes 1-on-1 team onboarding\n- Next cohort enrollment opens on the 1st\n- Refund policy: 14-day complete satisfaction guarantee"}
-                              value={config.dmKnowledgeBase || ''}
-                              onChange={e => {
-                                if (e.target.value.trim().length > 0) dmFaqHint.complete();
-                                updateConfig({ dmKnowledgeBase: e.target.value || null });
-                              }}
-                            />
                           </div>
                         </div>
-                      </div>
+                      )}
                     </div>
 
                     {/* Persistent Save Station */}
@@ -2187,37 +2361,222 @@ export default function AutomationClient({
                   </div>
                 )}
 
-                {/* ════ TAB 3: COMMENT FEED ════ */}
+                {/* ════ TAB 3: UNIFIED DISPATCH LEDGER (COMMENTS + DMs) ════ */}
                 {activeTab === 'feed' && (
                   <div>
-                    {/* Stat Tiles */}
+                    {/* Unified Ledger Header & Channel Switcher */}
+                    <div
+                      className="un-card"
+                      style={{
+                        padding: '18px 22px',
+                        marginBottom: 18,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 16,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div className="un-card-title-icon" style={{ background: '#F0FDF4', color: '#16A34A' }}>
+                          <SvgMessage />
+                        </div>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 15, color: '#3D2B1F' }}>
+                            Instagram Dispatch Ledger
+                          </div>
+                          <div style={{ fontSize: 12.5, color: '#8B7355', marginTop: 2 }}>
+                            Real-time audit log of Instagram comments and inbound DMs processed by the autonomous engine.
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                        {commentStats && (
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {typeof commentStats.commentsCount === 'number' && (
+                              <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#F1F5F9', color: '#334155', border: '1px solid #CBD5E1' }}>
+                                {commentStats.commentsCount} comments
+                              </span>
+                            )}
+                            {typeof commentStats.dmsCount === 'number' && (
+                              <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE' }}>
+                                {commentStats.dmsCount} DMs
+                              </span>
+                            )}
+                            <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#F0FDF4', color: '#059669', border: '1px solid #A7F3D0' }}>
+                              {commentStats.autoReplied} replied
+                            </span>
+                            {commentStats.flagged > 0 && (
+                              <span style={{ fontSize: 11.5, fontWeight: 600, padding: '3px 10px', borderRadius: 20, background: '#FEF2F2', color: '#DC2626', border: '1px solid #FECACA' }}>
+                                {commentStats.flagged} flagged
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div
+                          role="group"
+                          aria-label="Filter Dispatch Ledger by channel"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 2,
+                            padding: 3,
+                            borderRadius: 12,
+                            background: '#FAF6EE',
+                            border: '1px solid #E8DFCE',
+                          }}
+                        >
+                          {[
+                            { id: 'all' as const, label: 'All Activity', count: commentStats?.total },
+                            { id: 'comments' as const, label: 'Comments', count: commentStats?.commentsCount },
+                            { id: 'dms' as const, label: 'Instagram DMs', count: commentStats?.dmsCount },
+                          ].map(ch => {
+                            const active = ledgerType === ch.id;
+                            return (
+                              <button
+                                key={ch.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setLedgerType(ch.id);
+                                  setCommentPage(1);
+                                }}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '6px 12px',
+                                  borderRadius: 9,
+                                  border: active ? '1px solid #3D2B1F' : '1px solid transparent',
+                                  background: active ? '#3D2B1F' : 'transparent',
+                                  color: active ? '#FAF6EE' : '#6F5A45',
+                                  fontSize: 12,
+                                  fontWeight: active ? 700 : 600,
+                                  cursor: 'pointer',
+                                  whiteSpace: 'nowrap',
+                                  transition: 'all 0.15s ease',
+                                }}
+                              >
+                                <span>{ch.label}</span>
+                                {typeof ch.count === 'number' && (
+                                  <span
+                                    style={{
+                                      fontSize: 10.5,
+                                      fontWeight: 700,
+                                      padding: '1px 6px',
+                                      borderRadius: 10,
+                                      background: active ? 'rgba(250, 246, 238, 0.18)' : '#EFE7D8',
+                                      color: active ? '#FAF6EE' : '#5D4330',
+                                    }}
+                                  >
+                                    {ch.count}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Adaptive Stat Tiles */}
                     {commentStats && (
-                      <div className="un-stat-grid">
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font">{commentStats.total}</div>
-                          <div className="un-stat-label">Total Audited</div>
+                      ledgerType === 'dms' ? (
+                        <div className="un-stat-grid">
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font">{commentStats.dms?.total ?? commentStats.dmsCount ?? 0}</div>
+                            <div className="un-stat-label">Inbound Direct Messages</div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#047857' }}>{commentStats.dms?.autoReplied ?? 0}</div>
+                            <div className="un-stat-label">Auto-Responded</div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#B45309' }}>{commentStats.dms?.escalated ?? 0}</div>
+                            <div className="un-stat-label">Escalated to Owner</div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#1D4ED8' }}>{commentStats.dms?.hotLeads ?? 0}</div>
+                            <div className="un-stat-label">High-Value Opportunities</div>
+                          </div>
                         </div>
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font" style={{ color: '#047857' }}>{commentStats.autoReplied}</div>
-                          <div className="un-stat-label">Automated Replies</div>
+                      ) : ledgerType === 'comments' ? (
+                        <div className="un-stat-grid">
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font">{commentStats.comments?.total ?? commentStats.commentsCount ?? 0}</div>
+                            <div className="un-stat-label">Total Comments</div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#047857' }}>{commentStats.comments?.autoReplied ?? 0}</div>
+                            <div className="un-stat-label">Automated Replies</div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#1D4ED8' }}>{commentStats.comments?.dmsSent ?? 0}</div>
+                            <div className="un-stat-label">Comment → DMs Sent</div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#B45309' }}>{commentStats.comments?.flagged ?? 0}</div>
+                            <div className="un-stat-label">Human Review Queue</div>
+                          </div>
                         </div>
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font" style={{ color: '#1D4ED8' }}>{commentStats.dmsSent}</div>
-                          <div className="un-stat-label">Direct Messages</div>
+                      ) : (
+                        <div className="un-stat-grid">
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font">{commentStats.total}</div>
+                            <div className="un-stat-label">Total Audited</div>
+                            <div style={{ fontSize: 11, color: '#A69279', marginTop: 3 }}>
+                              {commentStats.commentsCount ?? 0} comments · {commentStats.dmsCount ?? 0} DMs
+                            </div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#047857' }}>{commentStats.autoReplied}</div>
+                            <div className="un-stat-label">Automated Replies</div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#1D4ED8' }}>{commentStats.dmsSent}</div>
+                            <div className="un-stat-label">Direct Messages</div>
+                            <div style={{ fontSize: 11, color: '#A69279', marginTop: 3 }}>
+                              {commentStats.comments?.dmsSent ?? 0} comment-to-DM · {commentStats.dmsCount ?? 0} inbound
+                            </div>
+                          </div>
+                          <div className="un-stat-tile">
+                            <div className="un-stat-num un-editorial-font" style={{ color: '#B45309' }}>{commentStats.flagged}</div>
+                            <div className="un-stat-label">Review & Escalated</div>
+                          </div>
                         </div>
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font" style={{ color: '#B45309' }}>{commentStats.flagged}</div>
-                          <div className="un-stat-label">Human Review Queue</div>
+                      )
+                    )}
+
+                    {/* DM Standby Notice */}
+                    {!config.dmAutoReplyEnabled && ledgerType !== 'comments' && (
+                      <div style={{ background: '#FFFBEB', border: '1.5px solid #FDE68A', borderRadius: 16, padding: '16px 20px', marginBottom: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+                        <div>
+                          <div style={{ color: '#92400E', fontWeight: 700, fontSize: 13.5 }}>Direct Message Auto-Responder is in Standby</div>
+                          <div style={{ color: '#B45309', fontSize: 12.5, marginTop: 2 }}>Enable inbound DM automation in the Engine Controls tab to begin responding automatically.</div>
                         </div>
+                        <button
+                          type="button"
+                          className="un-btn un-btn-primary"
+                          onClick={() => {
+                            handleTabChange('control');
+                            setEngineArea('dms');
+                          }}
+                          style={{ fontSize: 12 }}
+                        >
+                          Open Engine Controls
+                        </button>
                       </div>
                     )}
 
                     {/* Filter Controls & Search */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', marginBottom: 18 }}>
                       <div className="un-filter-pills">
-                        {['all', 'positive', 'question', 'link_request', 'purchase_intent', 'negative', 'spam', 'harmful'].map(f => (
+                        {['all', 'positive', 'question', 'link_request', 'purchase_intent', 'support', 'negative', 'spam', 'harmful'].map(f => (
                           <button
                             key={f}
+                            type="button"
                             className={`un-filter-pill ${commentFilter === f ? 'active' : ''}`}
                             onClick={() => { setCommentFilter(f); setCommentPage(1); }}
                           >
@@ -2230,18 +2589,26 @@ export default function AutomationClient({
                         <input
                           type="text"
                           className="un-input"
-                          placeholder="Search comments or @user..."
+                          placeholder="Search comments, DMs, or @user..."
                           value={commentSearch}
-                          onChange={e => setCommentSearch(e.target.value)}
-                          style={{ width: 220, padding: '8px 12px', fontSize: 12.5 }}
+                          onChange={e => { setCommentSearch(e.target.value); setCommentPage(1); }}
+                          style={{ width: 240, padding: '8px 12px', fontSize: 12.5 }}
                         />
                         <button
                           type="button"
                           className="un-btn un-btn-secondary"
-                          onClick={syncLiveComments}
+                          onClick={ledgerType === 'dms' ? loadComments : syncLiveComments}
                           disabled={syncingComments || feedLoading}
-                          title={syncingComments ? 'Syncing posts...' : 'Sync & Audit Posts'}
-                          aria-label={syncingComments ? 'Syncing posts' : 'Sync & Audit Posts'}
+                          title={
+                            ledgerType === 'dms'
+                              ? (feedLoading ? 'Refreshing DMs...' : 'Refresh DMs')
+                              : (syncingComments ? 'Syncing posts...' : 'Sync & Audit Posts')
+                          }
+                          aria-label={
+                            ledgerType === 'dms'
+                              ? (feedLoading ? 'Refreshing DMs' : 'Refresh DMs')
+                              : (syncingComments ? 'Syncing posts' : 'Sync & Audit Posts')
+                          }
                           style={{ padding: '7px', minWidth: 34, height: 34, justifyContent: 'center' }}
                         >
                           <SvgRefresh spinning={syncingComments || feedLoading} />
@@ -2250,7 +2617,7 @@ export default function AutomationClient({
                     </div>
 
                     {/* Meta Development Mode Notice & Tester Action Guide */}
-                    {metaWithheldInfo && (
+                    {ledgerType !== 'dms' && metaWithheldInfo && (
                       <div style={{
                         background: 'linear-gradient(135deg, #FFFDF7 0%, #FEF9EE 100%)',
                         border: '1.5px solid #E6D2B5',
@@ -2379,159 +2746,247 @@ export default function AutomationClient({
                     {feedLoading ? (
                       <div style={{ textAlign: 'center', padding: '60px 0' }}>
                         <div className="un-spinner" />
-                        <p style={{ color: '#8B7355', fontSize: 13 }}>Loading interaction ledger...</p>
+                        <p style={{ color: '#8B7355', fontSize: 13 }}>
+                          {ledgerType === 'dms' ? 'Loading DM history...' : 'Loading interaction ledger...'}
+                        </p>
                       </div>
                     ) : comments.length === 0 ? (
                       <div className="un-card" style={{ textAlign: 'center', padding: '64px 20px' }}>
-                        <div className="un-logo-jewel" style={{ margin: '0 auto 16px', width: 44, height: 44, opacity: 0.7 }}><SvgMessage /></div>
+                        <div className="un-logo-jewel" style={{ margin: '0 auto 16px', width: 44, height: 44, opacity: 0.7 }}>
+                          {ledgerType === 'dms' ? <SvgMail /> : <SvgMessage />}
+                        </div>
                         <h4 className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F', marginBottom: 4 }}>
-                          {metaWithheldInfo ? 'Comments Withheld by Meta (Development Mode)' : 'No Comments Recorded Yet'}
+                          {ledgerType === 'dms'
+                            ? 'No Direct Messages Processed'
+                            : metaWithheldInfo
+                              ? 'Comments Withheld by Meta (Development Mode)'
+                              : ledgerType === 'comments'
+                                ? 'No Comments Recorded Yet'
+                                : 'No Comments or DMs Recorded Yet'}
                         </h4>
                         <p style={{ color: '#8B7355', fontSize: 13, maxWidth: 540, margin: '0 auto' }}>
-                          {metaWithheldInfo
-                            ? `Instagram confirmed ${metaWithheldInfo.postsWithCommentsCount} post(s) have comments, but Meta Graph API withheld them in Development Mode. Follow the guide above to accept the tester invite at facebook.com.`
-                            : 'Click Audit Posts to scan recent Instagram media or wait for real-time webhooks.'}
+                          {ledgerType === 'dms'
+                            ? 'Inbound Instagram direct messages will be recorded and triaged here in real time.'
+                            : metaWithheldInfo
+                              ? `Instagram confirmed ${metaWithheldInfo.postsWithCommentsCount} post(s) have comments, but Meta Graph API withheld them in Development Mode. Follow the guide above to accept the tester invite at facebook.com.`
+                              : ledgerType === 'comments'
+                                ? 'Click Audit Posts to scan recent Instagram media or wait for real-time webhooks.'
+                                : 'When audience members comment on your Instagram posts or send you a DM, interactions will appear here in real time.'}
                         </p>
                       </div>
-                    ) : (
-                      <>
-                        <div className="un-table-card">
-                          <table className="un-table">
-                            <thead>
-                              <tr>
-                                <th>Account</th>
-                                <th>Inbound Comment</th>
-                                <th>Classification</th>
-                                <th>Public Response</th>
-                                <th>Lead Tier</th>
-                                <th>Outcome</th>
-                                <th>Timestamp</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {comments.filter(c => {
-                                if (!commentSearch.trim()) return true;
-                                const q = commentSearch.toLowerCase();
-                                return (
-                                  (c.commenter_username && c.commenter_username.toLowerCase().includes(q)) ||
-                                  (c.comment_text && c.comment_text.toLowerCase().includes(q)) ||
-                                  (c.suggested_reply && c.suggested_reply.toLowerCase().includes(q))
-                                );
-                              }).map(c => {
-                                const style = CLASSIFICATION_STYLES[c.classification] || CLASSIFICATION_STYLES['unrelated'];
-                                const lead = LEAD_SCORES[c.lead_score] || LEAD_SCORES[0];
-                                return (
-                                  <tr key={c.id}>
-                                    <td>
-                                      <span style={{ fontWeight: 700, color: '#3D2B1F', fontSize: 12.5 }}>
-                                        @{c.commenter_username || 'anonymous'}
-                                      </span>
-                                    </td>
-                                    <td style={{ maxWidth: 220, color: '#5D4330', lineHeight: 1.5 }}>
-                                      {c.comment_text}
-                                    </td>
-                                    <td>
-                                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', borderRadius: 14, background: style.bg, border: `1px solid ${style.border}`, color: style.text, fontSize: 11, fontWeight: 700 }}>
-                                        <span style={{ width: 5, height: 5, borderRadius: '50%', background: style.dot }} />
-                                        <span>{style.label}</span>
-                                      </span>
-                                    </td>
-                                    <td style={{ maxWidth: 220, color: '#8B7355', fontSize: 12 }}>
-                                      {c.suggested_reply ? (
-                                        c.suggested_reply
-                                      ) : c.delivery_status === 'skipped' ? (
-                                        <span
-                                          title={c.reasoning ? sanitizeTriageRationale(c.reasoning, { channel: 'comment', classification: c.classification }) : ''}
-                                          style={{ color: '#B45309', fontStyle: 'italic' }}
-                                        >
-                                          Skipped — post context missing
-                                        </span>
-                                      ) : (
-                                        '—'
-                                      )}
-                                    </td>
-                                    <td>
-                                      <span style={{ fontSize: 11, fontWeight: 700, color: lead.text, background: lead.bg, border: `1px solid ${lead.border}`, padding: '2px 8px', borderRadius: 10 }}>
-                                        {lead.label}
-                                      </span>
-                                    </td>
-                                    <td>
-                                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                                        {c.auto_replied && (
-                                          <span style={{ fontSize: 10.5, fontWeight: 700, background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0', padding: '2px 7px', borderRadius: 8 }}>
-                                            Replied
-                                          </span>
-                                        )}
-                                        {c.dm_sent && (
-                                          <span style={{ fontSize: 10.5, fontWeight: 700, background: '#F5F3FF', color: '#6D28D9', border: '1px solid #DDD6FE', padding: '2px 7px', borderRadius: 8 }}>
-                                            DM Sent
-                                          </span>
-                                        )}
-                                        {!c.auto_replied && !c.dm_sent && (
-                                          <>
-                                            {c.delivery_status === 'queued' && (
-                                              <span style={{ fontSize: 10.5, fontWeight: 600, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}>
-                                                Queued
-                                              </span>
-                                            )}
-                                            {c.delivery_status === 'processing' && (
-                                              <span style={{ fontSize: 10.5, fontWeight: 600, background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', padding: '2px 7px', borderRadius: 8 }}>
-                                                Dispatching
-                                              </span>
-                                            )}
-                                            {(c.delivery_status === 'needs_review' || c.flagged_for_review) && (
-                                              <span style={{ fontSize: 10.5, fontWeight: 600, background: '#FFF7ED', color: '#C2410C', border: '1px solid #FFEDD5', padding: '2px 7px', borderRadius: 8 }}>
-                                                Needs Review
-                                              </span>
-                                            )}
-                                            {c.delivery_status === 'failed' && (
-                                              <span style={{ fontSize: 10.5, fontWeight: 600, background: '#FEF2F2', color: '#B91C1C', border: '1px solid #FECACA', padding: '2px 7px', borderRadius: 8 }}>
-                                                Failed
-                                              </span>
-                                            )}
-                                            {(c.classification === 'harmful' || c.classification === 'spam') && (
-                                              <span style={{ fontSize: 10.5, fontWeight: 600, background: '#F1F5F9', color: '#64748B', border: '1px solid #CBD5E1', padding: '2px 7px', borderRadius: 8 }}>
-                                                Quarantined
-                                              </span>
-                                            )}
-                                            {c.delivery_status === 'skipped' && (
-                                              <span
-                                                title={c.reasoning ? sanitizeTriageRationale(c.reasoning, { channel: 'comment', classification: c.classification }) : ''}
-                                                style={{ fontSize: 10.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}
-                                              >
-                                                Context Missing
-                                              </span>
-                                            )}
-                                            {c.delivery_status !== 'queued' && c.delivery_status !== 'processing' && c.delivery_status !== 'needs_review' && !c.flagged_for_review && c.delivery_status !== 'failed' && c.delivery_status !== 'skipped' && c.classification !== 'harmful' && c.classification !== 'spam' && (
-                                              <span style={{ fontSize: 10.5, fontWeight: 600, background: '#F1F5F9', color: '#64748B', border: '1px solid #CBD5E1', padding: '2px 7px', borderRadius: 8 }}>
-                                                Logged
-                                              </span>
-                                            )}
-                                          </>
-                                        )}
-                                      </div>
-                                    </td>
-                                    <td style={{ color: '#A69279', fontSize: 11, whiteSpace: 'nowrap' }}>
-                                      {new Date(c.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
+                    ) : (() => {
+                      const totalItems = ledgerPagination?.total ?? commentStats?.total ?? 0;
+                      const totalPages = ledgerPagination?.totalPages ?? Math.max(1, Math.ceil(totalItems / 25));
+                      const filteredRows = comments.filter(c => {
+                        if (!commentSearch.trim()) return true;
+                        const q = commentSearch.toLowerCase();
+                        return (
+                          (c.commenter_username && c.commenter_username.toLowerCase().includes(q)) ||
+                          (c.sender_id && c.sender_id.toLowerCase().includes(q)) ||
+                          (c.comment_text && c.comment_text.toLowerCase().includes(q)) ||
+                          (c.message_text && c.message_text.toLowerCase().includes(q)) ||
+                          (c.suggested_reply && c.suggested_reply.toLowerCase().includes(q)) ||
+                          (c.ai_reply && c.ai_reply.toLowerCase().includes(q))
+                        );
+                      });
 
-                        {commentStats && commentStats.total > 25 && (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, fontSize: 12.5, color: '#8B7355' }}>
-                            <span>Showing page {commentPage} of {Math.ceil(commentStats.total / 25)} ({commentStats.total} total logged)</span>
-                            <div style={{ display: 'flex', gap: 8 }}>
-                              <button className="un-btn un-btn-secondary" disabled={commentPage <= 1} onClick={() => setCommentPage(p => Math.max(1, p - 1))} style={{ padding: '6px 14px', fontSize: 12 }}>Previous</button>
-                              <button className="un-btn un-btn-secondary" disabled={commentPage >= Math.ceil(commentStats.total / 25)} onClick={() => setCommentPage(p => p + 1)} style={{ padding: '6px 14px', fontSize: 12 }}>Next</button>
-                            </div>
+                      return (
+                        <>
+                          <div className="un-table-card">
+                            <table className="un-table">
+                              <thead>
+                                <tr>
+                                  <th>Type</th>
+                                  <th>Account</th>
+                                  <th>Comment / DM</th>
+                                  <th>Classification</th>
+                                  <th>Dispatched Reply</th>
+                                  <th>Lead Tier</th>
+                                  <th>Outcome</th>
+                                  <th>Timestamp</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {filteredRows.map(c => {
+                                  const isDm = c.item_type === 'dm';
+                                  const style = CLASSIFICATION_STYLES[c.classification] || CLASSIFICATION_STYLES['unrelated'];
+                                  const lead = LEAD_SCORES[c.lead_score] || LEAD_SCORES[0];
+                                  const dmReply = c.ai_reply || c.suggested_reply || '';
+                                  return (
+                                    <tr key={`${isDm ? 'dm' : 'cmt'}-${c.id}`}>
+                                      <td>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                          <span
+                                            style={{
+                                              fontSize: 10.5,
+                                              fontWeight: 700,
+                                              padding: '2px 8px',
+                                              borderRadius: 8,
+                                              whiteSpace: 'nowrap',
+                                              background: isDm ? '#EFF6FF' : '#F1F5F9',
+                                              color: isDm ? '#1D4ED8' : '#334155',
+                                              border: `1px solid ${isDm ? '#BFDBFE' : '#CBD5E1'}`,
+                                            }}
+                                          >
+                                            {isDm ? 'Instagram DM' : 'Comment'}
+                                          </span>
+                                          {isDm && c.trigger_surface === 'story_reply' && (
+                                            <span
+                                              style={{
+                                                fontSize: 10,
+                                                fontWeight: 700,
+                                                background: '#FDF1EC',
+                                                color: '#C8613D',
+                                                border: '1px solid #F3C9B8',
+                                                padding: '1px 6px',
+                                                borderRadius: 6,
+                                                whiteSpace: 'nowrap',
+                                              }}
+                                            >
+                                              Story
+                                            </span>
+                                          )}
+                                        </div>
+                                      </td>
+                                      <td>
+                                        <span style={{ fontWeight: 700, color: '#3D2B1F', fontSize: 12.5 }}>
+                                          @{c.commenter_username || c.sender_id || 'anonymous'}
+                                        </span>
+                                      </td>
+                                      <td style={{ maxWidth: 220, color: '#5D4330', lineHeight: 1.5 }}>
+                                        {c.comment_text || c.message_text}
+                                      </td>
+                                      <td>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', borderRadius: 14, background: style.bg, border: `1px solid ${style.border}`, color: style.text, fontSize: 11, fontWeight: 700 }}>
+                                          <span style={{ width: 5, height: 5, borderRadius: '50%', background: style.dot }} />
+                                          <span>{style.label}</span>
+                                        </span>
+                                      </td>
+                                      <td style={{ maxWidth: 220, color: '#8B7355', fontSize: 12 }}>
+                                        {isDm ? (
+                                          c.auto_replied && dmReply && dmReply !== 'SKIP'
+                                            ? dmReply
+                                            : (c.escalated || c.flagged_for_review)
+                                              ? <span style={{ color: '#B45309', fontStyle: 'italic' }}>Held in Triage</span>
+                                              : '—'
+                                        ) : c.suggested_reply ? (
+                                          c.suggested_reply
+                                        ) : c.delivery_status === 'skipped' ? (
+                                          <span
+                                            title={c.reasoning ? sanitizeTriageRationale(c.reasoning, { channel: 'comment', classification: c.classification }) : ''}
+                                            style={{ color: '#B45309', fontStyle: 'italic' }}
+                                          >
+                                            Skipped — post context missing
+                                          </span>
+                                        ) : (
+                                          '—'
+                                        )}
+                                      </td>
+                                      <td>
+                                        <span style={{ fontSize: 11, fontWeight: 700, color: lead.text, background: lead.bg, border: `1px solid ${lead.border}`, padding: '2px 8px', borderRadius: 10 }}>
+                                          {lead.label}
+                                        </span>
+                                      </td>
+                                      <td>
+                                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                          {isDm ? (
+                                            <>
+                                              {c.auto_replied && (
+                                                <span style={{ fontSize: 10.5, fontWeight: 700, background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0', padding: '2px 7px', borderRadius: 8 }}>
+                                                  Replied
+                                                </span>
+                                              )}
+                                              {(c.escalated || c.flagged_for_review) && (
+                                                <span style={{ fontSize: 10.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}>
+                                                  Escalated
+                                                </span>
+                                              )}
+                                              {!c.auto_replied && !(c.escalated || c.flagged_for_review) && (
+                                                <span style={{ fontSize: 10.5, fontWeight: 600, background: '#F1F5F9', color: '#64748B', border: '1px solid #CBD5E1', padding: '2px 7px', borderRadius: 8 }}>
+                                                  Logged
+                                                </span>
+                                              )}
+                                            </>
+                                          ) : (
+                                            <>
+                                              {c.auto_replied && (
+                                                <span style={{ fontSize: 10.5, fontWeight: 700, background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0', padding: '2px 7px', borderRadius: 8 }}>
+                                                  Replied
+                                                </span>
+                                              )}
+                                              {c.dm_sent && (
+                                                <span style={{ fontSize: 10.5, fontWeight: 700, background: '#F5F3FF', color: '#6D28D9', border: '1px solid #DDD6FE', padding: '2px 7px', borderRadius: 8 }}>
+                                                  DM Sent
+                                                </span>
+                                              )}
+                                              {!c.auto_replied && !c.dm_sent && (
+                                                <>
+                                                  {c.delivery_status === 'queued' && (
+                                                    <span style={{ fontSize: 10.5, fontWeight: 600, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}>
+                                                      Queued
+                                                    </span>
+                                                  )}
+                                                  {c.delivery_status === 'processing' && (
+                                                    <span style={{ fontSize: 10.5, fontWeight: 600, background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', padding: '2px 7px', borderRadius: 8 }}>
+                                                      Dispatching
+                                                    </span>
+                                                  )}
+                                                  {(c.delivery_status === 'needs_review' || c.flagged_for_review) && (
+                                                    <span style={{ fontSize: 10.5, fontWeight: 600, background: '#FFF7ED', color: '#C2410C', border: '1px solid #FFEDD5', padding: '2px 7px', borderRadius: 8 }}>
+                                                      Needs Review
+                                                    </span>
+                                                  )}
+                                                  {c.delivery_status === 'failed' && (
+                                                    <span style={{ fontSize: 10.5, fontWeight: 600, background: '#FEF2F2', color: '#B91C1C', border: '1px solid #FECACA', padding: '2px 7px', borderRadius: 8 }}>
+                                                      Failed
+                                                    </span>
+                                                  )}
+                                                  {(c.classification === 'harmful' || c.classification === 'spam') && (
+                                                    <span style={{ fontSize: 10.5, fontWeight: 600, background: '#F1F5F9', color: '#64748B', border: '1px solid #CBD5E1', padding: '2px 7px', borderRadius: 8 }}>
+                                                      Quarantined
+                                                    </span>
+                                                  )}
+                                                  {c.delivery_status === 'skipped' && (
+                                                    <span
+                                                      title={c.reasoning ? sanitizeTriageRationale(c.reasoning, { channel: 'comment', classification: c.classification }) : ''}
+                                                      style={{ fontSize: 10.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}
+                                                    >
+                                                      Context Missing
+                                                    </span>
+                                                  )}
+                                                  {c.delivery_status !== 'queued' && c.delivery_status !== 'processing' && c.delivery_status !== 'needs_review' && !c.flagged_for_review && c.delivery_status !== 'failed' && c.delivery_status !== 'skipped' && c.classification !== 'harmful' && c.classification !== 'spam' && (
+                                                    <span style={{ fontSize: 10.5, fontWeight: 600, background: '#F1F5F9', color: '#64748B', border: '1px solid #CBD5E1', padding: '2px 7px', borderRadius: 8 }}>
+                                                      Logged
+                                                    </span>
+                                                  )}
+                                                </>
+                                              )}
+                                            </>
+                                          )}
+                                        </div>
+                                      </td>
+                                      <td style={{ color: '#A69279', fontSize: 11, whiteSpace: 'nowrap' }}>
+                                        {new Date(c.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
                           </div>
-                        )}
-                      </>
-                    )}
+
+                          {totalItems > 25 && (
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, fontSize: 12.5, color: '#8B7355' }}>
+                              <span>Showing page {commentPage} of {totalPages} ({totalItems} total logged)</span>
+                              <div style={{ display: 'flex', gap: 8 }}>
+                                <button type="button" className="un-btn un-btn-secondary" disabled={commentPage <= 1} onClick={() => setCommentPage(p => Math.max(1, p - 1))} style={{ padding: '6px 14px', fontSize: 12 }}>Previous</button>
+                                <button type="button" className="un-btn un-btn-secondary" disabled={commentPage >= totalPages} onClick={() => setCommentPage(p => p + 1)} style={{ padding: '6px 14px', fontSize: 12 }}>Next</button>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -3162,143 +3617,7 @@ export default function AutomationClient({
                   </div>
                 )}
 
-                {/* ════ TAB 5: DM CONCIERGE FEED ════ */}
-                {activeTab === 'dms' && (
-                  <div>
-                    {dmStats && (
-                      <div className="un-stat-grid">
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font">{dmStats.total}</div>
-                          <div className="un-stat-label">Inbound Direct Messages</div>
-                        </div>
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font" style={{ color: '#047857' }}>{dmStats.autoReplied}</div>
-                          <div className="un-stat-label">Auto-Responded</div>
-                        </div>
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font" style={{ color: '#B45309' }}>{dmStats.escalated}</div>
-                          <div className="un-stat-label">Escalated to Owner</div>
-                        </div>
-                        <div className="un-stat-tile">
-                          <div className="un-stat-num un-editorial-font" style={{ color: '#1D4ED8' }}>{dmStats.hotLeads}</div>
-                          <div className="un-stat-label">High-Value Opportunities</div>
-                        </div>
-                      </div>
-                    )}
-
-                    {!config.dmAutoReplyEnabled && (
-                      <div style={{ background: '#FFFBEB', border: '1.5px solid #FDE68A', borderRadius: 16, padding: '16px 20px', marginBottom: 20, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
-                        <div>
-                          <div style={{ color: '#92400E', fontWeight: 700, fontSize: 13.5 }}>Direct Message Auto-Responder is in Standby</div>
-                          <div style={{ color: '#B45309', fontSize: 12.5, marginTop: 2 }}>Enable inbound DM automation in the Engine Controls tab to begin responding automatically.</div>
-                        </div>
-                        <button className="un-btn un-btn-primary" onClick={() => setActiveTab('control')} style={{ fontSize: 12 }}>
-                          Open Engine Controls
-                        </button>
-                      </div>
-                    )}
-
-                    {dmsLoading ? (
-                      <div style={{ textAlign: 'center', padding: '60px 0' }}>
-                        <div className="un-spinner" />
-                        <p style={{ color: '#8B7355', fontSize: 13 }}>Loading DM history...</p>
-                      </div>
-                    ) : dms.length === 0 ? (
-                      <div className="un-card" style={{ textAlign: 'center', padding: '64px 20px' }}>
-                        <div className="un-logo-jewel" style={{ margin: '0 auto 16px', width: 44, height: 44, opacity: 0.7 }}><SvgMail /></div>
-                        <h4 className="un-editorial-font" style={{ fontSize: 18, fontWeight: 700, color: '#3D2B1F', marginBottom: 4 }}>No Direct Messages Processed</h4>
-                        <p style={{ color: '#8B7355', fontSize: 13 }}>Inbound Instagram direct messages will be recorded and triaged here in real time.</p>
-                      </div>
-                    ) : (
-                      <div className="un-table-card">
-                        <table className="un-table">
-                          <thead>
-                            <tr>
-                              <th>Sender Account</th>
-                              <th>Inbound Message</th>
-                              <th>Classification</th>
-                              <th>Dispatched Reply</th>
-                              <th>Lead Tier</th>
-                              <th>Outcome</th>
-                              <th>Timestamp</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {dms.map(dm => {
-                              const style = CLASSIFICATION_STYLES[dm.classification] || CLASSIFICATION_STYLES['unrelated'];
-                              const lead = LEAD_SCORES[dm.lead_score] || LEAD_SCORES[0];
-                              return (
-                                <tr key={dm.id}>
-                                  <td>
-                                    <span style={{ fontWeight: 700, color: '#3D2B1F', fontSize: 12.5 }}>
-                                      @{dm.sender_username || dm.sender_id}
-                                    </span>
-                                    {dm.trigger_surface === 'story_reply' && (
-                                      <span
-                                        style={{
-                                          marginLeft: 6,
-                                          fontSize: 10,
-                                          fontWeight: 700,
-                                          background: '#FDF1EC',
-                                          color: '#C8613D',
-                                          border: '1px solid #F3C9B8',
-                                          padding: '1px 6px',
-                                          borderRadius: 6,
-                                        }}
-                                      >
-                                        Story
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td style={{ maxWidth: 220, color: '#5D4330', lineHeight: 1.5 }}>
-                                    {dm.message_text}
-                                  </td>
-                                  <td>
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', borderRadius: 14, background: style.bg, border: `1px solid ${style.border}`, color: style.text, fontSize: 11, fontWeight: 700 }}>
-                                      <span style={{ width: 5, height: 5, borderRadius: '50%', background: style.dot }} />
-                                      <span>{style.label}</span>
-                                    </span>
-                                  </td>
-                                  <td style={{ maxWidth: 220, color: '#8B7355', fontSize: 12 }}>
-                                    {dm.auto_replied && dm.ai_reply && dm.ai_reply !== 'SKIP'
-                                      ? dm.ai_reply
-                                      : dm.escalated
-                                        ? <span style={{ color: '#B45309', fontStyle: 'italic' }}>Held in Triage</span>
-                                        : '—'}
-                                  </td>
-                                  <td>
-                                    <span style={{ fontSize: 11, fontWeight: 700, color: lead.text, background: lead.bg, border: `1px solid ${lead.border}`, padding: '2px 8px', borderRadius: 10 }}>
-                                      {lead.label}
-                                    </span>
-                                  </td>
-                                  <td>
-                                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                                      {dm.auto_replied && (
-                                        <span style={{ fontSize: 10.5, fontWeight: 700, background: '#ECFDF5', color: '#047857', border: '1px solid #A7F3D0', padding: '2px 7px', borderRadius: 8 }}>
-                                          Replied
-                                        </span>
-                                      )}
-                                      {dm.escalated && (
-                                        <span style={{ fontSize: 10.5, fontWeight: 700, background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', padding: '2px 7px', borderRadius: 8 }}>
-                                          Escalated
-                                        </span>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td style={{ color: '#A69279', fontSize: 11, whiteSpace: 'nowrap' }}>
-                                    {new Date(dm.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* ════ TAB 6: STORY REACTIONS & REPLIES ════ */}
+                {/* ════ TAB 5: STORY REACTIONS & REPLIES ════ */}
                 {activeTab === 'stories' && (
                   <StoryReactionsPanel
                     workspaceId={workspaceId}

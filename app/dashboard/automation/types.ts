@@ -57,6 +57,7 @@ export interface AutomationConfig {
 
 export interface CommentLog {
   id: string;
+  item_type?: 'comment' | 'dm';
   comment_id: string;
   media_id?: string;
   comment_text: string;
@@ -72,6 +73,12 @@ export interface CommentLog {
   created_at: string;
   delivery_status?: string;
   flagged_for_review?: boolean;
+  sender_id?: string | null;
+  sender_username?: string | null;
+  message_text?: string | null;
+  ai_reply?: string | null;
+  escalated?: boolean;
+  trigger_surface?: string | null;
 }
 
 export interface DmLog {

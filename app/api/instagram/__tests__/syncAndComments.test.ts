@@ -22,6 +22,7 @@ const {
   mockRecordReply: vi.fn(),
   supabaseState: {
     commentLogRows: [] as Array<Record<string, any>>,
+    dmLogRows: [] as Array<Record<string, any>>,
     upsertedCommentLogs: [] as Array<Record<string, any>>,
     updatedCommentLogs: [] as Array<{ payload: Record<string, any>; commentId?: string }>,
     existingByCommentId: {} as Record<string, Array<Record<string, any>>>,
@@ -233,6 +234,13 @@ vi.mock('@/lib/supabase/admin', () => ({
               error: null,
             }).then(resolve);
           }
+          if (table === 'instagram_dm_logs') {
+            return Promise.resolve({
+              data: supabaseState.dmLogRows,
+              count: isSelectCount ? supabaseState.dmLogRows.length : null,
+              error: null,
+            }).then(resolve);
+          }
           return Promise.resolve({ data: [], error: null }).then(resolve);
         },
       };
@@ -248,6 +256,7 @@ describe('Dispatch Ledger: /api/instagram/comments & /api/instagram/sync', () =>
   beforeEach(() => {
     vi.clearAllMocks();
     supabaseState.commentLogRows = [];
+    supabaseState.dmLogRows = [];
     supabaseState.upsertedCommentLogs = [];
     supabaseState.updatedCommentLogs = [];
     supabaseState.existingByCommentId = {};
@@ -309,7 +318,171 @@ describe('Dispatch Ledger: /api/instagram/comments & /api/instagram/sync', () =>
     const json = await res.json();
     expect(json.comments).toHaveLength(1);
     expect(json.comments[0].commenter_username).toBe('swiha_sri');
+    expect(json.comments[0].item_type).toBe('comment');
     expect(json.stats.total).toBe(1);
+    expect(json.stats.commentsCount).toBe(1);
+    expect(json.stats.dmsCount).toBe(0);
+  });
+
+  it('GET /api/instagram/comments?type=all merges comments and DMs newest-first with unified stats', async () => {
+    supabaseState.commentLogRows = [
+      {
+        id: 'cmt_row_1',
+        comment_id: 'cmt_1',
+        comment_text: 'Can I get the link?',
+        commenter_username: 'alice',
+        classification: 'link_request',
+        auto_replied: true,
+        dm_sent: true,
+        flagged_for_review: false,
+        lead_score: 2,
+        created_at: '2026-12-26T10:00:00Z',
+      },
+    ];
+    supabaseState.dmLogRows = [
+      {
+        id: 'dm_row_1',
+        message_id: 'msg_1',
+        sender_id: 'ig_sender_42',
+        sender_username: 'bob_creator',
+        message_text: 'How much is the Pro plan?',
+        classification: 'purchase_intent',
+        ai_reply: 'Pro is $29/mo — happy to help you get started!',
+        auto_replied: true,
+        escalated: false,
+        lead_score: 3,
+        trigger_surface: 'direct_dm',
+        created_at: '2026-12-26T11:00:00Z',
+      },
+    ];
+
+    const req = new NextRequest(
+      'https://unool.co/api/instagram/comments?workspaceId=ws_1&page=1&limit=25&type=all'
+    );
+    const res = await getComments(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.comments).toHaveLength(2);
+    // Newest first: DM (11:00) before Comment (10:00)
+    expect(json.comments[0].item_type).toBe('dm');
+    expect(json.comments[0].commenter_username).toBe('bob_creator');
+    expect(json.comments[0].suggested_reply).toBe('Pro is $29/mo — happy to help you get started!');
+    expect(json.comments[1].item_type).toBe('comment');
+    expect(json.comments[1].commenter_username).toBe('alice');
+
+    expect(json.stats.total).toBe(2);
+    expect(json.stats.commentsCount).toBe(1);
+    expect(json.stats.dmsCount).toBe(1);
+    expect(json.stats.autoReplied).toBe(2);
+    expect(json.stats.dmsSent).toBe(2);
+    expect(json.stats.flagged).toBe(0);
+    expect(json.stats.hotLeads).toBe(2);
+    expect(json.stats.comments).toEqual({
+      total: 1,
+      autoReplied: 1,
+      dmsSent: 1,
+      flagged: 0,
+    });
+    expect(json.stats.dms).toEqual({
+      total: 1,
+      autoReplied: 1,
+      escalated: 0,
+      hotLeads: 1,
+    });
+    expect(json.pagination.total).toBe(2);
+    expect(json.pagination.totalPages).toBe(1);
+  });
+
+  it('GET /api/instagram/comments?type=dms returns only DM rows with story metadata and sanitized reasoning', async () => {
+    supabaseState.commentLogRows = [
+      {
+        id: 'cmt_row_1',
+        comment_id: 'cmt_1',
+        comment_text: 'Nice post!',
+        commenter_username: 'alice',
+        classification: 'positive',
+        auto_replied: true,
+        dm_sent: false,
+        flagged_for_review: false,
+        created_at: '2026-12-26T10:00:00Z',
+      },
+    ];
+    supabaseState.dmLogRows = [
+      {
+        id: 'dm_row_2',
+        message_id: 'msg_2',
+        sender_id: 'ig_sender_99',
+        sender_username: 'story_fan',
+        message_text: 'Can I book a call?',
+        classification: 'purchase_intent',
+        ai_reply: 'SKIP',
+        auto_replied: false,
+        escalated: true,
+        lead_score: 3,
+        trigger_surface: 'story_reply',
+        reasoning: 'GROQ_API_KEY fallback error on request',
+        created_at: '2026-12-26T12:00:00Z',
+      },
+    ];
+
+    const req = new NextRequest(
+      'https://unool.co/api/instagram/comments?workspaceId=ws_1&page=1&limit=25&type=dms'
+    );
+    const res = await getComments(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.comments).toHaveLength(1);
+    expect(json.comments[0].item_type).toBe('dm');
+    expect(json.comments[0].trigger_surface).toBe('story_reply');
+    expect(json.comments[0].escalated).toBe(true);
+    expect(json.comments[0].flagged_for_review).toBe(true);
+    expect(String(json.comments[0].reasoning || '')).not.toContain('GROQ_API_KEY');
+    expect(json.pagination.total).toBe(1);
+  });
+
+  it('GET /api/instagram/comments?type=comments returns only comment rows', async () => {
+    supabaseState.commentLogRows = [
+      {
+        id: 'cmt_row_1',
+        comment_id: 'cmt_1',
+        comment_text: 'Love this!',
+        commenter_username: 'carol',
+        classification: 'positive',
+        auto_replied: true,
+        dm_sent: false,
+        flagged_for_review: false,
+        created_at: '2026-12-26T10:00:00Z',
+      },
+    ];
+    supabaseState.dmLogRows = [
+      {
+        id: 'dm_row_1',
+        message_id: 'msg_1',
+        sender_id: 'ig_sender_42',
+        sender_username: 'bob_creator',
+        message_text: 'Hello!',
+        classification: 'unrelated',
+        ai_reply: 'Hi!',
+        auto_replied: true,
+        escalated: false,
+        lead_score: 0,
+        created_at: '2026-12-26T11:00:00Z',
+      },
+    ];
+
+    const req = new NextRequest(
+      'https://unool.co/api/instagram/comments?workspaceId=ws_1&page=1&limit=25&type=comments'
+    );
+    const res = await getComments(req);
+    expect(res.status).toBe(200);
+    const json = await res.json();
+
+    expect(json.comments).toHaveLength(1);
+    expect(json.comments[0].item_type).toBe('comment');
+    expect(json.comments[0].commenter_username).toBe('carol');
+    expect(json.pagination.total).toBe(1);
   });
 
   it('POST /api/instagram/sync logs pending/missing comments and updates auto_replied after reply', async () => {
