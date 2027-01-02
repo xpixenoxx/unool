@@ -20,6 +20,7 @@ import {
   runUnifiedMetaDmPipeline,
 } from '@/lib/services/automation/unifiedMetaEngine';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 import {
@@ -190,6 +191,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
   } catch (decErr) {
     const errorMsg = 'Failed to decrypt access token for connection';
     logger.error(errorMsg, { connectionId: connection.id, error: decErr });
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_platform_token_error',
+      provider: 'instagram',
+      platform: 'instagram',
+      service: `ig_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: decErr instanceof Error ? `${errorMsg}: ${decErr.message}` : errorMsg,
+    });
     await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true }, { status: 200 });
   }
@@ -205,6 +215,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
   if (!groqApiKey && !isEmojiStoryReactionJob) {
     const errorMsg = 'GROQ_API_KEY not configured';
     logger.error(errorMsg);
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_ai_config_error',
+      provider: 'groq',
+      platform: 'instagram',
+      service: `ig_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: errorMsg,
+    });
     await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true }, { status: 200 });
   }
@@ -1178,6 +1197,15 @@ async function handleJob(params: InstagramOutboundJobParams) {
       targetId,
       retry: currentRetry,
       error: err.message,
+    });
+
+    void reportOperationalErrorToAdminAudit({
+      provider: 'instagram',
+      platform: 'instagram',
+      service: `ig_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: err,
     });
 
     // Check if error is permanent or retries exhausted

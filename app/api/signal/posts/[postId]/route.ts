@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { loadWorkspaceSignalAnalytics } from '@/lib/analytics/signalDataLoader';
 import { syncWorkspaceEngagement } from '@/lib/services/analytics/syncEngagement';
 import { logger } from '@/lib/logger';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
 
 export const dynamic = 'force-dynamic';
 
@@ -154,7 +155,7 @@ export async function GET(
           ? {
               syncedCount: syncSummary.syncedCount,
               failedCount: syncSummary.failedCount,
-              errors: syncSummary.errors.slice(0, 5),
+              errors: syncSummary.errors.slice(0, 5).map((e) => sanitizeUserFacingError(String(e), { surface: 'sync' })),
             }
           : null,
       },

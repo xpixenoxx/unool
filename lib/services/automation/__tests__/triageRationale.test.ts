@@ -25,6 +25,10 @@ describe('triageRationale', () => {
     'Plan quota data unavailable — enquiry preserved for human review.',
     'Usage quota temporarily unavailable — enquiry preserved for human review.',
     'Send failed — check account permissions and messaging window',
+    'Application request limit reached (#4)',
+    'YouTube quotaExceeded for project',
+    'Apps with Trial access may not create Pins — use api-sandbox.pinterest.com',
+    'PGRST204: Supabase schema cache refresh pending',
   ])('flags and replaces internal error rationale: %s', (raw) => {
     expect(isInternalTechnicalRationale(raw)).toBe(true);
     const cleaned = sanitizeTriageRationale(raw, { channel: 'comment' });

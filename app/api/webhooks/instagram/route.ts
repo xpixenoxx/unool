@@ -46,6 +46,7 @@ import {
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 import {
   formatFollowGatePublicAsk,
   resolveCommenterFollowStatus,
@@ -514,6 +515,15 @@ async function processCommentEvent(
 
   if (!groqApiKey) {
     logger.warn('GROQ_API_KEY not configured, logging comment without AI reply');
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_ai_config_error',
+      provider: 'groq',
+      platform: 'instagram',
+      service: 'ig_webhook_comment',
+      workspaceId: connection.workspace_id,
+      connectionId: connection.id,
+      rawError: 'GROQ_API_KEY not configured in environment variables',
+    });
     await logCommentEvent(connection.workspace_id, commentEvent, {
       classification: 'unrelated',
       confidence: 0,
@@ -533,6 +543,15 @@ async function processCommentEvent(
 
   const accessToken = await getOrRefreshAccessToken(connection);
   if (!accessToken) {
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_platform_token_error',
+      provider: 'instagram',
+      platform: 'instagram',
+      service: 'ig_webhook_comment_auth',
+      workspaceId: connection.workspace_id,
+      connectionId: connection.id,
+      rawError: 'Failed to decrypt or refresh Instagram access token',
+    });
     await logCommentEvent(connection.workspace_id, commentEvent, {
       classification: 'unrelated',
       confidence: 0,
@@ -543,7 +562,9 @@ async function processCommentEvent(
       shouldAutoReply: false,
       shouldSendDM: false,
       shouldFlagForReview: true,
-      reasoning: 'Failed to decrypt or refresh access token',
+      reasoning: sanitizeTriageRationale('Failed to decrypt or refresh access token', {
+        channel: 'comment',
+      }),
     });
     return;
   }
@@ -1825,6 +1846,18 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       triggerSurface,
     });
 
+    if (!groqApiKey) {
+      void reportOperationalErrorToAdminAudit({
+        action: 'system_ai_config_error',
+        provider: 'groq',
+        platform: 'instagram',
+        service: 'ig_webhook_dm_early',
+        workspaceId: connection.workspace_id,
+        connectionId: connection.id,
+        rawError: 'GROQ_API_KEY not configured',
+      });
+    }
+
     await logDmEvent(connection.workspace_id, dmEvent, {
       classification: 'unrelated',
       confidence: 0,
@@ -1833,7 +1866,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       shouldAutoReply: false,
       shouldEscalate: false,
       reasoning: !groqApiKey
-        ? 'GROQ_API_KEY not configured'
+        ? sanitizeTriageRationale('GROQ_API_KEY not configured', { channel: 'dm' })
         : !automationConfig.enabled
           ? 'Automation disabled in settings'
           : 'DM auto-reply disabled — recorded for human review',
@@ -2163,6 +2196,17 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
     !allowStoryEngagementWithoutDmAutoReply &&
     (!automationConfig.enabled || !automationConfig.dmAutoReplyEnabled || !groqApiKey)
   ) {
+    if (!groqApiKey) {
+      void reportOperationalErrorToAdminAudit({
+        action: 'system_ai_config_error',
+        provider: 'groq',
+        platform: 'instagram',
+        service: 'ig_webhook_dm',
+        workspaceId: connection.workspace_id,
+        connectionId: connection.id,
+        rawError: 'GROQ_API_KEY not configured',
+      });
+    }
     await logDmEvent(connection.workspace_id, dmEvent, {
       classification: 'unrelated',
       confidence: 0,
@@ -2171,7 +2215,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       shouldAutoReply: false,
       shouldEscalate: false,
       reasoning: !groqApiKey
-        ? 'GROQ_API_KEY not configured'
+        ? sanitizeTriageRationale('GROQ_API_KEY not configured', { channel: 'dm' })
         : !automationConfig.enabled
           ? 'Automation disabled in settings'
           : 'DM auto-reply disabled — recorded for human review',
@@ -2321,6 +2365,15 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   const accessToken = await getOrRefreshAccessToken(connection);
   if (!accessToken) {
     logger.error('Failed to obtain valid access token for DM automation', { connectionId: connection.id });
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_platform_token_error',
+      provider: 'instagram',
+      platform: 'instagram',
+      service: 'ig_webhook_dm_auth',
+      workspaceId: connection.workspace_id,
+      connectionId: connection.id,
+      rawError: 'Failed to decrypt or refresh Instagram access token',
+    });
     await logDmEvent(connection.workspace_id, dmEvent, {
       classification: 'unrelated',
       confidence: 0,
@@ -2328,7 +2381,9 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
       leadScore: 0,
       shouldAutoReply: false,
       shouldEscalate: false,
-      reasoning: 'Failed to decrypt or refresh access token',
+      reasoning: sanitizeTriageRationale('Failed to decrypt or refresh access token', {
+        channel: 'dm',
+      }),
     });
     return;
   }

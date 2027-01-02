@@ -33,6 +33,8 @@ import {
 import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { runYouTubePostUploadTasks } from '@/lib/platforms/youtube/postUploadOrchestrator';
 import { trackServerFunnelEvent } from '@/lib/analytics/posthog';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
 
 const platformRepository = new SupabasePlatformRepository();
 const postRepository = new SupabasePostRepository();
@@ -292,15 +294,28 @@ export class PublishService {
     } catch (error) {
       const decryptionError = error instanceof Error ? error : new Error(String(error));
       logger.error('Token decryption failed', { error: decryptionError, connectionId: connection.id });
+      void reportOperationalErrorToAdminAudit({
+        action: 'system_platform_token_error',
+        platform: input.platform,
+        provider: input.platform,
+        service: 'post_publish',
+        workspaceId: input.workspaceId,
+        connectionId: connection.id,
+        rawError: `Failed to decrypt access token: ${decryptionError.message}`,
+      });
       // Flag the connection so the UI shows "Reconnect" instead of a silently broken "Connected"
       try {
         await platformRepository.updateStatus(connection.id, 'error');
-      } catch {}
+      } catch { }
+      const cleanReconnectMsg = sanitizeUserFacingError('Token expired', {
+        surface: 'publish',
+        platform: input.platform,
+      });
       await postRepository.updateVariant(input.postVariantId, {
         status: 'failed',
-        error: { code: 'DECRYPTION_FAILED', message: 'Failed to decrypt access token. Please reconnect account.' },
+        error: { code: 'DECRYPTION_FAILED', message: cleanReconnectMsg },
       });
-      return err(new Error('Failed to decrypt access token'));
+      return err(new Error(cleanReconnectMsg));
     }
 
     // Prepare publish input
@@ -373,8 +388,8 @@ export class PublishService {
     const existingYoutubeExecution =
       input.platform === 'youtube'
         ? ((variant.platformMetadata as Record<string, unknown> | null)?.youtubeExecution as
-            | YouTubeExecutionState
-            | undefined)
+          | YouTubeExecutionState
+          | undefined)
         : undefined;
 
     const pendingMedia = extractValidPendingMedia(
@@ -639,10 +654,10 @@ export class PublishService {
             platformPostId: result.platformPostId,
             ...(hadPendingMedia
               ? {
-                  platformMetadata: withoutPendingMedia(
-                    variant.platformMetadata as Record<string, unknown> | null | undefined
-                  ),
-                }
+                platformMetadata: withoutPendingMedia(
+                  variant.platformMetadata as Record<string, unknown> | null | undefined
+                ),
+              }
               : {}),
           });
         }
@@ -727,7 +742,7 @@ export class PublishService {
                   completedAt: new Date().toISOString(),
                 },
               },
-            }).catch(() => {});
+            }).catch(() => { });
           } catch (fcErr) {
             const errMsg = fcErr instanceof Error ? fcErr.message : String(fcErr);
             logger.warn('Immediate fallback first-comment failed', {
@@ -744,7 +759,7 @@ export class PublishService {
                   attemptedAt: new Date().toISOString(),
                 },
               },
-            }).catch(() => {});
+            }).catch(() => { });
           }
         }
 
@@ -859,12 +874,31 @@ export class PublishService {
           }
         }
 
-        // Provide a clearer actionable message for Meta aspect ratio / format rejection (36003 / 2207009)
-        const friendlyErrorMessage =
-          input.platform === 'instagram' &&
-          (err.message.includes('36003') || err.message.includes('2207009') || /aspect ratio is not supported/i.test(err.message))
-            ? `Instagram rejected the image format or aspect ratio (must be JPEG between 4:5 and 1.91:1). Re-upload or republish from Studio to auto-convert it to an Instagram-ready JPEG. Details: ${err.message}`
-            : err.message;
+        const rawStatusCode = (err as Error & { statusCode?: unknown }).statusCode;
+        const statusCode =
+          typeof rawStatusCode === 'number'
+            ? rawStatusCode
+            : err.name === 'RateLimitedError'
+              ? 429
+              : err instanceof TokenExpiredError
+                ? 401
+                : null;
+
+        void reportOperationalErrorToAdminAudit({
+          platform: input.platform,
+          provider: input.platform,
+          statusCode,
+          service: 'post_publish',
+          workspaceId: input.workspaceId,
+          connectionId: connection.id,
+          rawError: err.message,
+        });
+
+        // Sanitize error to strictly user-side actionable guidance (zero raw JSON, zero app-side provider/limit leaks)
+        const friendlyErrorMessage = sanitizeUserFacingError(err.message, {
+          surface: 'publish',
+          platform: input.platform,
+        });
 
         const hadPendingMedia = Boolean(
           (variant.platformMetadata as Record<string, unknown> | null)?.pendingMedia
@@ -876,10 +910,10 @@ export class PublishService {
           error: { code: 'PUBLISH_FAILED', message: friendlyErrorMessage },
           ...(hadPendingMedia
             ? {
-                platformMetadata: withoutPendingMedia(
-                  variant.platformMetadata as Record<string, unknown> | null | undefined
-                ),
-              }
+              platformMetadata: withoutPendingMedia(
+                variant.platformMetadata as Record<string, unknown> | null | undefined
+              ),
+            }
             : {}),
         });
 
@@ -933,8 +967,8 @@ export class PublishService {
           typeof m === 'string'
             ? /\.(mp4|mov|webm|m4v)(\?|$)/i.test(m)
             : m?.type === 'video' ||
-              /^video\//i.test(String(m?.mimeType || '')) ||
-              /\.(mp4|mov|webm|m4v)(\?|$)/i.test(String(m?.url || ''))
+            /^video\//i.test(String(m?.mimeType || '')) ||
+            /\.(mp4|mov|webm|m4v)(\?|$)/i.test(String(m?.url || ''))
         )
     );
     const concurrency = hasVideo ? 2 : 4;
@@ -1026,7 +1060,7 @@ export class PublishService {
             status: 'failed',
             error: { code: 'UNEXPECTED_PUBLISH_ERROR', message: thrown.message },
           })
-          .catch(() => {});
+          .catch(() => { });
         result = err(thrown);
       }
 

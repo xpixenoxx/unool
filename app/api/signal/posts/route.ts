@@ -10,6 +10,10 @@ import { getPlatformCapability } from '@/lib/analytics/platformCapabilities';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { queryInChunks, selectPrimaryPlatformPost } from '@/lib/supabase/chunkedQuery';
 import { logger } from '@/lib/logger';
+import {
+  sanitizeUserFacingError,
+  sanitizeVariantErrorForUser,
+} from '@/lib/errors/operationalErrorGuard';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,10 +38,10 @@ export async function GET(request: NextRequest) {
         }
       });
     } else {
-      scheduleService.processDueScheduledPosts(workspaceId).catch(() => {});
+      scheduleService.processDueScheduledPosts(workspaceId).catch(() => { });
     }
   } catch {
-    scheduleService.processDueScheduledPosts(workspaceId).catch(() => {});
+    scheduleService.processDueScheduledPosts(workspaceId).catch(() => { });
   }
 
   let syncResult = null;
@@ -199,13 +203,18 @@ export async function GET(request: NextRequest) {
       characterCount: v.character_count,
       scheduledAt: v.scheduled_at ?? null,
       publishedAt: v.published_at ?? null,
-      error: v.error,
+      error: sanitizeVariantErrorForUser(v.error, v.platform),
       createdAt: v.created_at,
       updatedAt: v.updated_at,
       syncStatus: cap.telemetryTier === 'publish_only'
         ? 'unsupported'
         : primaryPp?.sync_status || (primaryPp?.engagement?._syncError ? 'error' : primaryPp?.engagement?.syncedAt ? 'synced' : 'pending'),
-      syncError: primaryPp?.sync_error ?? primaryPp?.engagement?._syncError ?? null,
+      syncError: (() => {
+        const rawSyncErr = primaryPp?.sync_error ?? primaryPp?.engagement?._syncError ?? null;
+        return rawSyncErr
+          ? sanitizeUserFacingError(String(rawSyncErr), { surface: 'sync', platform: v.platform })
+          : null;
+      })(),
       lastSyncedAt: primaryPp?.last_synced_at ?? primaryPp?.engagement?._lastSyncedAt ?? primaryPp?.engagement?.syncedAt ?? null,
       engagement: {
         ...normalizedEngagement,
@@ -258,8 +267,8 @@ export async function GET(request: NextRequest) {
     const origin: 'flightplan' | 'quick-broadcast' | 'ai-composer' = isFlightPlan
       ? 'flightplan'
       : isQuickBroadcast
-      ? 'quick-broadcast'
-      : 'ai-composer';
+        ? 'quick-broadcast'
+        : 'ai-composer';
 
     return {
       id: p.id,
@@ -316,7 +325,7 @@ export async function DELETE(request: NextRequest) {
   let bodyData: { postId?: string; variantId?: string; deleteFromPlatform?: boolean } = {};
   try {
     bodyData = await request.json();
-  } catch {}
+  } catch { }
 
   const postId = searchParams.get('postId') || bodyData.postId || null;
   const variantId = searchParams.get('variantId') || bodyData.variantId || null;

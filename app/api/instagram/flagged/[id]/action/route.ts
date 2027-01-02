@@ -8,6 +8,7 @@ import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { recordAiReplyFeedback } from '@/lib/services/automation/voiceContextLoader';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 const APPROVED_LINK_DM_TEMPLATES = [
   (u: string, link: string) => `Hey @${u}! Here's the link you asked for: ${link}`,
@@ -179,8 +180,20 @@ export async function POST(
     let accessToken: string;
     try {
       accessToken = await decryptToken(connection.access_token_encrypted);
-    } catch {
-      return NextResponse.json({ error: 'Failed to decrypt access token' }, { status: 500 });
+    } catch (decErr) {
+      void reportOperationalErrorToAdminAudit({
+        action: 'system_platform_token_error',
+        provider: 'instagram',
+        platform: 'instagram',
+        service: 'instagram_flagged_action',
+        workspaceId,
+        connectionId: connection.id,
+        rawError: decErr instanceof Error ? `Failed to decrypt access token: ${decErr.message}` : 'Failed to decrypt access token',
+      });
+      return NextResponse.json(
+        { error: 'Your Instagram connection needs to be refreshed — please reconnect it in Channels.' },
+        { status: 500 }
+      );
     }
 
     const groqApiKey = config.GROQ_API_KEY || process.env.GROQ_API_KEY;
@@ -221,18 +234,18 @@ export async function POST(
       const dmResult =
         useHumanAgentTag && typeof automation.sendPrivateMessageWithTag === 'function'
           ? await automation.sendPrivateMessageWithTag(
-              accessToken,
-              connection.platform_user_id,
-              item.sender_id,
-              replyText,
-              { useHumanAgentTag: true, allowStandardFallback: dmAgeHours < 24 }
-            )
+            accessToken,
+            connection.platform_user_id,
+            item.sender_id,
+            replyText,
+            { useHumanAgentTag: true, allowStandardFallback: dmAgeHours < 24 }
+          )
           : await automation.sendPrivateMessage(
-              accessToken,
-              connection.platform_user_id,
-              item.sender_id,
-              replyText
-            );
+            accessToken,
+            connection.platform_user_id,
+            item.sender_id,
+            replyText
+          );
 
       if (!dmResult) {
         await supabaseAdmin

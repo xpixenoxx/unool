@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { API_VERSIONS } from '@/lib/platforms/apiVersions';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 
 
@@ -53,7 +54,16 @@ export async function POST(request: NextRequest) {
       let accessToken: string;
       try {
         accessToken = await decryptToken(connection.access_token_encrypted);
-      } catch {
+      } catch (decErr) {
+        void reportOperationalErrorToAdminAudit({
+          action: 'system_platform_token_error',
+          provider: 'instagram',
+          platform: 'instagram',
+          service: 'instagram_webhook_subscribe',
+          workspaceId,
+          connectionId: connection.id,
+          rawError: decErr instanceof Error ? `Failed to decrypt access token: ${decErr.message}` : 'Failed to decrypt access token',
+        });
         accounts.push({
           connectionId: connection.id,
           username: connection.username || null,
@@ -62,7 +72,7 @@ export async function POST(request: NextRequest) {
           subscribedFields: [],
           hasMessages: false,
           hasReactions: false,
-          error: 'Failed to decrypt access token',
+          error: 'Your Instagram connection needs to be refreshed — please reconnect it in Channels.',
         });
         continue;
       }

@@ -15,6 +15,8 @@ import { sanitizeVideoCoverOptions } from '@/lib/platforms/videoCoverOptions';
 import { sanitizeYouTubeOptions } from '@/lib/platforms/youtube/options';
 import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { sanitizeInstagramFirstComment } from '@/lib/platforms/instagram/firstComment';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -175,7 +177,7 @@ export async function POST(request: NextRequest) {
             adaptationPromptVersion: 'direct-broadcast',
           });
           await postRepository.updateStatus(existing.id, 'publishing');
-          
+
           await supabaseAdmin.from('post_variants').delete().eq('post_id', existing.id);
         }
       }
@@ -245,7 +247,7 @@ export async function POST(request: NextRequest) {
             message: `${platform} requires post text to publish.`,
           };
         }
-        
+
         const finalMedia = await optimizeMediaForPlatform(normalizedMedia, platform);
 
         const variantMetadata: Record<string, unknown> = {
@@ -343,7 +345,17 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       logger.error('Broadcast API error', { traceId, error: err });
-      return NextResponse.json({ error: 'Broadcast failed', details: err.message }, { status: 500 });
+      void reportOperationalErrorToAdminAudit({
+        service: 'composer_broadcast',
+        rawError: err,
+      });
+      return NextResponse.json(
+        {
+          error: 'Broadcast failed',
+          details: sanitizeUserFacingError(err.message, { surface: 'publish' }),
+        },
+        { status: 500 }
+      );
     }
   });
 }

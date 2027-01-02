@@ -1,6 +1,7 @@
 import { AIProvider, AIResponse, AIError, GenerationOptions } from '../types';
 import { Result, ok, err } from '@/lib/shared/Result';
 import { logger } from '@/lib/logger';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 import { z } from 'zod';
 
 export class OpenAIProvider implements AIProvider {
@@ -40,6 +41,14 @@ export class OpenAIProvider implements AIProvider {
       const data = await response.json();
 
       if (!response.ok) {
+        const errMsg = data.error?.message || `OpenAI API error (${response.status})`;
+        void reportOperationalErrorToAdminAudit({
+          provider: 'openai',
+          model,
+          statusCode: response.status,
+          service: 'openai_provider_generate_text',
+          rawError: errMsg,
+        });
         return err({
           code: 'API_ERROR',
           message: data.error?.message || 'OpenAI API error',

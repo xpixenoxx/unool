@@ -31,6 +31,8 @@ import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { API_VERSIONS, resolveInstagramApiHost } from '@/lib/platforms/apiVersions';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -214,7 +216,25 @@ export async function POST(request: NextRequest) {
 
     const groqApiKey = process.env.GROQ_API_KEY || config.GROQ_API_KEY;
     if (!groqApiKey) {
-      return NextResponse.json({ ok: false, message: 'GROQ_API_KEY not configured' }, { status: 500 });
+      void reportOperationalErrorToAdminAudit({
+        action: 'system_ai_config_error',
+        provider: 'groq',
+        platform: 'instagram',
+        service: 'instagram_sync',
+        workspaceId,
+        connectionId: connection.id,
+        rawError: 'GROQ_API_KEY not configured',
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          message: sanitizeUserFacingError('GROQ_API_KEY not configured', {
+            surface: 'sync',
+            platform: 'instagram',
+          }),
+        },
+        { status: 500 }
+      );
     }
 
     const automation = new InstagramCommentAutomation(groqApiKey);

@@ -14,6 +14,8 @@ import { sanitizeRedditOptions } from '@/lib/platforms/reddit/options';
 import { normalizeHashtags } from '@/lib/platforms/hashtags';
 import { sanitizeStudioDraftSnapshot } from '@/lib/composer/studioDraftState';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -337,6 +339,16 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
     logger.error('Failed to save post as draft', { traceId, error: err });
-    return NextResponse.json({ error: 'Failed to save draft', details: err.message }, { status: 500 });
+    void reportOperationalErrorToAdminAudit({
+      service: 'composer_save_draft',
+      rawError: err,
+    });
+    return NextResponse.json(
+      {
+        error: 'Failed to save draft',
+        details: sanitizeUserFacingError(err.message, { surface: 'general' }),
+      },
+      { status: 500 }
+    );
   }
 }

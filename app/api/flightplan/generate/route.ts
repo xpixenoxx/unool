@@ -21,6 +21,8 @@ import { optimizeMediaForPlatform } from '@/lib/media/ImageOptimizer';
 import { config } from '@/lib/config/schema';
 import { ContentGuard } from '@/lib/ai/ContentGuard';
 import { resolveAiPersonalization } from '@/lib/ai/resolvePersonalization';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 const postRepository = new SupabasePostRepository();
 const profileRepository = new SupabaseProfileRepository();
@@ -328,7 +330,17 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       logger.error('Flight Plan API error', { traceId, error: err, errorString: error });
-      return NextResponse.json({ error: 'Flight Plan generation failed', details: err.message }, { status: 500 });
+      void reportOperationalErrorToAdminAudit({
+        service: 'flightplan_generate',
+        rawError: err,
+      });
+      return NextResponse.json(
+        {
+          error: 'Flight Plan generation failed',
+          details: sanitizeUserFacingError(err.message, { surface: 'ai' }),
+        },
+        { status: 500 }
+      );
     }
   });
 }

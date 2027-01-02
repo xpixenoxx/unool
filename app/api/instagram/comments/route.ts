@@ -4,6 +4,8 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { logger } from '@/lib/logger';
 import { verifyWorkspaceAccess } from '@/lib/auth/workspaceAccess';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
 
 export const dynamic = 'force-dynamic';
 
@@ -91,9 +93,25 @@ export async function GET(request: NextRequest) {
       if (row.flagged_for_review) stats.flagged++;
     }
 
+    const safeComments = (comments || []).map((row: Record<string, unknown>) => ({
+      ...row,
+      reasoning: row.reasoning
+        ? sanitizeTriageRationale(String(row.reasoning), {
+          channel: 'comment',
+          classification: typeof row.classification === 'string' ? row.classification : null,
+        })
+        : row.reasoning,
+      last_error: row.last_error
+        ? sanitizeUserFacingError(String(row.last_error), {
+          surface: 'automation',
+          platform: 'instagram',
+        })
+        : row.last_error,
+    }));
+
     return NextResponse.json(
       {
-        comments: comments || [],
+        comments: safeComments,
         stats,
         pagination: {
           page,

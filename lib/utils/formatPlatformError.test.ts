@@ -11,20 +11,35 @@ describe('formatPlatformError', () => {
     expect(formatted).toContain('LinkedIn does not allow publishing identical content within a short period');
   });
 
-  it('converts token decryption error to actionable reconnection guidance', () => {
+  it('hides app-side token decryption errors from end-user UI', () => {
     const rawDecryptionError = 'Failed to decrypt access token. Please reconnect account.';
     const formatted = formatPlatformError(rawDecryptionError);
-    expect(formatted).toContain('Failed to decrypt access token');
-    expect(formatted).toContain('Settings');
+    expect(formatted).not.toMatch(/decrypt/i);
+    expect(formatted).toContain('Temporary delivery delay while publishing');
   });
 
-  it('converts Pinterest trial app error to clean message', () => {
+  it('hides app-side Pinterest trial/sandbox errors from end-user UI', () => {
     const rawPinterestError =
       'Permission denied (403): {"code":29,"message":"Apps with Trial access may not create Pins in production https://api.pinterest.com - use API Sandbox https://api-sandbox.pinterest.com instead."}';
 
     const formatted = formatPlatformError(rawPinterestError);
-    expect(formatted).toBe(
-      'Apps with Trial access may not create Pins in production https://api.pinterest.com - use API Sandbox https://api-sandbox.pinterest.com instead.'
+    expect(formatted).not.toMatch(/Trial access|api-sandbox/i);
+    expect(formatted).toContain('Temporary delivery delay while publishing to Pinterest');
+  });
+
+  it('converts user OAuth token expiry into clean account reconnection guidance', () => {
+    const formatted = formatPlatformError('Instagram OAuthException: Session has expired');
+    expect(formatted).not.toMatch(/OAuthException/i);
+    expect(formatted).toContain('Your Instagram connection needs to be refreshed');
+    expect(formatted).toContain('Channels');
+  });
+
+  it('hides Groq / AI model / platform rate-limit internals from end-user UI', () => {
+    expect(formatPlatformError('Groq API error (429): Rate limit reached for model openai/gpt-oss-120b on TPM')).not.toMatch(
+      /groq|gpt-oss|429|tpm/i
+    );
+    expect(formatPlatformError('Application request limit reached (#4)')).not.toMatch(
+      /Application request limit|#4/i
     );
   });
 

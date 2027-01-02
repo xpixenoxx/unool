@@ -1,6 +1,7 @@
 import { AIProvider, AIResponse, AIError, GenerationOptions } from '../types';
 import { Result, ok, err } from '@/lib/shared/Result';
 import { logger } from '@/lib/logger';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 import { z } from 'zod';
 import { config } from '@/lib/config/schema';
 
@@ -61,9 +62,17 @@ export class AnthropicProvider implements AIProvider {
             continue;
           }
 
+          const anthropicMsg = data.error ? JSON.stringify(data.error) : 'Anthropic API error';
+          void reportOperationalErrorToAdminAudit({
+            provider: 'anthropic',
+            model: currentModel,
+            statusCode: response.status,
+            service: 'anthropic_provider_generate_text',
+            rawError: anthropicMsg,
+          });
           return err({
             code: 'API_ERROR',
-            message: data.error ? JSON.stringify(data.error) : 'Anthropic API error',
+            message: anthropicMsg,
             provider: this.name,
             retryable: response.status >= 500 || response.status === 429,
             name: 'AnthropicError',
@@ -89,9 +98,17 @@ export class AnthropicProvider implements AIProvider {
       }
     }
 
+    const exhaustedMsg = 'Anthropic API error: No accessible Claude models succeeded for the configured API key.';
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_ai_model_unavailable',
+      provider: 'anthropic',
+      model: requestedModel,
+      service: 'anthropic_provider_fallback_cascade',
+      rawError: exhaustedMsg,
+    });
     return err({
       code: 'API_ERROR',
-      message: 'Anthropic API error: No accessible Claude models succeeded for the configured API key.',
+      message: exhaustedMsg,
       provider: this.name,
       retryable: false,
       name: 'AnthropicError',

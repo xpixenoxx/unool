@@ -2,6 +2,7 @@ import { AIProvider, AIResponse, AIError, GenerationOptions } from '../types';
 import { Result, ok, err } from '@/lib/shared/Result';
 import { logger } from '@/lib/logger';
 import { resolveAiGatewayEndpoint, getWorkersAi } from '@/lib/cloudflare/edgeBindings';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 import { z } from 'zod';
 
 type GroqErrorWithGeneration = AIError & {
@@ -243,6 +244,14 @@ export class GroqProvider implements AIProvider {
                 remainingMs: deadlineMs - Date.now(),
                 model,
               });
+              void reportOperationalErrorToAdminAudit({
+                action: 'system_ai_rate_limit',
+                provider: gatewayProvider,
+                model,
+                statusCode: response.status,
+                service: 'ai_provider_generate_text',
+                rawError: errMsg,
+              });
               return err(lastError);
             }
 
@@ -256,6 +265,13 @@ export class GroqProvider implements AIProvider {
             continue;
           }
 
+          void reportOperationalErrorToAdminAudit({
+            provider: gatewayProvider,
+            model,
+            statusCode: response.status,
+            service: 'ai_provider_generate_text',
+            rawError: errMsg,
+          });
           return err(lastError);
         }
 
@@ -545,6 +561,15 @@ export class GroqProvider implements AIProvider {
 
       const workersAiAttempt = await tryWorkersAiFallback(fallbackPrompt);
       if (workersAiAttempt) return workersAiAttempt;
+
+      void reportOperationalErrorToAdminAudit({
+        action: 'system_ai_model_unavailable',
+        provider: this.name,
+        model: activeModel,
+        service: 'ai_provider_fallback_cascade',
+        rawError:
+          lastError?.message || primaryError?.message || 'All Groq fallback models failed',
+      });
 
       if (primaryError && lastError && primaryError.message !== lastError.message) {
         return err({

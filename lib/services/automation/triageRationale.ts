@@ -48,6 +48,12 @@ const INTERNAL_TECHNICAL_PATTERNS: RegExp[] = [
   /\bplan\s+quota\s+data\s+unavailable\b/i,
   /\busage\s+quota\s+temporarily\s+unavailable\b/i,
   /\bquota\s+temporarily\s+unavailable\b/i,
+  /\bapplication\s+request\s+limit\b/i,
+  /\buser\s+request\s+limit\b/i,
+  /\b(?:quotaexceeded|dailylimitexceeded|ratelimitexceeded)\b/i,
+  /\btrial\s+access\b/i,
+  /\bapi[- ]sandbox\b/i,
+  /\b(?:qstash|upstash|supabase|redis|postgres|pgrst\d+|encryption_key)\b/i,
 ];
 
 /**

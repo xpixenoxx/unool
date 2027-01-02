@@ -9,6 +9,7 @@
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { queryInChunks, selectPrimaryPlatformPost } from '@/lib/supabase/chunkedQuery';
 import { logger } from '@/lib/logger';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
 import { getWorkspacePlanInfo } from '@/lib/plan-enforcement';
 import {
   reconcileStalePublishingVariants,
@@ -379,9 +380,15 @@ export async function loadWorkspaceSignalAnalytics(
       publishedAt: v.published_at ?? primaryPp?.published_at ?? null,
       platformPostId: primaryPp?.platform_post_id || v.platform_post_id || null,
       platformUrl: primaryPp?.platform_url || v.platform_url || null,
-      error: v.error ? (typeof v.error === 'string' ? v.error : v.error.message || JSON.stringify(v.error)) : null,
+      error: (() => {
+        if (!v.error) return null;
+        const rawErr = typeof v.error === 'string' ? v.error : v.error.message || JSON.stringify(v.error);
+        return sanitizeUserFacingError(rawErr, { surface: 'publish', platform: v.platform });
+      })(),
       syncStatus: primaryPp?.sync_status ?? null,
-      syncError: primaryPp?.sync_error ?? null,
+      syncError: primaryPp?.sync_error
+        ? sanitizeUserFacingError(String(primaryPp.sync_error), { surface: 'sync', platform: v.platform })
+        : null,
       lastSyncedAt: primaryPp?.last_synced_at ?? primaryPp?.engagement?._lastSyncedAt ?? primaryPp?.engagement?.syncedAt ?? null,
       rawEngagement: primaryPp?.engagement ?? null,
     });

@@ -87,9 +87,29 @@ const actionColors: Record<string, string> = {
   user_update: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
   user_delete: 'bg-destructive/10 text-destructive dark:bg-destructive/30',
   impersonate: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-400',
+  system_ai_rate_limit: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border-amber-300/60',
+  system_ai_model_unavailable: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300 border-red-300/60',
+  system_ai_config_error: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300 border-red-300/60',
+  system_platform_rate_limit: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border-amber-300/60',
+  system_platform_token_error: 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300 border-rose-300/60',
+  system_dispatch_failure: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300 border-orange-300/60',
 };
 
+const systemActionLabels: Record<string, string> = {
+  system_ai_rate_limit: 'AI Rate Limit',
+  system_ai_model_unavailable: 'AI Model Unavailable',
+  system_ai_config_error: 'AI Config Error',
+  system_platform_rate_limit: 'Platform Limit Reached',
+  system_platform_token_error: 'API Token Error',
+  system_dispatch_failure: 'System Dispatch Alert',
+};
+
+function isSystemAuditLog(log: AdminAuditLog): boolean {
+  return log.metadata?.systemGenerated === true || log.action.startsWith('system_');
+}
+
 function formatAction(action: string): string {
+  if (systemActionLabels[action]) return systemActionLabels[action];
   return action
     .split('_')
     .map(w => w.charAt(0).toUpperCase() + w.slice(1))
@@ -131,6 +151,9 @@ function getLogUserInfo(log: AdminAuditLog) {
 
 function getChangeSummaryText(log: AdminAuditLog): string {
   const meta = log.metadata || {};
+  if (isSystemAuditLog(log)) {
+    return String(meta.reason || meta.rawError || 'System operational alert');
+  }
   switch (log.action) {
     case 'user_suspend': {
       const reason = (meta.reason as string) || 'Suspended by admin';
@@ -168,6 +191,51 @@ function getChangeSummaryText(log: AdminAuditLog): string {
 function renderAuditChange(log: AdminAuditLog) {
   const meta = log.metadata || {};
   const { action } = log;
+
+  if (isSystemAuditLog(log)) {
+    const provider = typeof meta.provider === 'string' ? meta.provider.toUpperCase() : null;
+    const model = typeof meta.model === 'string' ? meta.model : null;
+    const statusCode = typeof meta.statusCode === 'number' ? `HTTP ${meta.statusCode}` : null;
+    const service = typeof meta.service === 'string' ? meta.service : null;
+    const rawDetail =
+      (typeof meta.rawError === 'string' && meta.rawError) ||
+      (typeof meta.reason === 'string' && meta.reason) ||
+      'Operational incident recorded by Unool System Monitor';
+    const isCritical = meta.severity === 'critical';
+    const boxTone = isCritical
+      ? 'text-red-800 dark:text-red-200 bg-red-50/90 dark:bg-red-950/40 border-red-200 dark:border-red-900/50'
+      : 'text-amber-900 dark:text-amber-200 bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/50';
+
+    return (
+      <div className={`mt-1.5 flex flex-col gap-1 text-xs border rounded-md px-2.5 py-1.5 ${boxTone}`}>
+        <div className="flex items-center gap-1.5 flex-wrap font-semibold">
+          <ShieldAlert className="h-3.5 w-3.5 flex-shrink-0" />
+          {provider && <span className="uppercase tracking-wide">{provider}</span>}
+          {model && (
+            <>
+              <span className="opacity-40">•</span>
+              <span className="font-mono text-[11px] font-normal">{model}</span>
+            </>
+          )}
+          {statusCode && (
+            <>
+              <span className="opacity-40">•</span>
+              <span className="font-mono text-[11px]">{statusCode}</span>
+            </>
+          )}
+          {service && (
+            <>
+              <span className="opacity-40">•</span>
+              <span className="font-mono text-[11px] font-normal opacity-80">[{service}]</span>
+            </>
+          )}
+        </div>
+        <div className="font-mono text-[11px] leading-relaxed break-words opacity-90">
+          {rawDetail}
+        </div>
+      </div>
+    );
+  }
 
   switch (action) {
     case 'user_suspend': {
@@ -378,7 +446,7 @@ function LogTable({
                       userInfo.email || '',
                       userInfo.name || '',
                       `"${getChangeSummaryText(log).replace(/"/g, '""')}"`,
-                      userMap.get(log.adminUserId)?.email || 'Unknown',
+                      isSystemAuditLog(log) ? 'System Monitor' : (userMap.get(log.adminUserId)?.email || 'Unknown'),
                       log.createdAt,
                       log.ipHash || '',
                       JSON.stringify(log.metadata).replace(/"/g, '""'),
@@ -474,12 +542,21 @@ function LogTable({
                           </Box>
                         </td>
                         <td className="p-4 align-top">
-                          <Flex align="center" gap={2}>
-                            <User className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                            <Text size="sm" className="truncate max-w-[160px]" title={admin?.email || 'Unknown'}>
-                              {admin?.email || 'Unknown'}
-                            </Text>
-                          </Flex>
+                          {isSystemAuditLog(log) ? (
+                            <Flex align="center" gap={2}>
+                              <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+                              <Text size="sm" weight="medium" className="truncate max-w-[160px]" title="Unool System Monitor">
+                                System Monitor
+                              </Text>
+                            </Flex>
+                          ) : (
+                            <Flex align="center" gap={2}>
+                              <User className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+                              <Text size="sm" className="truncate max-w-[160px]" title={admin?.email || 'Unknown'}>
+                                {admin?.email || 'Unknown'}
+                              </Text>
+                            </Flex>
+                          )}
                         </td>
                         <td className="p-4 align-top">
                           <Flex align="center" gap={2}>
@@ -561,8 +638,12 @@ function LogTable({
                   </span>
                 </div>
                 <div>
-                  <span className="text-muted-foreground block">Admin User:</span>
-                  <span className="font-medium">{userMap.get(selectedLog.adminUserId)?.email || 'Unknown'}</span>
+                  <span className="text-muted-foreground block">Recorded By:</span>
+                  <span className="font-medium">
+                    {isSystemAuditLog(selectedLog)
+                      ? 'Unool System Monitor'
+                      : (userMap.get(selectedLog.adminUserId)?.email || 'Unknown')}
+                  </span>
                 </div>
                 <div>
                   <span className="text-muted-foreground block">IP Hash:</span>
@@ -608,6 +689,7 @@ export default function AdminAuditPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'system' | 'admin'>('all');
 
   const fetchData = React.useCallback(async () => {
     setLoading(true);
@@ -634,15 +716,21 @@ export default function AdminAuditPage() {
     fetchData();
   }, [fetchData]);
 
-  // Client-side filtering enriched with target user and summary search
+  // Client-side filtering enriched with category filter, target user, and summary search
   const filteredLogs = useMemo(() => {
-    if (!searchQuery) return logs;
+    const byCategory = logs.filter(log => {
+      if (categoryFilter === 'system') return isSystemAuditLog(log);
+      if (categoryFilter === 'admin') return !isSystemAuditLog(log);
+      return true;
+    });
+    if (!searchQuery) return byCategory;
     const q = searchQuery.toLowerCase();
-    return logs.filter(log => {
+    return byCategory.filter(log => {
       const userInfo = getLogUserInfo(log);
       const summary = getChangeSummaryText(log).toLowerCase();
       return (
         log.action.toLowerCase().includes(q) ||
+        formatAction(log.action).toLowerCase().includes(q) ||
         log.targetType.toLowerCase().includes(q) ||
         log.targetId?.toLowerCase().includes(q) ||
         userInfo.email?.toLowerCase().includes(q) ||
@@ -653,7 +741,7 @@ export default function AdminAuditPage() {
         log.ipHash?.toLowerCase().includes(q)
       );
     });
-  }, [logs, searchQuery]);
+  }, [logs, searchQuery, categoryFilter]);
 
   if (loading && !logs.length) {
     return (
@@ -687,11 +775,27 @@ export default function AdminAuditPage() {
               example="Filter by user email, 'user_suspend', or 'subscription_change_plan' to trace who made specific changes and when."
             />
           </Flex>
-          <Text color="muted">Track all administrative actions across the platform</Text>
+          <Text color="muted">Track administrative actions and Unool system/API operational alerts</Text>
         </Box>
-        <Flex gap={3} className="items-center">
+        <Flex gap={3} className="items-center flex-wrap">
+          <Select
+            value={categoryFilter}
+            onValueChange={(v: 'all' | 'system' | 'admin') => {
+              setCategoryFilter(v);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger className="w-[185px]">
+              <SelectValue placeholder="Filter category" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Records</SelectItem>
+              <SelectItem value="system">System &amp; API Alerts</SelectItem>
+              <SelectItem value="admin">Admin Actions</SelectItem>
+            </SelectContent>
+          </Select>
           <Input
-            placeholder="Search by action, user email, reason..."
+            placeholder="Search by action, provider, email, reason..."
             value={searchQuery}
             onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
             className="w-80"

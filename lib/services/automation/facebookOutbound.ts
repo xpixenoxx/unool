@@ -18,6 +18,7 @@ import {
 } from '@/lib/services/automation/unifiedMetaEngine';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 async function loadFacebookConfig(workspaceId: string): Promise<Record<string, any> | null> {
   const { data: tableCfg, error: tableErr } = await supabaseAdmin
@@ -159,6 +160,15 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
   } catch (decErr) {
     const errorMsg = 'Failed to decrypt Facebook access token';
     logger.error(errorMsg, { connectionId: connection.id, error: decErr });
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_platform_token_error',
+      provider: 'facebook',
+      platform: 'facebook',
+      service: `fb_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: decErr instanceof Error ? `${errorMsg}: ${decErr.message}` : errorMsg,
+    });
     await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true });
   }
@@ -170,6 +180,15 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
   } catch (tokenErr) {
     const errorMsg = 'Failed to get Facebook page access token';
     logger.error(errorMsg, { pageId, error: tokenErr });
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_platform_token_error',
+      provider: 'facebook',
+      platform: 'facebook',
+      service: `fb_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: tokenErr instanceof Error ? `${errorMsg}: ${tokenErr.message}` : errorMsg,
+    });
     await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true });
   }
@@ -181,6 +200,15 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
     process.env.OPENAI_API_KEY;
   if (!groqApiKey) {
     const errorMsg = 'GROQ_API_KEY not configured';
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_ai_config_error',
+      provider: 'groq',
+      platform: 'facebook',
+      service: `fb_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: errorMsg,
+    });
     await markDeadLetter(workspaceId, jobType, targetId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true });
   }
@@ -675,6 +703,15 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
       errorMsg.includes('Permission denied (403)');
 
     logger.error('Facebook outbound job failed', { jobId, jobType, targetId, error: errorMsg, permanent: isPermanentAuthOrPermissionError });
+
+    void reportOperationalErrorToAdminAudit({
+      provider: 'facebook',
+      platform: 'facebook',
+      service: `fb_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: jobErr,
+    });
 
     if (jobType === 'comment_reply' && commentId && pendingClassified) {
       const failedMeta = pendingClassified as {

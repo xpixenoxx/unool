@@ -9,6 +9,7 @@ import {
   reconcileStalePublishingVariants,
   STALE_PUBLISHING_TIMEOUT_MS,
 } from '@/lib/services/PublishService';
+import { sanitizeVariantErrorForUser } from '@/lib/errors/operationalErrorGuard';
 
 const postRepository = new SupabasePostRepository();
 
@@ -86,8 +87,8 @@ export async function GET(
     const origin: 'flightplan' | 'quick-broadcast' | 'ai-composer' = isFlightPlan
       ? 'flightplan'
       : isQuickBroadcast
-      ? 'quick-broadcast'
-      : 'ai-composer';
+        ? 'quick-broadcast'
+        : 'ai-composer';
 
     const connectionIds = Array.from(
       new Set(allVariants.map(v => v.platformConnectionId).filter((id): id is string => Boolean(id)))
@@ -141,7 +142,7 @@ export async function GET(
           autoFirstComment: v.autoFirstComment,
           platformMetadata: v.platformMetadata ?? null,
           status: v.status,
-          error: v.error,
+          error: sanitizeVariantErrorForUser(v.error, v.platform),
           platformUrl: variantPlatformUrls[v.id] || null,
           createdAt: v.createdAt.toISOString(),
           updatedAt: v.updatedAt.toISOString(),
@@ -187,7 +188,7 @@ export async function DELETE(
       }
     }
 
-    
+
 
     // 1. Find all variants for this post
     const variants = await postRepository.findVariantsByPostId(postId);

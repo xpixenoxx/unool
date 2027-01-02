@@ -17,6 +17,7 @@ import {
 import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams) {
   const { jobId, jobType, workspaceId, connectionId, threadsUserId, replyId, replyText, eventType } = params;
@@ -135,6 +136,15 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
   } catch (decErr) {
     const errorMsg = 'Failed to decrypt Threads access token';
     logger.error(errorMsg, { connectionId: connection.id, error: decErr });
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_platform_token_error',
+      provider: 'threads',
+      platform: 'threads',
+      service: `threads_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: decErr instanceof Error ? `${errorMsg}: ${decErr.message}` : errorMsg,
+    });
     await markDeadLetter(workspaceId, jobType, replyId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true });
   }
@@ -177,6 +187,15 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
     process.env.OPENAI_API_KEY;
   if (!groqApiKey) {
     const errorMsg = 'GROQ_API_KEY not configured';
+    void reportOperationalErrorToAdminAudit({
+      action: 'system_ai_config_error',
+      provider: 'groq',
+      platform: 'threads',
+      service: `threads_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: errorMsg,
+    });
     await markDeadLetter(workspaceId, jobType, replyId, errorMsg, params);
     return NextResponse.json({ error: errorMsg, deadLetter: true });
   }
@@ -353,6 +372,14 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
   } catch (jobErr) {
     const errorMsg = jobErr instanceof Error ? jobErr.message : String(jobErr);
     logger.error('Threads outbound job failed', { jobId, jobType, replyId, error: errorMsg });
+    void reportOperationalErrorToAdminAudit({
+      provider: 'threads',
+      platform: 'threads',
+      service: `threads_outbound_${jobType}`,
+      workspaceId,
+      connectionId: connection.id,
+      rawError: jobErr,
+    });
     if (pendingClassified) {
       await upsertReplyLog(
         workspaceId,

@@ -20,6 +20,8 @@ import {
   ensureBrandLinksInText,
   sanitizeStudioDraftSnapshot,
 } from '@/lib/composer/studioDraftState';
+import { sanitizeUserFacingError } from '@/lib/errors/operationalErrorGuard';
+import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 
 const postRepository = new SupabasePostRepository();
@@ -352,7 +354,17 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       logger.error('Composer adaptation API error', { traceId, error: err, errorString: error });
-      return NextResponse.json({ error: 'Adaptation failed', details: err.message }, { status: 500 });
+      void reportOperationalErrorToAdminAudit({
+        service: 'composer_adapt',
+        rawError: err,
+      });
+      return NextResponse.json(
+        {
+          error: 'Adaptation failed',
+          details: sanitizeUserFacingError(err.message, { surface: 'ai' }),
+        },
+        { status: 500 }
+      );
     }
   });
 }
