@@ -508,22 +508,41 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
   );
 
   it.each<MetaAutomationPlatform>(['instagram', 'facebook'])(
-    'respects autoReplyLinkRequests=false by suppressing post-attached resource DMs on %s comments',
+    'forces all 4 core comment intent flags to true on %s even when legacy DB rows store false',
     async (platform) => {
-      const cfg = normalizeMetaAutomationConfig({ auto_reply_link_requests: false }, platform);
-      const postPublicReply = vi.fn().mockResolvedValue({ ok: true, replyId: 'rep_no_dm' });
-      const sendCommentPrivateReply = vi.fn().mockResolvedValue({ ok: true, messageId: 'dm_no' });
+      const cfg = normalizeMetaAutomationConfig(
+        {
+          auto_reply_positive: false,
+          auto_reply_questions: false,
+          auto_reply_link_requests: false,
+          auto_reply_purchase_intent: false,
+        },
+        platform
+      );
+      expect(cfg.autoReplyPositive).toBe(true);
+      expect(cfg.autoReplyQuestions).toBe(true);
+      expect(cfg.autoReplyLinkRequests).toBe(true);
+      expect(cfg.autoReplyPurchaseIntent).toBe(true);
 
+      const postPublicReply = vi.fn().mockResolvedValue({ ok: true, replyId: 'rep_mandatory_on' });
+      const sendCommentPrivateReply = vi.fn().mockResolvedValue({ ok: true, messageId: 'dm_mandatory_on' });
+
+      mockResolvePostAttachedResource.mockResolvedValueOnce({
+        url: 'https://unool.unool.co/kit',
+        slug: 'kit',
+        title: 'Kit',
+        funnel: null,
+      });
       mockAutomation.classifyAndGenerateReply.mockResolvedValueOnce({
-        classification: 'positive',
+        classification: 'link_request',
         confidence: 0.96,
-        suggestedReply: 'Thanks for stopping by!',
+        suggestedReply: 'Sent it over!',
         suggestedDM: null,
         shouldAutoReply: true,
-        shouldSendDM: false,
+        shouldSendDM: true,
         shouldFlagForReview: false,
-        reasoning: 'Positive comment',
-        leadScore: 1,
+        reasoning: 'Resource request',
+        leadScore: 2,
       });
 
       const res = await runUnifiedMetaCommentPipeline({
@@ -533,13 +552,13 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
         brandUsername: 'unool',
         automation: mockAutomation,
         config: cfg,
-        comment: { commentId: 'c_off_1', mediaId: 'm_1', text: 'Awesome post!', commenterId: 'u_off' },
+        comment: { commentId: 'c_on_1', mediaId: 'm_1', text: 'Send link!', commenterId: 'u_on' },
         transport: { postPublicReply, sendCommentPrivateReply },
       });
 
       expect(res.outcome).toBe('replied');
       expect(postPublicReply).toHaveBeenCalledTimes(1);
-      expect(sendCommentPrivateReply).not.toHaveBeenCalled();
+      expect(sendCommentPrivateReply).toHaveBeenCalledTimes(1);
     }
   );
 
@@ -581,4 +600,117 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
       expect(sendDirectMessage).not.toHaveBeenCalled();
     }
   );
+
+  it('uses custom comment reply templates verbatim on positive and link_request, sends attached DM, and keeps AI for questions', async () => {
+    const cfg = normalizeMetaAutomationConfig(
+      {
+        custom_comment_replies_enabled: true,
+        custom_comment_reply_templates: [
+          'Custom template reply one!',
+          'Custom template reply two!',
+        ],
+      },
+      'instagram'
+    );
+    const postPublicReply = vi.fn().mockResolvedValue({ ok: true, replyId: 'rep_custom' });
+    const sendCommentPrivateReply = vi.fn().mockResolvedValue({ ok: true, messageId: 'dm_custom' });
+    mockLexicalTooSimilar.mockReturnValue(true); // Must be bypassed for custom templates
+
+    // 1. link_request with attached resource — uses custom template verbatim AND still dispatches DM
+    mockResolvePostAttachedResource.mockResolvedValueOnce({
+      url: 'https://unool.unool.co/kit',
+      slug: 'kit',
+      title: 'Kit',
+      funnel: null,
+    });
+    mockAutomation.classifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'link_request',
+      confidence: 0.95,
+      suggestedReply: 'AI generated reply that should be replaced',
+      suggestedDM: null,
+      shouldAutoReply: true,
+      shouldSendDM: true,
+      shouldFlagForReview: false,
+      reasoning: 'Link ask',
+      leadScore: 2,
+    });
+
+    const linkRes = await runUnifiedMetaCommentPipeline({
+      platform: 'instagram',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      brandUsername: 'unool',
+      automation: mockAutomation,
+      config: cfg,
+      comment: { commentId: 'c_tpl_link', mediaId: 'm_1', text: 'Send link pls', commenterId: 'u_tpl' },
+      transport: { postPublicReply, sendCommentPrivateReply },
+    });
+
+    expect(linkRes.outcome).toBe('replied');
+    expect(postPublicReply).toHaveBeenCalledTimes(1);
+    const sentLinkPublicText = postPublicReply.mock.calls[0][0];
+    expect(['Custom template reply one!', 'Custom template reply two!']).toContain(sentLinkPublicText);
+    expect(sendCommentPrivateReply).toHaveBeenCalledTimes(1);
+    expect(mockLexicalTooSimilar).not.toHaveBeenCalled();
+
+    // 2. positive comment — uses custom template verbatim
+    postPublicReply.mockClear();
+    mockAutomation.classifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'positive',
+      confidence: 0.95,
+      suggestedReply: 'AI positive reply to override',
+      suggestedDM: null,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Praise',
+      leadScore: 1,
+    });
+
+    const posRes = await runUnifiedMetaCommentPipeline({
+      platform: 'instagram',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      brandUsername: 'unool',
+      automation: mockAutomation,
+      config: cfg,
+      comment: { commentId: 'c_tpl_pos', mediaId: 'm_1', text: 'Love this!', commenterId: 'u_tpl2' },
+      transport: { postPublicReply },
+    });
+
+    expect(posRes.outcome).toBe('replied');
+    expect(['Custom template reply one!', 'Custom template reply two!']).toContain(
+      postPublicReply.mock.calls[0][0]
+    );
+
+    // 3. question comment — custom templates do NOT apply; normal entropy/AI path runs
+    mockLexicalTooSimilar.mockReturnValue(false);
+    postPublicReply.mockClear();
+    mockAutomation.classifyAndGenerateReply.mockResolvedValueOnce({
+      classification: 'question',
+      confidence: 0.92,
+      suggestedReply: 'AI factual answer to question',
+      suggestedDM: null,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Question',
+      leadScore: 1,
+    });
+
+    const qRes = await runUnifiedMetaCommentPipeline({
+      platform: 'instagram',
+      workspaceId: WS_ID,
+      connectionId: 'conn_1',
+      brandUsername: 'unool',
+      automation: mockAutomation,
+      config: cfg,
+      comment: { commentId: 'c_tpl_q', mediaId: 'm_1', text: 'Does it work on iOS?', commenterId: 'u_tpl3' },
+      transport: { postPublicReply },
+    });
+
+    expect(qRes.outcome).toBe('replied');
+    expect(postPublicReply.mock.calls[0][0]).toContain('AI factual answer to question');
+    expect(mockLexicalTooSimilar).toHaveBeenCalled();
+  });
 });

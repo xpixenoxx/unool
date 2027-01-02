@@ -39,6 +39,11 @@ import {
   ensureFollowerLinkPublicReply,
   isExplicitCommentLinkOrResourceRequest,
 } from './followGatePolicy';
+import {
+  normalizeCustomCommentTemplates,
+  pickRandomCustomCommentTemplate,
+  shouldUseCustomCommentTemplate,
+} from './customCommentTemplates';
 import { dispatchSoftFollowReminderDm } from './followReminder';
 import {
   loadActiveWorkspaceCampaigns,
@@ -152,20 +157,10 @@ export function normalizeMetaAutomationConfig(
     platform,
     enabled: overrides.enabled ?? cfg.enabled ?? true,
     autoReplyComments: Boolean(autoReplyComments),
-    autoReplyPositive:
-      overrides.autoReplyPositive ?? cfg.auto_reply_positive ?? cfg.autoReplyPositive ?? true,
-    autoReplyQuestions:
-      overrides.autoReplyQuestions ?? cfg.auto_reply_questions ?? cfg.autoReplyQuestions ?? true,
-    autoReplyLinkRequests:
-      overrides.autoReplyLinkRequests ??
-      cfg.auto_reply_link_requests ??
-      cfg.autoReplyLinkRequests ??
-      true,
-    autoReplyPurchaseIntent:
-      overrides.autoReplyPurchaseIntent ??
-      cfg.auto_reply_purchase_intent ??
-      cfg.autoReplyPurchaseIntent ??
-      true,
+    autoReplyPositive: true,
+    autoReplyQuestions: true,
+    autoReplyLinkRequests: true,
+    autoReplyPurchaseIntent: true,
     linkUrl: overrides.linkUrl ?? cfg.link_url ?? cfg.linkUrl ?? undefined,
     promotionalSubdomainUrl: overrides.promotionalSubdomainUrl,
     brandName: overrides.brandName,
@@ -237,6 +232,17 @@ export function normalizeMetaAutomationConfig(
       cfg.auto_stop_on_low_quality ??
       cfg.autoStopOnLowQuality ??
       true,
+    customCommentRepliesEnabled: Boolean(
+      overrides.customCommentRepliesEnabled ??
+        cfg.custom_comment_replies_enabled ??
+        cfg.customCommentRepliesEnabled ??
+        false
+    ),
+    customCommentReplyTemplates: normalizeCustomCommentTemplates(
+      overrides.customCommentReplyTemplates ??
+        cfg.custom_comment_reply_templates ??
+        cfg.customCommentReplyTemplates
+    ),
     responseLanguage: overrides.responseLanguage ?? cfg.response_language ?? cfg.responseLanguage ?? undefined,
     responseStyle: overrides.responseStyle ?? cfg.response_style ?? cfg.responseStyle ?? undefined,
     writingScript: overrides.writingScript ?? cfg.writing_script ?? cfg.writingScript ?? undefined,
@@ -910,18 +916,6 @@ export async function runUnifiedMetaCommentPipeline(
     promotionalLink: classified.promotionalLink,
   });
 
-  if (classified.stoppedByQualityGate && typeof recordAiReplyFeedback === 'function') {
-    void recordAiReplyFeedback({
-      workspaceId,
-      channel: 'comment',
-      inboundText: comment.text,
-      aiDraft: classified.suggestedReply,
-      action: 'quality_stopped',
-      qualityScore: classified.qualityScore ?? null,
-      stopReason: classified.stopReason || 'Quality gate stopped weak reply',
-    });
-  }
-
   // 9. Spam auto-hide BEFORE !shouldAutoReply early return
   if (
     classified.classification === 'spam' &&
@@ -933,18 +927,58 @@ export async function runUnifiedMetaCommentPipeline(
     return { outcome: 'spam_hidden', classified };
   }
 
+  // 9b. User-configured Custom Comment Reply Templates (positive & link_request)
+  // Replaces AI public reply text verbatim without running humanizer or entropy guard.
+  const eligibleForCustomTemplate = shouldUseCustomCommentTemplate({
+    classification: classified.classification,
+    customCommentRepliesEnabled: config.customCommentRepliesEnabled,
+    customCommentReplyTemplates: config.customCommentReplyTemplates,
+    autoReplyPositive: config.autoReplyPositive,
+    autoReplyLinkRequests: config.autoReplyLinkRequests,
+  });
+  const pickedCustomTemplate = eligibleForCustomTemplate
+    ? pickRandomCustomCommentTemplate(
+        config.customCommentReplyTemplates || [],
+        recentReplies
+      )
+    : null;
+  const usingCustomTemplate = Boolean(
+    pickedCustomTemplate &&
+      (classified.shouldAutoReply || classified.stoppedByQualityGate === true)
+  );
+  if (usingCustomTemplate && pickedCustomTemplate) {
+    classified.shouldAutoReply = true;
+    classified.suggestedReply = pickedCustomTemplate;
+    classified.stoppedByQualityGate = false;
+    classified.reasoning = `${classified.reasoning ? `${classified.reasoning} ` : ''}(custom comment template)`.trim();
+  }
+
+  if (!usingCustomTemplate && classified.stoppedByQualityGate && typeof recordAiReplyFeedback === 'function') {
+    void recordAiReplyFeedback({
+      workspaceId,
+      channel: 'comment',
+      inboundText: comment.text,
+      aiDraft: classified.suggestedReply,
+      action: 'quality_stopped',
+      qualityScore: classified.qualityScore ?? null,
+      stopReason: classified.stopReason || 'Quality gate stopped weak reply',
+    });
+  }
+
   // 10. Policy skip check
   if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
     return { outcome: 'skipped_by_policy', classified };
   }
 
-  // 11. Humanize + sanitize
+  // 11. Humanize + sanitize (custom templates bypass humanizer to stay verbatim)
   let finalReply = classified.suggestedReply;
-  try {
-    const humanized = ContentHumanizer.humanize(finalReply, platform);
-    finalReply = humanized.humanized || finalReply;
-  } catch {
-    // Fallback to raw reply
+  if (!usingCustomTemplate) {
+    try {
+      const humanized = ContentHumanizer.humanize(finalReply, platform);
+      finalReply = humanized.humanized || finalReply;
+    } catch {
+      // Fallback to raw reply
+    }
   }
   finalReply = ContentGuard.sanitizeOutput(finalReply);
 
@@ -973,9 +1007,11 @@ export async function runUnifiedMetaCommentPipeline(
 
   const publicReplyToPost = willPostFollowGate
     ? followAskText
-    : shouldSendPostResourceDm && isExplicitLinkRequest
-      ? ensureFollowerLinkPublicReply(finalReply, recentReplies, comment.text)
-      : finalReply;
+    : usingCustomTemplate
+      ? finalReply
+      : shouldSendPostResourceDm && isExplicitLinkRequest
+        ? ensureFollowerLinkPublicReply(finalReply, recentReplies, comment.text)
+        : finalReply;
 
   // 14. Anti-duplication check
   const isFactualAnswer =
@@ -991,6 +1027,7 @@ export async function runUnifiedMetaCommentPipeline(
     .join('\n');
 
   const skipEntropy =
+    usingCustomTemplate ||
     willPostFollowGate ||
     (skipEntropyCheckForExplicitLinkRequest && shouldSendPostResourceDm && isExplicitLinkRequest);
 

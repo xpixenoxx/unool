@@ -461,4 +461,50 @@ describe('processThreadsOutboundJob', () => {
       []
     );
   });
+
+  it('uses custom comment reply templates verbatim for positive/link_request Threads replies and skips entropy check', async () => {
+    dbState.threadsConfig.custom_comment_replies_enabled = true;
+    dbState.threadsConfig.custom_comment_reply_templates = [
+      'Thanks legend — check the thread!',
+      'Appreciate you — link is right here!',
+    ];
+    mockIsTooSimilar.mockReturnValue(true); // Must be bypassed
+    mockClassifyAndGenerateReply.mockResolvedValue({
+      classification: 'positive',
+      confidence: 0.94,
+      suggestedReply: 'AI generated reply that should be ignored',
+      suggestedDM: null,
+      threadHook: null,
+      leadScore: 1,
+      shouldAutoReply: true,
+      shouldSendDM: false,
+      shouldFlagForReview: false,
+      reasoning: 'Positive reply',
+    });
+
+    const res = await processThreadsOutboundJob({
+      jobId: 'job-custom-th-1',
+      jobType: 'reply',
+      workspaceId: 'ws_1',
+      connectionId: 'conn_th_1',
+      threadsUserId: 'th_user_1',
+      replyId: 'reply_th_custom_1',
+      postId: 'root_th_1',
+      replyText: 'Love this breakdown!',
+      replierId: 'fan_threads',
+      eventType: 'reply',
+    });
+
+    expect((await res.json()).success).toBe(true);
+    expect(mockPostReply).toHaveBeenCalledTimes(1);
+    const postedText = mockPostReply.mock.calls[0][2];
+    expect([
+      'Thanks legend — check the thread!',
+      'Appreciate you — link is right here!',
+    ]).toContain(postedText);
+    expect(mockIsTooSimilar).not.toHaveBeenCalled();
+
+    delete dbState.threadsConfig.custom_comment_replies_enabled;
+    delete dbState.threadsConfig.custom_comment_reply_templates;
+  });
 });

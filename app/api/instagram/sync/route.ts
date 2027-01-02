@@ -21,6 +21,7 @@ import {
 import { getPostAutomationContext } from '@/lib/services/automation/postContextService';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { resolveEffectiveCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplatesServer';
 import { resolveEffectiveFollowReminder } from '@/lib/services/automation/followReminder';
 import { loadAdaptiveAiContext } from '@/lib/services/automation/voiceContextLoader';
 import {
@@ -157,8 +158,13 @@ export async function POST(request: NextRequest) {
       .eq('workspace_id', workspaceId)
       .single();
 
-    const [resolvedWorkspaceLinkUrl, promotionalSubdomainUrl, igPostScope, effectiveFollowReminder] =
-      await Promise.all([
+    const [
+      resolvedWorkspaceLinkUrl,
+      promotionalSubdomainUrl,
+      igPostScope,
+      effectiveFollowReminder,
+      effectiveCustomTemplates,
+    ] = await Promise.all([
         resolveCreatorDeliveryLink(workspaceId, {
           configuredLinkUrl: rawConfig?.link_url,
           brandUsername,
@@ -169,15 +175,18 @@ export async function POST(request: NextRequest) {
         }),
         resolveEffectivePostScope(rawConfig, workspaceId, 'instagram'),
         resolveEffectiveFollowReminder(rawConfig, workspaceId),
+        resolveEffectiveCustomCommentTemplates(rawConfig, workspaceId, 'instagram'),
       ]);
 
     const automationConfig: AutomationConfig = (rawConfig && globalAutomationEnabled)
       ? {
         enabled: rawConfig.enabled ?? true,
-        autoReplyPositive: rawConfig.auto_reply_positive ?? true,
-        autoReplyQuestions: rawConfig.auto_reply_questions ?? true,
-        autoReplyLinkRequests: rawConfig.auto_reply_link_requests ?? true,
-        autoReplyPurchaseIntent: rawConfig.auto_reply_purchase_intent ?? true,
+        autoReplyPositive: true,
+        autoReplyQuestions: true,
+        autoReplyLinkRequests: true,
+        autoReplyPurchaseIntent: true,
+        customCommentRepliesEnabled: effectiveCustomTemplates.enabled,
+        customCommentReplyTemplates: effectiveCustomTemplates.templates,
         linkUrl: resolvedWorkspaceLinkUrl,
         promotionalSubdomainUrl: promotionalSubdomainUrl || null,
         brandName: connection.username || null,

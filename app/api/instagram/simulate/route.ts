@@ -95,10 +95,10 @@ export async function POST(request: NextRequest) {
       if (data) {
         automationConfig = {
           enabled: true, // Force enabled for simulation
-          autoReplyPositive: data.auto_reply_positive ?? true,
-          autoReplyQuestions: data.auto_reply_questions ?? true,
-          autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
-          autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
+          autoReplyPositive: true,
+          autoReplyQuestions: true,
+          autoReplyLinkRequests: true,
+          autoReplyPurchaseIntent: true,
           linkUrl: resolvedLinkUrl,
           promotionalSubdomainUrl: promotionalSubdomainUrl || null,
           customInstructions: data.custom_instructions || undefined,

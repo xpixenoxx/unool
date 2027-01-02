@@ -7,6 +7,8 @@ import { isAutomationEnabledServer } from '@/lib/feature-flags-server';
 import { resolveCreatorDeliveryLink } from '@/lib/services/automation/linkResolver';
 import { normalizePostScope, normalizeSelectedPostIds } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { normalizeCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplates';
+import { resolveEffectiveCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplatesServer';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +31,8 @@ const DEFAULT_THREADS_CONFIG = {
   jitterMaxSeconds: 90,
   postScope: 'all' as 'all' | 'selected',
   selectedPostIds: [] as string[],
+  customCommentRepliesEnabled: false,
+  customCommentReplyTemplates: [] as string[],
 };
 
 // GET /api/threads/automation?workspaceId=xxx
@@ -96,17 +100,20 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const effectivePostScope = await resolveEffectivePostScope(configRow, workspaceId, 'threads');
+    const [effectivePostScope, effectiveCustomTemplates] = await Promise.all([
+      resolveEffectivePostScope(configRow, workspaceId, 'threads'),
+      resolveEffectiveCustomCommentTemplates(configRow, workspaceId, 'threads'),
+    ]);
 
     return NextResponse.json({
       ...DEFAULT_THREADS_CONFIG,
       enabled: configRow.enabled ?? false,
       autoReplyReplies: configRow.auto_reply_replies ?? configRow.autoReplyReplies ?? true,
       autoReplyMentions: configRow.auto_reply_mentions ?? configRow.autoReplyMentions ?? true,
-      autoReplyPositive: configRow.auto_reply_positive ?? configRow.autoReplyPositive ?? true,
-      autoReplyQuestions: configRow.auto_reply_questions ?? configRow.autoReplyQuestions ?? true,
-      autoReplyLinkRequests: configRow.auto_reply_link_requests ?? configRow.autoReplyLinkRequests ?? true,
-      autoReplyPurchaseIntent: configRow.auto_reply_purchase_intent ?? configRow.autoReplyPurchaseIntent ?? true,
+      autoReplyPositive: true,
+      autoReplyQuestions: true,
+      autoReplyLinkRequests: true,
+      autoReplyPurchaseIntent: true,
       autoHideSpam: configRow.auto_hide_spam ?? configRow.autoHideSpam ?? true,
       linkUrl: configRow.link_url || configRow.linkUrl || resolvedDefaultLink || null,
       customInstructions: configRow.custom_instructions || configRow.customInstructions || DEFAULT_THREADS_CONFIG.customInstructions,
@@ -118,6 +125,8 @@ export async function GET(request: NextRequest) {
       jitterMaxSeconds: configRow.jitter_max_seconds ?? configRow.jitterMaxSeconds ?? 90,
       postScope: effectivePostScope.postScope,
       selectedPostIds: effectivePostScope.selectedPostIds,
+      customCommentRepliesEnabled: effectiveCustomTemplates.enabled,
+      customCommentReplyTemplates: effectiveCustomTemplates.templates,
       threadsUserId: configRow.threads_user_id || configRow.threadsUserId,
     });
   } catch (error) {
@@ -168,10 +177,10 @@ export async function PUT(request: NextRequest) {
       enabled: rest.enabled ?? true,
       auto_reply_replies: rest.autoReplyReplies ?? true,
       auto_reply_mentions: rest.autoReplyMentions ?? true,
-      auto_reply_positive: rest.autoReplyPositive ?? true,
-      auto_reply_questions: rest.autoReplyQuestions ?? true,
-      auto_reply_link_requests: rest.autoReplyLinkRequests ?? true,
-      auto_reply_purchase_intent: rest.autoReplyPurchaseIntent ?? true,
+      auto_reply_positive: true,
+      auto_reply_questions: true,
+      auto_reply_link_requests: true,
+      auto_reply_purchase_intent: true,
       auto_hide_spam: rest.autoHideSpam ?? true,
       flag_negative: rest.flagNegative ?? true,
       flag_spam: rest.flagSpam ?? true,
@@ -183,6 +192,8 @@ export async function PUT(request: NextRequest) {
       jitter_max_seconds: rest.jitterMaxSeconds ?? 90,
       post_scope: normalizePostScope(rest.postScope),
       selected_post_ids: normalizeSelectedPostIds(rest.selectedPostIds),
+      custom_comment_replies_enabled: Boolean(rest.customCommentRepliesEnabled),
+      custom_comment_reply_templates: normalizeCustomCommentTemplates(rest.customCommentReplyTemplates),
       updated_at: new Date().toISOString(),
     };
 

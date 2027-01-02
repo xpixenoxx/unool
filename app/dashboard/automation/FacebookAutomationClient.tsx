@@ -5,6 +5,7 @@ import { RefreshCw } from 'lucide-react';
 import { formatFacebookPostUrl } from '@/lib/platforms/facebookUrl';
 import BrandMaterialsSection from './BrandMaterialsSection';
 import { AutomationPostScopeCard } from './AutomationPostScopeCard';
+import { CustomCommentTemplatesControl } from './CustomCommentTemplatesControl';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
@@ -32,6 +33,8 @@ interface FacebookAutomationConfig {
   disabledByAdmin?: boolean;
   postScope?: 'all' | 'selected';
   selectedPostIds?: string[];
+  customCommentRepliesEnabled?: boolean;
+  customCommentReplyTemplates?: string[];
 }
 
 interface FacebookCommentLog {
@@ -73,6 +76,8 @@ const DEFAULT_CONFIG: FacebookAutomationConfig = {
   jitterMaxSeconds: 90,
   postScope: 'all',
   selectedPostIds: [],
+  customCommentRepliesEnabled: false,
+  customCommentReplyTemplates: [],
 };
 
 const FACEBOOK_COMMENT_PRESETS = [
@@ -640,10 +645,6 @@ export default function FacebookAutomationClient({
 
                   {[
                     { key: 'autoReplyComments', color: 'color-sapphire', label: 'Public Comment Auto-Replies', desc: 'Master switch for replying publicly to comments on your Facebook Page posts.' },
-                    { key: 'autoReplyPositive', color: 'color-emerald', label: 'Praise & Community Delight', desc: 'Warm acknowledgments for testimonials, applause, and appreciation.' },
-                    { key: 'autoReplyQuestions', color: 'color-sapphire', label: 'Direct Knowledge Queries', desc: 'Context-aware factual replies to product & technical questions.' },
-                    { key: 'autoReplyLinkRequests', color: 'color-amethyst', label: 'Resource & Link Dispatch', desc: 'Public reply + optional private Messenger delivery for resource requests.' },
-                    { key: 'autoReplyPurchaseIntent', color: 'color-amber', label: 'Buyer & Commercial Intent', desc: 'High-priority routing for pricing asks and purchase signals.' },
                     { key: 'flagNegative', color: 'color-coral', label: 'Flag Negative Sentiment', desc: 'Route dissatisfied remarks directly to human triage queue.' },
                     { key: 'flagSpam', color: 'color-coral', label: 'Filter Spam & Bot Comments', desc: 'Auto-quarantine repetitive scams, bots, and malicious links.' },
                     { key: 'autoHideSpam', color: 'color-coral', label: 'Spam Auto-Hide via Page API', desc: 'Hides confirmed spam from your Page using Facebook moderation API.' },
@@ -661,6 +662,16 @@ export default function FacebookAutomationClient({
                       />
                     </div>
                   ))}
+                  <CustomCommentTemplatesControl
+                    platform="facebook"
+                    enabled={Boolean(config.customCommentRepliesEnabled)}
+                    templates={config.customCommentReplyTemplates || []}
+                    disabled={saving || Boolean(config.disabledByAdmin)}
+                    onSave={(next) => {
+                      updateConfig(next);
+                      handleSave(next);
+                    }}
+                  />
                 </div>
 
                 {/* Delivery Rate Safeguards */}

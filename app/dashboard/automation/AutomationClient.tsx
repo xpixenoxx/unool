@@ -15,6 +15,7 @@ import './automation.css';
 import { StoryReactionsPanel } from './StoryReactionsPanel';
 import { PostContextPanel } from './PostContextPanel';
 import { AutomationPostScopeCard } from './AutomationPostScopeCard';
+import { CustomCommentTemplatesControl } from './CustomCommentTemplatesControl';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { FeatureDiscoveryCallout, useFeatureHint, useFeatureHintStatus } from './FeatureDiscoveryCallout';
 import type { AutomationConfig, CommentLog, DmLog, FlaggedComment, SimulateResult } from './types';
@@ -1028,10 +1029,6 @@ export default function AutomationClient({
                           </div>
 
                           {[
-                            { key: 'autoReplyPositive', color: 'color-emerald', label: 'Praise & Community Delight', desc: 'Warm acknowledgments for testimonials, applause, and appreciation' },
-                            { key: 'autoReplyQuestions', color: 'color-sapphire', label: 'Direct Knowledge Queries', desc: 'Context-aware factual replies to product & technical questions' },
-                            { key: 'autoReplyLinkRequests', color: 'color-amethyst', label: 'Resource Link Dispatch', desc: 'Public response + private DM delivery for resource requests' },
-                            { key: 'autoReplyPurchaseIntent', color: 'color-amber', label: 'Buyer & Commercial Intent', desc: 'High-priority routing for pricing asks and purchase signals' },
                             { key: 'flagNegative', color: 'color-coral', label: 'Flag Negative Sentiment', desc: 'Route dissatisfied remarks directly to human triage inbox' },
                             { key: 'flagSpam', color: 'color-coral', label: 'Filter Spam & Crypto Bots', desc: 'Auto-quarantine repetitive scams, bots, and malicious links' },
                             { key: 'threadChainingEnabled', color: 'color-gold', label: 'Thread Continuity Chaining', desc: 'Conclude replies with conversation hooks to boost algorithmic reach' },
@@ -1052,6 +1049,13 @@ export default function AutomationClient({
                               </label>
                             </div>
                           ))}
+                          <CustomCommentTemplatesControl
+                            platform="instagram"
+                            enabled={Boolean(config.customCommentRepliesEnabled)}
+                            templates={config.customCommentReplyTemplates || []}
+                            disabled={saving}
+                            onSave={(next) => updateConfig(next, 'immediate')}
+                          />
                         </div>
 
                         {/* Rate Limiting & Natural Jitter */}

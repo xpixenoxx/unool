@@ -20,6 +20,7 @@ import {
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { resolveEffectiveCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplatesServer';
 import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 async function loadFacebookConfig(workspaceId: string): Promise<Record<string, any> | null> {
@@ -216,7 +217,11 @@ export async function processFacebookOutboundJob(params: FacebookOutboundJobPara
   }
 
   const automation = new InstagramCommentAutomation(groqApiKey, config.AI_GROQ_MODEL || 'openai/gpt-oss-120b');
-  const normalizedCfg = normalizeMetaAutomationConfig(cfg, 'facebook');
+  const effectiveCustomTemplates = await resolveEffectiveCustomCommentTemplates(cfg, workspaceId, 'facebook');
+  const normalizedCfg = normalizeMetaAutomationConfig(cfg, 'facebook', {
+    customCommentRepliesEnabled: effectiveCustomTemplates.enabled,
+    customCommentReplyTemplates: effectiveCustomTemplates.templates,
+  });
   const maxRepliesPerHour = normalizedCfg.maxRepliesPerHour ?? 20;
   const dmMaxRepliesPerHour = normalizedCfg.dmMaxRepliesPerHour ?? 20;
 

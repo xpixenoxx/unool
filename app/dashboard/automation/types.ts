@@ -51,6 +51,8 @@ export interface AutomationConfig {
   quietHoursEnd?: string | null;
   postScope?: 'all' | 'selected';
   selectedPostIds?: string[];
+  customCommentRepliesEnabled?: boolean;
+  customCommentReplyTemplates?: string[];
 }
 
 export interface CommentLog {

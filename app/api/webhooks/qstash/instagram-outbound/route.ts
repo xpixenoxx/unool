@@ -23,6 +23,7 @@ import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationa
 import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { resolveEffectiveCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplatesServer';
 import {
   isSoftFollowReminderLog,
   resolveEffectiveFollowReminder,
@@ -462,13 +463,18 @@ async function handleJob(params: InstagramOutboundJobParams) {
         }
       }
 
-      const effectiveCommentFollowReminder = await resolveEffectiveFollowReminder(cfg, workspaceId);
+      const [effectiveCommentFollowReminder, effectiveCustomTemplates] = await Promise.all([
+        resolveEffectiveFollowReminder(cfg, workspaceId),
+        resolveEffectiveCustomCommentTemplates(cfg, workspaceId, 'instagram'),
+      ]);
       const normalizedCommentCfg = normalizeMetaAutomationConfig(cfg, 'instagram', {
         responseLanguage: cfg?.response_language || 'auto',
         responseStyle: cfg?.response_style || 'natural_code_mixed',
         writingScript: cfg?.writing_script || 'match_customer',
         followReminderEnabled: effectiveCommentFollowReminder.enabled,
         followReminderMessage: effectiveCommentFollowReminder.message || undefined,
+        customCommentRepliesEnabled: effectiveCustomTemplates.enabled,
+        customCommentReplyTemplates: effectiveCustomTemplates.templates,
       });
       const brandHandle = connection.username ? `@${connection.username}` : 'our profile';
 

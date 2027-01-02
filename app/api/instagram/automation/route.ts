@@ -16,6 +16,11 @@ import {
   mirrorFollowReminderToWorkspaceSettings,
   resolveEffectiveFollowReminder,
 } from '@/lib/services/automation/followReminder';
+import { normalizeCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplates';
+import {
+  mirrorCustomCommentTemplatesToWorkspaceSettings,
+  resolveEffectiveCustomCommentTemplates,
+} from '@/lib/services/automation/customCommentTemplatesServer';
 
 
 // GET /api/instagram/automation?workspaceId=xxx
@@ -70,6 +75,8 @@ export async function GET(request: NextRequest) {
         followVerifiedMessage: null,
         followReminderEnabled: false,
         followReminderMessage: null,
+        customCommentRepliesEnabled: false,
+        customCommentReplyTemplates: [],
       });
     }
 
@@ -124,6 +131,8 @@ export async function GET(request: NextRequest) {
         followVerifiedMessage: null,
         followReminderEnabled: false,
         followReminderMessage: null,
+        customCommentRepliesEnabled: false,
+        customCommentReplyTemplates: [],
         aiConfidenceThreshold: 0,
         adaptiveVoiceEnabled: false,
         autoStopOnLowQuality: true,
@@ -160,17 +169,18 @@ export async function GET(request: NextRequest) {
       usageQuota = null;
     }
 
-    const [effectivePostScope, effectiveFollowReminder] = await Promise.all([
+    const [effectivePostScope, effectiveFollowReminder, effectiveCustomTemplates] = await Promise.all([
       resolveEffectivePostScope(data, workspaceId, 'instagram'),
       resolveEffectiveFollowReminder(data, workspaceId),
+      resolveEffectiveCustomCommentTemplates(data, workspaceId, 'instagram'),
     ]);
 
     return NextResponse.json({
       enabled: data.enabled ?? false,
-      autoReplyPositive: data.auto_reply_positive ?? true,
-      autoReplyQuestions: data.auto_reply_questions ?? true,
-      autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
-      autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
+      autoReplyPositive: true,
+      autoReplyQuestions: true,
+      autoReplyLinkRequests: true,
+      autoReplyPurchaseIntent: true,
       // Always reflect canonical subdomain-rewritten linkUrl or fallback default
       linkUrl: defaultLinkUrl,
       customInstructions: data.custom_instructions,
@@ -214,6 +224,8 @@ export async function GET(request: NextRequest) {
       quietHoursEnd: data.quiet_hours_end || '08:00',
       postScope: effectivePostScope.postScope,
       selectedPostIds: effectivePostScope.selectedPostIds,
+      customCommentRepliesEnabled: effectiveCustomTemplates.enabled,
+      customCommentReplyTemplates: effectiveCustomTemplates.templates,
       usageQuota,
     });
   } catch (error) {
@@ -313,6 +325,8 @@ export async function PUT(request: NextRequest) {
         followVerifiedMessage: null,
         followReminderEnabled: false,
         followReminderMessage: null,
+        customCommentRepliesEnabled: false,
+        customCommentReplyTemplates: [],
       });
     }
 
@@ -327,10 +341,10 @@ export async function PUT(request: NextRequest) {
     const upsertData = {
       workspace_id: workspaceId,
       enabled: rest.enabled ?? false,
-      auto_reply_positive: rest.autoReplyPositive ?? true,
-      auto_reply_questions: rest.autoReplyQuestions ?? true,
-      auto_reply_link_requests: rest.autoReplyLinkRequests ?? true,
-      auto_reply_purchase_intent: rest.autoReplyPurchaseIntent ?? true,
+      auto_reply_positive: true,
+      auto_reply_questions: true,
+      auto_reply_link_requests: true,
+      auto_reply_purchase_intent: true,
       link_url: typeof rest.linkUrl === 'string' ? rest.linkUrl.trim() || null : null,
       custom_instructions:
         typeof rest.customInstructions === 'string' ? rest.customInstructions.trim() || null : null,
@@ -408,6 +422,12 @@ export async function PUT(request: NextRequest) {
       ...(rest.selectedPostIds !== undefined
         ? { selected_post_ids: normalizeSelectedPostIds(rest.selectedPostIds) }
         : {}),
+      ...(rest.customCommentRepliesEnabled !== undefined
+        ? { custom_comment_replies_enabled: Boolean(rest.customCommentRepliesEnabled) }
+        : {}),
+      ...(rest.customCommentReplyTemplates !== undefined
+        ? { custom_comment_reply_templates: normalizeCustomCommentTemplates(rest.customCommentReplyTemplates) }
+        : {}),
       updated_at: new Date().toISOString(),
     };
 
@@ -417,12 +437,12 @@ export async function PUT(request: NextRequest) {
       .select()
       .single();
 
-    // Backward-compatible retry if additive columns (multilingual, post_scope, or follow_reminder) haven't been migrated yet
+    // Backward-compatible retry if additive columns (multilingual, post_scope, follow_reminder, or custom_comment_replies) haven't been migrated yet
     if (
       error &&
       (error.code === '42703' ||
         error.code === 'PGRST204' ||
-        /response_language|response_style|writing_script|post_scope|selected_post_ids|follow_reminder_enabled|follow_reminder_message/.test(String(error.message || '')))
+        /response_language|response_style|writing_script|post_scope|selected_post_ids|follow_reminder_enabled|follow_reminder_message|custom_comment_replies_enabled|custom_comment_reply_templates/.test(String(error.message || '')))
     ) {
       const safeUpsert: Record<string, unknown> = { ...upsertData };
       delete safeUpsert.response_language;
@@ -432,6 +452,8 @@ export async function PUT(request: NextRequest) {
       delete safeUpsert.selected_post_ids;
       delete safeUpsert.follow_reminder_enabled;
       delete safeUpsert.follow_reminder_message;
+      delete safeUpsert.custom_comment_replies_enabled;
+      delete safeUpsert.custom_comment_reply_templates;
       const retry = await supabaseAdmin
         .from('instagram_automation_config')
         .upsert(safeUpsert, { onConflict: 'workspace_id' })
@@ -474,6 +496,35 @@ export async function PUT(request: NextRequest) {
         });
       } catch (mirrorErr) {
         logger.warn('Failed to mirror instagram follow reminder in workspaces.settings', {
+          workspaceId,
+          error: mirrorErr,
+        });
+      }
+    }
+
+    // Mirror Custom Comment Reply Templates to workspaces.settings so it works immediately even before DB migration
+    if (
+      rest.customCommentRepliesEnabled !== undefined ||
+      rest.customCommentReplyTemplates !== undefined
+    ) {
+      try {
+        const existingTemplates = await resolveEffectiveCustomCommentTemplates(
+          data,
+          workspaceId,
+          'instagram'
+        );
+        await mirrorCustomCommentTemplatesToWorkspaceSettings(workspaceId, 'instagram', {
+          enabled:
+            rest.customCommentRepliesEnabled !== undefined
+              ? Boolean(rest.customCommentRepliesEnabled)
+              : existingTemplates.enabled,
+          templates:
+            rest.customCommentReplyTemplates !== undefined
+              ? normalizeCustomCommentTemplates(rest.customCommentReplyTemplates)
+              : existingTemplates.templates,
+        });
+      } catch (mirrorErr) {
+        logger.warn('Failed to mirror instagram custom comment replies in workspaces.settings', {
           workspaceId,
           error: mirrorErr,
         });

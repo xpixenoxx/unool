@@ -5,6 +5,38 @@ import { PostContextPanel } from '../PostContextPanel';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
+const TWO_POSTS = [
+  {
+    id: '18123901220136398',
+    caption: 'First test post',
+    media_type: 'IMAGE',
+    permalink: 'https://www.instagram.com/p/first/',
+    timestamp: '2026-12-22T10:15:00Z',
+  },
+  {
+    id: '18123901220136399',
+    caption: 'Second reel demo',
+    media_type: 'VIDEO',
+    permalink: 'https://www.instagram.com/reel/second/',
+    timestamp: '2026-12-23T11:30:00Z',
+  },
+];
+
+function stubPostsAndContexts(posts: any[], contexts: any[]) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.startsWith('/api/instagram/posts')) {
+        return { ok: true, json: async () => ({ posts }) };
+      }
+      if (url.startsWith('/api/instagram/post-contexts')) {
+        return { ok: true, json: async () => ({ contexts }) };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    })
+  );
+}
+
 describe('PostContextPanel', () => {
   let container: HTMLDivElement;
 
@@ -19,35 +51,17 @@ describe('PostContextPanel', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows empty state with Publish a New Post CTA to studio when there are zero posts', async () => {
+  it('shows compact empty state with Publish a New Post CTA to studio when there are zero posts', async () => {
     const onToast = vi.fn();
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        if (url.startsWith('/api/instagram/posts')) {
-          return {
-            ok: true,
-            json: async () => ({ posts: [] }),
-          };
-        }
-        if (url.startsWith('/api/instagram/post-contexts')) {
-          return {
-            ok: true,
-            json: async () => ({ contexts: [] }),
-          };
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      })
-    );
+    stubPostsAndContexts([], []);
 
     const root = createRoot(container);
     await act(async () => {
       root.render(<PostContextPanel workspaceId="ws-empty-1" onToast={onToast} />);
     });
 
-    expect(container.querySelector('#post-context-media-id')).toBeNull();
     expect(container.querySelector('#ig-post-context-textarea')).toBeNull();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
     expect(container.textContent).toContain('No posts to attach a post context');
 
     const ctaLink = Array.from(container.querySelectorAll('a')).find(
@@ -61,123 +75,120 @@ describe('PostContextPanel', () => {
     });
   });
 
-  it('renders post selector, banner, textarea, and Save button when posts exist and switches selection', async () => {
+  it('renders compact visual dock by default, opens split-pane drawer on Manage Contexts, switches posts, inserts chips, and closes on Escape', async () => {
     const onToast = vi.fn();
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        if (url.startsWith('/api/instagram/posts')) {
-          return {
-            ok: true,
-            json: async () => ({
-              posts: [
-                {
-                  id: '18123901220136398',
-                  caption: 'First test post',
-                  media_type: 'IMAGE',
-                  permalink: 'https://www.instagram.com/p/first/',
-                  timestamp: '2026-12-22T10:15:00Z',
-                },
-                {
-                  id: '18123901220136399',
-                  caption: 'Second reel demo',
-                  media_type: 'VIDEO',
-                  permalink: 'https://www.instagram.com/reel/second/',
-                  timestamp: '2026-12-23T11:30:00Z',
-                },
-              ],
-            }),
-          };
-        }
-        if (url.startsWith('/api/instagram/post-contexts')) {
-          return {
-            ok: true,
-            json: async () => ({
-              contexts: [
-                {
-                  id: 'ctx-1',
-                  workspace_id: 'ws-posts-1',
-                  platform_media_id: '18123901220136398',
-                  post_context: 'Cold-press juicer priced at ₹3,499.',
-                  automation_enabled: true,
-                  updated_at: '2026-12-22T12:00:00Z',
-                },
-              ],
-            }),
-          };
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      })
-    );
+    stubPostsAndContexts(TWO_POSTS, [
+      {
+        id: 'ctx-1',
+        workspace_id: 'ws-posts-1',
+        platform_media_id: '18123901220136398',
+        post_context: 'Cold-press juicer priced at ₹3,499.',
+        automation_enabled: true,
+        updated_at: '2026-12-22T12:00:00Z',
+      },
+    ]);
 
     const root = createRoot(container);
     await act(async () => {
       root.render(<PostContextPanel workspaceId="ws-posts-1" onToast={onToast} />);
     });
 
-    expect(container.textContent).toContain('Select Instagram Post or Reel');
-    expect(container.textContent).toContain('Configuring Post');
-    expect(container.textContent).toContain('ID: 18123901220136398');
-    expect(container.textContent).not.toContain('No posts to attach a post context');
-    expect(container.textContent).not.toContain('Publish a New Post');
+    // Collapsed dock by default — no inline textarea or dialog
+    expect(container.textContent).toContain('1 post trained');
+    expect(container.textContent).toContain('Manage Contexts');
+    expect(container.querySelector('#ig-post-context-textarea')).toBeNull();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
 
-    const textarea = container.querySelector('#ig-post-context-textarea') as HTMLTextAreaElement | null;
-    expect(textarea).toBeTruthy();
-    expect(textarea?.value).toBe('Cold-press juicer priced at ₹3,499.');
-
-    const saveBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Save Post Context'
+    // Open Context Studio Drawer
+    const manageBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Manage Contexts')
     );
-    expect(saveBtn).toBeTruthy();
+    expect(manageBtn).toBeTruthy();
 
-    const secondPostBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+    await act(async () => {
+      manageBtn!.click();
+    });
+
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(container.textContent).toContain('ID: 18123901220136398');
+
+    const textarea = container.querySelector('#ig-post-context-textarea') as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+    expect(textarea.value).toBe('Cold-press juicer priced at ₹3,499.');
+
+    // Switch to second post inside left rail
+    const secondPostBtn = Array.from(container.querySelectorAll('[role="dialog"] button')).find((b) =>
       b.textContent?.includes('Second reel demo')
     );
     expect(secondPostBtn).toBeTruthy();
 
     await act(async () => {
-      secondPostBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      secondPostBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(container.textContent).toContain('ID: 18123901220136399');
-    expect(textarea?.value).toBe('');
+    expect(textarea.value).toBe('');
+
+    // Quick-insert chip populates textarea
+    const chipBtn = Array.from(container.querySelectorAll('[role="dialog"] button')).find((b) =>
+      b.textContent?.includes('+ Price & COD')
+    );
+    expect(chipBtn).toBeTruthy();
+    await act(async () => {
+      chipBtn!.click();
+    });
+    expect(textarea.value).toContain('Price: ₹___');
+
+    // Escape closes drawer cleanly
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
 
     await act(async () => {
       root.unmount();
     });
   });
 
-  it('shows first-time Post Context hint when no contexts exist and dismisses as soon as user types', async () => {
+  it('opens the drawer directly on the clicked mini thumbnail from the dock filmstrip', async () => {
     const onToast = vi.fn();
+    stubPostsAndContexts(TWO_POSTS, []);
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        if (url.startsWith('/api/instagram/posts')) {
-          return {
-            ok: true,
-            json: async () => ({
-              posts: [
-                {
-                  id: '18123901220136555',
-                  caption: 'Fresh launch post',
-                  media_type: 'IMAGE',
-                  permalink: 'https://www.instagram.com/p/fresh/',
-                  timestamp: '2026-12-29T08:00:00Z',
-                },
-              ],
-            }),
-          };
-        }
-        if (url.startsWith('/api/instagram/post-contexts')) {
-          return {
-            ok: true,
-            json: async () => ({ contexts: [] }),
-          };
-        }
-        throw new Error(`Unexpected fetch: ${url}`);
-      })
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<PostContextPanel workspaceId="ws-thumb-1" onToast={onToast} />);
+    });
+
+    const secondThumb = container.querySelector(
+      'button[aria-label="Open context for Second reel demo"]'
+    ) as HTMLButtonElement | null;
+    expect(secondThumb).toBeTruthy();
+
+    await act(async () => {
+      secondThumb!.click();
+    });
+
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(container.textContent).toContain('ID: 18123901220136399');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('shows first-time Post Context hint on the dock, opens drawer on Write, and dismisses as soon as user types', async () => {
+    const onToast = vi.fn();
+    stubPostsAndContexts(
+      [
+        {
+          id: '18123901220136555',
+          caption: 'Fresh launch post',
+          media_type: 'IMAGE',
+          permalink: 'https://www.instagram.com/p/fresh/',
+          timestamp: '2026-12-29T08:00:00Z',
+        },
+      ],
+      []
     );
 
     const root = createRoot(container);
@@ -189,6 +200,16 @@ describe('PostContextPanel', () => {
     expect(hint).toBeTruthy();
     expect(hint?.textContent).toContain('Make AI Sound Like You');
 
+    const writeBtn = Array.from(hint!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Write')
+    );
+    expect(writeBtn).toBeTruthy();
+
+    await act(async () => {
+      writeBtn!.click();
+    });
+
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     const textarea = container.querySelector('#ig-post-context-textarea') as HTMLTextAreaElement;
     expect(textarea).toBeTruthy();
 

@@ -45,6 +45,7 @@ import {
 } from '@/lib/services/automation/unifiedMetaEngine';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import { resolveEffectiveCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplatesServer';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 import {
@@ -2871,8 +2872,13 @@ async function loadAutomationConfig(
 
     if (data) {
       const isPostCommentLookup = Boolean(options?.mediaId);
-      const [resolvedLinkUrl, promotionalSubdomainUrl, effectivePostScope, effectiveFollowReminder] =
-        await Promise.all([
+      const [
+        resolvedLinkUrl,
+        promotionalSubdomainUrl,
+        effectivePostScope,
+        effectiveFollowReminder,
+        effectiveCustomTemplates,
+      ] = await Promise.all([
           resolveCreatorDeliveryLink(workspaceId, {
             configuredLinkUrl: data.link_url || undefined,
             brandUsername: options?.brandUsername,
@@ -2885,16 +2891,19 @@ async function loadAutomationConfig(
           }),
           resolveEffectivePostScope(data, workspaceId, 'instagram'),
           resolveEffectiveFollowReminder(data, workspaceId),
+          resolveEffectiveCustomCommentTemplates(data, workspaceId, 'instagram'),
         ]);
 
       return {
         enabled: data.enabled ?? false,
         postScope: effectivePostScope.postScope,
         selectedPostIds: effectivePostScope.selectedPostIds,
-        autoReplyPositive: data.auto_reply_positive ?? true,
-        autoReplyQuestions: data.auto_reply_questions ?? true,
-        autoReplyLinkRequests: data.auto_reply_link_requests ?? true,
-        autoReplyPurchaseIntent: data.auto_reply_purchase_intent ?? true,
+        customCommentRepliesEnabled: effectiveCustomTemplates.enabled,
+        customCommentReplyTemplates: effectiveCustomTemplates.templates,
+        autoReplyPositive: true,
+        autoReplyQuestions: true,
+        autoReplyLinkRequests: true,
+        autoReplyPurchaseIntent: true,
         linkUrl: resolvedLinkUrl,
         promotionalSubdomainUrl: isPostCommentLookup
           ? resolvedLinkUrl

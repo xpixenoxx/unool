@@ -247,6 +247,9 @@ export interface AutomationConfig {
   // Post-level automation scope ('all' vs 'selected' specific posts)
   postScope?: 'all' | 'selected';
   selectedPostIds?: string[];
+  // Custom public comment reply templates (up to 3, used randomly for positive & link_request)
+  customCommentRepliesEnabled?: boolean;
+  customCommentReplyTemplates?: string[];
   // Active hours & Human Takeover & Compliance
   activeHoursEnabled?: boolean;
   activeHoursStart?: string;

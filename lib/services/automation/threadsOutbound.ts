@@ -18,6 +18,11 @@ import {
 import { trackPromotionalCommentEvent } from '@/lib/services/automation/promotionalLinkEngine';
 import { isPostAllowedByAutomationScope } from '@/lib/services/automation/postScope';
 import { resolveEffectivePostScope } from '@/lib/services/automation/postScopeServer';
+import {
+  pickRandomCustomCommentTemplate,
+  shouldUseCustomCommentTemplate,
+} from '@/lib/services/automation/customCommentTemplates';
+import { resolveEffectiveCustomCommentTemplates } from '@/lib/services/automation/customCommentTemplatesServer';
 import { reportOperationalErrorToAdminAudit } from '@/lib/admin/systemAuditLogger';
 
 export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams) {
@@ -227,13 +232,15 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
       return NextResponse.json({ success: true, deferred: true, delaySeconds });
     }
 
-    // Resolve parent / root Threads post context, candidate media IDs & workspace promotional subdomain
-    const [{ postContext, candidateMediaIds }, promotionalSubdomainUrl] = await Promise.all([
-      resolveThreadsPostContext(accessToken, params),
-      resolveWorkspaceSubdomainUrl(workspaceId, {
-        ownerUserId: connection.user_id,
-      }),
-    ]);
+    // Resolve parent / root Threads post context, candidate media IDs, custom templates & workspace promotional subdomain
+    const [{ postContext, candidateMediaIds }, promotionalSubdomainUrl, effectiveCustomTemplates] =
+      await Promise.all([
+        resolveThreadsPostContext(accessToken, params),
+        resolveWorkspaceSubdomainUrl(workspaceId, {
+          ownerUserId: connection.user_id,
+        }),
+        resolveEffectiveCustomCommentTemplates(cfg, workspaceId, 'threads'),
+      ]);
 
     // Strictly resolve post-attached Brand & Materials link (never falls back to unrelated global pages)
     let postAttachedLinkUrl: string | undefined;
@@ -273,10 +280,10 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
         platform: 'threads',
         eventType: params.eventType,
         enabled: cfg?.enabled ?? true,
-        autoReplyPositive: cfg?.auto_reply_positive ?? true,
-        autoReplyQuestions: cfg?.auto_reply_questions ?? true,
-        autoReplyLinkRequests: cfg?.auto_reply_link_requests ?? true,
-        autoReplyPurchaseIntent: cfg?.auto_reply_purchase_intent ?? true,
+        autoReplyPositive: true,
+        autoReplyQuestions: true,
+        autoReplyLinkRequests: true,
+        autoReplyPurchaseIntent: true,
         linkUrl: effectiveLinkUrl,
         promotionalSubdomainUrl: promotionalSubdomainUrl || null,
         brandName: connection.username || null,
@@ -329,6 +336,28 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
       return NextResponse.json({ success: true, action: 'spam_hidden' });
     }
 
+    // User-configured Custom Comment Reply Templates (positive & link_request)
+    const eligibleForCustomTemplate = shouldUseCustomCommentTemplate({
+      classification: classified.classification,
+      customCommentRepliesEnabled: effectiveCustomTemplates.enabled,
+      customCommentReplyTemplates: effectiveCustomTemplates.templates,
+      autoReplyPositive: true,
+      autoReplyLinkRequests: true,
+    });
+    const pickedCustomTemplate = eligibleForCustomTemplate
+      ? pickRandomCustomCommentTemplate(effectiveCustomTemplates.templates, recentReplies)
+      : null;
+    const usingCustomTemplate = Boolean(
+      pickedCustomTemplate &&
+        (classified.shouldAutoReply || classified.stoppedByQualityGate === true)
+    );
+    if (usingCustomTemplate && pickedCustomTemplate) {
+      classified.shouldAutoReply = true;
+      classified.suggestedReply = pickedCustomTemplate;
+      classified.stoppedByQualityGate = false;
+      classified.reasoning = `${classified.reasoning ? `${classified.reasoning} ` : ''}(custom comment template)`.trim();
+    }
+
     if (!classified.shouldAutoReply || !classified.suggestedReply || classified.suggestedReply === 'SKIP') {
       logger.info('Threads AI: reply does not need auto-reply', { replyId, classification: classified.classification });
       await upsertReplyLog(workspaceId, params, classified, null, false);
@@ -348,6 +377,7 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
       classified.classification === 'purchase_intent' ||
       Boolean(classified.promotionalLink?.shared);
     if (
+      !usingCustomTemplate &&
       lexicalEntropyGuard.isTooSimilar(finalReply, recentReplies, {
         allowedSharedFactsText: postContext || undefined,
         isFactualAnswer,

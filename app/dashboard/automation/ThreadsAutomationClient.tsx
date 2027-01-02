@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { AutomationPostScopeCard } from './AutomationPostScopeCard';
+import { CustomCommentTemplatesControl } from './CustomCommentTemplatesControl';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 
 // ─── Interfaces ───────────────────────────────────────────────────────────────
@@ -27,6 +28,8 @@ interface ThreadsAutomationConfig {
   threadsUserId?: string;
   postScope?: 'all' | 'selected';
   selectedPostIds?: string[];
+  customCommentRepliesEnabled?: boolean;
+  customCommentReplyTemplates?: string[];
 }
 
 interface ThreadsReplyLog {
@@ -92,6 +95,8 @@ const DEFAULT_CONFIG: ThreadsAutomationConfig = {
   jitterMaxSeconds: 90,
   postScope: 'all',
   selectedPostIds: [],
+  customCommentRepliesEnabled: false,
+  customCommentReplyTemplates: [],
 };
 
 const THREADS_COMMENT_PRESETS = [
@@ -531,10 +536,6 @@ export default function ThreadsAutomationClient({
                   {[
                     { key: 'autoReplyReplies',       color: 'color-emerald',  label: 'Thread Reply Dispatch',        desc: 'Auto-reply to comments on your original Threads posts.' },
                     { key: 'autoReplyMentions',      color: 'color-sapphire', label: 'Mention Dispatch',             desc: 'Auto-reply when creators or audience tag @yourhandle.' },
-                    { key: 'autoReplyPositive',      color: 'color-emerald',  label: 'Praise & Community Delight',   desc: 'Warm, punchy acknowledgments for compliments and appreciation.' },
-                    { key: 'autoReplyQuestions',     color: 'color-sapphire', label: 'Knowledge Queries',            desc: 'Context-aware factual replies to product and technical questions.' },
-                    { key: 'autoReplyLinkRequests',  color: 'color-amethyst', label: 'Resource Link Dispatch',       desc: 'Delivers canonical resource link directly in the thread reply.' },
-                    { key: 'autoReplyPurchaseIntent',color: 'color-amber',    label: 'Buyer Intent Routing',         desc: 'High-priority routing for pricing asks and purchase signals.' },
                     { key: 'flagNegative',           color: 'color-coral',    label: 'Flag Negative Sentiment',      desc: 'Route contrarian or negative remarks to human triage queue.' },
                     { key: 'flagSpam',               color: 'color-coral',    label: 'Filter Spam & Bot Replies',    desc: 'Auto-quarantine repetitive scams, bots, and malicious mentions.' },
                     { key: 'autoHideSpam',           color: 'color-coral',    label: 'Spam Auto-Hide via Manage API',desc: 'Hides confirmed spam using Threads manage_reply API.' },
@@ -551,6 +552,16 @@ export default function ThreadsAutomationClient({
                       />
                     </div>
                   ))}
+                  <CustomCommentTemplatesControl
+                    platform="threads"
+                    enabled={Boolean(config.customCommentRepliesEnabled)}
+                    templates={config.customCommentReplyTemplates || []}
+                    disabled={saving}
+                    onSave={(next) => {
+                      updateConfig(next);
+                      handleSave(next);
+                    }}
+                  />
                 </div>
 
                 {/* Delivery Rate Safeguards */}
