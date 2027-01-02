@@ -224,14 +224,8 @@ export function normalizeMetaAutomationConfig(
       cfg.ai_confidence_threshold ??
       cfg.aiConfidenceThreshold ??
       0,
-    adaptiveVoiceEnabled: Boolean(
-      overrides.adaptiveVoiceEnabled ?? cfg.adaptive_voice_enabled ?? cfg.adaptiveVoiceEnabled ?? false
-    ),
-    autoStopOnLowQuality:
-      overrides.autoStopOnLowQuality ??
-      cfg.auto_stop_on_low_quality ??
-      cfg.autoStopOnLowQuality ??
-      true,
+    adaptiveVoiceEnabled: true,
+    autoStopOnLowQuality: true,
     customCommentRepliesEnabled: Boolean(
       overrides.customCommentRepliesEnabled ??
         cfg.custom_comment_replies_enabled ??

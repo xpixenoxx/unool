@@ -297,7 +297,7 @@ export async function processThreadsOutboundJob(params: ThreadsOutboundJobParams
         jitterMaxSeconds: 120,
         threadChainingEnabled: cfg?.thread_chaining_enabled ?? cfg?.threadChainingEnabled ?? true,
         aiConfidenceThreshold: cfg?.ai_confidence_threshold ?? 0,
-        autoStopOnLowQuality: cfg?.auto_stop_on_low_quality ?? true,
+        autoStopOnLowQuality: true,
         responseLanguage: cfg?.response_language || undefined,
         responseStyle: cfg?.response_style || undefined,
         writingScript: cfg?.writing_script || undefined,

@@ -211,8 +211,8 @@ export async function POST(request: NextRequest) {
         followReminderEnabled: effectiveFollowReminder.enabled,
         followReminderMessage: effectiveFollowReminder.message || undefined,
         aiConfidenceThreshold: rawConfig.ai_confidence_threshold ?? 0,
-        adaptiveVoiceEnabled: rawConfig.adaptive_voice_enabled ?? false,
-        autoStopOnLowQuality: rawConfig.auto_stop_on_low_quality ?? false,
+        adaptiveVoiceEnabled: true,
+        autoStopOnLowQuality: true,
         responseLanguage: rawConfig.response_language || 'auto',
         responseStyle: rawConfig.response_style || 'natural_code_mixed',
         writingScript: rawConfig.writing_script || 'match_customer',
@@ -630,9 +630,7 @@ export async function POST(request: NextRequest) {
       const optionalPostContext = postCtxResult.ok ? postCtxResult.postContext : undefined;
 
       const recentReplies = await lexicalEntropyGuard.getRecentReplies(workspaceId, 15, media.id);
-      const adaptiveCtx = automationConfig.adaptiveVoiceEnabled
-        ? await loadAdaptiveAiContext(workspaceId, 'comment')
-        : null;
+      const adaptiveCtx = await loadAdaptiveAiContext(workspaceId, 'comment');
       const [mediaLinkUrl, mediaAttachedResource] = await Promise.all([
         resolveCreatorDeliveryLink(workspaceId, {
           configuredLinkUrl: rawConfig?.link_url,

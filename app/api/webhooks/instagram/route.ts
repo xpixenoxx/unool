@@ -2460,7 +2460,7 @@ async function processDmEvent(igUserId: string, messaging: Record<string, unknow
   // Standalone emoji-only reactions attach a native reaction only (never a text DM reply).
   if (triggerSurface === 'story_reply' || isEmojiOnlyReaction) {
     let adaptiveStoryCtx: string | undefined;
-    if (automationConfig.adaptiveVoiceEnabled && !isEmojiOnlyReaction) {
+    if (!isEmojiOnlyReaction) {
       const ctx = await loadAdaptiveAiContext(connection.workspace_id, 'dm');
       adaptiveStoryCtx = ctx.combinedPromptBlock || undefined;
     }
@@ -2932,8 +2932,8 @@ async function loadAutomationConfig(
         followReminderEnabled: effectiveFollowReminder.enabled,
         followReminderMessage: effectiveFollowReminder.message || undefined,
         aiConfidenceThreshold: data.ai_confidence_threshold ?? 0,
-        adaptiveVoiceEnabled: data.adaptive_voice_enabled ?? false,
-        autoStopOnLowQuality: data.auto_stop_on_low_quality ?? true,
+        adaptiveVoiceEnabled: true,
+        autoStopOnLowQuality: true,
         responseLanguage: data.response_language || 'auto',
         responseStyle: data.response_style || 'natural_code_mixed',
         writingScript: data.writing_script || 'match_customer',

@@ -1058,87 +1058,6 @@ export default function AutomationClient({
                           />
                         </div>
 
-                        {/* Rate Limiting & Natural Jitter */}
-                        <div className="un-card">
-                          <div className="un-card-header">
-                            <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#FEF3C7', color: '#D97706' }}>
-                                <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.6" /><path d="M8 4.5V8l2.5 2.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
-                              </div>
-                              <span>Delivery Rate Safeguards &amp; Natural Jitter</span>
-                            </div>
-                          </div>
-
-                          <div className="un-field">
-                            <label className="un-label">Maximum Hourly Response Velocity</label>
-                            <div className="un-slider-container">
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={5}
-                                max={60}
-                                value={config.maxRepliesPerHour}
-                                onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value, 10) }, 'debounced')}
-                                onMouseUp={flushPendingSave}
-                                onTouchEnd={flushPendingSave}
-                                onBlur={flushPendingSave}
-                              />
-                              <span className="un-slider-pill">{config.maxRepliesPerHour} / hr</span>
-                            </div>
-                          </div>
-
-                          <div className="un-field" style={{ marginBottom: 4 }}>
-                            <label className="un-label">Human Timing Variance (Poisson Latency)</label>
-                            <div className="un-slider-container">
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={5}
-                                max={60}
-                                value={config.jitterMinSeconds}
-                                onChange={e => {
-                                  const nextMin = parseInt(e.target.value, 10);
-                                  updateConfig(
-                                    {
-                                      jitterMinSeconds: nextMin,
-                                      jitterMaxSeconds: Math.max(nextMin, config.jitterMaxSeconds ?? 120),
-                                    },
-                                    'debounced'
-                                  );
-                                }}
-                                onMouseUp={flushPendingSave}
-                                onTouchEnd={flushPendingSave}
-                                onBlur={flushPendingSave}
-                              />
-                              <span className="un-slider-pill">{config.jitterMinSeconds}s</span>
-                              <span style={{ color: '#A69279', fontWeight: 700 }}>–</span>
-                              <input
-                                type="range"
-                                className="un-slider"
-                                min={60}
-                                max={300}
-                                value={config.jitterMaxSeconds}
-                                onChange={e => {
-                                  const nextMax = parseInt(e.target.value, 10);
-                                  updateConfig(
-                                    {
-                                      jitterMaxSeconds: Math.max(nextMax, config.jitterMinSeconds ?? 5),
-                                    },
-                                    'debounced'
-                                  );
-                                }}
-                                onMouseUp={flushPendingSave}
-                                onTouchEnd={flushPendingSave}
-                                onBlur={flushPendingSave}
-                              />
-                              <span className="un-slider-pill">{config.jitterMaxSeconds}s</span>
-                            </div>
-                            <div style={{ fontSize: 12, color: '#8B7355', marginTop: 8 }}>
-                              Introduces randomized delay between detection and posting via non-blocking QStash scheduling, preserving natural creator timing profiles.
-                            </div>
-                          </div>
-                        </div>
-
                         {/* Intelligent Adaptive AI & Quality-Stop Gate */}
                         <div className="un-card">
                           <div className="un-card-header">
@@ -1189,18 +1108,6 @@ export default function AutomationClient({
                           )}
 
                           {[
-                            {
-                              key: 'adaptiveVoiceEnabled',
-                              color: 'color-amethyst',
-                              label: 'Adaptive Creator Voice Learning',
-                              desc: 'Learns directly from your Voice DNA, Brand Materials, Triage edits, and manual phone replies',
-                            },
-                            {
-                              key: 'autoStopOnLowQuality',
-                              color: 'color-emerald',
-                              label: 'Quality-Stop & Hallucination Gate',
-                              desc: 'Automatically stops sending and escalates to Triage if a draft sounds generic, invents prices/codes, or lacks confidence',
-                            },
                             {
                               key: 'voiceNoteTranscriptionEnabled',
                               color: 'color-sapphire',
@@ -1553,86 +1460,106 @@ export default function AutomationClient({
                         </div>
                       </div>
 
-                      {/* Column 2: Brand Voice & DM Operations */}
+                      {/* Column 2: Delivery Safeguards, Multilingual AI & DM Operations */}
                       <div>
-                        {/* Brand Voice Studio */}
+                        {/* Rate Limiting & Natural Jitter */}
+                        <div className="un-card">
+                          <div className="un-card-header">
+                            <div className="un-card-title">
+                              <div className="un-card-title-icon" style={{ background: '#FEF3C7', color: '#D97706' }}>
+                                <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.6" /><path d="M8 4.5V8l2.5 2.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+                              </div>
+                              <span>Delivery Rate Safeguards &amp; Natural Jitter</span>
+                            </div>
+                          </div>
+
+                          <div className="un-field">
+                            <label className="un-label">Maximum Hourly Response Velocity</label>
+                            <div className="un-slider-container">
+                              <input
+                                type="range"
+                                className="un-slider"
+                                min={5}
+                                max={60}
+                                value={config.maxRepliesPerHour}
+                                onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value, 10) }, 'debounced')}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
+                              />
+                              <span className="un-slider-pill">{config.maxRepliesPerHour} / hr</span>
+                            </div>
+                          </div>
+
+                          <div className="un-field" style={{ marginBottom: 4 }}>
+                            <label className="un-label">Human Timing Variance (Poisson Latency)</label>
+                            <div className="un-slider-container">
+                              <input
+                                type="range"
+                                className="un-slider"
+                                min={5}
+                                max={60}
+                                value={config.jitterMinSeconds}
+                                onChange={e => {
+                                  const nextMin = parseInt(e.target.value, 10);
+                                  updateConfig(
+                                    {
+                                      jitterMinSeconds: nextMin,
+                                      jitterMaxSeconds: Math.max(nextMin, config.jitterMaxSeconds ?? 120),
+                                    },
+                                    'debounced'
+                                  );
+                                }}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
+                              />
+                              <span className="un-slider-pill">{config.jitterMinSeconds}s</span>
+                              <span style={{ color: '#A69279', fontWeight: 700 }}>–</span>
+                              <input
+                                type="range"
+                                className="un-slider"
+                                min={60}
+                                max={300}
+                                value={config.jitterMaxSeconds}
+                                onChange={e => {
+                                  const nextMax = parseInt(e.target.value, 10);
+                                  updateConfig(
+                                    {
+                                      jitterMaxSeconds: Math.max(nextMax, config.jitterMinSeconds ?? 5),
+                                    },
+                                    'debounced'
+                                  );
+                                }}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
+                              />
+                              <span className="un-slider-pill">{config.jitterMaxSeconds}s</span>
+                            </div>
+                            <div style={{ fontSize: 12, color: '#8B7355', marginTop: 8 }}>
+                              Introduces randomized delay between detection and posting via non-blocking QStash scheduling, preserving natural creator timing profiles.
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Multilingual AI Response Preferences */}
                         <div className="un-card">
                           <div className="un-card-header">
                             <div className="un-card-title">
                               <div className="un-card-title-icon" style={{ background: '#F5F3FF', color: '#7C3AED' }}>
-                                <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M12 2l2 2-9 9H3v-2l9-9z" stroke="currentColor" strokeWidth="1.5" /></svg>
+                                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                                  <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
+                                  <path d="M2 8h12M8 2c1.8 2 1.8 10 0 12M8 2c-1.8 2-1.8 10 0 12" stroke="currentColor" strokeWidth="1.3" />
+                                </svg>
                               </div>
-                              <span>Brand Voice &amp; Resource Delivery</span>
+                              <span>Multilingual AI Response Preferences</span>
                             </div>
                           </div>
 
-                          <div className="un-field">
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                              <label className="un-label" style={{ margin: 0 }}>Canonical Resource Link (Dispatched for link requests)</label>
-                              <button
-                                type="button"
-                                onClick={() => setActiveTab('materials')}
-                                style={{
-                                  background: 'none',
-                                  border: 'none',
-                                  color: '#7C3AED',
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: 4
-                                }}
-                              >
-                                <span>Manage Brand Materials</span>
-                                <span style={{ fontSize: 13 }}>→</span>
-                              </button>
-                            </div>
-                            <input
-                              type="url"
-                              className="un-input"
-                              placeholder="https://yourbrand.com/blueprint or https://unool.co/u/username/page"
-                              value={config.linkUrl || ''}
-                              onChange={e => updateConfig({ linkUrl: e.target.value || null }, 'debounced')}
-                              onBlur={flushPendingSave}
-                            />
+                          <div style={{ fontSize: 12, color: '#7A6B60', marginBottom: 12, lineHeight: 1.45 }}>
+                            Understands English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali &amp; Marathi in native script, Romanized text, or mixed-language conversations.
                           </div>
-
-                          <div className="un-field">
-                            <label className="un-label">Brand Editorial Persona</label>
-                            <textarea
-                              className="un-input un-textarea"
-                              placeholder="Warm, thoughtful founder tone. Authoritative yet conversational. Never robotic or sycophantic. Reflects high standards."
-                              value={config.brandPersona || ''}
-                              onChange={e => updateConfig({ brandPersona: e.target.value || null }, 'debounced')}
-                              onBlur={flushPendingSave}
-                            />
-                          </div>
-
-                          <div className="un-field">
-                            <label className="un-label">Boundary Instructions &amp; Prohibitions</label>
-                            <textarea
-                              className="un-input un-textarea"
-                              placeholder="Never mention competitor platforms. Keep replies under 2 sentences. Direct technical queries to our documentation."
-                              value={config.customInstructions || ''}
-                              onChange={e => updateConfig({ customInstructions: e.target.value || null }, 'debounced')}
-                              onBlur={flushPendingSave}
-                            />
-                          </div>
-
-                          <div
-                            style={{
-                              marginTop: 14,
-                              paddingTop: 14,
-                              borderTop: '1px solid #EFE7DA',
-                            }}
-                          >
-                            <div style={{ fontSize: 12, fontWeight: 700, color: '#231C16', marginBottom: 4 }}>
-                              Multilingual AI Response Preferences
-                            </div>
-                            <div style={{ fontSize: 11, color: '#7A6B60', marginBottom: 10 }}>
-                              Understands English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali &amp; Marathi in native script, Romanized text, or mixed-language conversations.
-                            </div>
                             <div
                               style={{
                                 display: 'grid',
@@ -1701,7 +1628,6 @@ export default function AutomationClient({
                                 />
                               </div>
                             </div>
-                          </div>
                         </div>
 
                         {/* Inbound Direct Messaging Concierge */}

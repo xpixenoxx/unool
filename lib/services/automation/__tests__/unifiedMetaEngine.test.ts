@@ -516,6 +516,8 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
           auto_reply_questions: false,
           auto_reply_link_requests: false,
           auto_reply_purchase_intent: false,
+          adaptive_voice_enabled: false,
+          auto_stop_on_low_quality: false,
         },
         platform
       );
@@ -523,6 +525,8 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
       expect(cfg.autoReplyQuestions).toBe(true);
       expect(cfg.autoReplyLinkRequests).toBe(true);
       expect(cfg.autoReplyPurchaseIntent).toBe(true);
+      expect(cfg.adaptiveVoiceEnabled).toBe(true);
+      expect(cfg.autoStopOnLowQuality).toBe(true);
 
       const postPublicReply = vi.fn().mockResolvedValue({ ok: true, replyId: 'rep_mandatory_on' });
       const sendCommentPrivateReply = vi.fn().mockResolvedValue({ ok: true, messageId: 'dm_mandatory_on' });

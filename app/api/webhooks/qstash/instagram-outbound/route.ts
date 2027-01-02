@@ -770,7 +770,7 @@ async function handleJob(params: InstagramOutboundJobParams) {
       // a native reaction (never a text DM reply).
       if (params.triggerSurface === 'story_reply' || isEmojiOnlyReaction) {
         let adaptiveStoryCtx: string | undefined;
-        if (cfg?.adaptive_voice_enabled && !isEmojiOnlyReaction) {
+        if (!isEmojiOnlyReaction) {
           const ctx = await loadAdaptiveAiContext(workspaceId, 'dm');
           adaptiveStoryCtx = ctx.combinedPromptBlock || undefined;
         }
