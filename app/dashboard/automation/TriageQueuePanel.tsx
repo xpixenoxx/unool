@@ -470,17 +470,17 @@ export function TriageQueuePanel({
             />
             <span>Refresh</span>
           </button>
-          <FeatureDiscoveryCallout
-            visible={triageHint.visible}
-            testId="hint-triage-queue"
-            icon="shield"
-            eyebrow="Human Safety Net"
-            message="Unsure drafts & collabs wait here — every edit trains your AI's voice."
-            pointer="top-right"
-            placement="below-right"
-            onDismiss={triageHint.dismiss}
-          />
         </div>
+        <FeatureDiscoveryCallout
+          visible={triageHint.visible}
+          testId="hint-triage-queue"
+          icon="shield"
+          eyebrow="Human Safety Net"
+          message="Unsure drafts & collabs wait here — every edit trains your AI's voice."
+          pointer="top-right"
+          placement="below-right"
+          onDismiss={triageHint.dismiss}
+        />
       </header>
 
       {/* Unified Two-Tier Filter Toolbar */}

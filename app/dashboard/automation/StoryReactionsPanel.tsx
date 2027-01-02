@@ -242,17 +242,17 @@ export function StoryReactionsPanel({
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>{syncing ? 'Syncing…' : 'Sync Stories'}</span>
           </button>
-          <FeatureDiscoveryCallout
-            visible={!loading && storyReactionsHint.visible}
-            testId="hint-story-reactions"
-            icon="flame"
-            eyebrow="Catch Story Sparks"
-            message="Every emoji tap & Story reply lands here — turn them into live DMs."
-            pointer="top-right"
-            placement="below-right"
-            onDismiss={storyReactionsHint.dismiss}
-          />
         </div>
+        <FeatureDiscoveryCallout
+          visible={!loading && storyReactionsHint.visible}
+          testId="hint-story-reactions"
+          icon="flame"
+          eyebrow="Catch Story Sparks"
+          message="Every emoji tap & Story reply lands here — turn them into live DMs."
+          pointer="top-right"
+          placement="below-right"
+          onDismiss={storyReactionsHint.dismiss}
+        />
       </header>
 
       {/* Unified 4-Column KPI Strip */}
