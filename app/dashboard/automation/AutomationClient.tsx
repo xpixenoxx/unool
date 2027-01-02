@@ -244,8 +244,9 @@ export default function AutomationClient({
   const dmFaqHint = useFeatureHint(workspaceId, 'dm_faq', Boolean(config?.dmKnowledgeBase?.trim()));
   const triageHint = useFeatureHint(workspaceId, 'triage_queue', false);
   const intentLabHint = useFeatureHint(workspaceId, 'intent_lab', Boolean(simResult));
-  const [syncingWebhook, setSyncingWebhook] = useState(false);
-  const [syncingComments, setSyncingComments] = useState(false);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [refreshingAll, setRefreshingAll] = useState(false);
+  const autoWebhookSyncedRef = useRef<string | null>(null);
   const [sendingDigest, setSendingDigest] = useState(false);
   const [otherTimezones, setOtherTimezones] = useState<string[]>([]);
 
@@ -305,79 +306,17 @@ export default function AutomationClient({
     }
   };
 
-  const syncLiveComments = async () => {
-    if (!workspaceId) return;
-    setSyncingComments(true);
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 55000);
+  const syncWebhookSilently = useCallback(async (wsId: string) => {
     try {
-      const res = await fetch('/api/instagram/sync', {
+      await fetch('/api/instagram/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId }),
-        signal: controller.signal,
+        body: JSON.stringify({ workspaceId: wsId }),
       });
-      const data = await res.json();
-      if (data.ok) {
-        if (data.diagnostics) {
-          setSyncDiagnostics(data.diagnostics);
-        }
-        if (data.metaWithheld || (data.postsWithCommentsCount > 0 && data.totalCommentsExamined === 0)) {
-          setMetaWithheldInfo({
-            postsWithCommentsCount: data.postsWithCommentsCount,
-            mediaCount: data.mediaCount,
-            diagnostics: data.diagnostics || [],
-          });
-          showToast(`Audited ${data.mediaCount} posts (${data.postsWithCommentsCount} with comments). Meta withheld them — see Dev Mode guide below.`, 'error');
-        } else {
-          setMetaWithheldInfo(null);
-          if (data.newCommentsProcessed > 0) {
-            showToast(`Synced ${data.newCommentsProcessed} comment${data.newCommentsProcessed > 1 ? 's' : ''} (${data.repliesPosted} auto-replied)!`, 'success');
-          } else if (data.totalCommentsExamined > 0) {
-            showToast(`Audited ${data.totalCommentsExamined} comments across ${data.mediaCount || 0} posts — all up to date.`, 'success');
-          } else if (data.mediaCount === 0) {
-            showToast('No Instagram posts found for this account. Ensure account has published posts.', 'error');
-          } else {
-            showToast(`Audited ${data.mediaCount} post${data.mediaCount > 1 ? 's' : ''}. No comments found on Instagram.`, 'success');
-          }
-        }
-      } else {
-        showToast(data.message || data.error || 'Failed to sync comments', 'error');
-      }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        showToast('Instagram sync timed out — refreshing ledger with any synced comments.', 'error');
-      } else {
-        showToast('Error syncing comments with Instagram', 'error');
-      }
-    } finally {
-      clearTimeout(timeoutId);
-      setSyncingComments(false);
-      loadComments();
-    }
-  };
-
-  const syncWebhook = async () => {
-    if (!workspaceId) return;
-    setSyncingWebhook(true);
-    try {
-      const res = await fetch('/api/instagram/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspaceId }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Meta Graph API webhooks synchronized successfully');
-      } else {
-        showToast(data.error || 'Failed to sync webhook with Meta API', 'error');
-      }
     } catch {
-      showToast('Network error connecting to webhook endpoint', 'error');
-    } finally {
-      setSyncingWebhook(false);
+      // Silent background sync — never surface webhook sync toasts in UI
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetch('/api/platform/connections', { credentials: 'include' })
@@ -464,6 +403,96 @@ export default function AutomationClient({
   const loadFlaggedRef = useRef(loadFlagged);
   loadCommentsRef.current = loadComments;
   loadFlaggedRef.current = loadFlagged;
+
+  // Auto-sync Meta webhooks silently whenever Instagram is connected
+  useEffect(() => {
+    if (!workspaceId || igConnection?.status !== 'connected') return;
+    if (autoWebhookSyncedRef.current === workspaceId) return;
+    autoWebhookSyncedRef.current = workspaceId;
+    void syncWebhookSilently(workspaceId);
+  }, [workspaceId, igConnection?.status, syncWebhookSilently]);
+
+  // Single master refresh for all Instagram Automation sections
+  const refreshAllSections = useCallback(async () => {
+    if (!workspaceId || refreshingAll) return;
+    setRefreshingAll(true);
+    setRefreshToken((n) => n + 1);
+
+    const syncCommentsSilently = async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
+      try {
+        const res = await fetch('/api/instagram/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workspaceId }),
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => null);
+        if (data?.ok) {
+          if (data.diagnostics) {
+            setSyncDiagnostics(data.diagnostics);
+          }
+          if (data.metaWithheld || (data.postsWithCommentsCount > 0 && data.totalCommentsExamined === 0)) {
+            setMetaWithheldInfo({
+              postsWithCommentsCount: data.postsWithCommentsCount,
+              mediaCount: data.mediaCount,
+              diagnostics: data.diagnostics || [],
+            });
+          } else {
+            setMetaWithheldInfo(null);
+          }
+        }
+      } catch {
+        // Silent background sync during master refresh
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      await loadCommentsRef.current();
+    };
+
+    try {
+      const tasks: Promise<unknown>[] = [
+        syncWebhookSilently(workspaceId),
+        fetch('/api/platform/connections', { credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            const ig = data?.connections?.instagram || data?.instagram;
+            if (ig) {
+              memoryIgConnection = ig;
+              setIgConnection(ig);
+            }
+          })
+          .catch(() => {}),
+        fetch(`/api/instagram/automation?workspaceId=${workspaceId}`, { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data) {
+              memoryAutomationConfig = data;
+              latestConfigRef.current = data;
+              setConfig(data);
+            }
+          })
+          .catch(() => {}),
+        syncCommentsSilently(),
+        loadFlaggedRef.current(),
+      ];
+
+      if (activeTab !== 'stories') {
+        tasks.push(
+          fetch('/api/instagram/stories/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ workspaceId }),
+          }).catch(() => {})
+        );
+      }
+
+      await Promise.allSettled(tasks);
+    } finally {
+      setRefreshingAll(false);
+    }
+  }, [workspaceId, refreshingAll, activeTab, syncWebhookSilently]);
 
   useEffect(() => { if (activeTab === 'feed') loadComments(); }, [activeTab, loadComments]);
   useEffect(() => {
@@ -721,22 +750,6 @@ export default function AutomationClient({
       <path d="M2 4.5l6 4.5 6-4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
-  const SvgRefresh = ({ spinning = false }: { spinning?: boolean }) => (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={spinning ? 'animate-spin' : undefined}
-    >
-      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-      <polyline points="21 3 21 9 15 9" />
-    </svg>
-  );
   const SvgCheck = () => (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
       <path d="M2.5 8.5l4 4 7-8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -855,10 +868,11 @@ export default function AutomationClient({
                           </div>
                           <button
                             type="button"
-                            onClick={syncWebhook}
-                            disabled={syncingWebhook}
-                            title={syncingWebhook ? 'Syncing Webhook...' : 'Sync Webhook'}
-                            aria-label={syncingWebhook ? 'Syncing Webhook...' : 'Sync Webhook'}
+                            data-testid="ig-global-refresh-btn"
+                            onClick={refreshAllSections}
+                            disabled={refreshingAll}
+                            title={refreshingAll ? 'Refreshing all sections...' : 'Refresh all sections'}
+                            aria-label={refreshingAll ? 'Refreshing all sections' : 'Refresh all sections'}
                             className="un-btn un-btn-secondary"
                             style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
                           >
@@ -871,7 +885,7 @@ export default function AutomationClient({
                               strokeWidth="2"
                               strokeLinecap="round"
                               strokeLinejoin="round"
-                              className={syncingWebhook ? 'animate-spin' : undefined}
+                              className={refreshingAll ? 'animate-spin' : undefined}
                             >
                               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                               <polyline points="21 3 21 9 15 9" />
@@ -1054,6 +1068,8 @@ export default function AutomationClient({
                         postScope={config.postScope}
                         selectedPostIds={config.selectedPostIds}
                         disabled={saving}
+                        refreshToken={refreshToken}
+                        hideRefreshButton
                         onChange={({ postScope, selectedPostIds }) =>
                           updateConfig({ postScope, selectedPostIds }, 'immediate')
                         }
@@ -1064,6 +1080,7 @@ export default function AutomationClient({
                     {workspaceId && (
                       <PostContextPanel
                         workspaceId={workspaceId}
+                        refreshToken={refreshToken}
                         onToast={showToast}
                         suppressHint={powerHint.visible && !config.enabled}
                       />
@@ -1832,6 +1849,7 @@ export default function AutomationClient({
                     workspaceId={workspaceId}
                     defaultLinkUrl={config.linkUrl}
                     initialView={campaignsSubView}
+                    refreshToken={refreshToken}
                     onViewChange={(view) => {
                       setCampaignsSubView(view);
                       if (typeof window !== 'undefined') {
@@ -1851,6 +1869,8 @@ export default function AutomationClient({
                     workspaceId={workspaceId}
                     userId={userId}
                     currentLinkUrl={config.linkUrl}
+                    refreshToken={refreshToken}
+                    hideRefreshButton
                     onLinkCreated={(url) => {
                       updateConfig({ linkUrl: url });
                     }}
@@ -2374,25 +2394,6 @@ export default function AutomationClient({
                           onChange={e => { setCommentSearch(e.target.value); setCommentPage(1); }}
                           style={{ width: 240, padding: '8px 12px', fontSize: 12.5 }}
                         />
-                        <button
-                          type="button"
-                          className="un-btn un-btn-secondary"
-                          onClick={ledgerType === 'dms' ? loadComments : syncLiveComments}
-                          disabled={syncingComments || feedLoading}
-                          title={
-                            ledgerType === 'dms'
-                              ? (feedLoading ? 'Refreshing DMs...' : 'Refresh DMs')
-                              : (syncingComments ? 'Syncing posts...' : 'Sync & Audit Posts')
-                          }
-                          aria-label={
-                            ledgerType === 'dms'
-                              ? (feedLoading ? 'Refreshing DMs' : 'Refresh DMs')
-                              : (syncingComments ? 'Syncing posts' : 'Sync & Audit Posts')
-                          }
-                          style={{ padding: '7px', minWidth: 34, height: 34, justifyContent: 'center' }}
-                        >
-                          <SvgRefresh spinning={syncingComments || feedLoading} />
-                        </button>
                       </div>
                     </div>
 
@@ -2441,17 +2442,6 @@ export default function AutomationClient({
                               style={{ fontSize: 12, padding: '7px 12px' }}
                             >
                               {showDiagnosticsDetail ? 'Hide Technical Diagnostics' : 'View Diagnostics'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={syncWebhook}
-                              disabled={syncingWebhook}
-                              title={syncingWebhook ? 'Syncing Webhooks...' : 'Sync Webhooks'}
-                              aria-label={syncingWebhook ? 'Syncing Webhooks' : 'Sync Webhooks'}
-                              className="un-btn un-btn-secondary"
-                              style={{ padding: '7px', minWidth: 32, height: 32, justifyContent: 'center' }}
-                            >
-                              <SvgRefresh spinning={syncingWebhook} />
                             </button>
                           </div>
                         </div>
@@ -2785,7 +2775,6 @@ export default function AutomationClient({
                     setEditReplies={setEditReplies}
                     editMode={editMode}
                     setEditMode={setEditMode}
-                    onRefresh={loadFlagged}
                     onAction={flaggedAction}
                     triageHint={triageHint}
                     classificationStyles={CLASSIFICATION_STYLES}
@@ -2797,8 +2786,7 @@ export default function AutomationClient({
                   <StoryReactionsPanel
                     workspaceId={workspaceId}
                     onToast={showToast}
-                    onSyncWebhooks={syncWebhook}
-                    syncingWebhook={syncingWebhook}
+                    refreshToken={refreshToken}
                     onStatsLoaded={setStoryEventCount}
                   />
                 )}

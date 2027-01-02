@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCw, ArrowUpRight, Link2 } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { FeatureDiscoveryCallout, useFeatureHint } from './FeatureDiscoveryCallout';
 
 export interface StoryActivityEvent {
@@ -60,8 +60,7 @@ export interface StoryActivityPayload {
 interface StoryReactionsPanelProps {
   workspaceId: string | null;
   onToast: (message: string, type?: 'success' | 'error') => void;
-  onSyncWebhooks: () => Promise<void>;
-  syncingWebhook: boolean;
+  refreshToken?: number;
   onStatsLoaded?: (total: number) => void;
 }
 
@@ -78,15 +77,14 @@ function getInitials(handle: string | null | undefined): string {
 export function StoryReactionsPanel({
   workspaceId,
   onToast,
-  onSyncWebhooks,
-  syncingWebhook,
+  refreshToken = 0,
   onStatsLoaded,
 }: StoryReactionsPanelProps) {
   const [filter, setFilter] = useState<'all' | 'reactions' | 'replies' | 'flagged'>('all');
   const [data, setData] = useState<StoryActivityPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [syncing, setSyncing] = useState<boolean>(false);
   const [lastSyncErrors, setLastSyncErrors] = useState<Array<{ username: string | null; error: string }>>([]);
+  const lastHandledRefreshRef = useRef<number>(refreshToken);
   const storyReactionsHint = useFeatureHint(
     workspaceId,
     'story_reactions',
@@ -133,10 +131,9 @@ export function StoryReactionsPanel({
     void loadActivity({ checkWebhooks: true });
   }, [loadActivity]);
 
-  const handleSyncStories = async () => {
+  const syncStoriesSilently = useCallback(async () => {
     if (!workspaceId) return;
     storyReactionsHint.complete();
-    setSyncing(true);
     setLastSyncErrors([]);
     try {
       const res = await fetch('/api/instagram/stories/sync', {
@@ -145,46 +142,23 @@ export function StoryReactionsPanel({
         body: JSON.stringify({ workspaceId }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        onToast(json?.error || 'Story reactions sync failed', 'error');
-        return;
-      }
-
-      const acctErrors = Array.isArray(json.accounts)
-        ? json.accounts
-            .filter((a: any) => Boolean(a.apiError))
-            .map((a: any) => ({ username: a.username || null, error: String(a.apiError) }))
-        : [];
-      setLastSyncErrors(acctErrors);
-
-      if (json.newEventsProcessed > 0) {
-        onToast(
-          `Synced ${json.newEventsProcessed} new Story event${json.newEventsProcessed === 1 ? '' : 's'} (${json.repliesSent} replied, ${json.flaggedCount} flagged)!`,
-          'success'
-        );
-      } else if (acctErrors.length > 0 && json.storyEventsFound === 0) {
-        onToast(
-          `Checked ${json.accountsChecked} account(s) — Meta returned an API error. See diagnostic card below.`,
-          'error'
-        );
-      } else {
-        onToast(
-          `Scanned ${json.conversationsScanned || 0} conversation(s) across ${json.accountsChecked || 0} account(s) — ${json.storyEventsFound || 0} Story event(s) found, all up to date.`,
-          'success'
-        );
+      if (res.ok && Array.isArray(json.accounts)) {
+        const acctErrors = json.accounts
+          .filter((a: any) => Boolean(a.apiError))
+          .map((a: any) => ({ username: a.username || null, error: String(a.apiError) }));
+        setLastSyncErrors(acctErrors);
       }
       await loadActivity({ checkWebhooks: true });
     } catch {
-      onToast('Error syncing Story reactions with Instagram', 'error');
-    } finally {
-      setSyncing(false);
+      await loadActivity({ checkWebhooks: true });
     }
-  };
+  }, [workspaceId, loadActivity, storyReactionsHint]);
 
-  const handleResyncWebhooks = async () => {
-    await onSyncWebhooks();
-    await loadActivity({ checkWebhooks: true });
-  };
+  useEffect(() => {
+    if (refreshToken <= lastHandledRefreshRef.current) return;
+    lastHandledRefreshRef.current = refreshToken;
+    void syncStoriesSilently();
+  }, [refreshToken, syncStoriesSilently]);
 
   const stats = data?.stats ?? {
     total: 0,
@@ -220,28 +194,6 @@ export function StoryReactionsPanel({
             <span>Analytics</span>
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
-          <button
-            type="button"
-            data-testid="resync-story-webhooks-btn"
-            className="sr-btn sr-btn-ghost"
-            disabled={syncingWebhook}
-            onClick={handleResyncWebhooks}
-            aria-label={syncingWebhook ? 'Re-syncing All Webhooks' : 'Re-sync All Webhooks'}
-          >
-            <Link2 className={`h-3.5 w-3.5 ${syncingWebhook ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>{syncingWebhook ? 'Syncing…' : 'Sync Webhooks'}</span>
-          </button>
-          <button
-            type="button"
-            data-testid="sync-story-reactions-btn"
-            className="sr-btn sr-btn-primary"
-            disabled={syncing}
-            onClick={handleSyncStories}
-            aria-label={syncing ? 'Syncing Story Reactions' : 'Sync Story Reactions'}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>{syncing ? 'Syncing…' : 'Sync Stories'}</span>
-          </button>
         </div>
         <FeatureDiscoveryCallout
           visible={!loading && storyReactionsHint.visible}
@@ -426,17 +378,8 @@ export function StoryReactionsPanel({
               No Story Reactions or Replies Captured Yet
             </h3>
             <p className="sr-empty-desc">
-              Click <strong>Sync Story Reactions</strong> right after reacting to a Story to pull events directly from Instagram conversations, or click <strong>Sync Webhooks</strong> to verify every connected Instagram account has both <code>messages</code> and <code>messaging_reactions</code> enabled.
+              Use the Refresh icon in the top header right after reacting to a Story to pull events directly from Instagram conversations.
             </p>
-            <button
-              type="button"
-              className="sr-btn sr-btn-primary"
-              disabled={syncing}
-              onClick={handleSyncStories}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>{syncing ? 'Syncing…' : 'Sync Story Reactions'}</span>
-            </button>
             <p className="sr-empty-tip">
               Tip: For private accounts or test accounts in Meta App Development Mode, ensure the reacting account is added as an Instagram Tester or the app is in Live Mode with <code>instagram_business_manage_messages</code>.
             </p>

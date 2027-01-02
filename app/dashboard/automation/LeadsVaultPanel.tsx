@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useId } from 'react';
+import React, { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { UnoolSelect } from '@/components/ui/unool-select';
 
 interface LeadsVaultPanelProps {
   workspaceId: string;
   embedded?: boolean;
+  refreshToken?: number;
   onCountChange?: (count: number) => void;
   onToast: (message: string, type?: 'success' | 'error') => void;
 }
@@ -13,10 +14,12 @@ interface LeadsVaultPanelProps {
 export default function LeadsVaultPanel({
   workspaceId,
   embedded = false,
+  refreshToken = 0,
   onCountChange,
   onToast,
 }: LeadsVaultPanelProps) {
   const uid = useId();
+  const lastRefreshTokenRef = useRef<number>(refreshToken);
   const [contacts, setContacts] = useState<any[]>([]);
   const [stats, setStats] = useState({ total: 0, withEmail: 0, withPhone: 0, vip: 0, hot: 0, optedOut: 0 });
   const [loading, setLoading] = useState(true);
@@ -85,6 +88,12 @@ export default function LeadsVaultPanel({
     const t = setTimeout(loadContacts, 150);
     return () => clearTimeout(t);
   }, [loadContacts]);
+
+  useEffect(() => {
+    if (refreshToken <= lastRefreshTokenRef.current) return;
+    lastRefreshTokenRef.current = refreshToken;
+    void loadContacts();
+  }, [refreshToken, loadContacts]);
 
   const toggleAiPause = async (contact: any) => {
     const isPaused = contact.ai_paused_until && Date.parse(contact.ai_paused_until) > Date.now();

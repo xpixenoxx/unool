@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { RefreshCw, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { registerClientCacheReset } from '@/lib/utils/clientCache';
 import {
   MAX_POST_CONTEXT_LENGTH,
@@ -61,9 +61,10 @@ interface PostContextPanelProps {
   workspaceId: string;
   onToast: (message: string, type?: 'success' | 'error') => void;
   suppressHint?: boolean;
+  refreshToken?: number;
 }
 
-export function PostContextPanel({ workspaceId, onToast, suppressHint = false }: PostContextPanelProps) {
+export function PostContextPanel({ workspaceId, onToast, suppressHint = false, refreshToken = 0 }: PostContextPanelProps) {
   const [posts, setPosts] = useState<InstagramPostItem[]>([]);
   const [contextsByMedia, setContextsByMedia] = useState<Record<string, PostAutomationContextRecord>>({});
   const [selectedMediaId, setSelectedMediaId] = useState<string>('');
@@ -79,6 +80,7 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
   const [filterMode, setFilterMode] = useState<PostFilterMode>('all');
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastRefreshTokenRef = useRef<number>(refreshToken);
   const postContextHint = useFeatureHint(
     workspaceId,
     'post_context',
@@ -162,6 +164,12 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
     void loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
+
+  useEffect(() => {
+    if (refreshToken <= lastRefreshTokenRef.current) return;
+    lastRefreshTokenRef.current = refreshToken;
+    void loadData();
+  }, [refreshToken, loadData]);
 
   // Close drawer cleanly on Escape key
   useEffect(() => {
@@ -532,19 +540,8 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
                 </div>
               </div>
 
-              {/* Right: Refresh + Open Studio Drawer CTA */}
+              {/* Right: Open Studio Drawer CTA */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="un-btn un-btn-secondary"
-                  onClick={() => void loadData()}
-                  disabled={loading}
-                  title="Refresh Posts"
-                  aria-label="Refresh Posts"
-                  style={{ padding: 6, minWidth: 34, height: 34, justifyContent: 'center', background: '#FFFDF9' }}
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-                </button>
                 <button
                   type="button"
                   aria-haspopup="dialog"
@@ -853,17 +850,6 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button
-                  type="button"
-                  className="un-btn un-btn-secondary"
-                  onClick={() => void loadData()}
-                  disabled={loading}
-                  title="Refresh Posts"
-                  aria-label="Refresh Posts"
-                  style={{ padding: 6, minWidth: 32, height: 32, justifyContent: 'center' }}
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-                </button>
                 <button
                   type="button"
                   onClick={() => setIsDrawerOpen(false)}

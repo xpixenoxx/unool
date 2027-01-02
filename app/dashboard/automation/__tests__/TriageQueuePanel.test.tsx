@@ -82,13 +82,14 @@ describe('TriageQueuePanel', () => {
           setEditReplies={vi.fn()}
           editMode={{}}
           setEditMode={vi.fn()}
-          onRefresh={vi.fn()}
           onAction={vi.fn()}
           triageHint={triageHint}
           classificationStyles={CLASSIFICATION_STYLES}
         />
       );
     });
+
+    expect(container.querySelector('button[aria-label="Refresh Queue"]')).toBeNull();
 
     const sectionTitles = Array.from(container.querySelectorAll('.tq-section-title')).map((el) => el.textContent);
     expect(sectionTitles).toEqual(['Direct Messages', 'Story Replies & Reactions']);
@@ -136,7 +137,6 @@ describe('TriageQueuePanel', () => {
           setEditReplies={setEditReplies}
           editMode={editMode}
           setEditMode={setEditMode}
-          onRefresh={vi.fn()}
           onAction={onAction}
           triageHint={{ visible: false, dismiss: vi.fn(), complete: vi.fn() }}
           classificationStyles={CLASSIFICATION_STYLES}

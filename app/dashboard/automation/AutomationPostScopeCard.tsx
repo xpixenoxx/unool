@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo, useId } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useId, useRef } from 'react';
 import {
   normalizePostScope,
   normalizeSelectedPostIds,
@@ -24,6 +24,8 @@ export interface AutomationPostScopeCardProps {
   postScope?: AutomationPostScope;
   selectedPostIds?: string[];
   disabled?: boolean;
+  refreshToken?: number;
+  hideRefreshButton?: boolean;
   onChange: (next: { postScope: AutomationPostScope; selectedPostIds: string[] }) => void;
 }
 
@@ -60,6 +62,8 @@ export function AutomationPostScopeCard({
   postScope: rawPostScope,
   selectedPostIds: rawSelectedPostIds,
   disabled = false,
+  refreshToken = 0,
+  hideRefreshButton = false,
   onChange,
 }: AutomationPostScopeCardProps) {
   const pickerRegionId = useId();
@@ -78,6 +82,7 @@ export function AutomationPostScopeCard({
   const [hasLoaded, setHasLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const lastRefreshTokenRef = useRef<number>(refreshToken);
 
   // Keep draft selection synced with persisted props whenever the picker is closed
   useEffect(() => {
@@ -114,6 +119,16 @@ export function AutomationPostScopeCard({
       void loadPosts();
     }
   }, [isPickerOpen, hasLoaded, loadingPosts, loadPosts]);
+
+  useEffect(() => {
+    if (refreshToken <= lastRefreshTokenRef.current) return;
+    lastRefreshTokenRef.current = refreshToken;
+    if (isPickerOpen) {
+      void loadPosts();
+    } else {
+      setHasLoaded(false);
+    }
+  }, [refreshToken, isPickerOpen, loadPosts]);
 
   // Reset selected-only filter if draft selection becomes empty
   useEffect(() => {
@@ -531,37 +546,39 @@ export function AutomationPostScopeCard({
               >
                 Clear
               </button>
-              <button
-                type="button"
-                className="un-btn un-btn-secondary"
-                onClick={() => void loadPosts()}
-                disabled={loadingPosts}
-                title={`Refresh ${meta.label} posts`}
-                aria-label={`Refresh ${meta.label} posts`}
-                style={{
-                  width: 32,
-                  height: 32,
-                  padding: 0,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={loadingPosts ? { animation: 'spin 1s linear infinite' } : undefined}
+              {!hideRefreshButton && (
+                <button
+                  type="button"
+                  className="un-btn un-btn-secondary"
+                  onClick={() => void loadPosts()}
+                  disabled={loadingPosts}
+                  title={`Refresh ${meta.label} posts`}
+                  aria-label={`Refresh ${meta.label} posts`}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    padding: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
                 >
-                  <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-                  <path d="M21 3v5h-5" />
-                </svg>
-              </button>
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    style={loadingPosts ? { animation: 'spin 1s linear infinite' } : undefined}
+                  >
+                    <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                    <path d="M21 3v5h-5" />
+                  </svg>
+                </button>
+              )}
             </div>
           </div>
 

@@ -18,7 +18,7 @@ describe('StoryReactionsPanel', () => {
     vi.restoreAllMocks();
   });
 
-  it('displays account webhook status, stats, Story events ledger, and triggers active sync', async () => {
+  it('displays account webhook status, stats, Story events ledger, and syncs on refreshToken increment without per-section refresh buttons', async () => {
     const syncCalls: string[] = [];
     const onToast = vi.fn();
 
@@ -124,8 +124,7 @@ describe('StoryReactionsPanel', () => {
         <StoryReactionsPanel
           workspaceId="ws-1"
           onToast={onToast}
-          onSyncWebhooks={vi.fn(async () => {})}
-          syncingWebhook={false}
+          refreshToken={0}
         />
       );
     });
@@ -140,27 +139,34 @@ describe('StoryReactionsPanel', () => {
     expect(container.textContent).toContain('@private_tester');
     expect(container.textContent).toContain('@public_tester');
     expect(container.textContent).toContain('Launch Story');
+    expect(container.querySelector('[data-testid="sync-story-reactions-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="resync-story-webhooks-btn"]')).toBeNull();
+    expect(syncCalls).toEqual([]);
 
-    // Click Sync Story Reactions
+    // Increment refreshToken (simulating top-header master refresh)
     await act(async () => {
-      (container.querySelector('[data-testid="sync-story-reactions-btn"]') as HTMLButtonElement).click();
+      root.render(
+        <StoryReactionsPanel
+          workspaceId="ws-1"
+          onToast={onToast}
+          refreshToken={1}
+        />
+      );
+    });
+    await act(async () => {
       await Promise.resolve();
     });
 
     expect(syncCalls).toEqual(['/api/instagram/stories/sync']);
-    expect(onToast).toHaveBeenCalledWith(
-      expect.stringContaining('Synced 1 new Story event'),
-      'success'
-    );
+    expect(onToast).not.toHaveBeenCalled();
 
     act(() => {
       root.unmount();
     });
   });
 
-  it('requests filtered activity when filter pills are clicked and calls onSyncWebhooks', async () => {
+  it('requests filtered activity when filter pills are clicked', async () => {
     const activityUrls: string[] = [];
-    const onSyncWebhooks = vi.fn(async () => {});
 
     vi.stubGlobal(
       'fetch',
@@ -187,8 +193,7 @@ describe('StoryReactionsPanel', () => {
         <StoryReactionsPanel
           workspaceId="ws-1"
           onToast={vi.fn()}
-          onSyncWebhooks={onSyncWebhooks}
-          syncingWebhook={false}
+          refreshToken={0}
         />
       );
     });
@@ -208,25 +213,21 @@ describe('StoryReactionsPanel', () => {
     });
     expect(activityUrls.some((u) => u.includes('filter=flagged'))).toBe(true);
 
-    await act(async () => {
-      (container.querySelector('[data-testid="resync-story-webhooks-btn"]') as HTMLButtonElement).click();
-      await Promise.resolve();
-    });
-    expect(onSyncWebhooks).toHaveBeenCalledTimes(1);
-
     act(() => {
       root.unmount();
     });
   });
 
-  it('displays Meta API diagnostics when sync returns account errors and triggers sync from empty state CTA', async () => {
+  it('displays Meta API diagnostics when refreshToken-triggered sync returns account errors', async () => {
     const syncCalls: string[] = [];
+    const activityUrls: string[] = [];
     const onToast = vi.fn();
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         if (url.startsWith('/api/instagram/stories/activity')) {
+          activityUrls.push(url);
           return {
             ok: true,
             json: async () => ({
@@ -264,8 +265,7 @@ describe('StoryReactionsPanel', () => {
         <StoryReactionsPanel
           workspaceId="ws-1"
           onToast={onToast}
-          onSyncWebhooks={vi.fn(async () => {})}
-          syncingWebhook={false}
+          refreshToken={2}
         />
       );
     });
@@ -273,21 +273,31 @@ describe('StoryReactionsPanel', () => {
       await Promise.resolve();
     });
 
-    const emptyCta = Array.from(container.querySelectorAll('.sr-empty button')).find((b) =>
-      b.textContent?.includes('Sync Story Reactions')
-    ) as HTMLButtonElement | undefined;
-    expect(emptyCta).toBeTruthy();
+    // Mounting directly with a non-zero refreshToken must NOT trigger a spurious sync
+    expect(syncCalls).toEqual([]);
+    expect(container.querySelector('.sr-empty')?.textContent).toContain('Use the Refresh icon in the top header');
 
+    const beforeCount = activityUrls.length;
     await act(async () => {
-      emptyCta!.click();
+      root.render(
+        <StoryReactionsPanel
+          workspaceId="ws-1"
+          onToast={onToast}
+          refreshToken={3}
+        />
+      );
+    });
+    await act(async () => {
       await Promise.resolve();
     });
 
     expect(syncCalls).toEqual(['/api/instagram/stories/sync']);
+    expect(activityUrls.length).toBeGreaterThan(beforeCount);
+    expect(activityUrls[activityUrls.length - 1]).toContain('checkWebhooks=true');
     expect(container.querySelector('[data-testid="story-sync-diagnostics"]')?.textContent).toContain(
       'Permissions error (#10)'
     );
-    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('Meta returned an API error'), 'error');
+    expect(onToast).not.toHaveBeenCalled();
 
     act(() => {
       root.unmount();

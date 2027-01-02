@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useId } from 'react';
+import React, { useState, useEffect, useCallback, useId, useRef } from 'react';
 import { UnoolSelect } from '@/components/ui/unool-select';
 import {
   ALL_CAMPAIGN_TRIGGER_SURFACES,
@@ -17,6 +17,7 @@ interface CampaignsPanelProps {
   workspaceId: string;
   defaultLinkUrl?: string | null;
   embedded?: boolean;
+  refreshToken?: number;
   onCountChange?: (count: number) => void;
   onToast: (message: string, type?: 'success' | 'error') => void;
 }
@@ -74,10 +75,12 @@ export default function CampaignsPanel({
   workspaceId,
   defaultLinkUrl,
   embedded = false,
+  refreshToken = 0,
   onCountChange,
   onToast,
 }: CampaignsPanelProps) {
   const formUid = useId();
+  const lastRefreshTokenRef = useRef<number>(refreshToken);
   const [campaigns, setCampaigns] = useState<InstagramCampaign[]>([]);
   const [metrics, setMetrics] = useState<Record<string, CampaignFunnelMetrics>>({});
   const [diagnostics, setDiagnostics] = useState<CampaignDiagnostic[]>([]);
@@ -139,6 +142,12 @@ export default function CampaignsPanel({
   useEffect(() => {
     loadCampaigns();
   }, [loadCampaigns]);
+
+  useEffect(() => {
+    if (refreshToken <= lastRefreshTokenRef.current) return;
+    lastRefreshTokenRef.current = refreshToken;
+    void loadCampaigns();
+  }, [refreshToken, loadCampaigns]);
 
   const applyPreset = (preset: CampaignPlaybookPreset) => {
     const d = preset.defaults;

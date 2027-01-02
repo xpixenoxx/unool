@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Check, RefreshCw, Sparkles, Clock } from 'lucide-react';
+import { Check, Sparkles, Clock } from 'lucide-react';
 import { sanitizeTriageRationale } from '@/lib/services/automation/triageRationale';
 import { FeatureDiscoveryCallout } from './FeatureDiscoveryCallout';
 import type { FlaggedComment } from './types';
@@ -37,7 +37,6 @@ interface TriageQueuePanelProps {
   setEditReplies: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   editMode: Record<string, boolean>;
   setEditMode: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  onRefresh: () => void;
   onAction: (id: string, action: 'approve' | 'reject' | 'reply', ownerReply?: string) => void;
   triageHint: { visible: boolean; dismiss: () => void; complete: () => void };
   classificationStyles: Record<string, ClassificationStyle>;
@@ -118,7 +117,6 @@ export function TriageQueuePanel({
   setEditReplies,
   editMode,
   setEditMode,
-  onRefresh,
   onAction,
   triageHint,
   classificationStyles,
@@ -455,21 +453,6 @@ export function TriageQueuePanel({
           <p className="tq-header-sub">
             VIP contacts appear first, followed by newest items so active 24h DM windows are never buried.
           </p>
-        </div>
-        <div className="tq-header-actions">
-          <button
-            type="button"
-            className="tq-btn tq-btn-ghost"
-            onClick={onRefresh}
-            disabled={inboxLoading}
-            aria-label="Refresh Queue"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${inboxLoading ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>Refresh</span>
-          </button>
         </div>
         <FeatureDiscoveryCallout
           visible={triageHint.visible}

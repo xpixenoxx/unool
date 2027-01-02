@@ -95,6 +95,8 @@ interface BrandMaterialsSectionProps {
   onLinkCreated?: (url: string) => void;
   currentLinkUrl?: string | null;
   platform?: 'instagram' | 'facebook';
+  refreshToken?: number;
+  hideRefreshButton?: boolean;
 }
 
 const FacebookGlyph = ({ size = 16, style }: { size?: number; style?: React.CSSProperties }) => (
@@ -133,6 +135,8 @@ export default function BrandMaterialsSection({
   onLinkCreated,
   currentLinkUrl,
   platform = 'instagram',
+  refreshToken = 0,
+  hideRefreshButton = false,
 }: BrandMaterialsSectionProps) {
   const isFacebook = platform === 'facebook';
   const platformLabel = isFacebook ? 'Facebook' : 'Instagram';
@@ -315,7 +319,7 @@ export default function BrandMaterialsSection({
     loadData();
     loadInstagramPosts();
     return () => { cancelled = true; };
-  }, [workspaceId, platform]);
+  }, [workspaceId, platform, refreshToken]);
 
   // Read URL search params for quick entry from post composer
   useEffect(() => {
@@ -2007,16 +2011,18 @@ export default function BrandMaterialsSection({
                     : 'Link All Published Posts'}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={loadInstagramPosts}
-                className="bm-btn-icon"
-                aria-label={`Refresh published posts from ${platformLabel}`}
-                title={`Refresh published posts from ${platformLabel}`}
-                style={{ width: 34, height: 34 }}
-              >
-                <RotateCw size={13} className={loadingPosts ? 'animate-spin' : ''} aria-hidden="true" />
-              </button>
+              {!hideRefreshButton && (
+                <button
+                  type="button"
+                  onClick={loadInstagramPosts}
+                  className="bm-btn-icon"
+                  aria-label={`Refresh published posts from ${platformLabel}`}
+                  title={`Refresh published posts from ${platformLabel}`}
+                  style={{ width: 34, height: 34 }}
+                >
+                  <RotateCw size={13} className={loadingPosts ? 'animate-spin' : ''} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSavePostLinksOnly}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import CampaignsPanel from './CampaignsPanel';
 import LeadsVaultPanel from './LeadsVaultPanel';
 
@@ -8,6 +8,7 @@ interface CampaignsAndLeadsPanelProps {
   workspaceId: string;
   defaultLinkUrl?: string | null;
   initialView?: 'campaigns' | 'leads';
+  refreshToken?: number;
   onViewChange?: (view: 'campaigns' | 'leads') => void;
   onToast: (message: string, type?: 'success' | 'error') => void;
 }
@@ -16,16 +17,28 @@ export default function CampaignsAndLeadsPanel({
   workspaceId,
   defaultLinkUrl,
   initialView = 'campaigns',
+  refreshToken = 0,
   onViewChange,
   onToast,
 }: CampaignsAndLeadsPanelProps) {
   const [activeView, setActiveView] = useState<'campaigns' | 'leads'>(initialView);
   const [campaignCount, setCampaignCount] = useState<number | null>(null);
   const [leadCount, setLeadCount] = useState<number | null>(null);
+  const lastRefreshTokenRef = useRef<number>(refreshToken);
 
   useEffect(() => {
     setActiveView(initialView);
   }, [initialView]);
+
+  useEffect(() => {
+    if (refreshToken <= lastRefreshTokenRef.current) return;
+    lastRefreshTokenRef.current = refreshToken;
+    if (activeView === 'campaigns') {
+      setLeadCount(null);
+    } else {
+      setCampaignCount(null);
+    }
+  }, [refreshToken, activeView]);
 
   // Lightweight background fetch for the inactive view's badge count
   useEffect(() => {
@@ -126,6 +139,7 @@ export default function CampaignsAndLeadsPanel({
             embedded
             workspaceId={workspaceId}
             defaultLinkUrl={defaultLinkUrl}
+            refreshToken={refreshToken}
             onToast={onToast}
             onCountChange={setCampaignCount}
           />
@@ -133,6 +147,7 @@ export default function CampaignsAndLeadsPanel({
           <LeadsVaultPanel
             embedded
             workspaceId={workspaceId}
+            refreshToken={refreshToken}
             onToast={onToast}
             onCountChange={setLeadCount}
           />
