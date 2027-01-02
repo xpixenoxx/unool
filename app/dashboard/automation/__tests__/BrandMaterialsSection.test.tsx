@@ -216,4 +216,270 @@ describe('BrandMaterialsSection (Facebook Brand & Materials)', () => {
     expect(capturedPutBody.linked_posts).toEqual(['fb_post_1']);
     expect(host.textContent).toContain('Saved: 1 Facebook post(s) linked to this page!');
   });
+
+  it('filters pages in the rail by search and linked status, distinguishing duplicate titles by slug', async () => {
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/brand-materials')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            success: true,
+            subdomain: 'usha',
+            liveTemplate: 'the-voice',
+            pages: [
+              {
+                id: 'p1',
+                slug: 'brand-alpha',
+                title: 'Brand Materials',
+                materials: [{ id: 'm1', type: 'pdf', title: 'Alpha Lookbook', url: 'https://example.com/a.pdf' }],
+                linked_posts: ['ig_1'],
+              },
+              {
+                id: 'p2',
+                slug: 'brand-beta',
+                title: 'Brand Materials',
+                materials: [],
+                linked_posts: [],
+              },
+            ],
+            page: {
+              id: 'p1',
+              slug: 'brand-alpha',
+              title: 'Brand Materials',
+              materials: [{ id: 'm1', type: 'pdf', title: 'Alpha Lookbook', url: 'https://example.com/a.pdf' }],
+              linked_posts: ['ig_1'],
+            },
+          }),
+        });
+      }
+      if (url.includes('/api/instagram/posts')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ connected: true, username: 'dino_saur2926', posts: [] }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    await act(async () => {
+      root.render(<BrandMaterialsSection workspaceId="ws-1" userId="u-1" platform="instagram" />);
+    });
+    await flushEffects();
+
+    const searchInput = host.querySelector('input[aria-label="Filter pages by title or slug"]') as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(searchInput, 'brand-beta');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+    expect(host.textContent).toContain('/brand-beta');
+
+    await act(async () => {
+      setter.call(searchInput, '');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      searchInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    const linkedFilter = findButtonByText(host, /^Linked$/);
+    expect(linkedFilter).toBeDefined();
+    await act(async () => {
+      linkedFilter!.click();
+    });
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+    expect(host.textContent).toContain('/brand-alpha');
+
+    const unlinkedFilter = findButtonByText(host, /^Unlinked$/);
+    expect(unlinkedFilter).toBeDefined();
+    await act(async () => {
+      unlinkedFilter!.click();
+    });
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+    expect(host.textContent).toContain('/brand-beta');
+
+    const betaBtn = host.querySelector('.bm-page-row-main') as HTMLButtonElement;
+    await act(async () => {
+      betaBtn.click();
+    });
+    expect(host.querySelector('.bm-url-link')?.textContent).toContain('https://usha.unool.co/brand-beta');
+  });
+
+  it('creates an inline text note via Write Note and deletes it cleanly', async () => {
+    setupBaseFetch(async () => ({ ok: true, json: async () => ({}) }));
+
+    await act(async () => {
+      root.render(<BrandMaterialsSection workspaceId="ws-1" userId="u-1" platform="facebook" />);
+    });
+    await flushEffects();
+
+    const writeNoteBtn = findButtonByText(host, 'Write Note');
+    expect(writeNoteBtn).toBeDefined();
+    await act(async () => {
+      writeNoteBtn!.click();
+    });
+
+    const titleInput = host.querySelector('#bm-mat-title-text') as HTMLInputElement;
+    const contentInput = host.querySelector('#bm-mat-content') as HTMLTextAreaElement;
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+
+    await act(async () => {
+      inputSetter.call(titleInput, 'Care Instructions');
+      titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+      textareaSetter.call(contentInput, 'Wash cold and air dry flat.');
+      contentInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const addBtn = findButtonByText(host, 'Add to Showcase');
+    expect(addBtn).toBeDefined();
+    await act(async () => {
+      addBtn!.click();
+    });
+
+    expect(host.textContent).toContain('Care Instructions');
+    expect(host.textContent).toContain('Wash cold and air dry flat.');
+
+    const deleteBtn = host.querySelector('button[aria-label="Delete Care Instructions"]') as HTMLButtonElement;
+    expect(deleteBtn).not.toBeNull();
+    await act(async () => {
+      deleteBtn.click();
+    });
+
+    expect(host.textContent).toContain('No materials added yet');
+  });
+
+  it('persists DM lead capture toggle card settings and hides IG-only toggles on Facebook', async () => {
+    let capturedPutBody: any = null;
+    global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/brand-materials') && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            success: true,
+            subdomain: 'usha',
+            liveTemplate: 'the-voice',
+            pages: [{ id: 'p1', slug: 'showcase', title: 'Main Showcase', materials: [], linked_posts: [] }],
+            page: { id: 'p1', slug: 'showcase', title: 'Main Showcase', materials: [], linked_posts: [] },
+          }),
+        });
+      }
+      if (url.includes('/api/instagram/posts') || url.includes('/api/facebook/posts')) {
+        return Promise.resolve({ ok: true, json: async () => ({ connected: true, username: 'demo', posts: [] }) });
+      }
+      if (url.includes('/api/brand-materials') && init?.method === 'PUT') {
+        capturedPutBody = JSON.parse(String(init.body));
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ success: true, slug: 'showcase', pageUrl: 'https://usha.unool.co/' }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({}) });
+    });
+
+    await act(async () => {
+      root.render(<BrandMaterialsSection workspaceId="ws-1" userId="u-1" platform="facebook" />);
+    });
+    await flushEffects();
+    expect(host.textContent).not.toContain('Follow-to-Unlock Gate');
+    expect(host.textContent).not.toContain('3h Unclicked Nudge');
+
+    await act(async () => {
+      root.render(<BrandMaterialsSection workspaceId="ws-1" userId="u-1" platform="instagram" />);
+    });
+    await flushEffects();
+    expect(host.textContent).toContain('Follow-to-Unlock Gate');
+    expect(host.textContent).toContain('3h Unclicked Nudge');
+
+    const findCheckbox = (labelText: string) =>
+      Array.from(host.querySelectorAll('.bm-toggle-card'))
+        .find((l) => l.textContent?.includes(labelText))
+        ?.querySelector('input[type="checkbox"]') as HTMLInputElement;
+
+    await act(async () => {
+      findCheckbox('Capture Email in DM').click();
+      findCheckbox('Follow-to-Unlock Gate').click();
+    });
+
+    await act(async () => {
+      findCheckbox('Auto-Send Email Copy').click();
+    });
+
+    expect(host.querySelector('#bm-capture-prompt')).not.toBeNull();
+
+    const saveBtn = findButtonByText(host, 'Save & Update Showcase');
+    expect(saveBtn).toBeDefined();
+    await act(async () => {
+      saveBtn!.click();
+    });
+    await flushEffects();
+
+    expect(capturedPutBody).not.toBeNull();
+    expect(capturedPutBody.theme.funnel).toMatchObject({
+      capture_email: true,
+      send_email_delivery: true,
+      require_follow: true,
+    });
+  });
+
+  it('deletes a page via DELETE /api/brand-materials and switches to the next remaining page', async () => {
+    const originalConfirm = global.confirm;
+    global.confirm = vi.fn().mockReturnValue(true);
+    let deleteUrl = '';
+
+    try {
+      global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes('/api/brand-materials') && (!init?.method || init.method === 'GET')) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              success: true,
+              subdomain: 'usha',
+              liveTemplate: 'the-voice',
+              pages: [
+                { id: 'p1', slug: 'first-page', title: 'First Page', materials: [], linked_posts: [] },
+                { id: 'p2', slug: 'second-page', title: 'Second Page', materials: [], linked_posts: [] },
+              ],
+              page: { id: 'p1', slug: 'first-page', title: 'First Page', materials: [], linked_posts: [] },
+            }),
+          });
+        }
+        if (url.includes('/api/instagram/posts')) {
+          return Promise.resolve({ ok: true, json: async () => ({ connected: true, username: 'demo', posts: [] }) });
+        }
+        if (url.includes('/api/brand-materials') && init?.method === 'DELETE') {
+          deleteUrl = url;
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              success: true,
+              pages: [{ id: 'p2', slug: 'second-page', title: 'Second Page', materials: [], linked_posts: [] }],
+            }),
+          });
+        }
+        return Promise.resolve({ ok: true, json: async () => ({}) });
+      });
+
+      await act(async () => {
+        root.render(<BrandMaterialsSection workspaceId="ws-1" userId="u-1" platform="instagram" />);
+      });
+      await flushEffects();
+
+      const deleteCurrentBtn = host.querySelector('button[aria-label="Delete current page"]') as HTMLButtonElement;
+      expect(deleteCurrentBtn).not.toBeNull();
+      await act(async () => {
+        deleteCurrentBtn.click();
+      });
+      await flushEffects();
+
+      expect(deleteUrl).toContain('slug=first-page');
+      expect(host.querySelector('.bm-cmd-title')?.textContent).toBe('Second Page');
+      expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+    } finally {
+      global.confirm = originalConfirm;
+    }
+  });
 });
