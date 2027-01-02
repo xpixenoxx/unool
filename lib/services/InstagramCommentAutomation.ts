@@ -768,6 +768,62 @@ export class InstagramCommentAutomation {
         },
       };
     }
+    const commentTruthCorpus = [
+      trimmedPostContext,
+      config.dmKnowledgeBase,
+      config.allowedFactsText,
+      config.customInstructions,
+    ]
+      .filter((s) => typeof s === 'string' && s.trim().length > 0)
+      .join('\n')
+      .trim();
+
+    // Deterministic guard: never call Groq to improvise answers to personal creator questions
+    // when neither Post Context nor DM Knowledge Repository is configured.
+    if (
+      !isToolAttributionQuestion(comment.text) &&
+      isPersonalCreatorQuestion(comment.text) &&
+      !commentTruthCorpus
+    ) {
+      const reason =
+        'Personal question about the creator — no Post Context or DM Knowledge Repository configured. Routed to Triage for human review.';
+      return {
+        classification: 'question',
+        confidence: 0.95,
+        suggestedReply: '',
+        suggestedDM: null,
+        threadHook: null,
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldSendDM: false,
+        shouldFlagForReview: true,
+        reasoning: reason,
+        intent: 'INFORMATION_SEEKING',
+        sentiment: 'NEUTRAL',
+        responseStrategy: 'HUMAN_REVIEW',
+        action: 'FLAG',
+        requiresHumanReview: true,
+        infoFoundInContext: false,
+        reviewReason: reason,
+        regenerationCount: 0,
+        apiLatencyMs: Date.now() - startMs,
+        rootCauseCategory: null,
+        promotionalLink: {
+          intent_category: 'none',
+          secondary_categories: [],
+          link_sharing_eligible: false,
+          detected_entities: [],
+          required_business_information: [],
+          reply_strategy: 'support_review',
+          confidence: 0.95,
+          exclusion_reason: 'personal_non_business_question',
+          shared: false,
+          url: null,
+          templateUsed: null,
+        },
+      };
+    }
+
     const explicitLinkOrResourceAsk =
       !isThreads && isExplicitCommentLinkOrResourceRequest(comment.text);
     const linkInstruction = isThreads
@@ -2654,10 +2710,10 @@ Return ONLY valid JSON:
       b.type === 'web_url'
         ? { type: 'web_url' as const, title: b.title.slice(0, 20), url: b.url || '' }
         : {
-            type: 'postback' as const,
-            title: b.title.slice(0, 20),
-            payload: b.payload || b.title.slice(0, 20),
-          }
+          type: 'postback' as const,
+          title: b.title.slice(0, 20),
+          payload: b.payload || b.title.slice(0, 20),
+        }
     );
 
     const body = JSON.stringify({
@@ -2894,10 +2950,10 @@ Return ONLY valid JSON:
         `Hey ${cleanSenderUsername ? `@${cleanSenderUsername}` : 'there'}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following ${cleanBrand} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!`;
       const promptText = config.followAskMessage?.trim()
         ? interpolateFollowTemplate(config.followAskMessage.trim(), {
-            username: cleanSenderUsername,
-            fallbackName: 'there',
-            brand: cleanBrand,
-          })
+          username: cleanSenderUsername,
+          fallbackName: 'there',
+          brand: cleanBrand,
+        })
         : defaultPrompt;
 
       const sendRes = await this.sendButtonTemplateMessage(
@@ -2934,11 +2990,11 @@ Return ONLY valid JSON:
       const customVerifiedTemplate = config.followVerifiedMessage?.trim();
       let verifiedText = customVerifiedTemplate
         ? interpolateFollowTemplate(customVerifiedTemplate, {
-            username: cleanSenderUsername,
-            fallbackName: 'friend',
-            brand: cleanBrand,
-            link: targetLink,
-          })
+          username: cleanSenderUsername,
+          fallbackName: 'friend',
+          brand: cleanBrand,
+          link: targetLink,
+        })
         : defaultVerified;
 
       // If creator set a custom verified message without a {link}/{{link}} placeholder, append the resolved link automatically

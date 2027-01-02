@@ -506,4 +506,79 @@ describe('unifiedMetaEngine (shared Facebook + Instagram orchestration)', () => 
       expect(sendCommentPrivateReply).toHaveBeenCalledWith('Resource: https://creator.unool.co/kit');
     }
   );
+
+  it.each<MetaAutomationPlatform>(['instagram', 'facebook'])(
+    'respects autoReplyLinkRequests=false by suppressing post-attached resource DMs on %s comments',
+    async (platform) => {
+      const cfg = normalizeMetaAutomationConfig({ auto_reply_link_requests: false }, platform);
+      const postPublicReply = vi.fn().mockResolvedValue({ ok: true, replyId: 'rep_no_dm' });
+      const sendCommentPrivateReply = vi.fn().mockResolvedValue({ ok: true, messageId: 'dm_no' });
+
+      mockAutomation.classifyAndGenerateReply.mockResolvedValueOnce({
+        classification: 'positive',
+        confidence: 0.96,
+        suggestedReply: 'Thanks for stopping by!',
+        suggestedDM: null,
+        shouldAutoReply: true,
+        shouldSendDM: false,
+        shouldFlagForReview: false,
+        reasoning: 'Positive comment',
+        leadScore: 1,
+      });
+
+      const res = await runUnifiedMetaCommentPipeline({
+        platform,
+        workspaceId: WS_ID,
+        connectionId: 'conn_1',
+        brandUsername: 'unool',
+        automation: mockAutomation,
+        config: cfg,
+        comment: { commentId: 'c_off_1', mediaId: 'm_1', text: 'Awesome post!', commenterId: 'u_off' },
+        transport: { postPublicReply, sendCommentPrivateReply },
+      });
+
+      expect(res.outcome).toBe('replied');
+      expect(postPublicReply).toHaveBeenCalledTimes(1);
+      expect(sendCommentPrivateReply).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each<MetaAutomationPlatform>(['instagram', 'facebook'])(
+    'respects dmEscalationEnabled=false by suppressing escalation handoff DMs on %s',
+    async (platform) => {
+      const cfg = normalizeMetaAutomationConfig({ dm_escalation_enabled: false }, platform);
+      const sendDirectMessage = vi.fn().mockResolvedValue({ ok: true, messageId: 'msg_no' });
+
+      mockAutomation.classifyAndReplyDM.mockResolvedValueOnce({
+        classification: 'unrelated',
+        confidence: 0.85,
+        suggestedReply: 'Let me have our team follow up shortly.',
+        leadScore: 0,
+        shouldAutoReply: false,
+        shouldEscalate: true,
+        requiresHumanReview: false,
+        reasoning: 'Escalated without auto-reply',
+      });
+
+      const res = await runUnifiedMetaDmPipeline({
+        platform,
+        workspaceId: WS_ID,
+        connectionId: 'conn_1',
+        brandUsername: 'unool',
+        automation: mockAutomation,
+        config: cfg,
+        dm: { messageId: 'm_esc_off', senderId: 's_esc', text: 'Off topic' },
+        conversationHistory: [],
+        priorTurnCount: 1,
+        alreadyEscalated: false,
+        transport: { sendDirectMessage },
+      });
+
+      expect(res.outcome).toBe('skipped_by_policy');
+      if (res.outcome === 'skipped_by_policy') {
+        expect(res.handoffSent).toBe(false);
+      }
+      expect(sendDirectMessage).not.toHaveBeenCalled();
+    }
+  );
 });

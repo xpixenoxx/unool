@@ -1662,5 +1662,32 @@ describe('InstagramCommentAutomation', () => {
       expect(threadsRes.shouldSendDM).toBe(false);
       expect(threadsRes.suggestedReply).toContain('https://usha.unool.co/kit');
     });
+
+    it('short-circuits ungrounded personal creator questions in comments with 0 Groq calls', async () => {
+      mockClassifyAndGenerate.mockClear();
+
+      for (const personalComment of ['Are you single?', 'Where do you live?']) {
+        const res = await automation.classifyAndGenerateReply(
+          makeCommentEvent(personalComment),
+          'Casual Friday drop',
+          {
+            ...baseConfig,
+            platform: 'instagram',
+            postContext: undefined,
+            dmKnowledgeBase: undefined,
+            allowedFactsText: undefined,
+            customInstructions: undefined,
+          }
+        );
+
+        expect(res.shouldAutoReply, personalComment).toBe(false);
+        expect(res.shouldSendDM, personalComment).toBe(false);
+        expect(res.shouldFlagForReview, personalComment).toBe(true);
+        expect(res.suggestedReply, personalComment).toBe('');
+        expect(res.infoFoundInContext, personalComment).toBe(false);
+      }
+
+      expect(mockClassifyAndGenerate).not.toHaveBeenCalled();
+    });
   });
 });

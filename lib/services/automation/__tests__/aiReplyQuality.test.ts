@@ -324,5 +324,71 @@ describe('aiReplyQuality — Intelligent Adaptive AI & Quality-Stop Gate', () =>
       expect(codeRes.shouldStop).toBe(true);
       expect(codeRes.hallucinatedFacts.some((f) => f.includes('FREE99'))).toBe(true);
     });
+
+    it('blocks ungrounded discounts, warranties, returns, and delivery timeframes unless in allowedFactsText', () => {
+      for (const reply of [
+        'Grab it today with 20% off!',
+        'Comes with a 1 year warranty.',
+        'We offer easy 30-day return on all orders.',
+        'Usually delivered in 2-3 days.',
+      ]) {
+        const blocked = evaluateAiReplyQuality({
+          replyText: reply,
+          inboundText: 'Tell me more',
+          channel: 'dm',
+          modelConfidence: 0.95,
+          allowedFactsText: 'Brown shirt available in S, M, L.',
+          enforceStopOnLowQuality: false,
+        });
+        expect(blocked.shouldStop, `Expected stop for "${reply}"`).toBe(true);
+        expect(blocked.hallucinatedFacts.length, `Expected hallucination flag for "${reply}"`).toBeGreaterThan(0);
+      }
+
+      const grounded = evaluateAiReplyQuality({
+        replyText: 'Pan India delivery in 3-5 business days with 10% off and 7-day return.',
+        inboundText: 'Any offer or delivery time?',
+        channel: 'dm',
+        modelConfidence: 0.95,
+        allowedFactsText: 'Delivery: Pan India delivery in 3-5 business days. 10% off first order. 7-day return policy.',
+        enforceStopOnLowQuality: true,
+      });
+      expect(grounded.shouldStop).toBe(false);
+    });
+
+    it('blocks fabricated age, relationship, education, real name, and real-time activity claims', () => {
+      for (const reply of [
+        "I'm 26 years old!",
+        'My birthday is October 12.',
+        "I'm married and happy.",
+        'My girlfriend helped pick this color.',
+        'My real name is Arjun.',
+        'I graduated from Stanford University.',
+        'Just had lunch, feeling great!',
+        "I'm currently at the gym.",
+      ]) {
+        const blocked = evaluateAiReplyQuality({
+          replyText: reply,
+          inboundText: 'Tell me about yourself',
+          channel: 'dm',
+          modelConfidence: 0.95,
+          allowedFactsText: '',
+          enforceStopOnLowQuality: false,
+        });
+        expect(blocked.shouldStop, `Expected stop for "${reply}"`).toBe(true);
+        expect(blocked.stopReason, `Expected ungrounded personal claim reason for "${reply}"`).toContain(
+          'Ungrounded personal claim'
+        );
+      }
+
+      const grounded = evaluateAiReplyQuality({
+        replyText: "I'm 26 years old and graduated from IIT Bombay.",
+        inboundText: 'How old are you?',
+        channel: 'dm',
+        modelConfidence: 0.95,
+        allowedFactsText: 'Founder bio: 26 years old, graduated from IIT Bombay.',
+        enforceStopOnLowQuality: true,
+      });
+      expect(grounded.shouldStop).toBe(false);
+    });
   });
 });

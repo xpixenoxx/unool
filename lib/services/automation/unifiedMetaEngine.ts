@@ -789,18 +789,21 @@ export async function runUnifiedMetaCommentPipeline(
   }
 
   // 6. Per-commenter-per-post thread-continuity DM dedup
-  const alreadySentResourceDm = activeLinkUrl
-    ? typeof hasCommenterReceivedPostResourceDm === 'function'
-      ? await hasCommenterReceivedPostResourceDm({
-          workspaceId,
-          platform,
-          mediaId: comment.mediaId,
-          commenterId: comment.commenterId,
-          commenterUsername: comment.commenterUsername,
-        })
-      : false
-    : false;
-  const deliverablePostLinkUrl = activeLinkUrl && !alreadySentResourceDm ? activeLinkUrl : undefined;
+  const allowPostResourceDispatch = config.autoReplyLinkRequests !== false;
+  const alreadySentResourceDm =
+    allowPostResourceDispatch && activeLinkUrl
+      ? typeof hasCommenterReceivedPostResourceDm === 'function'
+        ? await hasCommenterReceivedPostResourceDm({
+            workspaceId,
+            platform,
+            mediaId: comment.mediaId,
+            commenterId: comment.commenterId,
+            commenterUsername: comment.commenterUsername,
+          })
+        : false
+      : false;
+  const deliverablePostLinkUrl =
+    allowPostResourceDispatch && activeLinkUrl && !alreadySentResourceDm ? activeLinkUrl : undefined;
 
   // 7. Parallel recent replies + prior comment thread context
   const [recentReplies, threadContext] = await Promise.all([
@@ -952,6 +955,7 @@ export async function runUnifiedMetaCommentPipeline(
     isExplicitTextLinkAsk;
   const shouldSendPostResourceDm =
     allowCommentPrivateReply &&
+    allowPostResourceDispatch &&
     Boolean(deliverablePostLinkUrl) &&
     classified.shouldAutoReply &&
     classified.classification !== 'spam' &&
@@ -1510,6 +1514,7 @@ export async function runUnifiedMetaDmPipeline(
     let handoffReply = classified.suggestedReply || '';
     if (
       classified.shouldEscalate &&
+      config.dmEscalationEnabled !== false &&
       !alreadyEscalated &&
       !classified.stoppedByQualityGate &&
       !classified.requiresHumanReview &&

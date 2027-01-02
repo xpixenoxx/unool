@@ -2700,6 +2700,20 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         'But u r from Paris',
         'How old are you?',
         'Are you married?',
+        'What is your real name?',
+        'Which college did you study at?',
+        'Do you have any siblings?',
+        'Did you eat lunch?',
+        'Are you awake?',
+        'Can we meet?',
+        'Nee vayasu entha?',
+        'Pelli ayyinda?',
+        'Thinnava?',
+        'Aapka naam kya hai?',
+        'Shaadi ho gayi?',
+        'Khana khaya?',
+        'Unga peru enna?',
+        'Saaptingala?',
       ]) {
         expect(isPersonalCreatorQuestion(personal), `Expected personal: ${personal}`).toBe(true);
       }
@@ -2709,6 +2723,11 @@ describe('commentIntentEngine — Advanced Multilingual Intent-Aware Pipeline', 
         'Nice shirt',
         'What is the weather in Tokyo right now?',
         'Are you using AI automation?',
+        'WhatsApp number please',
+        'Contact details?',
+        'Product details please',
+        'How to order?',
+        'do you have more shirts like this?',
       ]) {
         expect(isPersonalCreatorQuestion(nonPersonal), `Expected non-personal: ${nonPersonal}`).toBe(
           false

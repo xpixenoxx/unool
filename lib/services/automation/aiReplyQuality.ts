@@ -332,6 +332,57 @@ function findUnverifiedFactClaims(
     issues.push('Unverified shipping/delivery promise not present in Brand Materials or Knowledge Base');
   }
 
+  // Check ungrounded percentage discount promises (e.g. "20% off", "15% discount")
+  const discountRe = /\b(\d{1,2})\s*%\s*(?:off|discount)\b/gi;
+  let discountMatch: RegExpExecArray | null;
+  while ((discountMatch = discountRe.exec(replyText)) !== null) {
+    const pct = discountMatch[1];
+    if (pct && !strictLower.includes(`${pct}%`) && !strictNumbers.has(pct)) {
+      issues.push(`Unverified discount "${discountMatch[0].trim()}" not present in Brand Materials or Knowledge Base`);
+    }
+  }
+
+  // Check ungrounded warranty / guarantee / return / refund timelines
+  const warrantyRe =
+    /\b(\d+\s*[- ]?(?:day|days|month|months|year|years)\s+(?:warranty|return|returns|exchange|refund|replacement)|lifetime\s+warranty|money[- ]back\s+guarantee)\b/gi;
+  let warrantyMatch: RegExpExecArray | null;
+  while ((warrantyMatch = warrantyRe.exec(replyText)) !== null) {
+    const phrase = warrantyMatch[0].trim();
+    const coreKeyword = /warranty/i.test(phrase)
+      ? 'warranty'
+      : /return/i.test(phrase)
+        ? 'return'
+        : /exchange/i.test(phrase)
+          ? 'exchange'
+          : /refund/i.test(phrase)
+            ? 'refund'
+            : /replacement/i.test(phrase)
+              ? 'replacement'
+              : /money[- ]?back/i.test(phrase)
+                ? 'money'
+                : 'guarantee';
+    const numMatch = phrase.match(/\d+/);
+    const missingKeyword = !strictLower.includes(coreKeyword);
+    const missingDuration = Boolean(numMatch && !strictNumbers.has(numMatch[0]));
+    if (missingKeyword || missingDuration) {
+      issues.push(`Unverified warranty/return promise "${phrase}" not present in Brand Materials or Knowledge Base`);
+    }
+  }
+
+  // Check ungrounded delivery / shipping day timeframes (e.g. "delivered in 2-3 days")
+  const deliveryTimeRe =
+    /\b(?:deliver(?:ed|y)\s+(?:in|within)\s+(\d+(?:\s*[-–]\s*\d+|\s+to\s+\d+)?)\s*(?:hours?|hrs?|days?|business\s+days?)|ships?\s+within\s+(\d+)\s*(?:hours?|hrs?|days?))\b/gi;
+  let deliveryMatch: RegExpExecArray | null;
+  while ((deliveryMatch = deliveryTimeRe.exec(replyText)) !== null) {
+    const phrase = deliveryMatch[0].trim();
+    const digits = (deliveryMatch[1] || deliveryMatch[2] || '').match(/\d+/g) || [];
+    const hasDeliveryKeyword = /\b(?:deliver|ship|dispatch)\w*/i.test(strictLower);
+    const missingDigit = digits.some((d) => !strictNumbers.has(d));
+    if (!hasDeliveryKeyword || missingDigit) {
+      issues.push(`Unverified delivery timeframe "${phrase}" not present in Brand Materials or Knowledge Base`);
+    }
+  }
+
   return issues;
 }
 
@@ -641,6 +692,50 @@ export function detectUngroundedPersonalClaim(
       !allowedLower.includes(place.toLowerCase())
     ) {
       return `Ungrounded personal or location claim ("${place}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 4. First-person age / birthday claims
+  const ageBirthdayRe =
+    /\b(?:i(?:'m| am)\s+(\d{2})\s*(?:years?\s+old|yrs?\s+old)\b|my\s+birthday\s+is\s+(?:on\s+)?([A-Za-z]+\s+\d{1,2}|\d{1,2}[/-]\d{1,2}))/i;
+  const ageMatch = text.match(ageBirthdayRe);
+  if (ageMatch) {
+    const token = (ageMatch[1] || ageMatch[2] || '').trim();
+    if (token && !allowedLower.includes(token.toLowerCase())) {
+      return `Ungrounded personal claim ("${token}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 5. First-person marital / relationship / family claims
+  const relFamilyRe =
+    /\b(?:i(?:'m| am)\s+(?:happily\s+|currently\s+)?(single|married|engaged|dating|divorced)\b|my\s+(wife|husband|boyfriend|girlfriend|fianc[eé]|partner|parents|mom|dad|kids|children)\b)/i;
+  const relMatch = text.match(relFamilyRe);
+  if (relMatch) {
+    const term = (relMatch[1] || relMatch[2] || '').trim();
+    if (term && !allowedLower.includes(term.toLowerCase())) {
+      return `Ungrounded personal claim ("${term}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 6. First-person education / real name / income claims
+  const bioClaimRe =
+    /\b(?:my\s+(?:real|full)\s+name\s+is\s+([A-Z][a-z]+)|i\s+(?:studied|graduated)\s+(?:at|from)\s+([A-Z][A-Za-z0-9\s]{2,25})|i\s+(?:earn|make)\s+(?:₹|\$|€|£|Rs\.?\s*)\d[\d,]*)/i;
+  const bioInfoMatch = text.match(bioClaimRe);
+  if (bioInfoMatch) {
+    const token = (bioInfoMatch[1] || bioInfoMatch[2] || bioInfoMatch[0] || '').trim();
+    if (token && !allowedLower.includes(token.toLowerCase())) {
+      return `Ungrounded personal claim ("${token}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
+    }
+  }
+
+  // 7. First-person real-time personal meal / activity claims
+  const activityRe =
+    /\b(?:just\s+(?:had|ate|finished)\s+(?:my\s+)?(lunch|dinner|breakfast|biryani|coffee)|i(?:'m| am)\s+(?:currently\s+)?(sleeping|at\s+home|at\s+the\s+gym|driving\s+home))\b/i;
+  const actMatch = text.match(activityRe);
+  if (actMatch) {
+    const term = (actMatch[1] || actMatch[2] || '').trim();
+    if (term && !allowedLower.includes(term.toLowerCase())) {
+      return `Ungrounded personal claim ("${term}") not present in Knowledge Repository / Post Context — stopped and routed to Triage.`;
     }
   }
 

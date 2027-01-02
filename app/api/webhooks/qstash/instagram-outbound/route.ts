@@ -984,7 +984,6 @@ async function handleJob(params: InstagramOutboundJobParams) {
         writingScript: cfg?.writing_script || 'match_customer',
         jitterMinSeconds: 2,
         jitterMaxSeconds: 4,
-        threadChainingEnabled: true,
         followReminderEnabled: effectiveDmFollowReminder.enabled,
         followReminderMessage: effectiveDmFollowReminder.message || undefined,
       });
