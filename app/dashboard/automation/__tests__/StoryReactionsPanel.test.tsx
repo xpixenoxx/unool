@@ -157,4 +157,140 @@ describe('StoryReactionsPanel', () => {
       root.unmount();
     });
   });
+
+  it('requests filtered activity when filter pills are clicked and calls onSyncWebhooks', async () => {
+    const activityUrls: string[] = [];
+    const onSyncWebhooks = vi.fn(async () => {});
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/instagram/stories/activity')) {
+          activityUrls.push(url);
+          return {
+            ok: true,
+            json: async () => ({
+              stats: { total: 3, reactions: 1, likes: 1, replies: 1, autoReplied: 2, flagged: 1, failed: 0 },
+              accounts: [],
+              activeStories: [],
+              events: [],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      })
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <StoryReactionsPanel
+          workspaceId="ws-1"
+          onToast={vi.fn()}
+          onSyncWebhooks={onSyncWebhooks}
+          syncingWebhook={false}
+        />
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      (container.querySelector('[data-testid="story-activity-filter-replies"]') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    expect(activityUrls.some((u) => u.includes('filter=replies'))).toBe(true);
+
+    await act(async () => {
+      (container.querySelector('[data-testid="story-activity-filter-flagged"]') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    expect(activityUrls.some((u) => u.includes('filter=flagged'))).toBe(true);
+
+    await act(async () => {
+      (container.querySelector('[data-testid="resync-story-webhooks-btn"]') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    expect(onSyncWebhooks).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      root.unmount();
+    });
+  });
+
+  it('displays Meta API diagnostics when sync returns account errors and triggers sync from empty state CTA', async () => {
+    const syncCalls: string[] = [];
+    const onToast = vi.fn();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith('/api/instagram/stories/activity')) {
+          return {
+            ok: true,
+            json: async () => ({
+              stats: { total: 0, reactions: 0, likes: 0, replies: 0, autoReplied: 0, flagged: 0, failed: 0 },
+              accounts: [],
+              activeStories: [],
+              events: [],
+            }),
+          };
+        }
+        if (url === '/api/instagram/stories/sync' && init?.method === 'POST') {
+          syncCalls.push(url);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              accountsChecked: 1,
+              conversationsScanned: 0,
+              storyEventsFound: 0,
+              newEventsProcessed: 0,
+              repliesSent: 0,
+              flaggedCount: 0,
+              failedCount: 0,
+              accounts: [{ username: 'demo_brand', apiError: 'Permissions error (#10)' }],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      })
+    );
+
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <StoryReactionsPanel
+          workspaceId="ws-1"
+          onToast={onToast}
+          onSyncWebhooks={vi.fn(async () => {})}
+          syncingWebhook={false}
+        />
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const emptyCta = Array.from(container.querySelectorAll('.sr-empty button')).find((b) =>
+      b.textContent?.includes('Sync Story Reactions')
+    ) as HTMLButtonElement | undefined;
+    expect(emptyCta).toBeTruthy();
+
+    await act(async () => {
+      emptyCta!.click();
+      await Promise.resolve();
+    });
+
+    expect(syncCalls).toEqual(['/api/instagram/stories/sync']);
+    expect(container.querySelector('[data-testid="story-sync-diagnostics"]')?.textContent).toContain(
+      'Permissions error (#10)'
+    );
+    expect(onToast).toHaveBeenCalledWith(expect.stringContaining('Meta returned an API error'), 'error');
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });
