@@ -381,13 +381,11 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
       <div
         style={{
           position: 'relative',
-          marginBottom: 20,
-          padding: '16px 18px',
-          borderRadius: 16,
-          border: '1px solid #E5D7BF',
-          borderLeft: '4px solid #C88A3B',
-          background: 'linear-gradient(135deg, #FFFDF9 0%, #FAF3E6 100%)',
-          boxShadow: '0 2px 10px rgba(61, 43, 31, 0.05)',
+          padding: '18px 20px',
+          borderRadius: 20,
+          border: '1px solid #E8E0D4',
+          background: '#FFFDF9',
+          boxShadow: '0 10px 28px -18px rgba(61, 43, 31, 0.14), 0 1px 3px rgba(61, 43, 31, 0.03)',
           overflow: 'visible',
         }}
       >
@@ -491,14 +489,13 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
                     width: 38,
                     height: 38,
                     borderRadius: 11,
-                    background: 'linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%)',
-                    border: '1px solid #F3D58D',
-                    color: '#92400E',
+                    background: '#FDF0EA',
+                    border: '1px solid #F2CEBF',
+                    color: '#9F3C16',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     flexShrink: 0,
-                    boxShadow: '0 1px 4px rgba(180, 83, 9, 0.12)',
                   }}
                 >
                   <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
@@ -529,8 +526,8 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
                         : 'Optional'}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12.5, color: '#5D4A3A', marginTop: 3, lineHeight: 1.4 }}>
-                    Tell AI the exact price, link, or FAQ for any post so replies stay accurate — other posts use their caption automatically.
+                  <div style={{ fontSize: 12.5, color: '#6B5641', marginTop: 3, lineHeight: 1.4 }}>
+                    Add prices, links, or FAQs per post — others use their caption.
                   </div>
                 </div>
               </div>
@@ -556,17 +553,17 @@ export function PostContextPanel({ workspaceId, onToast, suppressHint = false }:
                   style={{
                     fontSize: 12.5,
                     fontWeight: 700,
-                    color: '#FFFDF9',
-                    background: '#3D2B1F',
-                    border: 'none',
+                    color: '#FFFFFF',
+                    background: '#C85A32',
+                    border: '1px solid #B54F29',
                     borderRadius: 10,
-                    padding: '9px 15px',
+                    padding: '8px 15px',
                     cursor: 'pointer',
                     whiteSpace: 'nowrap',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 6,
-                    boxShadow: '0 2px 6px rgba(61, 43, 31, 0.16)',
+                    boxShadow: '0 4px 12px -4px rgba(200, 90, 50, 0.35)',
                   }}
                 >
                   <span>{configuredActiveCount > 0 ? 'Manage Contexts →' : 'Add Post Notes →'}</span>

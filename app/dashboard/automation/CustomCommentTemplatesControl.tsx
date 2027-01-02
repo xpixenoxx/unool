@@ -92,9 +92,9 @@ export function CustomCommentTemplatesControl({
   };
 
   return (
-    <div style={{ borderTop: '1px solid #F0EBE3', paddingTop: 12, marginTop: 4 }}>
-      <div className="un-rule-row" style={{ borderBottom: 'none', paddingBottom: enabled ? 8 : 0 }}>
-        <div style={{ paddingRight: 16 }}>
+    <div style={{ borderTop: '1px solid #F2ECE3', paddingTop: 12, marginTop: 6 }}>
+      <div className="ec-toggle-row" style={{ borderBottom: 'none', paddingBottom: enabled ? 8 : 2 }}>
+        <div style={{ minWidth: 0 }}>
           <div
             style={{
               display: 'flex',
@@ -103,7 +103,7 @@ export function CustomCommentTemplatesControl({
               flexWrap: 'wrap',
             }}
           >
-            <span className="un-rule-name">Custom Comment Replies (3 Templates)</span>
+            <span className="ec-toggle-name">Custom Comment Replies</span>
             {enabled && (
               <span
                 style={{
@@ -121,11 +121,11 @@ export function CustomCommentTemplatesControl({
               </span>
             )}
           </div>
-          <div className="un-rule-desc">
-            Reply to positive comments &amp; resource requests randomly with your own 3 custom replies instead of AI-generated replies.
+          <div className="ec-toggle-desc">
+            Rotate 3 of your own replies instead of AI.
           </div>
         </div>
-        <label className="un-capsule-toggle color-amethyst">
+        <label className="un-capsule-toggle color-gold">
           <input
             type="checkbox"
             checked={enabled}
@@ -142,18 +142,17 @@ export function CustomCommentTemplatesControl({
         <div
           style={{
             marginTop: 8,
-            padding: '12px 14px',
-            borderRadius: 12,
-            background: '#FCF9F3',
+            padding: '14px 16px',
+            borderRadius: 14,
+            background: '#FAF7F2',
             border: '1px solid #EAE2D6',
             display: 'flex',
             flexDirection: 'column',
             gap: 10,
           }}
         >
-          <p style={{ margin: 0, fontSize: 11.5, color: '#6B5A45', lineHeight: 1.45 }}>
-            Picked randomly for <strong>positive comments</strong> and{' '}
-            <strong>resource requests</strong> (AI won&apos;t write or rewrite these). Questions &amp; buyer asks still use AI.
+          <p style={{ margin: 0, fontSize: 12, color: '#6B5641', lineHeight: 1.45 }}>
+            Randomly picks one of your 3 replies for positive comments &amp; link asks. Questions still use AI.
           </p>
 
           {filledCount === 0 && (

@@ -184,6 +184,7 @@ export default function AutomationClient({
   const [activeTab, setActiveTab] = useState<AutomationTabId>('control');
   const [campaignsSubView, setCampaignsSubView] = useState<'campaigns' | 'leads'>('campaigns');
   const [engineArea, setEngineArea] = useState<'comments' | 'dms' | 'ai'>('comments');
+  const engineTabsRef = useRef<HTMLDivElement | null>(null);
   const commentsSectionRef = useRef<HTMLDivElement | null>(null);
   const dmsSectionRef = useRef<HTMLDivElement | null>(null);
   const aiSectionRef = useRef<HTMLDivElement | null>(null);
@@ -511,11 +512,10 @@ export default function AutomationClient({
   }, []);
 
   const scrollToEngineArea = useCallback((area: 'comments' | 'dms' | 'ai') => {
-    navClickLockUntilRef.current = Date.now() + 700;
     setEngineArea(area);
-    const targetRef =
-      area === 'comments' ? commentsSectionRef : area === 'dms' ? dmsSectionRef : aiSectionRef;
-    targetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    requestAnimationFrame(() => {
+      engineTabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
   }, []);
 
   useEffect(() => {
@@ -527,31 +527,6 @@ export default function AutomationClient({
     });
     return () => cancelAnimationFrame(raf);
   }, [activeTab, config, scrollToEngineArea]);
-
-  useEffect(() => {
-    if (activeTab !== 'control' || !config || typeof IntersectionObserver === 'undefined') return;
-    const sections: Array<{ id: 'comments' | 'dms' | 'ai'; el: HTMLDivElement | null }> = [
-      { id: 'comments', el: commentsSectionRef.current },
-      { id: 'dms', el: dmsSectionRef.current },
-      { id: 'ai', el: aiSectionRef.current },
-    ];
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (Date.now() < navClickLockUntilRef.current) return;
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible.length === 0) return;
-        const matched = sections.find((s) => s.el === visible[0].target);
-        if (matched) setEngineArea(matched.id);
-      },
-      { rootMargin: '-120px 0px -55% 0px', threshold: [0, 0.15] }
-    );
-    sections.forEach((s) => {
-      if (s.el) observer.observe(s.el);
-    });
-    return () => observer.disconnect();
-  }, [activeTab, config]);
 
   const persistConfig = useCallback(
     async (
@@ -965,57 +940,91 @@ export default function AutomationClient({
 
                 {/* ════ TAB 1: ENGINE CONTROLS ════ */}
                 {activeTab === 'control' && (
-                  <div>
+                  <div className="ec-root">
                     {/* Instagram Offline Alert */}
                     {igConnection && igConnection.status !== 'connected' && (
-                      <div style={{ background: '#FEF2F2', border: '1.5px solid #FECACA', borderRadius: 16, padding: '16px 22px', marginBottom: 22, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
+                      <div style={{ background: '#FEF2F2', border: '1.5px solid #FECACA', borderRadius: 16, padding: '14px 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
                         <div>
-                          <div style={{ color: '#B91C1C', fontWeight: 700, fontSize: 14 }}>Instagram Account Not Linked</div>
-                          <div style={{ color: '#7F1D1D', fontSize: 12.5, marginTop: 2 }}>Connect an Instagram Professional or Creator account to enable real-time webhooks and comment parsing.</div>
+                          <div style={{ color: '#B91C1C', fontWeight: 700, fontSize: 13.5 }}>Instagram Account Not Linked</div>
+                          <div style={{ color: '#7F1D1D', fontSize: 12.5, marginTop: 2 }}>Connect an Instagram Professional or Creator account to enable automatic replies.</div>
                         </div>
                         <a href={`/api/auth/platform/connect?platform=instagram&workspaceId=${workspaceId || ''}&userId=${userId || ''}`} className="un-btn un-btn-primary" style={{ fontSize: 12.5 }}>Connect Account</a>
                       </div>
                     )}
 
-                    {/* Master Power Command Hero */}
+                    {/* Master Control Strip */}
                     <div style={{ position: 'relative' }}>
-                      <div className="un-master-hero">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <h3 className="un-editorial-font" style={{ fontSize: 20, fontWeight: 700, color: '#3D2B1F', margin: 0 }}>
-                                Autonomous Engine Dispatcher
-                              </h3>
-                              <span className={`un-hero-status-pill ${config.enabled ? 'un-hero-status-live' : 'un-hero-status-idle'}`}>
-                                {config.enabled && <span className="un-pulse-dot" />}
-                                {config.enabled ? 'Real-Time Active' : 'Standby Mode'}
+                      <div className="ec-hero">
+                        <div className="ec-hero-main">
+                          <div className="ec-hero-heading">
+                            <span className={`un-hero-status-pill ${config.enabled ? 'un-hero-status-live' : 'un-hero-status-idle'}`}>
+                              {config.enabled && <span className="un-pulse-dot" />}
+                              {config.enabled ? 'Active' : 'Paused'}
+                            </span>
+                            <h3 className="ec-hero-title un-editorial-font">
+                              Instagram Automation
+                            </h3>
+                          </div>
+                          <p className="ec-hero-sub">
+                            {config.enabled
+                              ? 'Replying to comments and DMs automatically.'
+                              : 'Paused — interactions are logged without auto-replying.'}
+                          </p>
+                          <div className="ec-pulse-chips">
+                            <button
+                              type="button"
+                              className="ec-pulse-chip"
+                              onClick={() => scrollToEngineArea('comments')}
+                            >
+                              <span className={`ec-pulse-dot ${config.enabled ? 'on' : ''}`} aria-hidden="true" />
+                              <span>Comments: {config.customCommentRepliesEnabled ? 'Templates' : 'AI'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ec-pulse-chip"
+                              onClick={() => scrollToEngineArea('dms')}
+                            >
+                              <span className={`ec-pulse-dot ${config.dmAutoReplyEnabled ? 'on' : ''}`} aria-hidden="true" />
+                              <span>DMs: {config.dmAutoReplyEnabled ? 'On' : 'Off'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="ec-pulse-chip"
+                              onClick={() => scrollToEngineArea('ai')}
+                            >
+                              <span className="ec-pulse-dot accent" aria-hidden="true" />
+                              <span>
+                                Voice:{' '}
+                                {!config.responseLanguage || config.responseLanguage === 'auto'
+                                  ? 'Auto'
+                                  : config.responseLanguage.toUpperCase()}
                               </span>
-                            </div>
-                            <p style={{ fontSize: 13, color: '#8B7355', margin: '4px 0 0', fontWeight: 500 }}>
-                              {config.enabled
-                                ? 'Inbound comments and DMs are parsed through natural language intent filters. Replies are dispatched with randomized human jitter.'
-                                : 'Automation is currently paused. Received interactions will be recorded in the ledger without dispatching automated responses.'}
-                            </p>
+                            </button>
                           </div>
                         </div>
 
-                        {/* The Horology Master Switch */}
-                        <label className="un-master-switch" title={config.enabled ? 'Click to pause automation' : 'Click to activate automation'}>
-                          <input
-                            type="checkbox"
-                            checked={config.enabled}
-                            onChange={e => {
-                              if (e.target.checked) powerHint.complete();
-                              updateConfig({ enabled: e.target.checked }, 'immediate');
-                            }}
-                          />
-                          <div className="un-master-track" />
-                          <div className="un-master-thumb">
-                            <svg width="12" height="12" viewBox="0 0 14 14" fill="none">
-                              <path d="M7 1v5M3.5 3.5A5 5 0 1010.5 3.5" stroke={config.enabled ? '#C4A265' : '#A69279'} strokeWidth="2" strokeLinecap="round" />
-                            </svg>
-                          </div>
-                        </label>
+                        <div className="ec-hero-switch-wrap">
+                          <span className="ec-hero-switch-label">
+                            {config.enabled ? 'Engine On' : 'Engine Off'}
+                          </span>
+                          <label className="un-master-switch" title={config.enabled ? 'Click to pause automation' : 'Click to activate automation'}>
+                            <input
+                              type="checkbox"
+                              aria-label="Toggle Instagram automation engine"
+                              checked={config.enabled}
+                              onChange={e => {
+                                if (e.target.checked) powerHint.complete();
+                                updateConfig({ enabled: e.target.checked }, 'immediate');
+                              }}
+                            />
+                            <div className="un-master-track" />
+                            <div className="un-master-thumb">
+                              <svg width="12" height="12" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                                <path d="M7 1v5M3.5 3.5A5 5 0 1010.5 3.5" stroke={config.enabled ? '#C85A32' : '#A69279'} strokeWidth="2" strokeLinecap="round" />
+                              </svg>
+                            </div>
+                          </label>
+                        </div>
                       </div>
 
                       <FeatureDiscoveryCallout
@@ -1032,11 +1041,11 @@ export default function AutomationClient({
                           updateConfig({ enabled: true }, 'immediate');
                         }}
                         onDismiss={powerHint.dismiss}
-                        style={{ top: 'calc(100% - 14px)', right: 20 }}
+                        style={{ top: 'calc(100% - 10px)', right: 20 }}
                       />
                     </div>
 
-                    {/* Post-Level Automation Scope (All Posts vs Selected Posts Only) */}
+                    {/* Post-Level Automation Scope (All Posts vs Selected Posts Only) — Kept Untouched */}
                     {workspaceId && (
                       <AutomationPostScopeCard
                         platform="instagram"
@@ -1050,7 +1059,7 @@ export default function AutomationClient({
                       />
                     )}
 
-                    {/* Mandatory Post-Specific Context Intelligence */}
+                    {/* Post Knowledge Notes Dock */}
                     {workspaceId && (
                       <PostContextPanel
                         workspaceId={workspaceId}
@@ -1059,1053 +1068,750 @@ export default function AutomationClient({
                       />
                     )}
 
-                    {/* 3-Area Underline Navigation Bar */}
-                    <nav
-                      aria-label="Jump to Engine Controls section"
-                      style={{
-                        position: 'sticky',
-                        top: 12,
-                        zIndex: 20,
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '0 12px',
-                        borderRadius: 14,
-                        background: 'rgba(255, 253, 249, 0.96)',
-                        backdropFilter: 'blur(8px)',
-                        border: '1px solid #E8DFCE',
-                        boxShadow: '0 4px 14px rgba(61, 43, 31, 0.06)',
-                        marginBottom: 18,
-                        width: '100%',
-                      }}
+                    {/* 3-Tab Segmented Workspace Switcher */}
+                    <div
+                      ref={engineTabsRef}
+                      role="tablist"
+                      aria-label="Engine Controls sections"
+                      className="ec-tabs-bar"
                     >
                       {(
                         [
                           {
                             id: 'comments',
-                            label: '1. Comments',
-                            badge: config.customCommentRepliesEnabled ? 'Templates' : null,
-                            badgeTone: 'blue' as const,
+                            label: 'Comments',
+                            badge: config.customCommentRepliesEnabled ? 'Templates' : 'AI',
+                            tone: config.customCommentRepliesEnabled ? ('terracotta' as const) : ('neutral' as const),
+                            icon: <SvgMessage />,
                           },
                           {
                             id: 'dms',
-                            label: '2. Direct Messages',
+                            label: 'Direct Messages',
                             badge: config.dmAutoReplyEnabled ? 'On' : 'Off',
-                            badgeTone: config.dmAutoReplyEnabled ? ('green' as const) : ('neutral' as const),
+                            tone: config.dmAutoReplyEnabled ? ('green' as const) : ('neutral' as const),
+                            icon: <SvgMail />,
                           },
                           {
                             id: 'ai',
-                            label: '3. How AI Replies',
+                            label: 'AI & Voice',
                             badge:
                               !config.responseLanguage || config.responseLanguage === 'auto'
                                 ? 'Auto'
                                 : config.responseLanguage.toUpperCase(),
-                            badgeTone: 'violet' as const,
+                            tone: 'terracotta' as const,
+                            icon: (
+                              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                                <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
+                                <path d="M2 8h12M8 2c1.8 2 1.8 10 0 12M8 2c-1.8 2-1.8 10 0 12" stroke="currentColor" strokeWidth="1.3" />
+                              </svg>
+                            ),
                           },
                         ] as const
                       ).map((tab) => {
                         const isActive = engineArea === tab.id;
-                        const badgeColors =
-                          tab.badgeTone === 'green'
-                            ? { bg: '#ECFDF5', color: '#047857' }
-                            : tab.badgeTone === 'blue'
-                              ? { bg: '#EFF6FF', color: '#1D4ED8' }
-                              : tab.badgeTone === 'violet'
-                                ? { bg: '#F5F3FF', color: '#6D28D9' }
-                                : { bg: '#EFE7DA', color: '#6E5A47' };
                         return (
                           <button
                             key={tab.id}
                             type="button"
-                            aria-current={isActive ? 'location' : undefined}
+                            role="tab"
+                            id={`ec-tab-${tab.id}`}
+                            aria-selected={isActive}
+                            aria-controls={`engine-area-${tab.id}`}
+                            className={`ec-tab ${isActive ? 'active' : ''}`}
                             onClick={() => scrollToEngineArea(tab.id)}
-                            style={{
-                              flex: '1 1 auto',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              padding: '12px 16px 10px',
-                              position: 'relative',
-                              borderRadius: 0,
-                              border: 'none',
-                              background: 'transparent',
-                              boxShadow: 'none',
-                              cursor: 'pointer',
-                              fontSize: 13.5,
-                              fontWeight: isActive ? 700 : 600,
-                              whiteSpace: 'nowrap',
-                              color: isActive ? '#3D2B1F' : '#7A6654',
-                              transition: 'color 0.18s ease',
-                            }}
                           >
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 8,
-                                paddingBottom: 6,
-                                borderBottom: isActive
-                                  ? '2.5px solid #3D2B1F'
-                                  : '2.5px solid transparent',
-                                transition: 'border-color 0.18s ease, color 0.18s ease',
-                              }}
-                            >
-                              <span>{tab.label}</span>
-                              {tab.badge && (
-                                <span
-                                  style={{
-                                    fontSize: 10.5,
-                                    fontWeight: 700,
-                                    padding: '2px 7px',
-                                    borderRadius: 999,
-                                    background: badgeColors.bg,
-                                    color: badgeColors.color,
-                                  }}
-                                >
-                                  {tab.badge}
-                                </span>
-                              )}
+                            <span className="ec-tab-left">
+                              <span style={{ display: 'inline-flex', opacity: isActive ? 1 : 0.72, color: isActive ? '#C85A32' : 'inherit' }}>
+                                {tab.icon}
+                              </span>
+                              <span className="ec-tab-label">{tab.label}</span>
                             </span>
+                            <span className={`ec-tab-pill ${tab.tone}`}>{tab.badge}</span>
                           </button>
                         );
                       })}
-                    </nav>
+                    </div>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-                      {/* ── AREA 1: COMMENTS ── */}
+                    {/* ── PANEL 1: COMMENTS ── */}
+                    {engineArea === 'comments' && (
                       <div
                         id="engine-area-comments"
                         ref={commentsSectionRef}
-                        className="un-card"
-                        style={{ marginBottom: 0, scrollMarginTop: 84 }}
+                        role="tabpanel"
+                        aria-labelledby="ec-tab-comments"
+                        className="ec-bento"
                       >
-                          <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
-                            <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#EFF6FF', color: '#2563EB' }}><SvgMessage /></div>
-                              <div>
-                                <span>1. Comments</span>
-                                <div style={{ fontSize: 11.5, fontWeight: 500, color: '#7A6B60', marginTop: 2 }}>
-                                  Moderation, custom comment templates, and public reply speed.
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="un-grid-2" style={{ gap: 20, marginBottom: 0 }}>
-                            {/* Left: Moderation & Custom Templates */}
+                        <div className="ec-card">
+                          <div className="ec-card-head">
                             <div>
-                              {[
-                                { key: 'flagNegative', color: 'color-coral', label: 'Flag Negative Sentiment', desc: 'Route dissatisfied remarks directly to human triage inbox' },
-                                { key: 'flagSpam', color: 'color-coral', label: 'Filter Spam & Crypto Bots', desc: 'Auto-quarantine repetitive scams, bots, and malicious links' },
-                                { key: 'threadChainingEnabled', color: 'color-gold', label: 'Thread Continuity Chaining', desc: 'Conclude replies with conversation hooks to boost algorithmic reach' },
-                              ].map(({ key, color, label, desc }) => (
-                                <div className="un-rule-row" key={key}>
-                                  <div style={{ paddingRight: 16 }}>
-                                    <div className="un-rule-name">{label}</div>
-                                    <div className="un-rule-desc">{desc}</div>
-                                  </div>
-                                  <label className={`un-capsule-toggle ${color}`}>
-                                    <input
-                                      type="checkbox"
-                                      checked={!!(config as any)[key]}
-                                      onChange={e => updateConfig({ [key]: e.target.checked } as any, 'immediate')}
-                                    />
-                                    <div className="un-capsule-track" />
-                                    <div className="un-capsule-thumb" />
-                                  </label>
-                                </div>
-                              ))}
-                              <CustomCommentTemplatesControl
-                                platform="instagram"
-                                enabled={Boolean(config.customCommentRepliesEnabled)}
-                                templates={config.customCommentReplyTemplates || []}
-                                disabled={saving}
-                                onSave={(next) => updateConfig(next, 'immediate')}
-                              />
-                            </div>
-
-                            {/* Right: Reply Speed & Human Timing */}
-                            <div
-                              style={{
-                                padding: '16px 18px',
-                                borderRadius: 14,
-                                background: '#FCF9F3',
-                                border: '1px solid #EFE7DA',
-                                alignSelf: 'start',
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                                <div
-                                  style={{
-                                    width: 28,
-                                    height: 28,
-                                    borderRadius: 8,
-                                    background: '#FEF3C7',
-                                    color: '#D97706',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                  }}
-                                >
-                                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.6" /><path d="M8 4.5V8l2.5 2.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
-                                </div>
-                                <span style={{ fontSize: 13.5, fontWeight: 700, color: '#231C16' }}>
-                                  Reply Speed &amp; Human Timing
-                                </span>
-                              </div>
-
-                              <div className="un-field">
-                                <label className="un-label">Maximum Hourly Response Velocity</label>
-                                <div className="un-slider-container">
-                                  <input
-                                    type="range"
-                                    className="un-slider"
-                                    min={5}
-                                    max={60}
-                                    value={config.maxRepliesPerHour}
-                                    onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value, 10) }, 'debounced')}
-                                    onMouseUp={flushPendingSave}
-                                    onTouchEnd={flushPendingSave}
-                                    onBlur={flushPendingSave}
-                                  />
-                                  <span className="un-slider-pill">{config.maxRepliesPerHour} / hr</span>
-                                </div>
-                              </div>
-
-                              <div className="un-field" style={{ marginBottom: 0 }}>
-                                <label className="un-label">Human Timing Variance (Poisson Latency)</label>
-                                <div className="un-slider-container">
-                                  <input
-                                    type="range"
-                                    className="un-slider"
-                                    min={5}
-                                    max={60}
-                                    value={config.jitterMinSeconds}
-                                    onChange={e => {
-                                      const nextMin = parseInt(e.target.value, 10);
-                                      updateConfig(
-                                        {
-                                          jitterMinSeconds: nextMin,
-                                          jitterMaxSeconds: Math.max(nextMin, config.jitterMaxSeconds ?? 120),
-                                        },
-                                        'debounced'
-                                      );
-                                    }}
-                                    onMouseUp={flushPendingSave}
-                                    onTouchEnd={flushPendingSave}
-                                    onBlur={flushPendingSave}
-                                  />
-                                  <span className="un-slider-pill">{config.jitterMinSeconds}s</span>
-                                  <span style={{ color: '#A69279', fontWeight: 700 }}>–</span>
-                                  <input
-                                    type="range"
-                                    className="un-slider"
-                                    min={60}
-                                    max={300}
-                                    value={config.jitterMaxSeconds}
-                                    onChange={e => {
-                                      const nextMax = parseInt(e.target.value, 10);
-                                      updateConfig(
-                                        {
-                                          jitterMaxSeconds: Math.max(nextMax, config.jitterMinSeconds ?? 5),
-                                        },
-                                        'debounced'
-                                      );
-                                    }}
-                                    onMouseUp={flushPendingSave}
-                                    onTouchEnd={flushPendingSave}
-                                    onBlur={flushPendingSave}
-                                  />
-                                  <span className="un-slider-pill">{config.jitterMaxSeconds}s</span>
-                                </div>
-                                <div style={{ fontSize: 12, color: '#8B7355', marginTop: 8, lineHeight: 1.45 }}>
-                                  Introduces randomized delay between detection and posting via non-blocking QStash scheduling, preserving natural creator timing profiles.
-                                </div>
-                              </div>
+                              <h4 className="ec-card-title un-editorial-font">Comment Rules</h4>
+                              <p className="ec-card-sub">Keep public comments clean and engaging.</p>
                             </div>
                           </div>
-                        </div>
-                      {/* ── AREA 2: DIRECT MESSAGES (DMs) ── */}
-                      <div
-                        id="engine-area-dms"
-                        ref={dmsSectionRef}
-                        className="un-card"
-                        style={{ marginBottom: 0, scrollMarginTop: 84 }}
-                      >
-                          <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
-                            <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#ECFDF5', color: '#047857' }}><SvgMail /></div>
-                              <div>
-                                <span>2. Direct Messages (DMs)</span>
-                                <div style={{ fontSize: 11.5, fontWeight: 500, color: '#7A6B60', marginTop: 2 }}>
-                                  Inbound DM auto-replies, voice notes, follow gates, and FAQ knowledge.
-                                </div>
-                              </div>
-                            </div>
-                            <span
-                              style={{
-                                fontSize: 11,
-                                fontWeight: 700,
-                                color: config.dmAutoReplyEnabled ? '#047857' : '#64748B',
-                                background: config.dmAutoReplyEnabled ? '#ECFDF5' : '#F1F5F9',
-                                border: `1px solid ${config.dmAutoReplyEnabled ? '#A7F3D0' : '#E2E8F0'}`,
-                                padding: '3px 10px',
-                                borderRadius: 999,
-                              }}
-                            >
-                              {config.dmAutoReplyEnabled ? 'Active' : 'Paused'}
-                            </span>
-                          </div>
 
-                          <div className="un-grid-2" style={{ gap: 20, marginBottom: 0 }}>
-                            {/* Left: DM Controls & Follow Growth */}
-                            <div>
-                              <div className="un-rule-row">
-                                <div>
-                                  <div className="un-rule-name">Autonomous DM Auto-Responder</div>
-                                  <div className="un-rule-desc">Instantly address inbound private messages based on knowledge base</div>
+                          <div className="ec-toggle-list">
+                            {[
+                              { key: 'flagNegative', label: 'Flag negative comments', desc: 'Hold harsh remarks for your review.' },
+                              { key: 'flagSpam', label: 'Block spam & bots', desc: 'Filter suspicious links and promo bots.' },
+                              { key: 'threadChainingEnabled', label: 'Keep replies conversational', desc: 'End replies naturally to invite follow-ups.' },
+                            ].map(({ key, label, desc }) => (
+                              <div className="ec-toggle-row" key={key}>
+                                <div style={{ minWidth: 0 }}>
+                                  <div className="ec-toggle-name">{label}</div>
+                                  <div className="ec-toggle-desc">{desc}</div>
                                 </div>
-                                <label className="un-channel-switch">
+                                <label className="un-capsule-toggle color-gold">
                                   <input
                                     type="checkbox"
-                                    checked={config.dmAutoReplyEnabled}
-                                    onChange={e => updateConfig({ dmAutoReplyEnabled: e.target.checked })}
-                                  />
-                                  <div className="un-channel-track" />
-                                  <div className="un-channel-thumb">
-                                    <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                                  </div>
-                                </label>
-                              </div>
-
-                              <div className="un-rule-row">
-                                <div>
-                                  <div className="un-rule-name">Human Escalation Routing</div>
-                                  <div className="un-rule-desc">Flag nuanced or high-stakes inquiries for direct owner reply</div>
-                                </div>
-                                <label className="un-channel-switch">
-                                  <input
-                                    type="checkbox"
-                                    checked={config.dmEscalationEnabled}
-                                    onChange={e => updateConfig({ dmEscalationEnabled: e.target.checked })}
-                                  />
-                                  <div className="un-channel-track" />
-                                  <div className="un-channel-thumb">
-                                    <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                                  </div>
-                                </label>
-                              </div>
-
-                              <div className="un-rule-row">
-                                <div style={{ paddingRight: 16 }}>
-                                  <div className="un-rule-name">DM Voice Note Transcription (Whisper)</div>
-                                  <div className="un-rule-desc">Transcribes incoming Instagram audio messages into text before classifying and replying</div>
-                                </div>
-                                <label className="un-capsule-toggle color-sapphire">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(config.voiceNoteTranscriptionEnabled)}
-                                    onChange={e => updateConfig({ voiceNoteTranscriptionEnabled: e.target.checked }, 'immediate')}
+                                    checked={!!(config as any)[key]}
+                                    onChange={e => updateConfig({ [key]: e.target.checked } as any, 'immediate')}
                                   />
                                   <div className="un-capsule-track" />
                                   <div className="un-capsule-thumb" />
                                 </label>
                               </div>
+                            ))}
+                          </div>
 
-                              <div style={{ position: 'relative' }}>
-                                <FeatureDiscoveryCallout
-                                  visible={followGateHint.visible && Boolean(config.enabled) && postContextStatus !== null}
-                                  testId="hint-force-follow-dm"
-                                  icon="lock"
-                                  eyebrow="Turn Comments Into Followers"
-                                  message={'Gate your link behind a live "I\'ve Followed!" check inside DM.'}
-                                  pointer="bottom-right"
-                                  placement="above-right"
-                                  onDismiss={followGateHint.dismiss}
-                                />
+                          <CustomCommentTemplatesControl
+                            platform="instagram"
+                            enabled={Boolean(config.customCommentRepliesEnabled)}
+                            templates={config.customCommentReplyTemplates || []}
+                            disabled={saving}
+                            onSave={(next) => updateConfig(next, 'immediate')}
+                          />
+                        </div>
 
-                                <div className="un-rule-row">
-                                  <div>
-                                    <div className="un-rule-name">Force-Follow Before Unlocking Link</div>
-                                    <div className="un-rule-desc">Check whether each DM sender follows you before delivering your link &amp; page details</div>
-                                  </div>
-                                  <label className="un-channel-switch">
-                                    <input
-                                      type="checkbox"
-                                      checked={Boolean(config.requireFollowForDm)}
-                                      onChange={e => {
-                                        if (e.target.checked) followGateHint.complete();
-                                        updateConfig({
-                                          requireFollowForDm: e.target.checked,
-                                          ...(e.target.checked ? { followReminderEnabled: false } : {}),
-                                        });
-                                      }}
-                                    />
-                                    <div className="un-channel-track" />
-                                    <div className="un-channel-thumb">
-                                      <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                                    </div>
-                                  </label>
-                                </div>
+                        <div className="ec-card-tinted">
+                          <div className="ec-card-head">
+                            <div>
+                              <h4 className="ec-card-title un-editorial-font">Reply Pacing</h4>
+                              <p className="ec-card-sub">Control speed so replies feel natural.</p>
+                            </div>
+                          </div>
+
+                          <div className="un-field">
+                            <label className="un-label">Max replies per hour</label>
+                            <div className="un-slider-container">
+                              <input
+                                type="range"
+                                className="un-slider"
+                                min={5}
+                                max={60}
+                                value={config.maxRepliesPerHour}
+                                onChange={e => updateConfig({ maxRepliesPerHour: parseInt(e.target.value, 10) }, 'debounced')}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
+                              />
+                              <span className="un-slider-pill">{config.maxRepliesPerHour} / hr</span>
+                            </div>
+                          </div>
+
+                          <div className="un-field" style={{ marginBottom: 0 }}>
+                            <label className="un-label">Reply delay</label>
+                            <div className="un-slider-container">
+                              <input
+                                type="range"
+                                className="un-slider"
+                                min={5}
+                                max={60}
+                                value={config.jitterMinSeconds}
+                                onChange={e => {
+                                  const nextMin = parseInt(e.target.value, 10);
+                                  updateConfig(
+                                    {
+                                      jitterMinSeconds: nextMin,
+                                      jitterMaxSeconds: Math.max(nextMin, config.jitterMaxSeconds ?? 120),
+                                    },
+                                    'debounced'
+                                  );
+                                }}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
+                              />
+                              <span className="un-slider-pill">{config.jitterMinSeconds}s</span>
+                              <span style={{ color: '#A69279', fontWeight: 700 }}>–</span>
+                              <input
+                                type="range"
+                                className="un-slider"
+                                min={60}
+                                max={300}
+                                value={config.jitterMaxSeconds}
+                                onChange={e => {
+                                  const nextMax = parseInt(e.target.value, 10);
+                                  updateConfig(
+                                    {
+                                      jitterMaxSeconds: Math.max(nextMax, config.jitterMinSeconds ?? 5),
+                                    },
+                                    'debounced'
+                                  );
+                                }}
+                                onMouseUp={flushPendingSave}
+                                onTouchEnd={flushPendingSave}
+                                onBlur={flushPendingSave}
+                              />
+                              <span className="un-slider-pill">{config.jitterMaxSeconds}s</span>
+                            </div>
+                            <p className="ec-helper-note">
+                              Adds a random pause before replying so timing feels human.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ── PANEL 2: DIRECT MESSAGES ── */}
+                    {engineArea === 'dms' && (
+                      <div
+                        id="engine-area-dms"
+                        ref={dmsSectionRef}
+                        role="tabpanel"
+                        aria-labelledby="ec-tab-dms"
+                        className="ec-bento"
+                      >
+                        <div className="ec-card">
+                          <div className="ec-card-head">
+                            <div>
+                              <h4 className="ec-card-title un-editorial-font">DM Controls</h4>
+                              <p className="ec-card-sub">Automate inbox replies and grow followers.</p>
+                            </div>
+                            <span className={`ec-tab-pill ${config.dmAutoReplyEnabled ? 'green' : 'neutral'}`}>
+                              {config.dmAutoReplyEnabled ? 'Active' : 'Paused'}
+                            </span>
+                          </div>
+
+                          <div className="ec-toggle-list">
+                            <div className="ec-toggle-row">
+                              <div style={{ minWidth: 0 }}>
+                                <div className="ec-toggle-name">Auto-reply to DMs</div>
+                                <div className="ec-toggle-desc">Answer incoming messages using your FAQs.</div>
                               </div>
+                              <label className="un-capsule-toggle color-emerald">
+                                <input
+                                  type="checkbox"
+                                  checked={config.dmAutoReplyEnabled}
+                                  onChange={e => updateConfig({ dmAutoReplyEnabled: e.target.checked })}
+                                />
+                                <div className="un-capsule-track" />
+                                <div className="un-capsule-thumb" />
+                              </label>
+                            </div>
 
-                              {config.requireFollowForDm && (
-                                <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 14 }}>
-                                  <div className="un-field">
-                                    <label className="un-label">Follow Prompt Message (Sent when not following — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
-                                    <textarea
-                                      className="un-input un-textarea"
-                                      placeholder={"Hey @{username}! 👋 Before we unlock the good stuff, we have one tiny question… 👀\n\nAre you following {author} yet? 💜\n\nHit the Follow button if you haven't already, then tap I've Followed! below so we can check!"}
-                                      value={config.followAskMessage || ''}
-                                      onChange={e => updateConfig({ followAskMessage: e.target.value || null })}
-                                    />
-                                  </div>
-                                  <div className="un-field" style={{ marginBottom: 4 }}>
-                                    <label className="un-label">Unlocked Details Message (Sent once follow is verified — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;, &#123;link&#125;)</label>
-                                    <textarea
-                                      className="un-input un-textarea"
-                                      placeholder={"Yayyy! You're officially part of the crew! 🥳💜\n\nThanks for the follow, @{username}! Your follow is verified, and the good stuff is officially unlocked. 🔓\n\n{link}"}
-                                      value={config.followVerifiedMessage || ''}
-                                      onChange={e => updateConfig({ followVerifiedMessage: e.target.value || null })}
-                                    />
-                                    <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
-                                      Automatically sends your Canonical Resource Link or your UNOOL subdomain/page slug (e.g. https://subdomain.unool.co/slug).
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
+                            <div className="ec-toggle-row">
+                              <div style={{ minWidth: 0 }}>
+                                <div className="ec-toggle-name">Flag tricky DMs for me</div>
+                                <div className="ec-toggle-desc">Send important or sensitive messages to Triage.</div>
+                              </div>
+                              <label className="un-capsule-toggle color-gold">
+                                <input
+                                  type="checkbox"
+                                  checked={config.dmEscalationEnabled}
+                                  onChange={e => updateConfig({ dmEscalationEnabled: e.target.checked })}
+                                />
+                                <div className="un-capsule-track" />
+                                <div className="un-capsule-thumb" />
+                              </label>
+                            </div>
 
-                              <div className="un-rule-row" style={{ borderBottom: 'none' }}>
-                                <div>
-                                  <div className="un-rule-name">Soft Follow Reminder (DM)</div>
-                                  <div className="un-rule-desc">
-                                    Sends the AI reply or requested link first, then shows a separate Follow / Maybe later box for non-followers — once per 24-hour window in direct DMs, and every time on comment-to-DM links (mutually exclusive with Force-Follow)
-                                  </div>
+                            <div className="ec-toggle-row">
+                              <div style={{ minWidth: 0 }}>
+                                <div className="ec-toggle-name">Transcribe voice notes</div>
+                                <div className="ec-toggle-desc">Read Instagram audio DMs before replying.</div>
+                              </div>
+                              <label className="un-capsule-toggle color-gold">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(config.voiceNoteTranscriptionEnabled)}
+                                  onChange={e => updateConfig({ voiceNoteTranscriptionEnabled: e.target.checked }, 'immediate')}
+                                />
+                                <div className="un-capsule-track" />
+                                <div className="un-capsule-thumb" />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* Grouped Mutually Exclusive Follow Growth Controls */}
+                          <div className="ec-group-box">
+                            <div className="ec-group-label">Follow Growth (pick one)</div>
+
+                            <div style={{ position: 'relative' }}>
+                              <FeatureDiscoveryCallout
+                                visible={followGateHint.visible && Boolean(config.enabled) && postContextStatus !== null}
+                                testId="hint-force-follow-dm"
+                                icon="lock"
+                                eyebrow="Turn Comments Into Followers"
+                                message={'Gate your link behind a live "I\'ve Followed!" check inside DM.'}
+                                pointer="bottom-right"
+                                placement="above-right"
+                                onDismiss={followGateHint.dismiss}
+                              />
+
+                              <div className="ec-toggle-row" style={{ paddingTop: 4 }}>
+                                <div style={{ minWidth: 0 }}>
+                                  <div className="ec-toggle-name">Require follow for links</div>
+                                  <div className="ec-toggle-desc">Check they follow before unlocking your link.</div>
                                 </div>
-                                <label className="un-channel-switch">
+                                <label className="un-capsule-toggle color-gold">
                                   <input
                                     type="checkbox"
-                                    checked={Boolean(config.followReminderEnabled) && !Boolean(config.requireFollowForDm)}
+                                    checked={Boolean(config.requireFollowForDm)}
                                     onChange={e => {
+                                      if (e.target.checked) followGateHint.complete();
                                       updateConfig({
-                                        followReminderEnabled: e.target.checked,
-                                        ...(e.target.checked ? { requireFollowForDm: false } : {}),
+                                        requireFollowForDm: e.target.checked,
+                                        ...(e.target.checked ? { followReminderEnabled: false } : {}),
                                       });
                                     }}
                                   />
-                                  <div className="un-channel-track" />
-                                  <div className="un-channel-thumb">
-                                    <div className="un-channel-thumb-ridges"><span /><span /><span /></div>
-                                  </div>
+                                  <div className="un-capsule-track" />
+                                  <div className="un-capsule-thumb" />
                                 </label>
                               </div>
+                            </div>
 
-                              {config.followReminderEnabled && !config.requireFollowForDm && (
-                                <div style={{ padding: '12px 14px', borderRadius: 12, background: '#FAF6EE', border: '1px solid #E8DFCE', marginBottom: 4 }}>
-                                  <div className="un-field" style={{ marginBottom: 4 }}>
-                                    <label className="un-label">Soft Follow Reminder Message (Optional — supports &#123;username&#125;, &#123;author&#125;, &#123;brand&#125;)</label>
-                                    <textarea
-                                      className="un-input un-textarea"
-                                      placeholder={"Hope that helps! 🙌 If you enjoy content like this, follow @{author} so you don't miss the next drop. 💜"}
-                                      value={config.followReminderMessage || ''}
-                                      onChange={e => updateConfig({ followReminderMessage: e.target.value || null })}
-                                    />
-                                    <div style={{ fontSize: 11.5, color: '#8B7355', marginTop: 6 }}>
-                                      Direct DMs (e.g. &ldquo;hi&rdquo;) send the Follow / Maybe later box at most once per 24-hour window so ongoing chats are never interrupted. Comment-to-DM links ask every time if they still aren&apos;t following. Users can continue chatting up to your DM limit whether they follow or not.
-                                    </div>
+                            {config.requireFollowForDm && (
+                              <div className="ec-expand-box">
+                                <div className="un-field" style={{ marginBottom: 0 }}>
+                                  <label className="un-label" style={{ marginBottom: 4 }}>Follow Prompt</label>
+                                  <textarea
+                                    className="un-input un-textarea"
+                                    style={{ minHeight: 80 }}
+                                    placeholder={"Hey @{username}! Before we unlock the good stuff, hit Follow on {author} and tap I've Followed! below."}
+                                    value={config.followAskMessage || ''}
+                                    onChange={e => updateConfig({ followAskMessage: e.target.value || null })}
+                                  />
+                                  <div className="ec-token-row">
+                                    {['{username}', '{author}', '{brand}'].map(tok => (
+                                      <span key={tok} className="ec-token-chip">{tok}</span>
+                                    ))}
                                   </div>
                                 </div>
-                              )}
-                            </div>
-
-                            {/* Right: DM Pacing, Greeting & Knowledge */}
-                            <div
-                              style={{
-                                padding: '16px 18px',
-                                borderRadius: 14,
-                                background: '#FCF9F3',
-                                border: '1px solid #EFE7DA',
-                                alignSelf: 'start',
-                              }}
-                            >
-                              <div className="un-field">
-                                <label className="un-label">Hourly DM Reply Ceiling</label>
-                                <div className="un-slider-container">
-                                  <input
-                                    type="range"
-                                    className="un-slider"
-                                    min={5}
-                                    max={50}
-                                    value={config.dmMaxRepliesPerHour}
-                                    onChange={e => updateConfig({ dmMaxRepliesPerHour: parseInt(e.target.value) })}
+                                <div className="un-field" style={{ marginBottom: 0 }}>
+                                  <label className="un-label" style={{ marginBottom: 4 }}>Unlocked Message</label>
+                                  <textarea
+                                    className="un-input un-textarea"
+                                    style={{ minHeight: 80 }}
+                                    placeholder={"Thanks for the follow, @{username}! Here is your unlocked link:\n\n{link}"}
+                                    value={config.followVerifiedMessage || ''}
+                                    onChange={e => updateConfig({ followVerifiedMessage: e.target.value || null })}
                                   />
-                                  <span className="un-slider-pill">{config.dmMaxRepliesPerHour} / hr</span>
+                                  <div className="ec-token-row">
+                                    {['{username}', '{author}', '{brand}', '{link}'].map(tok => (
+                                      <span key={tok} className="ec-token-chip">{tok}</span>
+                                    ))}
+                                  </div>
                                 </div>
                               </div>
+                            )}
 
-                              <div className="un-field">
-                                <label className="un-label">First-Contact Welcome Greeting</label>
-                                <textarea
-                                  className="un-input un-textarea"
-                                  style={{ background: '#FFFFFF' }}
-                                  placeholder="Hello! Thanks for reaching out. What can our team assist you with today?"
-                                  value={config.dmWelcomeMessage || ''}
-                                  onChange={e => updateConfig({ dmWelcomeMessage: e.target.value || null })}
-                                />
+                            <div className="ec-toggle-row" style={{ borderBottom: 'none', paddingBottom: 2 }}>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="ec-toggle-name">Soft follow reminder</div>
+                                <div className="ec-toggle-desc">Send the link first, then gently invite them to follow.</div>
                               </div>
-
-                              <div className="un-field" style={{ position: 'relative', marginBottom: 0 }}>
-                                <FeatureDiscoveryCallout
-                                  visible={dmFaqHint.visible && !(powerHint.visible && !config.enabled)}
-                                  testId="hint-dm-faq"
-                                  icon="book"
-                                  eyebrow="Train Your DM Brain"
-                                  message="Add pricing, refund & offer FAQs so AI answers DMs accurately with zero guessing."
-                                  pointer="bottom-left"
-                                  placement="above-left"
-                                  actionLabel="Write"
-                                  onAction={() => {
-                                    dmFaqTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                                    dmFaqTextareaRef.current?.focus();
-                                  }}
-                                  onDismiss={dmFaqHint.dismiss}
-                                />
-                                <label className="un-label">DM Knowledge Repository (FAQ &amp; Product Truths)</label>
-                                <textarea
-                                  ref={dmFaqTextareaRef}
-                                  className="un-input un-textarea"
-                                  style={{ minHeight: 118, background: '#FFFFFF' }}
-                                  placeholder={"Product FAQs:\n- Enterprise package includes 1-on-1 team onboarding\n- Next cohort enrollment opens on the 1st\n- Refund policy: 14-day complete satisfaction guarantee"}
-                                  value={config.dmKnowledgeBase || ''}
+                              <label className="un-capsule-toggle color-gold">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(config.followReminderEnabled) && !Boolean(config.requireFollowForDm)}
                                   onChange={e => {
-                                    if (e.target.value.trim().length > 0) dmFaqHint.complete();
-                                    updateConfig({ dmKnowledgeBase: e.target.value || null });
+                                    updateConfig({
+                                      followReminderEnabled: e.target.checked,
+                                      ...(e.target.checked ? { requireFollowForDm: false } : {}),
+                                    });
                                   }}
                                 />
-                              </div>
+                                <div className="un-capsule-track" />
+                                <div className="un-capsule-thumb" />
+                              </label>
                             </div>
+
+                            {config.followReminderEnabled && !config.requireFollowForDm && (
+                              <div className="ec-expand-box" style={{ marginBottom: 2 }}>
+                                <div className="un-field" style={{ marginBottom: 0 }}>
+                                  <label className="un-label" style={{ marginBottom: 4 }}>Reminder Message (optional)</label>
+                                  <textarea
+                                    className="un-input un-textarea"
+                                    style={{ minHeight: 74 }}
+                                    placeholder={"Hope that helps! Follow @{author} so you don't miss the next drop."}
+                                    value={config.followReminderMessage || ''}
+                                    onChange={e => updateConfig({ followReminderMessage: e.target.value || null })}
+                                  />
+                                  <div className="ec-token-row">
+                                    {['{username}', '{author}', '{brand}'].map(tok => (
+                                      <span key={tok} className="ec-token-chip">{tok}</span>
+                                    ))}
+                                  </div>
+                                  <p className="ec-helper-note" style={{ marginTop: 6, marginBottom: 0 }}>
+                                    Shown at most once per 24h in direct DMs, and every time on comment-to-DM links.
+                                  </p>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
-                      {/* ── AREA 3: HOW AI REPLIES ── */}
+
+                        <div className="ec-card-tinted">
+                          <div className="ec-card-head">
+                            <div>
+                              <h4 className="ec-card-title un-editorial-font">DM Pacing &amp; Info</h4>
+                              <p className="ec-card-sub">Teach AI how to greet and answer DMs.</p>
+                            </div>
+                          </div>
+
+                          <div className="un-field">
+                            <label className="un-label">Max DMs per hour</label>
+                            <div className="un-slider-container">
+                              <input
+                                type="range"
+                                className="un-slider"
+                                min={5}
+                                max={50}
+                                value={config.dmMaxRepliesPerHour}
+                                onChange={e => updateConfig({ dmMaxRepliesPerHour: parseInt(e.target.value) })}
+                              />
+                              <span className="un-slider-pill">{config.dmMaxRepliesPerHour} / hr</span>
+                            </div>
+                          </div>
+
+                          <div className="un-field">
+                            <label className="un-label">Welcome greeting</label>
+                            <textarea
+                              className="un-input un-textarea"
+                              style={{ background: '#FFFFFF', minHeight: 78 }}
+                              placeholder="Hello! Thanks for reaching out. How can I help today?"
+                              value={config.dmWelcomeMessage || ''}
+                              onChange={e => updateConfig({ dmWelcomeMessage: e.target.value || null })}
+                            />
+                          </div>
+
+                          <div className="un-field" style={{ position: 'relative', marginBottom: 0 }}>
+                            <FeatureDiscoveryCallout
+                              visible={dmFaqHint.visible && !(powerHint.visible && !config.enabled)}
+                              testId="hint-dm-faq"
+                              icon="book"
+                              eyebrow="Train Your DM Brain"
+                              message="Add pricing, refund & offer FAQs so AI answers DMs accurately with zero guessing."
+                              pointer="bottom-left"
+                              placement="above-left"
+                              actionLabel="Write"
+                              onAction={() => {
+                                dmFaqTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                dmFaqTextareaRef.current?.focus();
+                              }}
+                              onDismiss={dmFaqHint.dismiss}
+                            />
+                            <label className="un-label">DM FAQs &amp; Info</label>
+                            <textarea
+                              ref={dmFaqTextareaRef}
+                              className="un-input un-textarea"
+                              style={{ minHeight: 118, background: '#FFFFFF' }}
+                              placeholder={"Pricing, shipping, or offer facts:\n- Free shipping on orders over ₹999\n- 14-day easy returns"}
+                              value={config.dmKnowledgeBase || ''}
+                              onChange={e => {
+                                if (e.target.value.trim().length > 0) dmFaqHint.complete();
+                                updateConfig({ dmKnowledgeBase: e.target.value || null });
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ── PANEL 3: AI & VOICE ── */}
+                    {engineArea === 'ai' && (
                       <div
                         id="engine-area-ai"
                         ref={aiSectionRef}
-                        className="un-card"
-                        style={{ marginBottom: 0, scrollMarginTop: 84 }}
+                        role="tabpanel"
+                        aria-labelledby="ec-tab-ai"
+                        className="ec-bento"
                       >
-                          <div className="un-card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
-                            <div className="un-card-title">
-                              <div className="un-card-title-icon" style={{ background: '#F5F3FF', color: '#7C3AED' }}>
-                                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                                  <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
-                                  <path d="M2 8h12M8 2c1.8 2 1.8 10 0 12M8 2c-1.8 2-1.8 10 0 12" stroke="currentColor" strokeWidth="1.3" />
+                        <div className="ec-stack">
+                          <div className="ec-card">
+                            <div className="ec-card-head">
+                              <div>
+                                <h4 className="ec-card-title un-editorial-font">Language &amp; Tone</h4>
+                                <p className="ec-card-sub">
+                                  Auto-matches English &amp; 7 Indian languages in native or Romanized script.
+                                </p>
+                              </div>
+                              <span className="ec-tab-pill terracotta">Natural Voice</span>
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))',
+                                gap: 12,
+                              }}
+                            >
+                              <div className="un-field" style={{ marginBottom: 0 }}>
+                                <label className="un-label">Language</label>
+                                <UnoolSelect
+                                  value={config.responseLanguage || 'auto'}
+                                  onValueChange={(next) =>
+                                    updateConfig({ responseLanguage: next as AutomationConfig['responseLanguage'] }, 'immediate')
+                                  }
+                                  aria-label="Response Language"
+                                  searchPlaceholder="Filter languages…"
+                                  size="md"
+                                  options={[
+                                    { value: 'auto', label: 'Automatic detection' },
+                                    { value: 'en', label: 'English' },
+                                    { value: 'te', label: 'Telugu', description: 'తెలుగు / Tenglish' },
+                                    { value: 'hi', label: 'Hindi', description: 'हिंदी / Hinglish' },
+                                    { value: 'ta', label: 'Tamil', description: 'தமிழ் / Tanglish' },
+                                    { value: 'kn', label: 'Kannada', description: 'ಕನ್ನಡ / Kanglish' },
+                                    { value: 'ml', label: 'Malayalam', description: 'മലയാളം / Manglish' },
+                                    { value: 'bn', label: 'Bengali', description: 'বাংলা / Banglish' },
+                                    { value: 'mr', label: 'Marathi', description: 'मराठी' },
+                                  ]}
+                                />
+                              </div>
+
+                              <div className="un-field" style={{ marginBottom: 0 }}>
+                                <label className="un-label">Tone</label>
+                                <UnoolSelect
+                                  value={config.responseStyle || 'natural_code_mixed'}
+                                  onValueChange={(next) =>
+                                    updateConfig({ responseStyle: next as AutomationConfig['responseStyle'] }, 'immediate')
+                                  }
+                                  aria-label="Response Style"
+                                  searchable={false}
+                                  size="md"
+                                  options={[
+                                    { value: 'natural_code_mixed', label: 'Natural mixed language' },
+                                    { value: 'simple_native', label: 'Simple native language' },
+                                    { value: 'casual_friendly', label: 'Casual & friendly' },
+                                    { value: 'professional', label: 'Professional' },
+                                  ]}
+                                />
+                              </div>
+
+                              <div className="un-field" style={{ marginBottom: 0 }}>
+                                <label className="un-label">Script</label>
+                                <UnoolSelect
+                                  value={config.writingScript || 'match_customer'}
+                                  onValueChange={(next) =>
+                                    updateConfig({ writingScript: next as AutomationConfig['writingScript'] }, 'immediate')
+                                  }
+                                  aria-label="Writing Script"
+                                  searchable={false}
+                                  size="md"
+                                  options={[
+                                    { value: 'match_customer', label: 'Match customer style' },
+                                    { value: 'romanized', label: 'Romanized (English letters)' },
+                                    { value: 'native', label: 'Native script' },
+                                  ]}
+                                />
+                              </div>
+                            </div>
+                          </div>
+
+                          {(config as any)?.usageQuota && (
+                            <div
+                              role="status"
+                              className={`ec-quota-bar ${(config as any).usageQuota.unavailable ? 'warn' : ''}`}
+                            >
+                              {(config as any).usageQuota.unavailable ? (
+                                <span>Monthly AI quota temporarily unavailable — new enquiries route safely to Triage.</span>
+                              ) : (
+                                <>
+                                  <span>
+                                    <strong>AI Replies (month):</strong>{' '}
+                                    {(config as any).usageQuota.humanAiRepliesUsed ?? 0}
+                                    {(config as any).usageQuota.humanAiRepliesLimit != null && (config as any).usageQuota.humanAiRepliesLimit >= 0
+                                      ? ` / ${(config as any).usageQuota.humanAiRepliesLimit}`
+                                      : ' (unlimited)'}
+                                  </span>
+                                  <span>
+                                    <strong>Voice Notes:</strong>{' '}
+                                    {(config as any).usageQuota.voiceNotesUsed ?? 0}
+                                    {(config as any).usageQuota.voiceNotesLimit != null && (config as any).usageQuota.voiceNotesLimit >= 0
+                                      ? ` / ${(config as any).usageQuota.voiceNotesLimit}`
+                                      : ' (unlimited)'}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="ec-card" style={{ padding: '18px 22px' }}>
+                            <div className="ec-toggle-row" style={{ borderBottom: 'none', padding: 0 }}>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="ec-toggle-name">Daily Email Recap</div>
+                                <div className="ec-toggle-desc">Morning summary of DMs handled, leads, and clicks.</div>
+                              </div>
+                              <label className="un-capsule-toggle color-gold">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(config.dailyDigestEnabled)}
+                                  onChange={e => {
+                                    const checked = e.target.checked;
+                                    if (checked) {
+                                      let detectedTz = config.activeHoursTimezone || 'UTC';
+                                      if (!config.activeHoursTimezone || config.activeHoursTimezone === 'UTC') {
+                                        try {
+                                          const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                                          if (browserTz) detectedTz = browserTz;
+                                        } catch {
+                                          // keep UTC fallback
+                                        }
+                                      }
+                                      updateConfig(
+                                        { dailyDigestEnabled: true, activeHoursTimezone: detectedTz },
+                                        'immediate'
+                                      );
+                                      return;
+                                    }
+                                    updateConfig({ dailyDigestEnabled: false }, 'immediate');
+                                  }}
+                                />
+                                <div className="un-capsule-track" />
+                                <div className="un-capsule-thumb" />
+                              </label>
+                            </div>
+
+                            {config.dailyDigestEnabled && (
+                              <div
+                                className="ec-digest-row"
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: '1fr 1.3fr auto',
+                                  gap: 10,
+                                  alignItems: 'end',
+                                  padding: '12px',
+                                  borderRadius: 12,
+                                  background: '#FAF7F2',
+                                  border: '1px solid #EAE2D6',
+                                  marginTop: 14,
+                                }}
+                              >
+                                <div>
+                                  <label className="un-label" style={{ marginBottom: 4 }}>Delivery Hour</label>
+                                  <UnoolSelect
+                                    value={String(config.dailyDigestHour ?? 8)}
+                                    onValueChange={(next) =>
+                                      updateConfig({ dailyDigestHour: Number(next) }, 'immediate')
+                                    }
+                                    aria-label="Delivery Hour"
+                                    size="md"
+                                    options={Array.from({ length: 24 }, (_, hour) => {
+                                      const label12 =
+                                        hour === 0
+                                          ? '12:00 AM'
+                                          : hour < 12
+                                            ? `${hour}:00 AM`
+                                            : hour === 12
+                                              ? '12:00 PM'
+                                              : `${hour - 12}:00 PM`;
+                                      return { value: String(hour), label: label12 };
+                                    })}
+                                  />
+                                </div>
+                                <div>
+                                  <label className="un-label" style={{ marginBottom: 4 }}>Timezone</label>
+                                  <UnoolSelect
+                                    value={config.activeHoursTimezone || 'UTC'}
+                                    onValueChange={(next) =>
+                                      updateConfig(
+                                        { activeHoursTimezone: next || 'UTC' },
+                                        'immediate'
+                                      )
+                                    }
+                                    aria-label="Timezone (IANA)"
+                                    searchPlaceholder="Filter timezones…"
+                                    size="md"
+                                    options={getTimezoneSelectOptions(config.activeHoursTimezone || 'UTC')}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={sendingDigest || !workspaceId}
+                                  onClick={sendDigestNow}
+                                  className="ec-save-btn"
+                                  style={{ padding: '9px 14px', fontSize: 12 }}
+                                >
+                                  {sendingDigest ? 'Sending...' : 'Send Now'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Clean Editorial Upcoming Safeguards Card */}
+                        <div className="ec-coming-soon">
+                          <div className="ec-coming-head">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                              <div className="ec-coming-icon" aria-hidden="true">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                                  <path
+                                    d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"
+                                    stroke="currentColor"
+                                    strokeWidth="1.8"
+                                    strokeLinejoin="round"
+                                  />
+                                  <circle cx="12" cy="15" r="1.4" fill="currentColor" />
                                 </svg>
                               </div>
                               <div>
-                                <span>3. How AI Replies</span>
-                                <div style={{ fontSize: 11.5, fontWeight: 500, color: '#7A6B60', marginTop: 2 }}>
-                                  Language, tone, script, monthly AI usage, and daily performance summaries.
-                                </div>
+                                <h4 className="ec-card-title un-editorial-font" style={{ fontSize: 18 }}>
+                                  Smart Safeguards
+                                </h4>
+                                <p className="ec-card-sub" style={{ marginTop: 1 }}>
+                                  Extra protection coming soon.
+                                </p>
                               </div>
                             </div>
-                            <span style={{ fontSize: 11, fontWeight: 700, color: '#6D28D9', background: '#F5F3FF', padding: '2px 8px', borderRadius: 6 }}>Zero AI Slop</span>
+                            <span className="ec-tab-pill terracotta">On its Way</span>
                           </div>
 
-                          <div className="un-grid-2" style={{ gap: 20, marginBottom: 0 }}>
-                            {/* Left: Language/Tone/Script, Usage & Daily Digest */}
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                              <div
-                                style={{
-                                  padding: '14px 16px',
-                                  borderRadius: 14,
-                                  background: '#FCF9F3',
-                                  border: '1px solid #EFE7DA',
-                                }}
-                              >
-                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#231C16', marginBottom: 4 }}>
-                                  Multilingual AI Response Preferences
-                                </div>
-                                <div style={{ fontSize: 11.5, color: '#7A6B60', marginBottom: 12, lineHeight: 1.45 }}>
-                                  Understands English, Telugu, Hindi, Tamil, Kannada, Malayalam, Bengali &amp; Marathi in native script, Romanized text, or mixed-language conversations.
-                                </div>
-                                <div
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                                    gap: 10,
-                                  }}
-                                >
-                                  <div className="un-field" style={{ marginBottom: 0 }}>
-                                    <label className="un-label">Response Language</label>
-                                    <UnoolSelect
-                                      value={config.responseLanguage || 'auto'}
-                                      onValueChange={(next) =>
-                                        updateConfig({ responseLanguage: next as AutomationConfig['responseLanguage'] }, 'immediate')
-                                      }
-                                      aria-label="Response Language"
-                                      searchPlaceholder="Filter languages…"
-                                      size="md"
-                                      options={[
-                                        { value: 'auto', label: 'Automatic detection' },
-                                        { value: 'en', label: 'English' },
-                                        { value: 'te', label: 'Telugu', description: 'తెలుగు / Tenglish' },
-                                        { value: 'hi', label: 'Hindi', description: 'हिंदी / Hinglish' },
-                                        { value: 'ta', label: 'Tamil', description: 'தமிழ் / Tanglish' },
-                                        { value: 'kn', label: 'Kannada', description: 'ಕನ್ನಡ / Kanglish' },
-                                        { value: 'ml', label: 'Malayalam', description: 'മലയാളം / Manglish' },
-                                        { value: 'bn', label: 'Bengali', description: 'বাংলা / Banglish' },
-                                        { value: 'mr', label: 'Marathi', description: 'मराठी' },
-                                      ]}
-                                    />
-                                  </div>
-
-                                  <div className="un-field" style={{ marginBottom: 0 }}>
-                                    <label className="un-label">Response Style</label>
-                                    <UnoolSelect
-                                      value={config.responseStyle || 'natural_code_mixed'}
-                                      onValueChange={(next) =>
-                                        updateConfig({ responseStyle: next as AutomationConfig['responseStyle'] }, 'immediate')
-                                      }
-                                      aria-label="Response Style"
-                                      searchable={false}
-                                      size="md"
-                                      options={[
-                                        { value: 'natural_code_mixed', label: 'Natural mixed language' },
-                                        { value: 'simple_native', label: 'Simple native language' },
-                                        { value: 'casual_friendly', label: 'Casual & friendly' },
-                                        { value: 'professional', label: 'Professional' },
-                                      ]}
-                                    />
-                                  </div>
-
-                                  <div className="un-field" style={{ marginBottom: 0 }}>
-                                    <label className="un-label">Writing Script</label>
-                                    <UnoolSelect
-                                      value={config.writingScript || 'match_customer'}
-                                      onValueChange={(next) =>
-                                        updateConfig({ writingScript: next as AutomationConfig['writingScript'] }, 'immediate')
-                                      }
-                                      aria-label="Writing Script"
-                                      searchable={false}
-                                      size="md"
-                                      options={[
-                                        { value: 'match_customer', label: 'Match customer style' },
-                                        { value: 'romanized', label: 'Romanized (English letters)' },
-                                        { value: 'native', label: 'Native script' },
-                                      ]}
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-
-                              {(config as any)?.usageQuota && (
-                                <div
-                                  role="status"
-                                  style={{
-                                    padding: '11px 14px',
-                                    borderRadius: 10,
-                                    background: (config as any).usageQuota.unavailable ? '#FFFBEB' : '#F8FAFC',
-                                    border: (config as any).usageQuota.unavailable ? '1px solid #FCD34D' : '1px solid #E2E8F0',
-                                    fontSize: 12,
-                                    color: '#334155',
-                                    display: 'flex',
-                                    flexWrap: 'wrap',
-                                    justifyContent: 'space-between',
-                                    gap: 8,
-                                  }}
-                                >
-                                  {(config as any).usageQuota.unavailable ? (
-                                    <span>Monthly AI &amp; voice quota telemetry temporarily unavailable — new enquiries route safely to Triage Review.</span>
-                                  ) : (
-                                    <>
-                                      <span>
-                                        <strong>Human AI Replies (this month):</strong>{' '}
-                                        {(config as any).usageQuota.humanAiRepliesUsed ?? 0}
-                                        {(config as any).usageQuota.humanAiRepliesLimit != null && (config as any).usageQuota.humanAiRepliesLimit >= 0
-                                          ? ` / ${(config as any).usageQuota.humanAiRepliesLimit}`
-                                          : ' (unlimited)'}
-                                      </span>
-                                      <span>
-                                        <strong>Voice Notes:</strong>{' '}
-                                        {(config as any).usageQuota.voiceNotesUsed ?? 0}
-                                        {(config as any).usageQuota.voiceNotesLimit != null && (config as any).usageQuota.voiceNotesLimit >= 0
-                                          ? ` / ${(config as any).usageQuota.voiceNotesLimit}`
-                                          : ' (unlimited)'}
-                                      </span>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-
-                              <div
-                                style={{
-                                  padding: '2px 14px 10px',
-                                  borderRadius: 14,
-                                  border: '1px solid #EFE7DA',
-                                  background: '#FFFFFF',
-                                }}
-                              >
-                                <div className="un-rule-row" style={{ borderBottom: 'none' }}>
-                                  <div style={{ paddingRight: 16 }}>
-                                    <div className="un-rule-name">Morning &ldquo;While You Slept&rdquo; Wins Digest</div>
-                                    <div className="un-rule-desc">Daily email summary of DMs handled, leads captured, clicks, and expiring 24h buyers</div>
-                                  </div>
-                                  <label className="un-capsule-toggle color-gold">
-                                    <input
-                                      type="checkbox"
-                                      checked={Boolean(config.dailyDigestEnabled)}
-                                      onChange={e => {
-                                        const checked = e.target.checked;
-                                        if (checked) {
-                                          let detectedTz = config.activeHoursTimezone || 'UTC';
-                                          if (!config.activeHoursTimezone || config.activeHoursTimezone === 'UTC') {
-                                            try {
-                                              const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-                                              if (browserTz) detectedTz = browserTz;
-                                            } catch {
-                                              // keep UTC fallback
-                                            }
-                                          }
-                                          updateConfig(
-                                            { dailyDigestEnabled: true, activeHoursTimezone: detectedTz },
-                                            'immediate'
-                                          );
-                                          return;
-                                        }
-                                        updateConfig({ dailyDigestEnabled: false }, 'immediate');
-                                      }}
-                                    />
-                                    <div className="un-capsule-track" />
-                                    <div className="un-capsule-thumb" />
-                                  </label>
-                                </div>
-
-                                {config.dailyDigestEnabled && (
-                                  <div
-                                    style={{
-                                      display: 'grid',
-                                      gridTemplateColumns: '1fr 1.3fr auto',
-                                      gap: 10,
-                                      alignItems: 'end',
-                                      padding: '10px 12px',
-                                      borderRadius: 10,
-                                      background: '#FAF6EE',
-                                      border: '1px solid #E8DFCE',
-                                      marginTop: 4,
-                                    }}
-                                  >
-                                    <div>
-                                      <label className="un-label" style={{ marginBottom: 4 }}>Delivery Hour</label>
-                                      <UnoolSelect
-                                        value={String(config.dailyDigestHour ?? 8)}
-                                        onValueChange={(next) =>
-                                          updateConfig({ dailyDigestHour: Number(next) }, 'immediate')
-                                        }
-                                        aria-label="Delivery Hour"
-                                        size="md"
-                                        options={Array.from({ length: 24 }, (_, hour) => {
-                                          const label12 =
-                                            hour === 0
-                                              ? '12:00 AM'
-                                              : hour < 12
-                                                ? `${hour}:00 AM`
-                                                : hour === 12
-                                                  ? '12:00 PM'
-                                                  : `${hour - 12}:00 PM`;
-                                          return { value: String(hour), label: label12 };
-                                        })}
-                                      />
-                                    </div>
-                                    <div>
-                                      <label className="un-label" style={{ marginBottom: 4 }}>Timezone (IANA)</label>
-                                      <UnoolSelect
-                                        value={config.activeHoursTimezone || 'UTC'}
-                                        onValueChange={(next) =>
-                                          updateConfig(
-                                            { activeHoursTimezone: next || 'UTC' },
-                                            'immediate'
-                                          )
-                                        }
-                                        aria-label="Timezone (IANA)"
-                                        searchPlaceholder="Filter timezones…"
-                                        size="md"
-                                        options={getTimezoneSelectOptions(config.activeHoursTimezone || 'UTC')}
-                                      />
-                                    </div>
-                                    <button
-                                      type="button"
-                                      disabled={sendingDigest || !workspaceId}
-                                      onClick={sendDigestNow}
-                                      style={{
-                                        padding: '9px 14px',
-                                        borderRadius: 9,
-                                        border: '1px solid #D9CBB5',
-                                        background: '#3D2B1F',
-                                        color: '#FFFFFF',
-                                        fontSize: 12,
-                                        fontWeight: 600,
-                                        cursor: sendingDigest || !workspaceId ? 'not-allowed' : 'pointer',
-                                        opacity: sendingDigest || !workspaceId ? 0.65 : 1,
-                                        whiteSpace: 'nowrap',
-                                      }}
-                                    >
-                                      {sendingDigest ? 'Sending...' : 'Send Now'}
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Right: Upcoming Smart Safeguards Preview */}
-                            <div
-                              style={{
-                                position: 'relative',
-                                borderRadius: 16,
-                                border: '1.5px solid #E5BC8B',
-                                background: '#FCF9F4',
-                                overflow: 'hidden',
-                              }}
-                            >
-                              <div
-                                aria-hidden="true"
-                                style={{
-                                  filter: 'blur(4.5px)',
-                                  opacity: 0.5,
-                                  pointerEvents: 'none',
-                                  userSelect: 'none',
-                                  padding: '14px 16px',
-                                }}
-                              >
-                                <div className="un-rule-row" style={{ paddingTop: 0 }}>
-                                  <div style={{ paddingRight: 16 }}>
-                                    <div className="un-rule-name">Meta HUMAN_AGENT 7-Day Triage Tag</div>
-                                    <div className="un-rule-desc">
-                                      Enable ONLY if Meta App Review approved HUMAN_AGENT for your app to reply in Triage after 24h
-                                    </div>
-                                  </div>
-                                  <label className="un-capsule-toggle color-amber">
-                                    <input
-                                      type="checkbox"
-                                      checked={Boolean(config.humanAgentTagApproved)}
-                                      disabled
-                                      tabIndex={-1}
-                                      readOnly
-                                    />
-                                    <div className="un-capsule-track" />
-                                    <div className="un-capsule-thumb" />
-                                  </label>
-                                </div>
-
-                                <div className="un-field" style={{ marginTop: 14 }}>
-                                  <label className="un-label">Minimum AI Confidence Threshold (0% = Off, pauses &amp; escalates below threshold)</label>
-                                  <div className="un-slider-container">
-                                    <input
-                                      type="range"
-                                      className="un-slider"
-                                      min={0}
-                                      max={90}
-                                      step={5}
-                                      value={
-                                        (config.aiConfidenceThreshold ?? 0) > 1
-                                          ? Math.round(config.aiConfidenceThreshold ?? 0)
-                                          : Math.round((config.aiConfidenceThreshold ?? 0) * 100)
-                                      }
-                                      disabled
-                                      tabIndex={-1}
-                                      readOnly
-                                    />
-                                    <span className="un-slider-pill">
-                                      {(() => {
-                                        const confPct =
-                                          (config.aiConfidenceThreshold ?? 0) > 1
-                                            ? Math.round(config.aiConfidenceThreshold ?? 0)
-                                            : Math.round((config.aiConfidenceThreshold ?? 0) * 100);
-                                        return confPct === 0 ? 'Off' : `${confPct}%`;
-                                      })()}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <div className="un-field">
-                                  <label className="un-label">DM Rapid-Burst Coalesce Window (Combines rapid multi-bubble messages)</label>
-                                  <div className="un-slider-container">
-                                    <input
-                                      type="range"
-                                      className="un-slider"
-                                      min={0}
-                                      max={8}
-                                      step={1}
-                                      value={config.dmDebounceSeconds ?? 0}
-                                      disabled
-                                      tabIndex={-1}
-                                      readOnly
-                                    />
-                                    <span className="un-slider-pill">
-                                      {(config.dmDebounceSeconds ?? 0) === 0 ? 'Instant' : `${config.dmDebounceSeconds}s`}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 10 }}>
-                                  <div className="un-field" style={{ marginBottom: 0 }}>
-                                    <label className="un-label">Human Takeover Pause (hrs)</label>
-                                    <input
-                                      type="number"
-                                      className="un-input"
-                                      value={config.humanTakeoverHours ?? 24}
-                                      disabled
-                                      tabIndex={-1}
-                                      readOnly
-                                    />
-                                  </div>
-                                  <div className="un-field" style={{ marginBottom: 0 }}>
-                                    <label className="un-label">VIP Auto-Alert Follower Floor</label>
-                                    <input
-                                      type="number"
-                                      className="un-input"
-                                      value={config.vipFollowerThreshold ?? 10000}
-                                      disabled
-                                      tabIndex={-1}
-                                      readOnly
-                                    />
-                                  </div>
-                                </div>
-
-                                <div className="un-rule-row" style={{ marginTop: 12, paddingBottom: 0, borderBottom: 'none' }}>
-                                  <div style={{ paddingRight: 16 }}>
-                                    <div className="un-rule-name">Active Hours Schedule</div>
-                                    <div className="un-rule-desc">Only auto-dispatch during your configured business hours</div>
-                                  </div>
-                                  <label className="un-capsule-toggle color-sapphire">
-                                    <input
-                                      type="checkbox"
-                                      checked={Boolean(config.activeHoursEnabled)}
-                                      disabled
-                                      tabIndex={-1}
-                                      readOnly
-                                    />
-                                    <div className="un-capsule-track" />
-                                    <div className="un-capsule-thumb" />
-                                  </label>
-                                </div>
-                              </div>
-
-                              <div
-                                style={{
-                                  position: 'absolute',
-                                  inset: 0,
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  padding: '20px 24px',
-                                  background: 'rgba(252, 249, 244, 0.45)',
-                                  textAlign: 'center',
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    width: 72,
-                                    height: 72,
-                                    borderRadius: '50%',
-                                    background: '#FBF7F0',
-                                    border: '1px solid #EFE4D2',
-                                    boxShadow: '0 6px 20px rgba(61, 43, 31, 0.08)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    marginBottom: 14,
-                                  }}
-                                >
-                                  <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                    <path
-                                      d="M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z"
-                                      fill="#4B3621"
-                                    />
-                                    <circle cx="12" cy="15" r="1.6" fill="#FBF7F0" />
-                                    <path d="M12 16v2.2" stroke="#FBF7F0" strokeWidth="1.5" strokeLinecap="round" />
-                                  </svg>
-                                </div>
-
-                                <span
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 6,
-                                    padding: '5px 14px',
-                                    borderRadius: 999,
-                                    background: '#F5F3FF',
-                                    border: '1px solid #DDD6FE',
-                                    color: '#6D28D9',
-                                    fontSize: 12,
-                                    fontWeight: 700,
-                                    letterSpacing: '0.02em',
-                                    marginBottom: 16,
-                                  }}
-                                >
-                                  On its Way
-                                </span>
-
-                                <ul
-                                  style={{
-                                    listStyle: 'none',
-                                    margin: 0,
-                                    padding: 0,
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    alignItems: 'center',
-                                    gap: 9,
-                                  }}
-                                >
-                                  {[
-                                    'Reply to Triage DMs up to 7 days with Meta HUMAN_AGENT',
-                                    'Set AI confidence thresholds & combine rapid DM bursts',
-                                    'Auto-pause AI on manual replies & alert on VIP followers',
-                                    'Schedule replies strictly within your active business hours',
-                                  ].map((point) => (
-                                    <li
-                                      key={point}
-                                      style={{
-                                        color: '#2E1A47',
-                                        fontSize: 13.5,
-                                        fontWeight: 500,
-                                        lineHeight: 1.4,
-                                      }}
-                                    >
-                                      {point}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            </div>
-                          </div>
+                          <ul className="ec-coming-list">
+                            {[
+                              'Reply to Triage DMs up to 7 days with Meta HUMAN_AGENT',
+                              'AI confidence floor & rapid DM burst batching',
+                              'Auto-pause on manual replies & VIP follower alerts',
+                              'Schedule replies strictly within active business hours',
+                            ].map((point) => (
+                              <li key={point} className="ec-coming-item">
+                                <span className="ec-coming-bullet" aria-hidden="true" />
+                                <span>{point}</span>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                    </div>
+                      </div>
+                    )}
 
-                    {/* Persistent Save Station */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingTop: 18, borderTop: '1px solid #E8E0D4' }}>
+                    {/* Minimal Save & Sync Bar */}
+                    <div className="ec-save-bar">
                       <span
                         aria-live="polite"
+                        className="ec-save-status"
                         style={{
-                          fontSize: 12.5,
-                          fontWeight: 600,
                           color:
                             saveStatus === 'error'
                               ? '#DC2626'
                               : saveStatus === 'saved'
                                 ? '#047857'
-                                : saveStatus === 'saving'
-                                  ? '#8B7355'
-                                  : '#A69279',
+                                : '#6B5641',
                         }}
                       >
+                        <span className={`ec-save-dot ${saveStatus}`} aria-hidden="true" />
                         {saveStatus === 'saving' && 'Syncing live...'}
                         {saveStatus === 'saved' && 'All changes live'}
                         {saveStatus === 'error' && 'Sync failed — retry saving'}
-                        {saveStatus === 'idle' && 'Changes sync automatically in real time'}
+                        {saveStatus === 'idle' && 'Changes sync automatically'}
                       </span>
-                      <button className="un-btn un-btn-primary" onClick={saveConfig} disabled={saving} style={{ minWidth: 150 }}>
+                      <button
+                        type="button"
+                        className="ec-save-btn"
+                        onClick={saveConfig}
+                        disabled={saving}
+                        style={{ minWidth: 165 }}
+                      >
                         {saving ? (
                           <span>Saving Changes...</span>
                         ) : (
